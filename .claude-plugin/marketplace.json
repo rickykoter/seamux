@@ -61,6 +61,12 @@
       "source": "./bosun",
       "description": "The Bosun's skill: sitreps across your repos, answers that cite every fact, dispatch of real work to a new workspace, and asking the Bosun from any other session. Needs the regatta app on its tmux backend.",
       "category": "productivity"
+    },
+    {
+      "name": "spyglass",
+      "source": "./spyglass",
+      "description": "Inspect video files and screen recordings deterministically and cheaply: builds one timestamped contact sheet to scan the clip, then zooms in on exact frames. Uses ffmpeg when installed and degrades cleanly to native macOS AVFoundation with zero extra dependencies.",
+      "category": "development"
     }
   ]
 }

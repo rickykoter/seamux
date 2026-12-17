@@ -48,6 +48,7 @@ macro_rules! handlers {
             crate::pane_app::open_url,
             crate::pane_app::copy_text,
             crate::clip_app::clip_read,
+            crate::clip_app::chat_read_images,
             crate::bg_app::bg_shells,
             crate::bg_app::bg_stop,
             crate::stop_app::pane_stop,

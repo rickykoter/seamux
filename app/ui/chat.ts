@@ -3436,7 +3436,7 @@ export class ChatView {
   /** Send quiets while there is nothing to send (no text, no image); it
    *  stays enabled, so a press still lands on the button and does nothing. */
   private drawSend(): void {
-    this.sendBtn.classList.toggle("empty", !this.box.value.trim() && (this.cmdMode || !this.el.querySelector(".turn-chip.image")));
+    this.sendBtn.classList.toggle("empty", !this.box.value.trim() && (this.cmdMode || !this.el.querySelector(".turn-chip.image, .turn-chip.video")));
     this.sendBtn.title = this.cmdMode ? "Run in the chat's shell (↵)" : "";
     this.promptEng.sync();
   }
@@ -3543,7 +3543,7 @@ export class ChatView {
     const text = this.box.value;
     if (this.sending || this.box.disabled) return;
     const more = this.ext.attachments?.() ?? null;
-    if (!text.trim() && !more) return;
+    if (!text.trim() && !more && !this.el.querySelector(".turn-chip.video")) return;
     const route = more ? { kind: "send" as const, name: "", args: "" } : slashRoute(this.c, text);
     if (route.kind === "terminal") {
       if (this.c.running || this.c.pending.size) {

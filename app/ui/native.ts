@@ -181,7 +181,7 @@ function listenForDrops(): void {
       const p = ev.payload;
       const at = "position" in p ? { x: p.position.x / devicePixelRatio, y: p.position.y / devicePixelRatio } : null;
       const under = at ? [...live].find((t) => t.contains(at.x, at.y)) : undefined;
-      for (const t of live) t.dropHint(p.type === "over" && t === under);
+      for (const t of live) t.dropHint((p.type === "enter" || p.type === "over") && t === under);
       if (p.type === "drop" && under) under.drop(p.paths);
     })
     .catch(() => {});

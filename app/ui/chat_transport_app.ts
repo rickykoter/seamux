@@ -4,9 +4,10 @@
 // first call. The guest page never loads it.
 import { Channel, convertFileSrc as tauriSrc, invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { listen as tauriListen } from "@tauri-apps/api/event";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { follow as followLink, openPage as openSheetPage } from "./panelinks";
 import { linkSheet } from "./sheet";
-import { setTransport, type ChatTransport } from "./chat_transport";
+import { setTransport, type ChatTransport, type DropEvent } from "./chat_transport";
 
 export const appTransport: ChatTransport = {
   kind: "app",
@@ -37,6 +38,17 @@ export const appTransport: ChatTransport = {
     }
     to.sheet.show({ kind: m.kind, title: m.title, data: url }, { kind: "file", path }, to.place);
   },
+  onDrop: (fn) =>
+    getCurrentWebview().onDragDropEvent((ev) => {
+      const p = ev.payload;
+      const dpr = devicePixelRatio || 1;
+      let mapped: DropEvent;
+      if (p.type === "enter") mapped = { type: "enter", x: p.position.x / dpr, y: p.position.y / dpr, paths: p.paths };
+      else if (p.type === "over") mapped = { type: "over", x: p.position.x / dpr, y: p.position.y / dpr };
+      else if (p.type === "drop") mapped = { type: "drop", x: p.position.x / dpr, y: p.position.y / dpr, paths: p.paths };
+      else mapped = { type: "leave" };
+      fn(mapped);
+    }),
 };
 
 setTransport(appTransport);

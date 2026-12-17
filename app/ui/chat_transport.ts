@@ -11,6 +11,13 @@
 /** A hub topic's message, shaped as Tauri's events are. */
 export type Heard<T> = { payload: T };
 
+/** A native OS file drag-and-drop event over the app window (CSS pixels). */
+export type DropEvent =
+  | { type: "enter"; x: number; y: number; paths: string[] }
+  | { type: "over"; x: number; y: number }
+  | { type: "drop"; x: number; y: number; paths: string[] }
+  | { type: "leave" };
+
 export interface ChatTransport {
   /** Who runs the chat: the app, or a share's guest page. */
   readonly kind: "app" | "guest" | "none";
@@ -33,6 +40,8 @@ export interface ChatTransport {
   openVisual(url: string, title: string): boolean;
   /** Preview a local image or video in the Sheet (Shift/⌘ reveals in Finder). */
   openMedia(path: string, kind: "image" | "video", e?: MouseEvent): Promise<void>;
+  /** Listen for native OS file drag-and-drop events over the window. */
+  onDrop(fn: (ev: DropEvent) => void): Promise<() => void>;
 }
 
 /** Before a transport is set: nothing reaches a chat. */
@@ -46,6 +55,7 @@ const none: ChatTransport = {
   openPage: () => Promise.resolve(),
   openVisual: () => false,
   openMedia: () => Promise.resolve(),
+  onDrop: () => Promise.resolve(() => {}),
 };
 
 let now: ChatTransport = none;
@@ -91,4 +101,8 @@ export function openVisual(url: string, title: string): boolean {
 
 export function openMedia(path: string, kind: "image" | "video", e?: MouseEvent): Promise<void> {
   return now.openMedia(path, kind, e);
+}
+
+export function onDrop(fn: (ev: DropEvent) => void): Promise<() => void> {
+  return now.onDrop(fn);
 }
