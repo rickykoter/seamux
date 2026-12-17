@@ -8,6 +8,12 @@ on:
     branches: [main]
   pull_request:
 
+# Cancel superseded PR runs so stale commits don't hold macOS runners;
+# pushes to main always run to completion.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   # The probes and setup read the bundle from here, and look nowhere else.
   DEEP_PLAN_VENDOR_DIR: ${{ github.workspace }}/deep-plan/vendor
@@ -16,8 +22,11 @@ env:
 jobs:
   # The probes in even parts, side by side: tools/probes.py --shard splits the
   # jobs (a probe's each section, or a whole probe) by tools/probe_times.json,
-  # the same way in every part, and runs its part a job per CPU. The checks
-  # that need no split (lint, plugin validation, install.sh) run in part 1.
+  # the same way in every part, and runs its part a job per CPU. macOS runs as
+  # a single job (1/1) alongside the app job so a run asks for 2 macOS runners
+  # instead of 3, avoiding GitHub's macOS queue timeouts. OS-independent checks
+  # (lint, plugin validation, seamux-mods) run only on ubuntu shard 1; bash-3.2
+  # checks (install.sh) run on both OSes.
   shards:
     name: probes ${{ matrix.shard }}/${{ matrix.of }} (${{ matrix.os }})
     strategy:
@@ -27,8 +36,7 @@ jobs:
           - { os: ubuntu-latest, shard: 1, of: 3 }
           - { os: ubuntu-latest, shard: 2, of: 3 }
           - { os: ubuntu-latest, shard: 3, of: 3 }
-          - { os: macos-latest, shard: 1, of: 2 }
-          - { os: macos-latest, shard: 2, of: 2 }
+          - { os: macos-latest, shard: 1, of: 1 }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -42,22 +50,22 @@ jobs:
       # First, and before the network: an internal identifier in a tracked file
       # is the one failure that cannot be fixed by a follow-up commit.
       - name: scrub check
-        if: matrix.shard == 1
+        if: matrix.os == 'ubuntu-latest' && matrix.shard == 1
         run: python3 tools/scrub_check.py
 
       # claude plugin validate skips a SKILL.md at a plugin's root, which is
       # where every seamux skill lives (docs/adr/0004); this checks them.
       - name: skill lint
-        if: matrix.shard == 1
+        if: matrix.os == 'ubuntu-latest' && matrix.shard == 1
         run: python3 tools/skill_lint.py
 
       # Every page's copy of the palette matches theme/everforest.css.
       - name: theme sync
-        if: matrix.shard == 1
+        if: matrix.os == 'ubuntu-latest' && matrix.shard == 1
         run: python3 tools/theme_sync.py --check
 
       - name: skill lint, eval-harness, scrub-check and probe-runner probes
-        if: matrix.shard == 1
+        if: matrix.os == 'ubuntu-latest' && matrix.shard == 1
         run: python3 tools/skill_lint_probe.py && python3 tools/skill_evals_probe.py && python3 tools/scrub_check_probe.py && python3 tools/probes_probe.py
 
       - name: install.sh parses
@@ -81,17 +89,17 @@ jobs:
       # The manifests, hooks and mods module as Claude Code reads them. The CLI
       # comes from npm; validate and test need no login.
       - name: Install the Claude Code CLI
-        if: matrix.shard == 1
+        if: matrix.os == 'ubuntu-latest' && matrix.shard == 1
         run: npm install -g @anthropic-ai/claude-code
 
       - name: Validate the marketplace and every plugin
-        if: matrix.shard == 1
+        if: matrix.os == 'ubuntu-latest' && matrix.shard == 1
         run: |
           claude plugin validate .
           for p in deep-plan restack bash-guard crew seamux-mods lookout humanize bosun chartroom; do claude plugin validate "$p" || exit 1; done
 
       - name: seamux-mods tests
-        if: matrix.shard == 1
+        if: matrix.os == 'ubuntu-latest' && matrix.shard == 1
         run: claude plugin test seamux-mods
 
       # The whole plugin install, previewed under a throwaway HOME: nothing is
