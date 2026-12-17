@@ -25,8 +25,8 @@ jobs:
   # the same way in every part, and runs its part a job per CPU. macOS runs as
   # a single job (1/1) alongside the app job so a run asks for 2 macOS runners
   # instead of 3, avoiding GitHub's macOS queue timeouts. OS-independent checks
-  # (lint, plugin validation, seamux-mods) run only on ubuntu shard 1; bash-3.2
-  # checks (install.sh) run on both OSes.
+  # (lint, plugin validation, seamux-mods, install.sh --dry-run) run only on
+  # ubuntu shard 1; bash -n install.sh runs on both OSes for bash 3.2 coverage.
   shards:
     name: probes ${{ matrix.shard }}/${{ matrix.of }} (${{ matrix.os }})
     strategy:
@@ -106,7 +106,7 @@ jobs:
       # written, no network, and the claude CLI is only looked up. Without
       # cargo and the Xcode tools it says crew is skipped, which is fine here.
       - name: install.sh --dry-run
-        if: matrix.shard == 1
+        if: matrix.os == 'ubuntu-latest' && matrix.shard == 1
         run: |
           home="$(mktemp -d)"
           HOME="$home" ./install.sh --dry-run
