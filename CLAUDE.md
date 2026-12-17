@@ -11,7 +11,7 @@ guessing, preview with `./install.sh --dry-run`, verify with
 **Changing regatta itself?**
 
 - Each plugin is a folder: `deep-plan/`, `restack/`, `crew/`, `bash-guard/`,
-  `lookout/`, `humanize/`, `seamux-mods/`. Start with its `SKILL.md` or `README.md` (bash-guard is
+  `lookout/`, `humanize/`, `chartroom/`, `spyglass/`, `seamux-mods/`. Start with its `SKILL.md` or `README.md` (bash-guard is
   only `hooks/`); deep-plan and restack also have a `DEVELOPING.md`. A
   skill's detail lives in `references/` beside its SKILL.md, each file linked
   straight from it; `python3 tools/skill_lint.py` holds every skill to

@@ -147,4 +147,9 @@ export class GuestChatTransport implements ChatTransport {
   openMedia(): Promise<void> {
     return Promise.resolve();
   }
+
+  /** Guest pages use standard browser drag-and-drop events. */
+  onDrop(): Promise<() => void> {
+    return Promise.resolve(() => {});
+  }
 }

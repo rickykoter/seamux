@@ -54,7 +54,7 @@
     {
       "id": "plugin-validate",
       "kind": "test",
-      "run": "claude plugin validate . && for p in deep-plan restack bash-guard crew seamux-mods lookout humanize bosun chartroom; do claude plugin validate \"$p\" || exit 1; done",
+      "run": "claude plugin validate . && for p in deep-plan restack bash-guard crew seamux-mods lookout humanize bosun chartroom spyglass; do claude plugin validate \"$p\" || exit 1; done",
       "match": [
         ".claude-plugin/**",
         "*/.claude-plugin/**",
@@ -555,6 +555,7 @@
         "humanize/**",
         "bosun/**",
         "chartroom/**",
+        "spyglass/**",
         "seamux-mods/**",
         "shared/**",
         ".claude-plugin/**"

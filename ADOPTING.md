@@ -16,6 +16,7 @@ plugin reads that file and this one:
 | humanize | prose with no AI tells, and a scanner for them | [humanize/ADOPTING.md](humanize/ADOPTING.md) |
 | bash-guard | refuses commands that destroy work, holds merges for you | [bash-guard/ADOPTING.md](bash-guard/ADOPTING.md) |
 | chartroom | charts kept with the repo and reviewed beside the terminal | [chartroom/ADOPTING.md](chartroom/ADOPTING.md) |
+| spyglass | video contact sheets and exact frame extraction for screen recordings | [spyglass/ADOPTING.md](spyglass/ADOPTING.md) |
 | bosun | a read-only session that answers questions across your repos | [bosun/ADOPTING.md](bosun/ADOPTING.md) |
 | crew | the board and CLI layer under the regatta app | [crew/ADOPTING.md](crew/ADOPTING.md) |
 | seamux-mods | deep-plan drawn inside the terminal | [seamux-mods/ADOPTING.md](seamux-mods/ADOPTING.md) |
@@ -151,6 +152,8 @@ cd ~/code/seamux && ./install.sh
 
 deep-plan, lookout, restack, humanize and chartroom need only Claude Code
 and `node`, and run in a terminal, Claude desktop or the regatta app.
+spyglass needs Claude Code and `python3` (using `ffmpeg` when installed, or
+native macOS AVFoundation).
 bash-guard needs only `bash`. crew needs macOS and the `seamux` CLI, which
 `./install.sh --app` builds with `cargo` and the Xcode command line tools;
 without them, install skips crew and bosun and installs the rest. The app
@@ -287,7 +290,7 @@ installed: in a terminal, Claude desktop, or a cloud session.
 | deep-plan:scout | all of it; it needs only the Workflow or Agent tool |
 | lookout, lookout:review | all of it. Pages come from its own server. Files rank on plain signals, since ranking by TypeSafe goes through the `seamux` CLI. |
 | chartroom | all of it. The studio comes from its own server, and comments reach the session at its next prompt or through `chartroom wait`. |
-| restack, humanize, bash-guard | all of it. Restack's optional judgment step goes through the `seamux` CLI and is skipped without it. |
+| restack, humanize, spyglass, bash-guard | all of it. Restack's optional judgment step goes through the `seamux` CLI and is skipped without it. |
 | bosun | nothing to ask: the Bosun is a session the app runs. An asking session says so and answers the question itself. |
 
 What only the app adds: the Dock and the Wake, notifications, PR and CI chips on the board, landings that start on merge,

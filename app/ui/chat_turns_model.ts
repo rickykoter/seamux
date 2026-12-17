@@ -175,7 +175,8 @@ export type Comment = { path: string; side: "new" | "old"; from: number; to: num
 export type Chip =
   | { id: string; k: "comment"; c: Comment }
   | { id: string; k: "revert"; files: string[]; removed: string[]; undone: boolean }
-  | { id: string; k: "ref"; r: Ref };
+  | { id: string; k: "ref"; r: Ref }
+  | { id: string; k: "video"; path: string; name: string; size: number; duration_s?: number; width?: number; height?: number };
 
 /** An @ menu entry, as chat_refs gives it: text is the line that tells
  *  Claude how to read it. */
@@ -200,10 +201,22 @@ export function rangeText(c: Comment): string {
   return c.side === "old" ? `${r} (old)` : r;
 }
 
+function durationText(s?: number): string {
+  if (!s || !Number.isFinite(s) || s <= 0) return "";
+  const total = Math.round(s);
+  const m = Math.floor(total / 60);
+  const sec = total % 60;
+  return `${m}:${String(sec).padStart(2, "0")}`;
+}
+
 /** A chip's words in the composer. */
 export function chipLabel(ch: Chip): string {
   if (ch.k === "comment") return `${ch.c.path}:${rangeText(ch.c)}`;
   if (ch.k === "ref") return `@${REF_KINDS[ch.r.kind] ?? ch.r.kind} ${ch.r.title}`;
+  if (ch.k === "video") {
+    const dur = durationText(ch.duration_s);
+    return dur ? `${ch.name} · ${dur} · ${sizeText(ch.size)}` : `${ch.name} · ${sizeText(ch.size)}`;
+  }
   // Its files by name, two at most, so the chip says what was reverted.
   const names = ch.files.map((f) => f.split("/").pop() || f);
   const shown = names.length <= 2 ? names.join(", ") : `${names[0]}, ${names[1]} and ${names.length - 2} more`;
@@ -226,6 +239,17 @@ export function chipBlock(chips: Chip[]): string {
   }
   const refs = chips.filter((c): c is Extract<Chip, { k: "ref" }> => c.k === "ref");
   if (refs.length) parts.push(refs.map((c) => c.r.text).join("\n"));
+  const videos = chips.filter((c): c is Extract<Chip, { k: "video" }> => c.k === "video");
+  if (videos.length) {
+    parts.push(
+      videos
+        .map((v) => {
+          const meta = [durationText(v.duration_s), v.width && v.height ? `${v.width}x${v.height}` : "", sizeText(v.size)].filter(Boolean).join(", ");
+          return meta ? `Attached video: ${v.path} (${meta})` : `Attached video: ${v.path}`;
+        })
+        .join("\n"),
+    );
+  }
   for (const r of chips) {
     if (r.k !== "revert") continue;
     const list = r.files.join(", ");
@@ -258,7 +282,7 @@ export function chartNewsLine(n: ChartNews | null): string {
 /** The message as sent: the chips' block, then what the person wrote. */
 export function withChips(chips: Chip[], text: string): string {
   const b = chipBlock(chips);
-  return b ? `${b}\n\n${text}` : text;
+  return b ? (text.trim() ? `${b}\n\n${text}` : b) : text;
 }
 
 // ---- steer, the stash, images and effort (increment 4) ----
@@ -312,11 +336,30 @@ export const IMAGES_MAX = 20;
 
 /** Why an image cannot go, or "" when it can, `have` being how many wait. */
 export function imageWhyNot(type: string, size: number, have: number): string {
+  if (type.startsWith("video/")) return "Video files aren't supported yet — attach PNG, JPEG, GIF or WebP images";
   if (!IMAGE_TYPES.includes(type)) return `${type || "That file"} is not an image Claude takes: PNG, JPEG, GIF or WebP`;
   if (size > IMAGE_MAX) return `${sizeText(size)}: an image is at most 5 MB`;
   if (size === 0) return "That image is empty";
   if (have >= IMAGES_MAX) return `At most ${IMAGES_MAX} images go with one message`;
   return "";
+}
+
+/** Whether a paste event in the desktop app should read the native pasteboard
+ *  via clip_read (files, images, or an empty text payload like a macOS TIFF
+ *  screenshot) rather than letting the textarea paste plain text natively. */
+export function pasteNeedsClip(types: readonly string[], items: readonly { kind: string; type: string }[], hasPlainText: boolean): boolean {
+  if (types.includes("Files")) return true;
+  if (items.some((i) => i.kind === "file" || i.type.startsWith("image/"))) return true;
+  return !hasPlainText;
+}
+
+/** Whether clip_read should prefer PNG/TIFF image data over plain text when
+ *  both exist on the pasteboard: true for Copy Image from browsers/Slack,
+ *  false for spreadsheet cells (tab-separated text or HTML tables). */
+export function pastePrefersImage(plainText: string, htmlText: string): boolean {
+  if (plainText.includes("\t")) return false;
+  if (/<table\b/i.test(htmlText)) return false;
+  return true;
 }
 
 /** A size as people read it. */

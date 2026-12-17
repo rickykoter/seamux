@@ -1,0 +1,10 @@
+{
+  "name": "spyglass",
+  "version": "0.1.0",
+  "description": "Inspect video files and screen recordings deterministically and cheaply: builds a single timestamped contact sheet to scan the clip, then zooms in on exact frames. Uses ffmpeg when installed and degrades cleanly to native macOS AVFoundation with no extra dependencies.",
+  "author": { "name": "Richard Kotermanski", "url": "https://github.com/rickykoter" },
+  "homepage": "https://github.com/rickykoter/seamux/tree/main/spyglass",
+  "repository": "https://github.com/rickykoter/seamux",
+  "license": "MIT",
+  "keywords": ["video", "frames", "screencast", "recording", "debugging", "vision"]
+}

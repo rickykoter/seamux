@@ -2,7 +2,7 @@
 # install.sh — seamux, as Claude Code plugins.
 #
 #   ./install.sh [--dry-run] [--github] [--mods] [--no-crew] [--no-restack]
-#                [--no-guard] [--no-lookout] [--no-humanize] [--no-chartroom] [--no-bosun]
+#                [--no-guard] [--no-lookout] [--no-humanize] [--no-chartroom] [--no-bosun] [--no-spyglass]
 #                [--no-apply] [--no-migrate]
 #                [--main-repo PATH]
 #                [--with-jira[=SITE]] [--with-shortcut=SLUG] [--with-github-issues] [--with-beads]
@@ -49,7 +49,7 @@ APP_BUNDLE_ID="dev.seamux.app"
 # its own (never the login keychain), made on the first --app install.
 SIGN_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/seamux/signing"
 SIGN_CN="Regatta Local Signing"
-DRY=0 CHECK=0 UNINSTALL=0 APP=0 GITHUB=0 MODS=0 CREW=1 RESTACK=1 GUARD=1 LOOKOUT=1 HUMANIZE=1 CHARTROOM=1 BOSUN=1 APPLY=1 MIGRATE=1 MAIN="" FROM="" INSPECTOR=0
+DRY=0 CHECK=0 UNINSTALL=0 APP=0 GITHUB=0 MODS=0 CREW=1 RESTACK=1 GUARD=1 LOOKOUT=1 HUMANIZE=1 CHARTROOM=1 BOSUN=1 SPYGLASS=1 APPLY=1 MIGRATE=1 MAIN="" FROM="" INSPECTOR=0
 WITH_JIRA="" JIRA_SITE="" SC_SLUG="" WITH_GHI="" WITH_BEADS="" OBS_STACK=""
 
 while [ $# -gt 0 ]; do
@@ -71,6 +71,7 @@ while [ $# -gt 0 ]; do
     --no-humanize) HUMANIZE=0; shift ;;
     --no-chartroom) CHARTROOM=0; shift ;;
     --no-bosun) BOSUN=0; shift ;;
+    --no-spyglass) SPYGLASS=0; shift ;;
     --no-apply) APPLY=0; shift ;;
     --no-migrate) MIGRATE=0; shift ;;
     --main-repo)
@@ -109,11 +110,12 @@ PLUGINS="deep-plan"
 [ "$LOOKOUT" = 1 ] && PLUGINS="$PLUGINS lookout"
 [ "$HUMANIZE" = 1 ] && PLUGINS="$PLUGINS humanize"
 [ "$CHARTROOM" = 1 ] && PLUGINS="$PLUGINS chartroom"
+[ "$SPYGLASS" = 1 ] && PLUGINS="$PLUGINS spyglass"
 [ "$CREW" = 1 ]    && PLUGINS="$PLUGINS crew"
 # bosun shells out to seamux, which comes with the app crew needs: it goes where crew goes.
 [ "$CREW" = 1 ] && [ "$BOSUN" = 1 ] && PLUGINS="$PLUGINS bosun"
 [ "$MODS" = 1 ]    && PLUGINS="$PLUGINS seamux-mods"
-ALL_PLUGINS="deep-plan restack bash-guard lookout humanize chartroom crew bosun seamux-mods"
+ALL_PLUGINS="deep-plan restack bash-guard lookout humanize chartroom spyglass crew bosun seamux-mods"
 
 # Where Claude runs a plugin from (the checkout folder for a folder marketplace).
 # Through `seamux crew-plugin-root` once seamux is installed. Before it is (a
@@ -606,7 +608,7 @@ except ValueError:
 bad = 0
 def found(name):
     return next((x for x in ps if x.get("id", "").split("@")[0] == name and x.get("id", "").endswith("@seamux")), None)
-for name in ("deep-plan", "restack", "bash-guard", "lookout", "humanize", "chartroom", "crew", "bosun", "seamux-mods"):
+for name in ("deep-plan", "restack", "bash-guard", "lookout", "humanize", "chartroom", "spyglass", "crew", "bosun", "seamux-mods"):
     p = found(name)
     if not p and name == "bosun" and found("crew"):
         # crew runs the Bosun, which needs this plugin's skill to run its reports.

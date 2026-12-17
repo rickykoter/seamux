@@ -87,8 +87,26 @@
 
 /* Images waiting to go: a thumbnail on the chip. */
 .turn-chip.image { padding-left: 3px; font-family: inherit; }
+.turn-chip.video { font-family: inherit; }
+.turn-chip.video .turn-chip-l { cursor: pointer; }
+.turn-chip.video .turn-chip-l:hover { text-decoration: underline; }
 .turn-thumb { width: 22px; height: 22px; border-radius: 999px; object-fit: cover; flex: none; background: var(--ef-bg2); }
 form.turn-drop { outline: 2px dashed var(--role-link); outline-offset: 2px; border-radius: var(--r-surf); }
+.chat-view.turn-drop::after {
+  content: "Drop images or videos to attach";
+  position: absolute;
+  inset: 8px;
+  z-index: 20;
+  pointer-events: none;
+  display: grid;
+  place-items: center;
+  border: 2px dashed var(--role-link);
+  border-radius: var(--r-surf);
+  background: color-mix(in srgb, var(--role-link) 10%, var(--ef-bg) 82%);
+  color: var(--ef-text);
+  font-size: var(--fs-3);
+  font-weight: 600;
+}
 .turn-attach { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
 
 /* A sent message that steered a turn, or carried images. */
