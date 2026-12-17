@@ -42,6 +42,22 @@ the text and the command first and posts only on a yes typed at the
 terminal. Pass `--yes` only when the person said so, every time, as for
 publishing.
 
+**What each increment landed** is on the working page. The Heads Up at
+the top shows every increment as a step: its status, its checks' mark and
+its commit count, and the plan's PR. Each step links to the increment's
+card. A plan of more than nine increments folds its done run and the
+increments still to come into one step each, with a thin line of the
+whole plan underneath; in a family, each plan gets a lane. Each card folds
+its commits behind a count; the card being built shows them open. A commit
+belongs to the increment that had started when it was authored, and one
+made within three minutes of a done belongs to the increment that closed
+(the same rule handoff uses). A sha links to GitHub when origin is there.
+Paths edited outside the increment's files fold into a tree past three.
+The page never reaches the network: PRs come from a cache that
+`deep-plan landed <slug>` refreshes through `gh`. The served page asks for
+that refresh at most once a minute, and a refresh that changed something
+re-renders the page.
+
 **To bring older plans onto the current pages** (a new engine, or the human
 asks to redraw or replan them): `deep-plan redraw --all --dry-run` lists
 every plan and how many diagrams lack an overview, and `deep-plan redraw

@@ -25,7 +25,7 @@ import { epicHtml, incrementMd, bundleReadme, incrementFileNames, checkLinesMd, 
   nonGoalParts, nonGoalMd, nonGoalWarnings } from "./lib/cutover.mjs";
 import { checkEvidence } from "./lib/evidence.mjs";
 import { buildMap } from "./lib/map.mjs";
-import { SURFACE_CSS, SURFACE_JS, surfaceOpen, surfaceClose, fileTreeHtml, diagramCardHtml, diagramsForValidation } from "./lib/surface.mjs";
+import { SURFACE_CSS, SURFACE_JS, HU_CSS, surfaceOpen, surfaceClose, fileTreeHtml, diagramCardHtml, diagramsForValidation } from "./lib/surface.mjs";
 import { resolveFiles, resolver, matchesGlob } from "./lib/verify.mjs";
 import { runExec, acquireSteps, alive, sleep, tail } from "./lib/runner.mjs";
 import { releaseClaims } from "./lib/claims.mjs";
@@ -46,6 +46,7 @@ import * as PACK from "./lib/pack.mjs";
 import { parseLink, gather, seedId, writeSeed, GH, ACLI } from "./lib/intake.mjs";
 import * as BEADS from "./lib/beads.mjs";
 import { CI_TIMEOUT_S } from "./lib/ci.mjs";
+import * as LANDED from "./lib/landed.mjs";
 import * as CI from "./lib/ci.mjs";
 import * as STACK from "./lib/stack.mjs";
 import * as WATCH from "./lib/watch.mjs";
@@ -956,6 +957,7 @@ function familyDeliver(st, spec) {
   log1(st, `deliver: the family review passed for every member (${passed.join(", ")}); the gate retires`);
   writeState(st); rerenderWorking(slug);
   say(`delivered ${slug} — the family review passed for all ${passed.length} members; plan complete`);
+  announceLive(slug);
   return 0;
 }
 
@@ -1701,7 +1703,7 @@ code{background:var(--card);border-radius:4px;padding:1px 5px;font:var(--fs-3) v
 .dp-hand[data-by="person"],.dp-hand[data-by="parent"]{color:var(--accent-t);font-weight:600}
 .dp-hand[data-by="person"] .dim,.dp-hand[data-by="parent"] .dim{font-weight:400}
 .dp-pol{list-style:none;padding-left:0;margin:8px 0}.dp-pol li{margin:4px 0}
-.st-done{color:var(--good-t)}.st-working{color:var(--accent-t)}.st-authorized{color:var(--accent-t)}
+.st-done{color:var(--good-t)}.st-working{color:var(--accent-t);border-color:var(--accent)}.st-authorized{color:var(--accent-t)}
 .st-blocked{color:var(--bad-t)}.st-pending{color:var(--dim)}
 .dp-checks-st{list-style:none;padding-left:0;margin-bottom:4px}
 .dp-run-c{display:block;margin:8px 0 0}.dp-run-c>b{display:block;font-weight:600;color:var(--fg)}
@@ -1709,7 +1711,7 @@ code{background:var(--card);border-radius:4px;padding:1px 5px;font:var(--fs-3) v
 .dp-run-cmd{display:block;width:fit-content;max-width:100%;box-sizing:border-box;margin:2px 0 0;padding:3px 8px 3px calc(8px + 2ch);text-indent:-2ch;
 white-space:pre-wrap;overflow-wrap:anywhere;color:var(--fg)}
 .dp-act{margin-right:6px;background:var(--card3);color:var(--fg);border:1px solid var(--line);
-border-radius:6px;padding:3px 12px;cursor:pointer}
+border-radius:6px;padding:3px 12px;cursor:pointer;min-height:28px}
 .dp-act[disabled]{opacity:.45;cursor:default}
 /* The app's one neutral primary: text colour on the page ground. On disk it
    cannot act, but it stays full contrast: it names the next step. */
@@ -1740,7 +1742,13 @@ details.dp-more[open]{display:inline}
 .dp-act[data-kind="quiet"]:not([disabled]):hover{color:var(--fg);text-decoration:underline}
 .dp-act[data-kind="quiet"][disabled]{opacity:.8}
 details.dp-run{display:block;margin:2px 0 4px;padding-left:14px;color:var(--dim);font-size:var(--fs-3)}
-details.dp-run>summary{cursor:pointer;width:fit-content;font-size:var(--fs-3);margin-left:-14px}
+details.dp-run>summary{cursor:pointer;width:fit-content;font-size:var(--fs-3);margin-left:-14px;min-height:24px}
+/* The increment being built, and the one that has its go next: the cards a
+   glance looks for. */
+.inc[data-status="working"]{border-color:var(--accent);background:var(--card2)}
+/* A done card is one line: its ⋯ (block, reset) sits at the end of it. */
+.inc[data-status="done"]{position:relative}
+.inc[data-status="done"]:has(>.dp-inc-done:not([open]))>.dp-acts{position:absolute;right:10px;bottom:6px;margin:0}
 .dp-path{color:var(--fg);cursor:default}
 .dp-live .dp-path{color:var(--accent-t);text-decoration:underline;cursor:pointer}
 .dp-path.dp-bad{color:var(--bad-t)}
@@ -2642,6 +2650,11 @@ function annotationsSection(spec, st) {
 <p class="dim">artifact: <a href="${esc(st.artifact.url)}" style="color:var(--accent-t)">${esc(st.artifact.url)}</a>${
       stale ? ' · <span style="color:var(--warn-t)">published copy is STALE — spec changed since publish; re-export and republish</span>' : ""}</p>`);
   }
+  const L = st.artifactLive;
+  if (L && L.url) {
+    bits.push(`${st.artifact && st.artifact.url ? "" : "<h2>Shared for annotation</h2>"}<p class="dim">live copy: <a href="${esc(L.url)}" style="color:var(--accent-t)">${esc(L.url)}</a>${
+      !L.on ? " · republishing off" : L.due ? ` · <span style="color:var(--warn-t)">due for republishing (${esc(L.due)})</span>` : " · up to date"}</p>`);
+  }
   if (anns.length) {
     const open = anns.filter(a => !a.resolved);
     bits.push(`<h2>Annotations (${open.length} open / ${anns.length})</h2><ul>` +
@@ -2651,6 +2664,39 @@ function annotationsSection(spec, st) {
         ` — ${esc(a.text || "")}</li>`).join("") + "</ul>");
   }
   return bits.join("\n");
+}
+
+// An increment's commits and the PR they went out in, folded behind a count.
+// The increment being built opens it. A sha links to GitHub when origin is
+// there, else it is plain text.
+function prPillHtml(pr, cls = "") {
+  if (!pr) return "";
+  const word = pr.state === "merged" ? "merged" : pr.state === "closed" ? "closed" : pr.draft ? "draft" : "open";
+  const c = pr.checks || {};
+  const ci = c.pass + c.fail + c.pending
+    ? ` · CI ${c.fail ? `${c.fail} failing` : c.pending ? `running, ${c.pass} passed, ${c.pending} to go` : "passing"}` : "";
+  // The dot says CI's health when the PR is open: red failing, green passing.
+  const health = word === "open" || word === "draft" ? (c.fail ? " dp-pr-ci-fail" : c.pass && !c.pending ? " dp-pr-ci-pass" : "") : "";
+  return `<a class="dp-pr dp-pr-${word}${health}${cls ? " " + cls : ""}" href="${esc(pr.url)}" target="_blank" rel="noopener" title="${esc(pr.title)}">` +
+    `<span class="dp-pr-dot" aria-hidden="true"></span>PR #${Number(pr.number)} ${word}${ci}</a>`;
+}
+// `shown` is the PR the Heads Up already names: a card repeats no pill the
+// reader just saw, and names its own only when it went out in another.
+function commitsFoldHtml(inc, rec, landed, web, shown = null) {
+  rec = rec || { commits: [], total: 0 };
+  const own = LANDED.prFor(landed, inc.branch);
+  const pr = own && (!shown || own.number !== shown.number) ? own : null;
+  const n = rec.total;
+  const noun = `${n} commit${n === 1 ? "" : "s"}`;
+  if (!n) return inc.status === "done" || inc.status === "working"
+    ? `<p class="dim dp-commits-none">no commits${inc.status === "working" ? " yet" : ""}${pr ? ` · ${prPillHtml(pr)}` : ""}</p>` : "";
+  const sha = c => web
+    ? `<a href="${esc(web)}/commit/${esc(c.sha)}" target="_blank" rel="noopener"><code>${esc(c.sha.slice(0, 7))}</code></a>`
+    : `<code>${esc(c.sha.slice(0, 7))}</code>`;
+  const more = n > rec.commits.length ? `<li class="dim">and ${n - rec.commits.length} earlier</li>` : "";
+  return `<details class="dp-commits"${inc.status === "working" || inc.status === "done" ? " open" : ""}><summary><span class="dp-files-n">${noun}</span>` +
+    `${pr ? ` ${prPillHtml(pr)}` : ""}</summary><ul class="dp-commit-list">${more}` +
+    rec.commits.map(c => `<li>${sha(c)} ${esc(c.subject)}</li>`).join("") + `</ul></details>`;
 }
 
 // A commit entry is either a bare sha/subject string or {sha, subject, ref}.
@@ -2995,6 +3041,153 @@ function gateLineHtml(st, g, next, nextAct, drift) {
 
 const gateTip = st => [st.root || "", `phase: ${st.phase}${PHASE_WORDS[st.phase] ? " (" + PHASE_WORDS[st.phase] + ")" : ""}`].filter(Boolean).join("\n");
 
+// ---------------------------------------------------------------- Heads Up
+// The plan at a glance, first on the working page and on the live copy:
+// every increment as a step on one line, coloured by status, each a link
+// to its card, with its checks' mark and its commit count; then where the
+// plan stands in words and its PR. A long plan keeps the step it is on and
+// two on each side; the done run before them and the rest after fold into
+// one step each, and a thin line of the whole plan sits under the rail. In
+// a family, each plan is a lane: this one drawn in full, the others as a
+// row of dots linking to their pages, and the family strip's detail folds
+// beneath.
+const HU_FULL = 9;          // up to this many increments, every step is drawn
+const HU_SIDE = 2;          // past it, the current step and this many each side
+const HU_WORD = { done: "done", working: "building", authorized: "has its go", pending: "not started", blocked: "blocked" };
+// The Heads Up's button says the move as a sentence, so "done 23" never
+// reads as a status; data-a stays the transition the server runs.
+const HU_ACT_WORD = { go: n => `give ${n} its go`, start: n => `start ${n}`, done: n => `mark ${n} done` };
+const huCount = n => `${n} commit${n === 1 ? "" : "s"}`;
+
+// A done card's one folded line: what it landed and how its checks went. A
+// done whose checks did not all pass (a done --force) says so in warn, so it
+// never reads as clean.
+function doneShort(inc) {
+  const all = Object.values(checksOf(inc)).filter(v => !v.retired);
+  return inc.status === "done" && all.length > 0 && all.some(v => v.status !== "pass");
+}
+function doneSumHtml(commits, passed, total, oos = 0) {
+  const short = total && passed < total;
+  const bits = [commits ? huCount(commits) : "no commits",
+    total ? (short ? `<span class="dp-done-short">only ${passed} of ${total} checks passed</span>` : "checks passed") : "",
+    oos ? `${oos} edited outside its files` : ""].filter(Boolean);
+  return bits.join(" · ");
+}
+
+// The card list folds as the Heads Up does (huSteps): past HU_FULL
+// increments, the done run before the window folds to one line, and so does
+// the run after it when every one there is still to start. cardOf(inc) is
+// the card's html; a link to a folded card opens its run (SURFACE_JS reveal,
+// or the live copy's own few lines).
+function cardRunsHtml(incs, cardOf, commits, { tail = true } = {}) {
+  return huSteps(incs).map(s => {
+    if (!s.run) return cardOf(s.inc);
+    const cards = s.run.map(cardOf).join("\n");
+    const pendingOnly = s.run.every(i => i.status === "pending");
+    if (s.kind === "after" && (!tail || !pendingOnly)) return cards;
+    if (s.kind === "before" && !s.run.every(i => i.status === "done")) return cards;
+    const a = s.run[0].n, b = s.run[s.run.length - 1].n;
+    const c = s.run.reduce((t, i) => t + ((commits.get(i.n) || {}).total || 0), 0);
+    const short = s.run.filter(doneShort).map(i => i.n);
+    const what = s.kind === "before" ? `all done${c ? ` · ${huCount(c)}` : ""}` : "not started";
+    const warn = short.length ? ` <span class="dp-done-short">· ${short.length === 1 ? `${short[0]} is` : `${short.join(", ")} are`} short of ${short.length === 1 ? "its" : "their"} checks</span>` : "";
+    return `<details class="dp-card-run" data-kind="${s.kind}"><summary><b>Increments ${a}–${b}</b> <span class="dim">${what}</span>${warn}</summary>${cards}</details>`;
+  }).join("\n");
+}
+
+// Which steps a rail draws: [{inc}] or [{run: [incs], kind}] for a folded run.
+function huSteps(incs) {
+  if (incs.length <= HU_FULL) return incs.map(inc => ({ inc }));
+  // Every increment done: the window sits on the last ones.
+  const cur = incs.findIndex(i => i.status !== "done");
+  const at = cur < 0 ? incs.length - 1 : cur;
+  let lo = Math.max(0, at - HU_SIDE), hi = Math.min(incs.length - 1, at + HU_SIDE);
+  // Keep the window five wide at either end of the plan.
+  if (hi - lo < 2 * HU_SIDE) { if (lo === 0) hi = Math.min(incs.length - 1, 2 * HU_SIDE); else lo = Math.max(0, hi - 2 * HU_SIDE); }
+  const out = [];
+  if (lo > 0) out.push({ run: incs.slice(0, lo), kind: "before" });
+  for (let i = lo; i <= hi; i++) out.push({ inc: incs[i] });
+  if (hi < incs.length - 1) out.push({ run: incs.slice(hi + 1), kind: "after" });
+  return out;
+}
+
+function huRail(incs, commits, { label = true } = {}) {
+  const cur = incs.find(i => i.status !== "done");
+  const step = inc => {
+    const agg = shownAggregate(inc);
+    const c = (commits.get(inc.n) || {}).total || 0;
+    // The tick on a done node already says its checks passed; a mark shows
+    // only what differs (failing, running, a done short of its checks).
+    const short = doneShort(inc);
+    const mark = short ? CHECK_GLYPH.stale
+      : inc.status === "pending" || agg === "pending" || (inc.status === "done" && agg === "pass") || !CHECK_GLYPH[agg] ? "" : CHECK_GLYPH[agg];
+    // The step being built says so before its count.
+    const meta = short ? "done, checks short" : inc === cur && c ? `${HU_WORD[inc.status] || inc.status} · ${huCount(c)}` : c ? huCount(c) : HU_WORD[inc.status] || inc.status;
+    return `<a class="dp-hu-step" href="#inc-${inc.n}" data-status="${esc(inc.status)}"${short ? ' data-short="1"' : ""}${inc === cur ? ' aria-current="step"' : ""} ` +
+      `title="${inc.n}. ${esc(inc.title)}: ${esc(HU_WORD[inc.status] || inc.status)}${c ? ", " + huCount(c) : ""}">` +
+      `<span class="dp-hu-node">${inc.status === "done" ? HU_TICK : inc.n}</span>` +
+      (label ? `<span class="dp-hu-t">${esc(inc.title)}</span>` : "") +
+      `<span class="dp-hu-m">${mark}${esc(meta)}</span></a>`;
+  };
+  const run = r => {
+    const first = r.run[0].n, last = r.run[r.run.length - 1].n;
+    const done = r.run.filter(i => i.status === "done").length;
+    const c = r.run.reduce((a, i) => a + ((commits.get(i.n) || {}).total || 0), 0);
+    const st = done === r.run.length ? "done" : r.run.some(i => i.status === "blocked") ? "blocked" : done ? "working" : "pending";
+    const words = done === r.run.length ? `${r.run.length} done` : `${r.run.length - done} to go`;
+    const more = c ? `, ${huCount(c)}` : "";
+    return `<a class="dp-hu-step dp-hu-run" href="#inc-${first}" data-status="${st}" title="increments ${first} to ${last}: ${esc(words + more)}">` +
+      `<span class="dp-hu-node">${st === "done" ? HU_TICK + " " : ""}${first}&ndash;${last}</span>` +
+      (label ? `<span class="dp-hu-t">${esc(words)}</span>` : "") + `</a>`;
+  };
+  const steps = huSteps(incs);
+  const line = steps.length < incs.length
+    ? `<div class="dp-hu-line" aria-hidden="true">${incs.map(i => `<a href="#inc-${i.n}" tabindex="-1" data-status="${esc(i.status)}"${i === cur ? ' class="dp-hu-cur"' : ""} title="${i.n}. ${esc(i.title)}: ${esc(HU_WORD[i.status] || i.status)}"></a>`).join("")}</div>` : "";
+  return `<div class="dp-hu-rail" style="--steps:${steps.length}">${steps.map(s => s.run ? run(s) : step(s.inc)).join("")}</div>${line}`;
+}
+const HU_TICK = `<svg viewBox="0 0 12 12" width="13" height="13" aria-hidden="true"><path d="M3 6.2l2 2 4-4.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+
+// A family member that is not this plan: a row of dots, each a link to its
+// increment on that plan's page.
+function huDots(m) {
+  return `<span class="dp-hu-dots">${(m.increments || []).map(i =>
+    `<a href="${esc(m.slug)}.working.html#inc-${i.n}" data-plan="${esc(m.slug)}" data-status="${esc(i.status)}" title="${esc(m.slug)} ${i.n}. ${esc(i.title)}: ${esc(HU_WORD[i.status] || i.status)}"></a>`).join("")}</span>`;
+}
+
+// The plan's PR: the one on the branch its latest go recorded.
+function planPr(st, landed) {
+  const latest = [...(st.increments || [])].filter(i => i.branch).sort((a, b) => (b.authorizedAt || 0) - (a.authorizedAt || 0))[0];
+  return LANDED.prFor(landed, latest ? latest.branch : "");
+}
+function headsUpHtml(st, commits, landed, { family = "", action = "" } = {}) {
+  const incs = st.increments || [];
+  if (!incs.length) return "";
+  const done = incs.filter(i => i.status === "done").length;
+  const cur = incs.find(i => i.status !== "done");
+  const total = [...commits.values()].reduce((a, c) => a + (c.total || 0), 0);
+  const pr = planPr(st, landed);
+  // Where it stands, said first and plainest; the counts after it, quieter.
+  const now = cur ? `${cur.status === "working" ? "Building" : cur.status === "blocked" ? "Blocked at" : "Next:"} ${cur.n}. ${cur.title}` : "Every increment done";
+  const counts = [`${done} of ${incs.length} done`, total ? huCount(total) : ""].filter(Boolean);
+  // In a family each lane says its own "N of M", so the line drops it.
+  const say = (extra = [], own = counts) => `<span class="dp-hu-say"><span class="dp-hu-now">${esc(now)}</span><span class="dim">${[...extra, ...own].map(esc).join(" · ")}</span></span>`;
+  const end = `<span class="dp-hu-end">${prPillHtml(pr)}${action}</span>`;
+  const sum = `<div class="dp-hu-sum">${say()}${end}</div>`;
+  const idx = family && familyOf(st.slug);
+  const f = idx && familyRow(idx, st.slug);
+  if (!f) return `<section class="dp-hu" id="dp-headsup" aria-label="progress">${huRail(incs, commits)}${sum}</section>`;
+  const lanes = f.members.map(m => {
+    const me = m.slug === st.slug;
+    const name = me ? `<b>${esc(m.slug)}</b>` : `<a class="dp-fam-link" href="${esc(m.slug)}.working.html" data-plan="${esc(m.slug)}">${esc(m.slug)}</a>`;
+    return `<div class="dp-hu-lane${me ? " dp-hu-me" : ""}"><span class="dp-hu-nm">${name}<span class="dp-hu-role">${esc(m.role)}</span></span>` +
+      `<div class="dp-hu-body">${me ? huRail(incs, commits) : huDots(m)}</div><span class="dp-hu-frac">${m.done} of ${m.total}</span></div>`;
+  }).join("");
+  const plansDone = f.members.filter(m => m.phase === "done" || (m.total && m.done === m.total)).length;
+  return `<section class="dp-hu dp-hu-fam" id="dp-headsup" aria-label="progress">${lanes}` +
+    `<div class="dp-hu-sum">${say([`family ${f.parent}: ${plansDone} of ${f.members.length} plans done`], total ? [huCount(total)] : [])}${end}</div>` +
+    `<details class="dp-hu-famd"><summary>the family in detail</summary>${family}</details></section>`;
+}
+
 function workingHtml(spec, st, b64) {
   // The plan's next step: the lowest increment not done, and its first allowed
   // move (go, start or done). That one button is primary; block and reset are
@@ -3017,7 +3210,13 @@ function workingHtml(spec, st, b64) {
   const sharedLine = sharedLineHtml((lists[curI] || []).filter(c => isShared(shared, c)), cur && cur.n);
   const fams = familiesBySlug();
   const gv = goView(st, spec, fams.has(st.slug) ? familyRow(fams.get(st.slug), st.slug) : null);
-  const rows = (st.increments || []).map(inc => {
+  // What each increment landed: its commits from git, its PR from the
+  // cache `deep-plan landed` keeps (lib/landed.mjs). Neither reaches the network.
+  const landed = LANDED.readLanded(st.slug);
+  const landedCommits = LANDED.incCommits(st, landed);
+  const web = (landed && landed.web) || LANDED.githubWeb(st.root);
+  const headPr = planPr(st, landed);
+  const cardOf = inc => {
     const d = (spec.deliverables || [])[inc.n - 1] || {};
     const files = fileTreeHtml(planPaths(d));
     // Only the transitions this status allows (INC_ALLOWED, which
@@ -3046,18 +3245,32 @@ function workingHtml(spec, st, b64) {
     // Per-deliverable commits: the record of what actually landed for this one.
     const dcommits = (d.commits || []).map(c => commitLi(c)).join("");
     // Edits the gate let through outside this increment's files (decide.mjs).
-    const oos = (inc.outOfScope || []).length
-      ? `<p class="dim">edited outside this increment's files: ${inc.outOfScope.map(f => `<code>${esc(f)}</code>`).join(", ")}</p>` : "";
-    return handoffHtml(gv.incGo(inc.n), inc.n, gv.go.mode === "human") +
-`<div class="inc" id="inc-${inc.n}" data-status="${esc(inc.status)}"><span class="st st-${esc(inc.status)}">${esc(inc.status)}</span>
-<b>${inc.n}. ${esc(inc.title)}</b>${inc.level ? ` <span class="dp-level" title="the repo policy's level for this increment's files (${esc(inc.levelBy || "")})">${esc(inc.level)}</span>` : ""}
-<p>${esc(d.body || "")}</p>
+    // A long list folds into a tree behind its count, as the increment's own
+    // files do; three or fewer stay inline.
+    const oosList = inc.outOfScope || [];
+    const oos = !oosList.length ? "" : oosList.length <= 3
+      ? `<p class="dim">edited outside this increment's files: ${oosList.map(f => `<code>${esc(f)}</code>`).join(", ")}</p>`
+      : `<div class="dp-oos">${fileTreeHtml(oosList, { lead: "edited outside this increment's files: " })}</div>`;
+    const landedHtml = commitsFoldHtml(inc, landedCommits.get(inc.n), landed, web, headPr);
+    // A done increment folds to one line of what it landed.
+    const isDone = inc.status === "done";
+    const detail = `<p>${esc(d.body || "")}</p>
 ${files}
 ${oos}
+${landedHtml}
 ${dcommits ? `<ul class="dim">${dcommits}</ul>` : ""}
-${checks}
+${checks}`;
+    const doneSum = () => {
+      const all = Object.values(checksOf(inc)).filter(v => !v.retired);
+      return doneSumHtml((landedCommits.get(inc.n) || {}).total || 0, all.filter(v => v.status === "pass").length, all.length, (inc.outOfScope || []).length);
+    };
+    return handoffHtml(gv.incGo(inc.n), inc.n, gv.go.mode === "human") +
+`<div class="inc" id="inc-${inc.n}" data-status="${esc(inc.status)}"><span class="st st-${esc(inc.status)}${doneShort(inc) ? " st-short" : ""}">${esc(HU_WORD[inc.status] || inc.status)}</span>
+<b>${inc.n}. ${esc(inc.title)}</b>${inc.level ? ` <span class="dp-level" title="the repo policy's level for this increment's files (${esc(inc.levelBy || "")})">files: ${esc(inc.level)}</span>` : ""}
+${isDone ? `<details class="dp-inc-done"><summary>${doneSum()}</summary>${detail}</details>` : detail}
 ${acts ? `<div class="dp-acts">${acts}</div>` : ""}</div>`;
-  }).join("\n");
+  };
+  const rows = cardRunsHtml(st.increments || [], cardOf, landedCommits, { tail: !inReview });
   const g = gateView(st);
   const logRows = (st.log || []).slice(-12).reverse().map(l =>
     `<li class="dim">${esc(new Date(l.at).toISOString().slice(0, 16).replace("T", " "))} — ${esc(l.what)}</li>`).join("");
@@ -3069,7 +3282,12 @@ ${acts ? `<div class="dp-acts">${acts}</div>` : ""}</div>`;
   const drift = !!st.approved && st.approved.spec_hash !== specHash(spec);
   const approved = st.approved ? `<p class="dim dp-approved"><span class="dp-path" data-file="${esc(st.approved.path)}" title="${esc(st.approved.path)}">approved copy ↗</span>${
       drift ? ' · <span class="dp-drift">changed since you approved it</span>' : ""}</p>\n` : "";
-  const work = familyStripHtml(spec.slug) + "\n" + approved +
+  // The plan's next move, beside where it stands: the card's button again
+  // (plan.js enables both), drawn plain, since the page keeps one primary. None in review: the gate line says
+  // to take the alignment check.
+  const huAct = next && nextAct && !inReview
+    ? `<button class="dp-act dp-hu-act" data-a="${nextAct}" data-n="${next.n}" disabled title="${nextAct} increment ${next.n} — available when served">${esc(HU_ACT_WORD[nextAct] ? HU_ACT_WORD[nextAct](next.n) : `${nextAct} ${next.n}`)}</button>` : "";
+  const work = headsUpHtml(st, landedCommits, landed, { family: familyStripHtml(spec.slug), action: huAct }) + "\n" + approved +
     `<h2>Gate</h2>${gateLineHtml(st, g, next, nextAct, drift)}
 <h2>Policies</h2>${policiesHtml(spec, st, gv)}
 <h2>Increments</h2>${sharedLine}${rows}
@@ -3756,12 +3974,24 @@ async function overviews(slug, file, { json = false, force = false } = {}) {
 //
 // Mermaid: artifacts render <pre class="mermaid"> natively, so the 3.4MB base64
 // vendor embed the local surfaces need is dead weight here and is not emitted.
-function exportArtifact(slug, asJson) {
+//
+// Two modes, as chartroom has its studio and its published copy:
+//   review  the plan as it was approved (the default, the page above);
+//   live    the plan as it stands: the Heads Up, each increment's status,
+//           checks, commits and PR, and the same annotation layer. A live
+//           copy attached with --mode live is republished at milestones
+//           (an increment done, delivery, a PR opened or merged): the engine
+//           says so, and the agent republishes to the same url.
+// Both are opt-in, by command, and published only by the agent.
+function exportArtifact(slug, asJson, mode = "review") {
+  if (!["review", "live"].includes(mode)) die(`--mode is review or live, not ${mode}`);
   const specPath = path.join(KEYS_DIR, slug + ".spec.json");
   if (!fs.existsSync(specPath)) die("no archived spec for " + slug);
   const spec = JSON.parse(fs.readFileSync(specPath, "utf8"));
   const st = readState(slug);
   checksFromState(spec, st);
+  const live = mode === "live";
+  if (live && !st) die("no state for " + slug + ": a live copy needs a plan that has started");
   const incs = (spec.deliverables || []).map((d, i) =>
     `<div class="inc" id="inc-${i + 1}"><b>${i + 1}. ${esc(d.title)}</b><p>${esc(d.body || "")}</p>
 ${planFiles(d).length ? `<p class="dim">files: ${planFiles(d).map(f => `<code>${esc(f.path)}</code>${f.change ? ` (${esc(f.change)})` : ""}`).join(" ")}</p>` : ""}
@@ -3805,10 +4035,12 @@ ul.alist{padding-left:0;list-style:none}
 ul.alist li{border-top:1px solid var(--line);padding:7px 0;font-size:var(--fs-3)}
 ul.alist li b{color:var(--accent-t)}
 .ro{color:var(--warn-t);font-size:var(--fs-3)}
+${live ? LIVE_ARTIFACT_CSS + HU_CSS : ""}
 </style>
 <h1>${esc(spec.title)}</h1>
-<p class="dim">plan <code>${esc(spec.slug)}</code> — shared for annotation; the plan itself
-is read-only here and changes only by the author re-rendering.</p>
+${live ? liveArtifactBody(spec, st) : `<p class="dim">plan <code>${esc(spec.slug)}</code> — shared for annotation; the plan itself
+is read-only here and changes only by the author re-rendering.</p>`}
+${live ? `<details class="dp-live-plan"><summary><h2>The plan</h2></summary>` : ""}
 <h2>Context</h2><p>${esc(spec.context).replace(/\n\s*\n/g, "</p><p>")}</p>
 ${decs ? `<h2>Decisions</h2><ul>${decs}</ul>` : ""}
 ${workstreamsHtml(spec)}
@@ -3816,28 +4048,35 @@ ${contractsHtml(spec)}
 ${facts ? `<h2>Verified facts</h2><ul>${facts}</ul>` : ""}
 ${risks ? `<h2>Risks</h2><ul>${risks}</ul>` : ""}
 ${diagrams}
-<h2>Increments</h2>${incs}
+${live ? "" : `<h2>Increments</h2>${incs}`}
 ${(spec.verification || []).length ? `<h2>Verification</h2><ul>${spec.verification.map(v => `<li><code>${esc(v)}</code></li>`).join("")}</ul>` : ""}
+${live ? "</details>" : ""}
 <h2>Annotations</h2>
 <div class="annot">
   <p id="dp-ro" class="ro" hidden>Read-only view — annotation needs a shared grant; ask the author to share with you.</p>
-  <p>
+  <p class="annot-row">
     <select id="dp-inc" aria-label="what this annotation is about">
       <option value="">whole plan</option>${incOpts}
     </select>
     <input type="text" id="dp-text" placeholder="what should the author know?" aria-label="annotation text">
+    <input type="text" id="dp-who" placeholder="your name" aria-label="your name, shown with your annotations" hidden>
     <button id="dp-add" disabled>Annotate</button>
   </p>
+  <p id="dp-msg" class="dim" role="status"></p>
   <ul class="alist" id="dp-list" aria-live="polite"></ul>
 </div>
 <script>
 (async function(){
   var $ = function(id){ return document.getElementById(id); };
-  var db = await claude.use("db");
-  if (!db) { $("dp-ro").hidden = false; return; }
+  // Outside claude.ai's frame there is no claude at all: say read-only, as
+  // for a viewer without the grant, and leave the button off.
+  var db = null;
+  try { db = typeof claude !== "undefined" && claude.use ? await claude.use("db") : null; } catch (e) { db = null; }
+  if (!db) { $("dp-ro").hidden = false; ["dp-inc", "dp-text"].forEach(function (id) { $(id).disabled = true; }); $("dp-list").innerHTML = "<li class=\\"dim\\">Annotations show here in the published page.</li>"; return; }
   $("dp-add").disabled = false;
   var who = null;
   try { who = localStorage.getItem("dp-annotator-name"); } catch(e){}
+  if (!who) $("dp-who").hidden = false;
   db.collection("annotations").orderBy("created_at").limit(200).onSnapshot(function(snap){
     var docs = snap && snap.docs ? snap.docs : (snap || []);
     var html = "";
@@ -3848,15 +4087,18 @@ ${(spec.verification || []).length ? `<h2>Verification</h2><ul>${spec.verificati
         (v.increment ? " <span class=\\"dim\\">on increment " + safe(v.increment) + "</span>" : "") +
         " — " + safe(v.text) + "</li>";
     });
-    $("dp-list").innerHTML = html;
+    $("dp-list").innerHTML = html || "<li class=\\"dim\\">No annotations yet.</li>";
   });
   $("dp-add").addEventListener("click", async function(){
     var t = $("dp-text").value.trim();
     if (!t) return;
     if (!who) {
-      who = (prompt("Your name (shown with your annotations):") || "").trim() || "anonymous";
+      who = $("dp-who").value.trim() || "anonymous";
       try { localStorage.setItem("dp-annotator-name", who); } catch(e){}
+      $("dp-who").hidden = true;
     }
+    $("dp-msg").textContent = "";
+    $("dp-add").disabled = true;
     var id = "a" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
     try {
       await db.doc("annotations/" + id).set({
@@ -3866,30 +4108,93 @@ ${(spec.verification || []).length ? `<h2>Verification</h2><ul>${spec.verificati
         created_at: Date.now(), resolved: false
       });
       $("dp-text").value = "";
-    } catch (e) { alert("could not save: " + (e && e.code || e)); }
+      $("dp-msg").textContent = "Saved.";
+    } catch (e) { $("dp-msg").textContent = "Could not save: " + (e && e.code || e) + ". Your text is still in the box."; }
+    $("dp-add").disabled = false;
   });
 })();
 </script>`;
 
   fs.mkdirSync(PLANS_DIR, { recursive: true });
-  const out = path.join(PLANS_DIR, slug + ".artifact.html");
+  const out = path.join(PLANS_DIR, slug + (live ? ".live.artifact.html" : ".artifact.html"));
   fs.writeFileSync(out, html);
+  const prior = st && (live ? st.artifactLive : st.artifact);
+  const attach = `deep-plan attach-artifact ${slug} <url>${live ? " --mode live" : ""}`;
   const meta = {
-    path: out, slug, spec_hash: specHash(spec),
+    path: out, slug, mode, spec_hash: specHash(spec),
     capabilities: { db: { rules: [{ path: "annotations", write: "interact" }] } },
-    favicon: "🗺️",
-    note: "publish via the Artifact tool; then: deep-plan attach-artifact " + slug + " <url>",
-    already_published: (st && st.artifact) || null,
+    icon: "plan",
+    note: prior && prior.url
+      ? `republish to the same artifact (${prior.url}) with the Artifact tool; then: ${attach.replace("<url>", prior.url)}`
+      : `ask the person first: publishing sends the plan off this machine. On their yes, publish with the Artifact tool; then: ${attach}`,
+    already_published: prior || null,
   };
   if (asJson) process.stdout.write(JSON.stringify(meta, null, 2) + "\n");
   else {
     say("exported " + out);
     say("publish it (Artifact tool) with capabilities: " + JSON.stringify(meta.capabilities));
-    say("then: deep-plan attach-artifact " + slug + " <url>");
-    if (meta.already_published) say("already published at " + meta.already_published.url +
-      (meta.already_published.spec_hash !== meta.spec_hash ? " (STALE — republish to same url)" : " (up to date)"));
+    say("then: " + attach);
+    if (prior && prior.url) say("already published at " + prior.url + (live
+      ? (prior.due ? ` (due: ${prior.due}; republish to the same url)` : " (republish to the same url)")
+      : prior.spec_hash !== meta.spec_hash ? " (STALE — republish to same url)" : " (up to date)"));
   }
 }
+
+// The live copy's top: the Heads Up, a line on where things stand, and each
+// increment with its status, checks, commits and PR. No buttons: the page is
+// read, and annotated, elsewhere. Stamped with the plan's last change, never
+// the clock, so an export of the same state is the same bytes.
+function liveArtifactBody(spec, st) {
+  const landed = LANDED.readLanded(st.slug);
+  const commits = LANDED.incCommits(st, landed);
+  const web = (landed && landed.web) || LANDED.githubWeb(st.root);
+  const last = (st.log || []).slice(-1)[0];
+  const asOf = last ? new Date(last.at).toISOString().slice(0, 16).replace("T", " ") + " UTC" : "";
+  const cardOf = inc => {
+    const d = (spec.deliverables || [])[inc.n - 1] || {};
+    const all = Object.entries(checksOf(inc)).filter(([, v]) => !v.retired);
+    const passed = all.filter(([, v]) => v.status === "pass").length;
+    const failed = all.filter(([, v]) => v.status === "fail").length;
+    const running = all.filter(([, v]) => v.status === "running").length;
+    const checks = all.length ? `<p class="dim dp-live-checks">checks: ${passed} of ${all.length} passed${failed ? `, ${failed} failed` : ""}${running ? `, ${running} running` : ""}</p>` : "";
+    const body = `<p>${esc(d.body || "")}</p>${commitsFoldHtml(inc, commits.get(inc.n), landed, web, planPr(st, landed))}${checks}`;
+    // A done increment folds to one line, as on the working page.
+    const doneSum = doneSumHtml((commits.get(inc.n) || {}).total || 0, passed, all.length);
+    return `<div class="inc" id="inc-${inc.n}" data-status="${esc(inc.status)}"><span class="st st-${esc(inc.status)}${doneShort(inc) ? " st-short" : ""}">${esc(HU_WORD[inc.status] || inc.status)}</span> ` +
+      `<b>${inc.n}. ${esc(inc.title)}</b>${inc.status === "done" ? `<details class="dp-inc-done"><summary>${doneSum}</summary>${body}</details>` : body}</div>`;
+  };
+  const cards = cardRunsHtml(st.increments || [], cardOf, commits);
+  // What the change is for, first: a reader arriving cold needs it before the status.
+  // The first sentence, not cut at an "e.g." or "i.e.".
+  const lead = String(spec.context || "").split(/\n\s*\n/)[0].split(/(?<=[.!?])(?<!\b(?:e\.g|i\.e|etc|vs|cf)\.)\s/)[0];
+  return `${lead ? `<p class="dp-live-lead"><b>Context:</b> ${esc(lead)}</p>` : ""}<p class="dim">Progress of plan <code>${esc(spec.slug)}</code>${asOf ? `, as of ${esc(asOf)}` : ""}. ` +
+    `Its author republishes this page when an increment is done, the plan is delivered, or its PR opens or merges. ` +
+    `"Has its go" means approved and next.</p>
+${headsUpHtml(st, commits, landed)}
+<h2>Increments</h2>${cards}
+<script>
+// A step link to a card inside a folded run opens the run first.
+document.addEventListener("click", function (e) {
+  var a = e.target.closest && e.target.closest('a[href^="#inc-"]');
+  var t = a && document.getElementById(a.getAttribute("href").slice(1));
+  for (var d = t && t.closest("details"); d; d = d.parentElement && d.parentElement.closest("details")) d.open = true;
+});
+</script>`;
+}
+const LIVE_ARTIFACT_CSS = `
+.st{font-size:var(--fs-1);text-transform:uppercase;letter-spacing:.05em;border-radius:4px;padding:1px 6px;background:var(--card2);color:var(--dim)}
+.st-done{color:var(--good-t)}.st-working,.st-authorized{color:var(--accent-t)}.st-blocked{color:var(--bad-t)}
+.inc[data-status="working"]{border-color:var(--accent)}
+.dp-live-plan>summary h2{display:inline;border:0;margin:0}
+.dp-live-plan>summary{margin-top:2em}
+.dp-live-lead{font-size:var(--fs-4);color:var(--fg)}
+.dp-live-checks{font-size:var(--fs-2);margin:4px 0 0}
+.annot .annot-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.annot .annot-row input[type=text]{flex:1;min-width:12em;width:auto}
+.annot button,.annot select,.annot input[type=text]{min-height:32px;box-sizing:border-box}
+.annot button:disabled{opacity:.5;cursor:not-allowed}
+@media (prefers-reduced-motion:reduce){*{transition:none !important}}
+a{color:var(--accent-t)}`;
 
 // ---------------------------------------------------------------- adr apply
 
@@ -3959,14 +4264,88 @@ function adrApply(slug) {
   writeState(st); rerenderWorking(slug);
 }
 
-function attachArtifact(slug, url) {
+// Read the plan's PRs and commits again (lib/landed.mjs) and re-render the
+// working page when anything moved. The served page asks for it now and
+// then; a person or an agent can run it any time.
+function landedCmd(slug, asJson) {
+  const st = readState(slug) || die("no plan " + slug);
+  const { changed, rec } = LANDED.refreshLanded(st);
+  if (changed) rerenderWorking(slug, false);
+  if (!asJson) announceLive(slug);
+  else { try { liveDue(st) && updateState(slug, s => { if (s.artifactLive) s.artifactLive.due = st.artifactLive.due; }); } catch { /* best-effort */ } }
+  if (asJson) return void process.stdout.write(JSON.stringify({ changed, prs: rec.prs, error: rec.error, branches: rec.branches }) + "\n");
+  for (const p of rec.prs) say(`PR #${p.number} ${p.draft ? "draft" : p.state} on ${p.branch}: ${p.url}`);
+  if (!rec.prs.length) say(`no pull request on ${rec.branches.join(", ") || "any branch"}`);
+  if (rec.error) say(`could not read pull requests: ${rec.error}`);
+  for (const [n, c] of LANDED.incCommits(st, rec)) say(`increment ${n}: ${c.total} commit${c.total === 1 ? "" : "s"}`);
+}
+
+// --mode live records the live copy, and is the person's opt-in to its
+// republishing at milestones; `attach-artifact <slug> --live off` stops it.
+function attachArtifact(slug, url, mode = "review") {
   const st = readState(slug) || die("no plan " + slug);
   const specPath = path.join(KEYS_DIR, slug + ".spec.json");
   const spec = JSON.parse(fs.readFileSync(specPath, "utf8"));
-  st.artifact = { url, spec_hash: specHash(spec), published_at: Date.now() };
-  log1(st, "published for annotation: " + url);
+  if (mode === "off") {
+    if (!st.artifactLive) return say(`${slug} has no live copy`);
+    st.artifactLive.on = false; delete st.artifactLive.due;
+    log1(st, "live copy: no more republishing at milestones");
+    writeState(st); rerenderWorking(slug);
+    return say(`${slug}: the live copy at ${st.artifactLive.url} stays as it is; nothing will ask to republish it`);
+  }
+  if (!["review", "live"].includes(mode)) die(`--mode is review or live, not ${mode}`);
+  if (mode === "live") {
+    st.artifactLive = { url, on: true, published_at: Date.now(), sig: liveSig(st) };
+    log1(st, "published live: " + url);
+  } else {
+    st.artifact = { url, spec_hash: specHash(spec), published_at: Date.now() };
+    log1(st, "published for annotation: " + url);
+  }
   writeState(st); rerenderWorking(slug);
-  say("recorded artifact for " + slug + ": " + url);
+  say(`recorded ${mode === "live" ? "the live copy" : "artifact"} for ${slug}: ${url}`);
+}
+
+// The milestones the live copy follows, as one string: each increment's
+// done, the phase, and each PR's state.
+function liveSig(st) {
+  const landed = LANDED.readLanded(st.slug);
+  return JSON.stringify([(st.increments || []).map(i => i.status === "done" ? 1 : 0), st.phase,
+    ((landed && landed.prs) || []).map(p => `${p.number}:${p.state}`)]);
+}
+// A milestone since the live copy was last published: what it was, or "".
+// Marks the copy due in state; the caller writes it.
+function liveDue(st) {
+  const L = st && st.artifactLive;
+  if (!L || !L.on) return "";
+  const now = liveSig(st);
+  if (now === L.sig) return L.due || "";
+  const [was, is] = [JSON.parse(L.sig || "[[],\"\",[]]"), JSON.parse(now)];
+  const doneNow = is[0].map((d, i) => d && !was[0][i] ? i + 1 : 0).filter(Boolean);
+  const undone = is[0].map((d, i) => !d && was[0][i] ? i + 1 : 0).filter(Boolean);
+  const why = doneNow.length ? `increment ${doneNow.join(", ")} done`
+    : undone.length ? `increment ${undone.join(", ")} reopened`
+    : is[1] !== was[1] ? `the plan is ${is[1]}`
+    : "a pull request opened or changed";
+  L.due = why;
+  return why;
+}
+// After a command that can pass a milestone: when the live copy is due,
+// record it and say how to republish. Quiet otherwise, and never fatal.
+function announceLive(slug) {
+  try {
+    const st = readState(slug);
+    if (!st || !st.artifactLive || !st.artifactLive.on) return;
+    const was = st.artifactLive.due || "";
+    const line = liveDueLine(st);
+    if (!line) return;
+    if (st.artifactLive.due !== was) updateState(slug, s => { if (s.artifactLive) s.artifactLive.due = st.artifactLive.due; });
+    say(line);
+  } catch { /* the command's own work stands */ }
+}
+// The line a transition prints when the live copy is due.
+function liveDueLine(st) {
+  const why = liveDue(st);
+  return why ? `live copy due (${why}): deep-plan export-artifact ${st.slug} --mode live --json, then republish it to ${st.artifactLive.url} with the Artifact tool and run deep-plan attach-artifact ${st.slug} ${st.artifactLive.url} --mode live` : "";
 }
 
 // No answers on a TTY -> prompt per question, so the letters never touch
@@ -4281,6 +4660,7 @@ function transition(action, slug, n, why, force = false, { byHuman = false } = {
   }
   const st = readState(slug);
   rerenderWorking(slug);
+  if (action === "done") announceLive(slug);
   if (action === "done") {
     const inc = findInc(st, plan.n);
     incrementDiff(st, inc);
@@ -4460,6 +4840,8 @@ function applyTransition(st, action, slug, n, why, force, { byHuman = false, tre
     // one is always re-stamped, so a sha left by an older engine's reset
     // (which did not clear it) cannot become a stale base.
     if (inc.status === "pending" || !inc.startSha) inc.startSha = headSha(st.root);
+    // The branch it is built on, so the page finds its pull request.
+    if (inc.status === "pending" || !inc.branch) inc.branch = LANDED.branchOf(st.root);
     // A person's go past the retry cap starts the count again: the plan was
     // amended, and the next fix is a first try.
     if (inc.status === "blocked")
@@ -4517,7 +4899,7 @@ function applyTransition(st, action, slug, n, why, force, { byHuman = false, tre
     const next = autoNext(sp, st, inc.n, { forced: out.length > 0, owner, waits, familyError });
     if (next && next.go) {
       const ni = incOf(next.go);
-      ni.startSha = headSha(st.root);
+      ni.startSha = headSha(st.root); ni.branch = LANDED.branchOf(st.root);
       ni.status = "authorized"; ni.authorizedAt = ni.changedAt = Date.now(); ni.note = ""; ni.by = "auto";
       log1(st, `go: increment ${ni.n} (${ni.title}) authorized by auto (the plan auto-goes; increment ${inc.n}'s checks passed)`);
     }
@@ -5130,25 +5512,10 @@ async function handoffCmd(slug, flags) {
     const r = run(GH(), ["pr", "list", "--head", branch, "--state", "all", "--json", "number,title,url,state"]);
     try { prs = r.status === 0 ? JSON.parse(r.stdout || "[]") : []; } catch { prs = []; }
   }
-  // Each increment's commits, by time: a commit belongs to the increment
-  // that had started working when it was made. Start shas cannot say it: under
-  // auto-go the next increment's go records HEAD before the between-step
-  // commit of the one before, and a rebase can leave them off the branch.
-  const incs = st.increments || [], commits = {};
-  const began = incs.map(i => ({ n: i.n, t: i.startedAt || i.authorizedAt || 0 })).filter(x => x.t).sort((a, b) => a.t - b.t);
-  if (began.length) {
-    const r = run("git", ["log", "--reverse", "--no-merges", `--since=@${Math.floor(began[0].t / 1000)}`, "--format=%ct %h %s", "HEAD"]);
-    for (const line of (r.status === 0 ? r.stdout : "").split("\n").filter(Boolean)) {
-      const [ct, ...rest] = line.split(" ");
-      // The between step's commit lands just after done, and its own write
-      // can mark the next increment working first: a commit within three
-      // minutes of an increment's done is that increment's.
-      const t = Number(ct) * 1000;
-      const justDone = incs.filter(i => i.doneAt && i.doneAt <= t + 1000 && t - i.doneAt < 180000).sort((a, b) => b.doneAt - a.doneAt)[0];
-      const own = justDone ? { n: justDone.n } : began.filter(x => x.t <= t).pop();
-      if (own) (commits[own.n] = commits[own.n] || []).push(rest.join(" "));
-    }
-  }
+  // Each increment's commits, by when they were authored (lib/landed.mjs).
+  const commits = {};
+  for (const [n, c] of LANDED.incCommits(st, LANDED.readLanded(slug)))
+    commits[n] = c.commits.map(x => `${x.sha.slice(0, 7)} ${x.subject}`);
   const text = handoffMd({ spec, st, prs, commits, notes: openNotes(slug) });
   const file = path.join(PLANS_DIR, `${slug}.handoff.md`);
   fs.mkdirSync(PLANS_DIR, { recursive: true });
@@ -8466,8 +8833,14 @@ const HELP = `deep-plan — plan as artifact, gate per increment
   overviews <slug> [file.json] [--force]      list diagrams, or add plain-words overviews {"<n>": "<mermaid>"}
   validate <slug|file>                        mermaid + formatting lint of rendered surfaces
   adr apply <slug>                            write flagged ADRs into the repo (refused in review phase)
-  export-artifact <slug> [--json]             shareable annotate-able page (agent publishes it)
-  attach-artifact <slug> <url>                record the published artifact in state
+  export-artifact <slug> [--mode review|live]  shareable annotate-able page (agent publishes it):
+                  [--json]                    review is the plan as approved, live the plan as
+                                              it stands (Heads Up, checks, commits, PRs)
+  attach-artifact <slug> <url> [--mode live]  record the published artifact in state; a live
+                                              copy is then due again at each milestone
+  attach-artifact <slug> --live off           stop asking to republish the live copy
+  landed <slug> [--json]                      read each increment's commits and the plan's PRs
+                                              again; re-renders the page when they moved
   grade <slug> [q1=a q2=c ...]                the alignment check; pass -> implementing
                                               (no answers on a TTY: prompts, keeps them out of history)
   status [--json]                             tracked plans (the board reads --json)
@@ -8632,7 +9005,7 @@ const HELP = `deep-plan — plan as artifact, gate per increment
 // never dispatch — a user who writes ext/status.mjs and sees it listed as
 // available has been told the opposite of the truth.
 const BUILTIN_VERBS = new Set([
-  "render", "rehydrate", "validate", "adr", "export-artifact", "attach-artifact",
+  "render", "rehydrate", "validate", "adr", "export-artifact", "attach-artifact", "landed",
   "grade", "status", "go", "start", "done", "reset", "block", "check", "obs",
   "open-gate", "shut-gate", "close", "diff", "review", "deliver", "ask", "help", "setup", "engine", "verify",
   "family", "redraw", "map", "overviews", "protects", "await-go", "note", "notes", "search", "scenarios", "ship", "watch", "policy", "pack", "ci",
@@ -8740,6 +9113,8 @@ for (let i = 0; i < rest.length; i++) {
     const nx = rest[i + 1] || "", after = rest[i + 2];
     if (/^https?:\/\/\S+$/.test(nx) || (/^\d+$/.test(nx) && (after === undefined || after.startsWith("--")))) flags.pr = rest[++i];
   }
+  else if (rest[i] === "--mode" && (cmd === "export-artifact" || cmd === "attach-artifact")) flags.mode = rest[++i] || die("--mode is review or live");
+  else if (rest[i] === "--live" && cmd === "attach-artifact") { if (rest[++i] !== "off") die("attach-artifact takes --live off"); flags.liveOff = true; }
   else if (rest[i] === "--plan") flags.plan = rest[++i] || die("--plan needs a slug");
   else if (rest[i] === "--inc") flags.inc = rest[++i] || die("--inc needs an increment number");
   else if (rest[i] === "--into") flags.into = rest[++i] || die("--into needs a slug");
@@ -8924,8 +9299,11 @@ switch (cmd) {
     if (args[0] !== "apply") die("adr apply <slug>");
     adrApply(args[1] || die("adr apply <slug>")); break;
   }
-  case "export-artifact": exportArtifact(args[0] || die("export-artifact <slug> [--json]"), flags.json); break;
-  case "attach-artifact": attachArtifact(args[0], args[1] || die("attach-artifact <slug> <url>")); break;
+  case "export-artifact": exportArtifact(args[0] || die("export-artifact <slug> [--mode review|live] [--json]"), flags.json, flags.mode || "review"); break;
+  case "landed": landedCmd(args[0] || die("landed <slug> [--json]"), flags.json); break;
+  case "attach-artifact":
+    if (flags.liveOff) { attachArtifact(args[0] || die("attach-artifact <slug> --live off"), "", "off"); break; }
+    attachArtifact(args[0], args[1] || die("attach-artifact <slug> <url> [--mode review|live]"), flags.mode || "review"); break;
   case "grade": await grade(args[0] || die("grade <slug> [q1=a …]"), args.slice(1)); break;
   case "status": status(flags.json); break;
   case "proof": {
@@ -9249,6 +9627,7 @@ switch (cmd) {
     log1(st, `deliver: the delivery review passed (${g.out.split("\n")[0]}); the gate retires`);
     writeState(st); rerenderWorking(slug);
     say(`delivered ${slug} — plan complete`);
+    announceLive(slug);
     { const ow = owedOf(readState(slug) || st).owed;
       if (ow.length) say(`  owed after the merge: ${ow.map(r => `increment ${r.n} ${r.id}`).join(", ")} — deep-plan owed ${slug} says how to record each`); }
     break;

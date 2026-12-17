@@ -452,7 +452,9 @@ function send(res, code, ctype, body, cache = "no-store") {
 }
 const reply = (res, code, obj) => send(res, code, "application/json", typeof obj === "string" ? obj : JSON.stringify(obj));
 
+const LANDED_EVERY_MS = 60000;
 export function makeServer({ script, version, root, token, onRequest = () => {}, run }) {
+  const landedAsked = new Map();
   const asset = name => fs.readFileSync(path.join(SERVE_DIR, name), "utf8");
   let port = 0;
   const server = http.createServer(async (req, res) => {
@@ -486,6 +488,22 @@ export function makeServer({ script, version, root, token, onRequest = () => {},
         const a = planAsset(one("slug"));
         let mt = 0; try { mt = a ? Math.floor(fs.statSync(a).mtimeMs / 1000) : 0; } catch { /* gone */ }
         return reply(res, 200, { mtime: mt, stamp: a ? fileStamp(a) : "" });
+      }
+      // The working page asks for its PRs and commits to be read again
+      // (deep-plan landed: gh and git, lib/landed.mjs). At most one read per
+      // plan a minute, whoever asks; a read that changed something
+      // re-renders the page, and its stamp poll reloads it.
+      if (p === "/plan-landed") {
+        if (!tokenOk()) return deny("/plan-landed");
+        const slug = one("slug");
+        if (!SLUG_OK.test(slug) || !planPage(slug)) return reply(res, 404, '{"error":"no such plan"}');
+        const last = landedAsked.get(slug) || 0;
+        if (Date.now() - last < LANDED_EVERY_MS) return reply(res, 200, { ok: true, skipped: true });
+        landedAsked.set(slug, Date.now());
+        const r = await runEngine(script, ["landed", slug, "--json"], 45);
+        if (!r || r.code !== 0) return reply(res, 200, { ok: false, detail: r ? lastLine(r.out + r.err, 200) : "deep-plan landed timed out" });
+        try { return reply(res, 200, { ok: true, ...JSON.parse(r.out) }); }
+        catch { return reply(res, 200, { ok: false, detail: "deep-plan landed gave no JSON" }); }
       }
       if (p === "/open") {
         if (!tokenOk()) return deny("/open");

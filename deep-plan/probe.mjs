@@ -14,6 +14,7 @@ import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
 import http from "node:http";
+import vm from "node:vm";
 import { execSync, spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { verdict } from "./lib/evidence.mjs";
@@ -27,6 +28,14 @@ import { sections } from "../tools/probe_sections.mjs";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const V = process.argv.includes("-v");
 const { want } = await sections(import.meta.url, { label: "deep-plan probe" });
+
+// Every inline script in an export must parse: a stray quote inside the
+// template literal once killed the whole annotation script.
+function scriptsParse(html) {
+  return [...html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/g)].every(m => {
+    try { new vm.Script(m[1]); return true; } catch (e) { console.error("  script does not parse:", e.message); return false; }
+  });
+}
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "dp-probe-"));
 const ENV = {
   ...process.env,
@@ -1585,6 +1594,7 @@ const art1 = fs.readFileSync(artPath, "utf8");
 cli("export-artifact", spec.slug, "--json");
 ok("export-artifact is deterministic (byte-identical on re-run)",
   fs.readFileSync(artPath, "utf8") === art1);
+ok("export-artifact: every inline script parses", scriptsParse(art1));
 ok("exported page has no base64 mermaid embed", !/data:text\/javascript;base64/.test(art1));
 ok("exported page uses native pre.mermaid", art1.includes('<pre class="mermaid">'));
 ok("exported page wears the synced palette and roles, with no raw palette of its own",
@@ -7695,6 +7705,120 @@ if (want("handoff: a ticket comment, posted only on a yes")) {
   hcli("close", "handoff-1");
 }
 
+// -------------------------------------------------- landed: commits, PRs and the live copy
+if (want("landed: commits, PRs and the live copy")) {
+  const G = "git -c user.email=probe@deep-plan -c user.name=probe";
+  const LR = fs.realpathSync(fs.mkdtempSync(path.join(TMP, "landed-")));
+  fs.mkdirSync(path.join(LR, "src"));
+  fs.writeFileSync(path.join(LR, "src", "a.ts"), "export const a = 1;\n");
+  const at = d => ({ ...process.env, GIT_COMMITTER_DATE: d, GIT_AUTHOR_DATE: d });
+  execSync(`git init -q -b feat && git add -A && ${G} commit -q -m base && git remote add origin git@github.com:acme/widgets.git`,
+    { cwd: LR, env: at("2020-01-01T00:00:00Z") });
+  const base = execSync("git rev-parse HEAD", { cwd: LR, encoding: "utf8" }).trim();
+  const BIN = path.join(LR, "..", "landed-bin");
+  fs.mkdirSync(BIN, { recursive: true });
+  const ghLog = path.join(BIN, "gh.calls");
+  const prJson = JSON.stringify([{ number: 7, url: "https://github.com/acme/widgets/pull/7", state: "OPEN", isDraft: false,
+    title: "Retry sweep", headRefName: "feat", statusCheckRollup: [{ conclusion: "SUCCESS" }, { conclusion: "FAILURE" }, { status: "IN_PROGRESS" }] }]);
+  fs.writeFileSync(path.join(BIN, "gh"), `#!/bin/sh\necho "$@" >> ${JSON.stringify(ghLog)}\necho '${prJson}'\n`);
+  fs.chmodSync(path.join(BIN, "gh"), 0o755);
+  const LENV = { ...ENV, DEEP_PLAN_GH: path.join(BIN, "gh") };
+  const lcli = (...a) => spawnSync("node", [path.join(HERE, "deep_plan.mjs"), ...a], { encoding: "utf8", env: LENV, cwd: LR, input: "" });
+  const pageOf = () => fs.readFileSync(path.join(ENV.DEEP_PLAN_PLANS_DIR, "landed-1.working.html"), "utf8");
+  const s = JSON.parse(JSON.stringify(spec));
+  s.slug = "landed-1";
+  s.deliverables = [{ title: "Sweep", body: "One.", files: ["src/a.ts"], waiver: "probe" },
+    { title: "Turn it on", body: "Two.", files: ["src/a.ts"], waiver: "probe" },
+    { title: "Clean up", body: "Three.", files: ["src/a.ts"], waiver: "probe" }];
+  s.verifiedFacts = [...(s.verifiedFacts || []), { claim: "a exists", evidence: "src/a.ts:1" }];
+  ok("landed: the plan renders", lcli("render", tmpSpec(s), "--root", LR).status === 0);
+  const SF = path.join(ENV.DEEP_PLAN_STATE_DIR, "landed-1.json");
+  const t0 = Date.now() - 600000, iso = t => new Date(t).toISOString();
+  // Increment 2's go records HEAD before increment 1's closing commit (the
+  // auto-go case), so only the time a commit was authored can place it.
+  const st = JSON.parse(fs.readFileSync(SF, "utf8"));
+  st.phase = "implementing";
+  Object.assign(st.increments[0], { status: "done", authorizedAt: t0, startedAt: t0, doneAt: t0 + 60000, startSha: base, branch: "feat" });
+  Object.assign(st.increments[1], { status: "working", authorizedAt: t0 + 59000, startedAt: t0 + 59000, startSha: base, branch: "feat",
+    outOfScope: ["app/ui/chat.ts", "app/ui/dock.ts", "deep-plan/serve/plan.js", "docs/x.md", "docs/y.md"] });
+  fs.writeFileSync(SF, JSON.stringify(st));
+  fs.writeFileSync(path.join(LR, "src", "a.ts"), "export const a = 2;\n");
+  execSync(`${G} commit -qam "sweep: retry on a timer"`, { cwd: LR, env: at(iso(t0 + 30000)) });
+  fs.writeFileSync(path.join(LR, "src", "a.ts"), "export const a = 3;\n");
+  execSync(`${G} commit -qam "sweep: close it"`, { cwd: LR, env: at(iso(t0 + 65000)) });
+  fs.writeFileSync(path.join(LR, "src", "a.ts"), "export const a = 4;\n");
+  execSync(`${G} commit -qam "flag: on by default"`, { cwd: LR, env: at(iso(t0 + 300000)) });
+  let r = lcli("landed", "landed-1", "--json");
+  let j = {}; try { j = JSON.parse(r.stdout); } catch { /* reported below */ }
+  ok("landed --json: reads the branch's PR through gh, and says it changed",
+    r.status === 0 && j.changed === true && j.prs.length === 1 && j.prs[0].number === 7 && j.prs[0].checks.fail === 1 &&
+    /pr list --head feat --state all/.test(fs.readFileSync(ghLog, "utf8")), r.stdout + r.stderr);
+  r = lcli("landed", "landed-1", "--json");
+  ok("landed --json: a second read with nothing new says it did not change", r.status === 0 && JSON.parse(r.stdout).changed === false, r.stdout);
+  const page = pageOf();
+  const card = n => (page.match(new RegExp(`<div class="inc" id="inc-${n}"[\\s\\S]*?(?=<div class="inc" id="inc-|<h2>)`)) || [""])[0];
+  ok("landed: a commit made just after done belongs to the increment that closed, not the one that started",
+    /2 commits/.test(card(1)) && card(1).includes("sweep: retry on a timer") && card(1).includes("sweep: close it") &&
+    /1 commit</.test(card(2)) && card(2).includes("flag: on by default") && !card(2).includes("sweep: close it"), card(1) + card(2));
+  const hu = (page.match(/<section class="dp-hu"[\s\S]*?<\/section>/) || [""])[0];
+  ok("landed: a sha links to GitHub, and the Heads Up carries the PR's pill, which no card repeats",
+    /href="https:\/\/github\.com\/acme\/widgets\/commit\/[0-9a-f]{40}"/.test(card(1)) &&
+    hu.includes('href="https://github.com/acme/widgets/pull/7"') && /PR #7 open · CI 1 failing/.test(hu) && !card(1).includes("dp-pr"), hu + card(1));
+  ok("landed: the Heads Up has a step per increment, each a link to its card, the one being built marked",
+    (hu.match(/class="dp-hu-step"/g) || []).length === 3 && hu.includes('href="#inc-3"') &&
+    /<a class="dp-hu-step" href="#inc-2" data-status="working" aria-current="step"/.test(hu) && /2 of 3 done|1 of 3 done/.test(hu), hu);
+  ok("landed: the increment being built opens its commits; a done one folds whole, its commits open inside",
+    /<details class="dp-commits" open>/.test(card(2)) && /<details class="dp-inc-done"><summary>[^]*<details class="dp-commits" open>/.test(card(1)));
+  ok("landed: five paths edited out of scope fold into a tree behind their count",
+    card(2).includes('class="dp-oos"') && card(2).includes("edited outside this increment's files: 5 files"), card(2));
+  ok("landed: a render reaches no network: gh ran only for landed",
+    fs.readFileSync(ghLog, "utf8").trim().split("\n").length === 2);
+  // The branch is deleted after the merge: the page keeps what the cache read.
+  execSync("git checkout -q -b main && git update-ref -d refs/heads/feat", { cwd: LR });
+  lcli("redraw", "landed-1");
+  ok("landed: after the branch is gone, the commits come from the cache", /2 commits/.test(pageOf()));
+  execSync("git checkout -q -b feat && git update-ref -d refs/heads/main", { cwd: LR });
+
+  // The live copy: exported on request, recorded with --mode live, due again at a milestone.
+  r = lcli("export-artifact", "landed-1", "--mode", "live", "--json");
+  const meta = (() => { try { return JSON.parse(r.stdout); } catch { return {}; } })();
+  const live = meta.path && fs.existsSync(meta.path) ? fs.readFileSync(meta.path, "utf8") : "";
+  ok("export-artifact --mode live: the plan as it stands, with its commits, PR and annotations",
+    r.status === 0 && meta.mode === "live" && meta.path.endsWith("landed-1.live.artifact.html") &&
+    live.includes("sweep: close it") && live.includes("PR #7") && live.includes('id="dp-headsup"') && live.includes('claude.use("db")') &&
+    /ask the person first/.test(meta.note), r.stdout + r.stderr);
+  lcli("export-artifact", "landed-1", "--mode", "live", "--json");
+  ok("export-artifact --mode live: the same state gives the same bytes", fs.readFileSync(meta.path, "utf8") === live);
+  ok("export-artifact --mode live: every inline script parses", scriptsParse(live));
+  const keyJson = JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_KEYS_DIR, "landed-1.key.json"), "utf8"));
+  ok("export-artifact --mode live: carries no quiz or key material",
+    s.quiz.flatMap(q => [q.prompt, q.why, ...q.options]).concat(Object.values(keyJson.answers).map(a => a.why)).every(x => !live.includes(x.slice(0, 24))));
+  ok("export-artifact --mode bogus is refused", lcli("export-artifact", "landed-1", "--mode", "bogus").status !== 0);
+  r = lcli("attach-artifact", "landed-1", "https://claude.ai/artifact/live-1", "--mode", "live");
+  let s2 = JSON.parse(fs.readFileSync(SF, "utf8"));
+  ok("attach-artifact --mode live: records the live copy, on", r.status === 0 && s2.artifactLive.url === "https://claude.ai/artifact/live-1" &&
+    s2.artifactLive.on === true && !s2.artifact, r.stdout + r.stderr);
+  ok("export-artifact --mode live: once attached, says to republish to the same url",
+    /republish to the same artifact \(https:\/\/claude\.ai\/artifact\/live-1\)/.test(JSON.parse(lcli("export-artifact", "landed-1", "--mode", "live", "--json").stdout).note));
+  ok("landed: no milestone since the publish, nothing is due", !/live copy due/.test(lcli("landed", "landed-1").stdout));
+  s2 = JSON.parse(fs.readFileSync(SF, "utf8"));
+  Object.assign(s2.increments[1], { status: "done", doneAt: Date.now() });
+  fs.writeFileSync(SF, JSON.stringify(s2));
+  r = lcli("landed", "landed-1");
+  ok("landed: an increment done since the publish makes the live copy due, and says how to republish",
+    /live copy due \(increment 2 done\): deep-plan export-artifact landed-1 --mode live --json/.test(r.stdout) &&
+    JSON.parse(fs.readFileSync(SF, "utf8")).artifactLive.due === "increment 2 done", r.stdout);
+  lcli("redraw", "landed-1");
+  ok("landed: the working page says the live copy is due",
+    /live copy: <a href="https:\/\/claude\.ai\/artifact\/live-1"[^]*due for republishing \(increment 2 done\)/.test(pageOf()));
+  lcli("attach-artifact", "landed-1", "https://claude.ai/artifact/live-1", "--mode", "live");
+  ok("attach-artifact --mode live again: the copy is up to date", !JSON.parse(fs.readFileSync(SF, "utf8")).artifactLive.due &&
+    !/live copy due/.test(lcli("landed", "landed-1").stdout));
+  r = lcli("attach-artifact", "landed-1", "--live", "off");
+  ok("attach-artifact --live off: stops asking", r.status === 0 && JSON.parse(fs.readFileSync(SF, "utf8")).artifactLive.on === false, r.stdout + r.stderr);
+  lcli("close", "landed-1", "--force");
+}
+
 // -------------------------------------------------- remote host: state in the repo, export and import
 if (want("remote host: state in the repo, export and import")) {
   const RH = path.join(TMP, "remote-home");
@@ -12655,7 +12779,7 @@ if (want("policy and ship: levels from the base branch")) {
     r.status === 0 && stOf("pol-none").increments.every(i => i.level === "auto-go") && stOf("pol-none").policy.source === "none", r.stderr);
   ok("policy: status --json carries each increment's level",
     JSON.parse(pc("status", "--json").stdout).find(p => p.slug === "pol-none").increments[1].level === "auto-go");
-  ok("policy: the plan page shows the level", /class="dp-level"[^>]*>auto-go</.test(fs.readFileSync(path.join(ENV.DEEP_PLAN_PLANS_DIR, "pol-none.working.html"), "utf8")));
+  ok("policy: the plan page shows the level", /class="dp-level"[^>]*>files: auto-go</.test(fs.readFileSync(path.join(ENV.DEEP_PLAN_PLANS_DIR, "pol-none.working.html"), "utf8")));
 
   setPolicy(POLICY);
   r = render(mk("pol-sup", [["src/a.js"], ["secret/b.js"]]));

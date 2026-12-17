@@ -114,6 +114,26 @@ in the session.
    `url:` param) clears the warning after re-running export + attach.
 4. Hand the artifact link to the invitees (they share from the page's menu).
 
+**Two copies, as chartroom has its studio and its published chart.**
+`--mode review` (the default) is the plan as approved, above.
+`--mode live` is the plan as it stands: the Heads Up, each increment's
+status, checks, commits and PR, the plan itself folded beneath, and the same
+annotation layer. It is written to `<slug>.live.artifact.html`, stamped
+with the plan's last change and not the clock, so the same state exports
+the same bytes. The quiz is left out of both.
+
+- Both are opt-in, by command, and the first publish of each needs the
+  person's yes like any other.
+- `deep-plan attach-artifact <slug> <url> --mode live` records the live
+  copy. Recording it is the person's opt-in to republishing **that same
+  artifact** at milestones: an increment done, the plan delivered, a PR
+  opened or merged. At a milestone, `done`, `deliver` and `landed` print
+  `live copy due (<why>): …`, and the working page shows it. Re-export with
+  `--mode live`, republish to the same url with the Artifact tool, and
+  attach again to clear it. Nothing else is republished without a fresh yes.
+- `deep-plan attach-artifact <slug> --live off` stops the prompts and leaves
+  the published copy as it is.
+
 **Pulling annotations back** — at session start on a shared plan, and before
 each `go`: attempt `Artifact read_db` with `db_op: "list"`,
 `collection: "annotations"`, and `out_dir: ~/.claude/deep-plan/annotations/<slug>`,

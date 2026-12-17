@@ -60,14 +60,16 @@ ${dg.simple ? `<div class="dp-dg-view" data-view="simple">${pre(dg.simple)}</div
 // and in data-file (so the served page still opens it in VS Code). Single-child
 // directory chains collapse into one row, and top-level directories open with
 // the tree. A lone file needs no toggle.
-export function fileTreeHtml(files) {
+// `lead` goes before the count, for a list that is not the increment's own
+// files ("edited outside this increment's files: 14 files").
+export function fileTreeHtml(files, { lead = "" } = {}) {
   files = (files || []).filter(Boolean);
   if (!files.length) return "";
   const base = f => f.replace(/\/+$/, "").split("/").pop();
   const leaf = f => `<span class="dp-path" data-file="${esc(f)}" title="${esc(f)}">${esc(base(f))}</span>`;
   if (files.length === 1) {
     const dir = files[0].includes("/") ? files[0].slice(0, files[0].lastIndexOf("/") + 1) : "";
-    return `<p class="dp-files1"><span class="dp-files-n">1 file:</span> ${leaf(files[0])}${dir ? ` <span class="dp-files-peek">${esc(dir)}</span>` : ""}</p>`;
+    return `<p class="dp-files1"><span class="dp-files-n">${esc(lead)}1 file:</span> ${leaf(files[0])}${dir ? ` <span class="dp-files-peek">${esc(dir)}</span>` : ""}</p>`;
   }
   const root = { dirs: new Map(), files: [] };
   for (const f of files) {
@@ -97,7 +99,7 @@ export function fileTreeHtml(files) {
     return rows.join("");
   };
   const peek = files.slice(0, 3).map(base).join(" · ") + (files.length > 3 ? " …" : "");
-  return `<details class="dp-files"><summary><span class="dp-files-n">${files.length} files</span> <span class="dp-files-peek">${esc(peek)}</span></summary>` +
+  return `<details class="dp-files"><summary><span class="dp-files-n">${esc(lead)}${files.length} files</span> <span class="dp-files-peek">${esc(peek)}</span></summary>` +
     `<ul class="dp-tree">${walk(root, 0)}</ul></details>`;
 }
 
@@ -117,7 +119,138 @@ export function surfaceClose(foot = "") {
   return `</main><aside id="dp-margin" aria-label="comments"></aside>${foot}</div>`;
 }
 
-export const SURFACE_CSS = `<style>
+// The Heads Up (deep_plan.mjs headsUpHtml): on the working page, and inlined
+// in the live copy, which has no SURFACE_CSS.
+export const HU_CSS = `
+.dp-hu{border:1px solid var(--line);border-radius:12px;background:var(--card2);padding:16px 18px 12px;margin:6px 0 18px}
+.dp-hu-rail{display:grid;grid-template-columns:repeat(var(--steps),minmax(0,1fr));position:relative}
+.dp-hu-rail::before{content:"";position:absolute;left:calc(50% / var(--steps));right:calc(50% / var(--steps));top:15px;height:3px;background:var(--line2);border-radius:2px}
+.dp-hu-step{position:relative;display:flex;flex-direction:column;align-items:center;gap:2px;text-align:center;color:inherit;
+  text-decoration:none;padding:0 4px 4px;border-radius:8px;min-width:0}
+.dp-hu-step:hover{background:var(--card3);text-decoration:none}
+.dp-hu-step:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.dp-hu-node{--c:var(--dim);min-width:32px;height:32px;padding:0 6px;border-radius:16px;display:grid;place-items:center;grid-auto-flow:column;gap:4px;
+  font:700 var(--fs-3)/1 inherit;border:2px solid var(--c);background:var(--bg);color:var(--c);margin-bottom:4px;box-sizing:border-box}
+.dp-hu-step[data-status="done"] .dp-hu-node{--c:var(--good);background:var(--good);color:var(--bg)}
+/* The step being built wins the eye: filled. One that has its go is the
+   agent's turn too, so it wears the accent (amber is needs-you), only ringed. */
+.dp-hu-step[data-status="working"] .dp-hu-node{--c:var(--accent);background:var(--accent);color:var(--bg)}
+.dp-hu-step[data-status="authorized"] .dp-hu-node{--c:var(--accent);color:var(--accent-t)}
+.dp-hu-step[data-status="blocked"] .dp-hu-node{--c:var(--bad);color:var(--bad-t)}
+.dp-hu-step[aria-current="step"] .dp-hu-node{box-shadow:0 0 0 4px color-mix(in srgb,var(--accent) 30%,transparent)}
+.dp-hu-run .dp-hu-node{padding:0 12px;font-size:var(--fs-2)}
+.dp-hu-step[aria-current="step"] .dp-hu-t{font-weight:600;color:var(--fg)}
+.dp-hu-t{font-size:var(--fs-2);line-height:1.3;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* A step's title gets two lines, so a plan's names read instead of
+   ending at the first word or two; a folded run's words stay one. */
+.dp-hu-step:not(.dp-hu-run) .dp-hu-t{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere}
+.dp-hu-m{font-size:var(--fs-1);color:var(--dim);display:flex;gap:4px;align-items:center;justify-content:center}
+.dp-hu-m .dp-mark{width:11px;height:11px}
+/* Each tick is a 6px bar in a 24px tall target (WCAG 2.5.8). */
+.dp-hu-line{display:flex;gap:2px;margin-top:4px}
+.dp-hu-line a{--c:var(--line2);flex:1;height:24px;display:flex;align-items:center}
+.dp-hu-line a::before{content:"";flex:1;height:6px;border-radius:3px;background:var(--c)}
+.dp-hu-line a:hover::before{height:10px}
+.dp-hu-line a[data-status="done"]{--c:var(--good)}
+.dp-hu-line a[data-status="working"]{--c:var(--accent)}
+.dp-hu-line a[data-status="authorized"]{--c:color-mix(in srgb,var(--accent) 55%,var(--line2))}
+.dp-hu-line a[data-status="blocked"]{--c:var(--bad)}
+.dp-hu-line a.dp-hu-cur::before{height:10px;box-shadow:0 0 0 2px var(--accent-t)}
+.dp-hu-sum{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;font-size:var(--fs-2);
+  margin-top:12px;padding-top:10px;border-top:1px solid var(--line)}
+.dp-hu-say{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 6px;min-width:0}
+.dp-hu-now{font-size:var(--fs-3);font-weight:600;color:var(--fg)}
+.dp-hu-end{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.dp-hu-end .dp-act{margin:0;border-color:var(--accent);font-weight:600}
+.dp-hu-lane{display:grid;grid-template-columns:minmax(120px,max-content) minmax(0,1fr) 64px;gap:12px;align-items:center;padding:6px 0;font-size:var(--fs-2)}
+.dp-hu-me{background:var(--card3);border-radius:8px;padding:10px 8px;margin:2px -8px}
+.dp-hu-me .dp-hu-step:hover{background:var(--card2)}
+.dp-hu-nm{font-family:var(--mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:260px}
+.dp-hu-role{font-size:var(--fs-1);color:var(--dim);margin-left:6px;font-family:system-ui,sans-serif}
+.dp-hu-frac{text-align:right;color:var(--dim)}
+/* An 11px dot in a 24px target. */
+.dp-hu-dots{display:flex;flex-wrap:wrap}
+.dp-hu-dots a{--c:var(--dim);width:24px;height:24px;display:grid;place-items:center;border-radius:6px}
+.dp-hu-dots a:hover{background:var(--card3)}
+.dp-hu-dots a::before{content:"";width:11px;height:11px;border-radius:50%;border:1.5px solid var(--c);box-sizing:border-box}
+.dp-hu-dots a[data-status="done"]::before{background:var(--good);border-color:var(--good)}
+.dp-hu-dots a[data-status="working"]::before{background:var(--accent);border-color:var(--accent)}
+.dp-hu-dots a[data-status="authorized"]{--c:var(--accent)}
+.dp-hu-dots a[data-status="blocked"]::before{background:var(--bad);border-color:var(--bad)}
+.dp-hu-famd{margin-top:8px;font-size:var(--fs-2)}
+.dp-hu-famd>summary,.dp-live-plan>summary{cursor:pointer;color:var(--dim);list-style:none;display:flex;align-items:center;gap:8px;min-height:24px}
+.dp-hu-famd>summary::-webkit-details-marker,.dp-live-plan>summary::-webkit-details-marker,.dp-inc-done>summary::-webkit-details-marker,.dp-card-run>summary::-webkit-details-marker{display:none}
+.dp-hu-famd>summary::before,.dp-live-plan>summary::before,.dp-inc-done>summary::before,.dp-card-run>summary::before{content:"";width:5px;height:5px;border-right:1.5px solid var(--dim);
+  border-bottom:1.5px solid var(--dim);transform:rotate(-45deg);margin:0 3px 2px 1px;flex:none}
+.dp-hu-famd[open]>summary::before,.dp-live-plan[open]>summary::before,.dp-inc-done[open]>summary::before,.dp-card-run[open]>summary::before{transform:rotate(45deg);margin-bottom:4px}
+/* A done increment folds to one line under its title: what it landed. */
+.dp-inc-done{margin:6px 0 0}
+/* A done card whose checks did not all pass: never reads as clean. */
+.dp-done-short{color:var(--warn-t)}
+.st.st-short{color:var(--warn-t);border-color:var(--warn)}
+.dp-hu-step[data-short] .dp-hu-node{--c:var(--warn);background:none;color:var(--warn-t)}
+.dp-commit-list a{display:inline-flex;align-items:center;min-height:24px}
+/* A folded run of cards (cardRunsHtml): one row in a card's own frame. */
+.dp-card-run{margin:10px 0;border:1px dashed var(--line2);border-radius:10px;background:var(--card2)}
+.dp-card-run>summary{cursor:pointer;list-style:none;display:flex;align-items:center;gap:8px;min-height:40px;padding:0 14px;box-sizing:border-box}
+.dp-card-run>summary:hover{background:var(--card3);border-radius:10px}
+.dp-card-run>summary:focus-visible{outline:2px solid var(--accent);outline-offset:1px;border-radius:10px}
+.dp-card-run[open]{border-style:solid;padding:0 10px 4px}
+.dp-card-run[data-kind="before"]>summary b{color:var(--good-t)}
+.dp-inc-done>summary{cursor:pointer;list-style:none;display:flex;align-items:center;gap:8px;min-height:24px;font-size:var(--fs-2);color:var(--dim)}
+.inc[data-status="done"]{padding-top:9px;padding-bottom:9px}
+/* A jump from the Heads Up lands with room above, and marks the card. */
+/* Within the rail's spy line (stickyOffset + 40), so the rail names the
+   card the jump landed on, not the one above it. */
+.inc{scroll-margin-top:44px}
+@media (max-width:979px){.inc{scroll-margin-top:84px}}
+.inc:target{outline:2px solid var(--accent);outline-offset:2px}
+/* ---- commits and pull requests (lib/landed.mjs) ---- */
+.dp-commits{margin:8px 0;font-size:var(--fs-3)}
+.dp-commits>summary{cursor:pointer;list-style:none;display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:2px 0}
+.dp-commits>summary::-webkit-details-marker{display:none}
+.dp-commits>summary::before{content:"";width:5px;height:5px;border-right:1.5px solid var(--faint);
+  border-bottom:1.5px solid var(--faint);transform:rotate(-45deg);margin:0 3px 2px 1px;transition:transform .12s;flex:none}
+.dp-commits[open]>summary::before{transform:rotate(45deg);margin-bottom:4px}
+.dp-commit-list{list-style:none;margin:2px 0 2px 6px;padding-left:12px;border-left:1px solid var(--line)}
+.dp-commit-list li{padding:1px 0;line-height:1.5}
+.dp-commit-list a{text-decoration:none}
+.dp-commit-list a code{color:var(--accent-t)}
+.dp-commit-list a:hover code{text-decoration:underline}
+.dp-commits-none{font-size:var(--fs-3);margin:8px 0}
+.dp-pr{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line2);border-radius:999px;padding:2px 10px;min-height:24px;box-sizing:border-box;
+  font-size:var(--fs-2);color:var(--fg);background:var(--card2);text-decoration:none;white-space:nowrap}
+.dp-pr:hover{border-color:var(--accent)}
+.dp-pr:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.dp-pr-dot{width:7px;height:7px;border-radius:50%;background:var(--accent)}
+.dp-pr-merged .dp-pr-dot{background:var(--good)}
+.dp-pr-closed .dp-pr-dot{background:var(--bad)}
+.dp-pr-draft .dp-pr-dot{background:var(--faint)}
+.dp-pr-ci-fail .dp-pr-dot{background:var(--bad)}
+.dp-pr-ci-pass .dp-pr-dot{background:var(--good)}
+.dp-oos .dp-files-n{color:var(--warn-t)}
+@media (max-width:640px){.dp-hu-t{display:none}.dp-hu-lane{grid-template-columns:1fr 48px}.dp-hu-lane .dp-hu-body{grid-column:1/-1;grid-row:2}}
+/* The regatta app's Touch density ({regattaDensity}, SURFACE_JS): every
+   control and fold row at least 44px. */
+:root[data-density="touch"] :is(.dp-act,details.dp-more>summary,.dp-files>summary,.dp-commits>summary,.dp-tree summary,.dp-pr,
+  .dp-hu-famd>summary,.dp-inc-done>summary,.dp-live-plan>summary,details.dp-run>summary,.dp-card-run>summary,.dp-gate-fix){min-height:44px;box-sizing:border-box}
+:root[data-density="touch"] :is(.dp-act,details.dp-more>summary){min-width:44px;display:inline-flex;align-items:center;justify-content:center}
+:root[data-density="touch"] :is(.dp-files>summary,.dp-commits>summary,.dp-tree summary,.dp-hu-famd>summary,.dp-inc-done>summary,.dp-live-plan>summary,details.dp-run>summary){align-items:center}
+:root[data-density="touch"] .dp-hu-dots a{width:44px;height:44px}
+:root[data-density="touch"] .dp-hu-line a{height:44px}
+/* .dp-pick keeps its own display (phone width only): never in a rule that sets one. */
+:root[data-density="touch"] :is(.dp-toc a,.dp-tbtn,.dp-commit-list a,.dp-leaf a,.dp-dg-tabs button,.dp-fam-link){min-height:44px;box-sizing:border-box;display:inline-flex;align-items:center}
+:root[data-density="touch"] .dp-toc a{display:flex}
+:root[data-density="touch"] .dp-pick{height:44px}
+:root[data-density="touch"] .dp-tbtn{height:44px;min-width:44px}
+:root[data-density="touch"] #dp-rail #dp-mode{height:44px;min-height:44px}
+:root[data-density="touch"] #dp-rail label.auto{min-height:44px;padding:0 6px}
+:root[data-density="touch"] #dp-rail label.auto input{width:20px;height:20px}
+:root[data-density="touch"] .dp-fold{width:44px;height:44px;margin-left:-46px}
+@media (max-width:979px){:root[data-density="touch"] .dp-fold{margin-left:-12px}}
+:root[data-density="touch"] .dp-hu-t{white-space:normal;overflow:visible;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+@media (prefers-reduced-motion:reduce){.dp-commits>summary::before,.dp-files>summary::before,.dp-tree summary::before{transition:none}}`;
+export const SURFACE_CSS = `<style>${HU_CSS}
 body{max-width:none;margin:0;padding:0}
 #dp-shell{position:relative;display:grid;grid-template-columns:minmax(0,1fr)}
 #dp-main{min-width:0;width:100%;max-width:820px;margin:0 auto;padding:22px 22px 120px 28px;box-sizing:border-box}
@@ -126,7 +259,7 @@ body{max-width:none;margin:0;padding:0}
 #dp-main :is(p,blockquote,dd,li:not(.dp-check)):not(td *,th *){max-width:70ch}
 .dp-sec{scroll-margin-top:64px}
 .dp-sec>h2{display:flex;align-items:center;gap:6px}
-.dp-fold{background:none;border:0;color:var(--faint);padding:2px;margin-left:-22px;width:20px;height:20px;
+.dp-fold{background:none;border:0;color:var(--faint);padding:2px;margin-left:-26px;width:24px;height:24px;
   cursor:pointer;border-radius:4px;display:inline-flex;align-items:center;justify-content:center;flex:none}
 .dp-fold:hover{color:var(--fg);background:var(--card)}
 .dp-fold svg{transition:transform .15s}
@@ -177,6 +310,9 @@ body{max-width:none;margin:0;padding:0}
   border-radius:6px;background:var(--bg);color:var(--fg);font:500 var(--fs-3)/1 system-ui}
 .dp-pick:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 @media (max-width:599px){.dp-toc{display:none}.dp-pick{display:block}}
+/* The top strip scrolls sideways: its right edge fades, so a cut link
+   reads as "more this way", not as the end. */
+@media (max-width:979px){.dp-toc{-webkit-mask-image:linear-gradient(to right,#000 calc(100% - 32px),transparent);mask-image:linear-gradient(to right,#000 calc(100% - 32px),transparent);padding-right:24px}}
 @media (min-width:980px){
   #dp-shell{grid-template-columns:236px minmax(0,1fr)}
   #dp-rail{height:100vh;box-sizing:border-box;flex-direction:column;align-items:stretch;gap:10px;
@@ -265,7 +401,7 @@ body{max-width:none;margin:0;padding:0}
 
 /* ---- file trees ---- */
 .dp-files{margin:8px 0;font-size:var(--fs-3)}
-.dp-files>summary{cursor:pointer;color:var(--dim);list-style:none;display:flex;gap:8px;align-items:baseline;padding:2px 0}
+.dp-files>summary{cursor:pointer;color:var(--dim);list-style:none;display:flex;gap:8px;align-items:center;padding:2px 0;min-height:24px;box-sizing:border-box}
 .dp-files>summary::-webkit-details-marker,.dp-tree summary::-webkit-details-marker{display:none}
 .dp-files>summary::before,.dp-tree summary::before{content:"";width:5px;height:5px;border-right:1.5px solid var(--faint);
   border-bottom:1.5px solid var(--faint);transform:rotate(-45deg);margin:0 3px 2px 1px;transition:transform .12s;flex:none;align-self:center}
@@ -276,11 +412,12 @@ body{max-width:none;margin:0;padding:0}
 .dp-files[open] .dp-files-peek{display:none}
 .dp-n{font:500 var(--fs-1)/1 var(--mono);color:var(--faint)}
 .dp-tree{list-style:none;margin:2px 0 2px 6px;padding-left:12px;border-left:1px solid var(--line)}
-.dp-tree summary{cursor:pointer;list-style:none;display:flex;align-items:center;gap:6px;padding:1px 0}
+.dp-tree summary{cursor:pointer;list-style:none;display:flex;align-items:center;gap:6px;padding:1px 0;min-height:24px;box-sizing:border-box}
 .dp-dir{font:var(--fs-3)/1.5 var(--mono);color:var(--dim)}
 .dp-leaf{font:var(--fs-3)/1.6 var(--mono)}
 .dp-files1{font-size:var(--fs-3);margin:8px 0;display:flex;gap:8px;align-items:baseline;min-width:0}
 .dp-files1 .dp-path{font:var(--fs-3)/1.5 var(--mono)}
+
 
 /* ---- diagrams ---- */
 .dp-dg{margin:14px 0 22px;border:1px solid var(--line);border-radius:10px;background:var(--card2);overflow:hidden}
@@ -352,9 +489,17 @@ body.dp-lb-open{overflow:hidden}
 .dp-help-box dt{font:600 var(--fs-2)/1.6 var(--mono);color:var(--fg)}
 .dp-help-box dd{margin:0;color:var(--dim)}
 @media (prefers-reduced-motion:reduce){.dp-fold svg,#dp-margin .dp-quote{transition:none}}
+/* Narrow, the Heads Up lists the increments: the top bar's chips would say it twice. */
+@media (max-width:979px){body:has(#dp-headsup) .dp-toc .dp-sub{display:none}}
 </style>`;
 
 export const SURFACE_JS = String.raw`<script>
+// The regatta app tells a framed page its density ({regattaDensity}); Touch
+// raises every target to 44px (HU_CSS). As lookout's review page does.
+addEventListener("message", function (e) {
+  var v = e.source === parent && e.data && e.data.regattaDensity;
+  if (v === "compact" || v === "comfortable" || v === "touch") document.documentElement.setAttribute("data-density", v);
+});
 (function () {
   "use strict";
   var P = window.DP_PAGE || { slug: "", kind: "" };
@@ -600,7 +745,13 @@ export const SURFACE_JS = String.raw`<script>
   window.addEventListener("hashchange", unpin);
   document.addEventListener("click", function (e) {
     var a = e.target && e.target.closest && e.target.closest('a[href^="#"]');
-    if (a && !e.defaultPrevented) unpin();
+    if (a && !e.defaultPrevented) {
+      unpin();
+      // A link to a card inside a folded run (the Heads Up's steps) opens
+      // the run first, so the browser's own scroll lands on it.
+      var t = a.getAttribute("href").length > 1 && document.getElementById(a.getAttribute("href").slice(1));
+      if (t) reveal(t);
+    }
   });
   window.addEventListener("touchmove", unpin, { passive: true });
   document.addEventListener("mousedown", function (e) { if (e.target === document.documentElement) unpin(); });

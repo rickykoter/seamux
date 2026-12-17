@@ -414,6 +414,26 @@
     poll(rows[r], box);
   }
 
+  // A working page asks the server to read its PRs and commits again
+  // (/plan-landed, at most once a minute per plan on the server's side):
+  // on load, every two minutes while it is in view, and when it comes back
+  // into view. A read that moved something re-renders the page, and the
+  // stamp check reloads it. The review page has no commits to show.
+  if (PAGE === SLUG && document.querySelector(".inc[data-status]")) {
+    var landedAt = 0;
+    var askLanded = function(){
+      if (document.hidden || Date.now() - landedAt < 60000) return;
+      landedAt = Date.now();
+      fetch("/plan-landed?t=" + encodeURIComponent(T) + "&slug=" + encodeURIComponent(SLUG))
+        .then(function(r){ return r.json(); })
+        .then(function(j){ if (j && j.changed) reloadIfMoved(); })
+        .catch(function(){});
+    };
+    askLanded();
+    setInterval(askLanded, 120000);
+    document.addEventListener("visibilitychange", askLanded);
+  }
+
   // The page armed its timer before this script ran, so it captured no probe.
   // Re-arm it now that one exists -- a change event is the only handle the page
   // exposes, and toggling twice lands back on whatever the reader chose.
