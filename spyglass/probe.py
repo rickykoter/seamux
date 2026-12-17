@@ -35,7 +35,7 @@ def ok(name: str, cond: bool, extra: object = None) -> None:
 
 
 # ---- Pure helper tests ----
-ok("fmt_ts formats seconds and minutes", spyglass.fmt_ts(0) == "0:00.0" and spyglass.fmt_ts(65.4) == "1:05.4")
+ok("fmt_ts formats seconds and minutes", spyglass.fmt_ts(0) == "0:00.0" and spyglass.fmt_ts(65.4) == "1:05.4" and spyglass.fmt_ts(59.96) == "1:00.0")
 ok("parse_timestamps handles seconds and M:SS.s", spyglass.parse_timestamps("1.5, 0:04.2, 10s", None, None, 4) == [1.5, 4.2, 10.0])
 ok("parse_timestamps handles --from/--to/--count", spyglass.parse_timestamps(None, 2.0, 5.0, 4) == [2.0, 3.0, 4.0, 5.0])
 ok("_parse_fps handles fractions", spyglass._parse_fps("30000/1001") == 29.97 and spyglass._parse_fps("60/1") == 60.0 and spyglass._parse_fps("0/0") == 0.0)

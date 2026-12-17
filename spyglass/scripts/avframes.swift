@@ -69,9 +69,9 @@ func emitJSON<T: Encodable>(_ value: T) {
 }
 
 func formatTimestamp(_ seconds: Double) -> String {
-    let s = max(0, seconds)
-    let mins = Int(s) / 60
-    let rem = s - Double(mins * 60)
+    let tenths = Int((max(0.0, seconds) * 10.0).rounded())
+    let mins = tenths / 600
+    let rem = Double(tenths % 600) / 10.0
     return String(format: "%d:%04.1f", mins, rem)
 }
 

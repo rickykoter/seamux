@@ -5,7 +5,7 @@
 // which Node runs as TypeScript.
 import { apply, fresh, type Chat, type Ev, type ExtItem } from "./chat_model.ts";
 import { chipBlock, chipLabel, commentOn, diffArgs, parsePatch, rangeText, reviewTitle, snapNote, snapOf, statLine, withChips, SCOPES, type Chip } from "./chat_turns_model.ts";
-import { effortName, imagesLine, imageWhyNot, pasteNeedsClip, sizeText, stashKey, stashLabel, stashPush, stashRead, steerKey, EFFORTS, IMAGE_MAX, IMAGES_MAX, STASH_MAX } from "./chat_turns_model.ts";
+import { effortName, imagesLine, imageWhyNot, pasteNeedsClip, pastePrefersImage, sizeText, stashKey, stashLabel, stashPush, stashRead, steerKey, EFFORTS, IMAGE_MAX, IMAGES_MAX, STASH_MAX } from "./chat_turns_model.ts";
 import { atQuery, dropAt, refMatches, suggestKey, usageOfEvent, usageOfLimits, usageParts, REFS_SHOWN, USAGE_WARN, type Ref } from "./chat_turns_model.ts";
 import { agentPath, chartNewsLine } from "./chat_turns_model.ts";
 import { clampHeight, visualGone, visualHeight, visualOf, visualSlug, VISUAL_DEFAULT_H, VISUAL_MAX, VISUAL_TOOL } from "./chat_turns_model.ts";
@@ -233,6 +233,7 @@ const exts = (c: Chat) => c.items.filter((i): i is ExtItem => i.k === "ext");
   ok("pasteNeedsClip: plain text stays native", !pasteNeedsClip(["text/plain"], [{ kind: "string", type: "text/plain" }], true));
   ok("pasteNeedsClip: Files or image item uses clip_read", pasteNeedsClip(["Files"], [], true) && pasteNeedsClip([], [{ kind: "file", type: "image/png" }], true));
   ok("pasteNeedsClip: empty text payload (e.g. TIFF screenshot) uses clip_read", pasteNeedsClip([], [], false));
+  ok("pastePrefersImage: browser Copy Image URL prefers image, spreadsheet cells prefer text", pastePrefersImage("https://example.com/a.png", "<img src='a.png'>") && !pastePrefersImage("a\tb\n1\t2", "") && !pastePrefersImage("a", "<table><tr><td>a</td></tr></table>"));
   const vchip: Chip = { id: "v1", k: "video", path: "/tmp/demo.mov", name: "demo.mov", size: 2048, duration_s: 14.2, width: 1920, height: 1080 };
   ok("video chip: label shows name, duration, and size", chipLabel(vchip) === "demo.mov · 0:14 · 2 KB", chipLabel(vchip));
   ok("video chip: withChips emits Attached video path and meta", withChips([vchip], "check this") === "Attached video: /tmp/demo.mov (0:14, 1920x1080, 2 KB)\n\ncheck this" && withChips([vchip], "") === "Attached video: /tmp/demo.mov (0:14, 1920x1080, 2 KB)");

@@ -353,6 +353,15 @@ export function pasteNeedsClip(types: readonly string[], items: readonly { kind:
   return !hasPlainText;
 }
 
+/** Whether clip_read should prefer PNG/TIFF image data over plain text when
+ *  both exist on the pasteboard: true for Copy Image from browsers/Slack,
+ *  false for spreadsheet cells (tab-separated text or HTML tables). */
+export function pastePrefersImage(plainText: string, htmlText: string): boolean {
+  if (plainText.includes("\t")) return false;
+  if (/<table\b/i.test(htmlText)) return false;
+  return true;
+}
+
 /** A size as people read it. */
 export function sizeText(n: number): string {
   return n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${Math.round(n / 1024)} KB` : `${(n / (1024 * 1024)).toFixed(1)} MB`;

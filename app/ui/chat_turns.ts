@@ -8,7 +8,7 @@ import { convertFileSrc, invoke, listen, onDrop, openMedia, openPage, openVisual
 import type { ChatExt, ChatHost } from "./chat";
 import { settled, type Chat, type ExtItem, type Tool } from "./chat_model";
 import {
-  chipLabel, commentOn, diffArgs, effortName, imagesLine, imageWhyNot, parsePatch, pasteNeedsClip, rangeText, reviewTitle, sizeText, snapNote, snapOf,
+  chipLabel, commentOn, diffArgs, effortName, imagesLine, imageWhyNot, parsePatch, pasteNeedsClip, pastePrefersImage, rangeText, reviewTitle, sizeText, snapNote, snapOf,
   stashKey, stashLabel, stashPush, stashRead, statLine, steerKey, withChips, EFFORTS, FILE_LINES, IMAGES_MAX, IMAGE_TYPES, SCOPES, STASH_KEY,
   atQuery, dropAt, refMatches, suggestKey, usageOfEvent, usageOfLimits, usageParts, REF_KINDS, USAGE_WARN,
   visualGone, visualHeight, visualOf, visualSlug, type Visual, agentPath, chartNewsLine, type ChartNews,
@@ -251,10 +251,11 @@ export function chatTurns(host: ChatHost): ChatExt {
       if (transport().kind === "app") {
         const types = [...(d?.types ?? [])];
         const items = [...(d?.items ?? [])].map((i) => ({ kind: i.kind, type: i.type }));
-        const hasText = (d?.getData("text/plain") ?? "").length > 0;
-        if (!pasteNeedsClip(types, items, hasText)) return;
+        const plain = d?.getData("text/plain") ?? "";
+        const html = d?.getData("text/html") ?? "";
+        if (!pasteNeedsClip(types, items, plain.length > 0)) return;
         e.preventDefault();
-        void pasteClip(true);
+        void pasteClip(true, pastePrefersImage(plain, html));
         return;
       }
       const files = clipboardImageFiles(d);
@@ -270,10 +271,10 @@ export function chatTurns(host: ChatHost): ChatExt {
       if (transport().kind === "app") {
         const types = [...(d?.types ?? [])];
         const items = [...(d?.items ?? [])].map((i) => ({ kind: i.kind, type: i.type }));
-        const hasText = (d?.getData("text/plain") ?? "").length > 0;
-        if (!pasteNeedsClip(types, items, hasText)) return;
+        const plain = d?.getData("text/plain") ?? "";
+        if (!pasteNeedsClip(types, items, plain.length > 0)) return;
         e.preventDefault();
-        void pasteClip(false);
+        void pasteClip(false, true);
         return;
       }
       const files = clipboardImageFiles(d);
@@ -289,7 +290,7 @@ export function chatTurns(host: ChatHost): ChatExt {
       if (e.target === host.box || isOtherEditable(e.target)) return;
       if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== "v") return;
       e.preventDefault();
-      void pasteClip(false);
+      void pasteClip(false, true);
     });
     // Native OS file drops in the Tauri desktop app (Tauri intercepts drag-drop
     // before HTML5 DOM events fire).
@@ -497,6 +498,7 @@ export function chatTurns(host: ChatHost): ChatExt {
     });
     if (!results || mine !== surface) return;
     let added = 0;
+    let capWarned = false;
     for (const r of results) {
       if (r.kind === "error") {
         say(`${r.name ? `${r.name}: ` : ""}${r.error}`);
@@ -522,8 +524,11 @@ export function chatTurns(host: ChatHost): ChatExt {
         continue;
       }
       if (imgs.length >= IMAGES_MAX) {
-        say(`At most ${IMAGES_MAX} images go with one message`);
-        break;
+        if (!capWarned) {
+          say(`At most ${IMAGES_MAX} images go with one message`);
+          capWarned = true;
+        }
+        continue;
       }
       imgs = [...imgs, { id: `i${serial++}`, name: overrideName || r.name || "pasted-image.png", media_type: r.media_type, size: r.size, data: r.data }];
       added++;
@@ -540,10 +545,10 @@ export function chatTurns(host: ChatHost): ChatExt {
     host.box.dispatchEvent(new Event("input"));
   };
 
-  const pasteClip = async (allowText: boolean) => {
+  const pasteClip = async (allowText: boolean, preferImage = false) => {
     type Clip = { kind: "files"; paths: string[] } | { kind: "image"; path: string } | { kind: "text"; text: string } | { kind: "empty" };
     const mine = surface;
-    const c = await invoke<Clip>("clip_read").catch((err) => {
+    const c = await invoke<Clip>("clip_read", { preferImage }).catch((err) => {
       say(`Couldn't read the clipboard: ${err}`);
       return null;
     });
@@ -741,7 +746,11 @@ export function chatTurns(host: ChatHost): ChatExt {
         const ico = ch.k === "comment" ? NOTE_ICON : ch.k === "ref" ? AT_ICON : ch.k === "video" ? VIDEO_ICON : BACK_ICON;
         const label = el("span", "turn-chip-l", chipLabel(ch));
         if (ch.k === "video") {
-          label.addEventListener("click", (e) => void openMedia(ch.path, "video", e));
+          label.addEventListener("click", (e) => {
+            void openMedia(ch.path, "video", e).catch(() =>
+              invoke("open_in_finder", { path: ch.path }).catch((err) => say(`Couldn't open video: ${err}`)),
+            );
+          });
         }
         chip.append(icon(ico), label);
         chip.title = ch.k === "comment" ? ch.c.text : ch.k === "ref" ? ch.r.text : ch.k === "video" ? `${ch.path} (click to preview)` : ch.files.join("\n");
