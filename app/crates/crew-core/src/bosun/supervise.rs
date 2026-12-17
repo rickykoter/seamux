@@ -345,7 +345,9 @@ fn mark_view(pane: &str, chat: bool) {
 }
 
 /// The Bosun's command for one run of Claude with `args` in `root`: claude
-/// itself in the terminal, or claude behind a chat relay for `pane`.
+/// itself in the terminal, or claude behind a chat relay for `pane` starting
+/// in auto mode (the relay asks once claude runs, so a refusal is a note in
+/// the chat rather than a failed start).
 pub fn claude_command(seamux: &str, pane: &str, root: &Path, args: &[String], chat: bool) -> Command {
     if !chat {
         let mut c = Command::new("claude");
@@ -353,7 +355,7 @@ pub fn claude_command(seamux: &str, pane: &str, root: &Path, args: &[String], ch
         return c;
     }
     let mut c = Command::new(seamux);
-    c.args(["chat-relay", "--pane", pane, "--cwd"]).arg(root).args(["--", "claude"]);
+    c.args(["chat-relay", "--pane", pane, "--cwd"]).arg(root).args(["--mode", "auto", "--", "claude"]);
     c.args(crate::harness::chat_args(seamux)).args(args);
     for (k, v) in crate::harness::CHAT_ENV {
         c.env(k, v);
@@ -505,8 +507,8 @@ mod tests {
         let c = claude_command("/bin/seamux", "P1", Path::new("/u/code"), &args, true);
         let argv: Vec<String> = c.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         assert_eq!(c.get_program(), "/bin/seamux");
-        assert_eq!(argv[..6], ["chat-relay", "--pane", "P1", "--cwd", "/u/code", "--"]);
-        assert_eq!(argv[6], "claude");
+        assert_eq!(argv[..8], ["chat-relay", "--pane", "P1", "--cwd", "/u/code", "--mode", "auto", "--"]);
+        assert_eq!(argv[8], "claude");
         assert!(argv.windows(2).any(|w| w == ["--permission-prompt-tool", "stdio"]), "{argv:?}");
         assert!(argv.ends_with(&args), "the Bosun's own args last: {argv:?}");
         let envs: Vec<(String, Option<String>)> = c

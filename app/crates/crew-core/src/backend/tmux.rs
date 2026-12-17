@@ -81,12 +81,11 @@ pub fn main_pane(t: &Target) -> Option<(String, String)> {
     })
 }
 
-/// The terminal of `t`'s pane, as `ps -t` takes it ("ttys012"), or None
-/// when tmux does not say.
+/// The terminal of `t`'s main pane (never its `@seamux_role` shell split,
+/// even while that shell is the active pane), as `ps -t` takes it
+/// ("ttys012"), or None when tmux does not say.
 pub fn pane_tty(t: &Target) -> Option<String> {
-    let o = tmux(&t.socket, &["display-message", "-p", "-t", &pane_of(t), "#{pane_tty}"]).ok()?;
-    let tty = String::from_utf8_lossy(&o.stdout).trim().trim_start_matches("/dev/").to_string();
-    (o.status.success() && !tty.is_empty() && tty.chars().all(|c| c.is_ascii_alphanumeric())).then_some(tty)
+    main_pane(t).map(|(_, tty)| tty)
 }
 
 /// Whether tmux's error says its server is gone: none runs, the socket is
@@ -1343,6 +1342,7 @@ mod tests {
         tmux_ok(&t.socket, &["set-option", "-p", "-t", &shell, "@seamux_role", "shell"]).unwrap();
         tmux_ok(&t.socket, &["select-pane", "-t", &shell]).unwrap();
         assert_eq!(main_pane(&t).map(|m| m.0), Some(main.clone()), "the agent's pane, not the active shell");
+        assert_eq!(pane_tty(&t), Some(tty.clone()), "pane_tty returns the main pane's tty while the shell is active");
 
         let args = |tty: &str| String::from_utf8_lossy(&Command::new("/bin/ps").args(["-t", tty, "-o", "args="]).output().unwrap().stdout).into_owned();
         assert!(args(&tty).contains("sleep 600"));
