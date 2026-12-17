@@ -61,8 +61,13 @@ export function attributeCommits(st) {
   if (!st.root || !began.length) return null;
   const tip = planTip(st);
   if (!tip) return null;
-  const starts = incs.map(i => i.startSha).filter(Boolean).filter(s => reaches(st.root, s, tip));
-  const first = starts.find(s => starts.every(o => reaches(st.root, s, o)));
+  // One ancestry check per distinct start sha (increments often share one),
+  // then one merge-base over them all: the earliest is the start every
+  // other descends from, when there is one. A render runs this, so it stays
+  // linear in increments, not quadratic.
+  const starts = [...new Set(incs.map(i => i.startSha).filter(Boolean))].filter(s => reaches(st.root, s, tip));
+  const base = starts.length > 1 ? (git(st.root, ["merge-base", "--octopus", ...starts]) || "").trim() : starts[0] || "";
+  const first = starts.find(s => base && (s === base || s.startsWith(base) || base.startsWith(s)));
   const args = ["log", "--first-parent", "--no-merges", "--reverse", "--format=%H%x09%at%x09%s"];
   if (first) args.push(`${first}..${tip}`);
   else args.push(`--since=@${Math.floor(began[0].t / 1000) - 60}`, tip);
@@ -173,8 +178,13 @@ export function refreshLanded(st, { now = Date.now() } = {}) {
 }
 
 // The PR an increment's commits went out in: the newest open one on its
-// branch, else the newest of any state.
+// branch, else the newest of any state. No branch (a plan from before go
+// recorded one) matches only when the cache read a single branch, the
+// root's own; in a plan that mixes both, it matches nothing rather than
+// some other increment's PR.
 export function prFor(landed, branch) {
-  const mine = ((landed && landed.prs) || []).filter(p => !branch || p.branch === branch);
+  const prs = (landed && landed.prs) || [];
+  if (!branch && ((landed && landed.branches) || []).length !== 1) return null;
+  const mine = prs.filter(p => !branch || p.branch === branch);
   return mine.find(p => p.state === "open") || mine[0] || null;
 }

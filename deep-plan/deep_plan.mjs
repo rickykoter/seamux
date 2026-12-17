@@ -4321,7 +4321,9 @@ function liveDue(st) {
   if (now === L.sig) return L.due || "";
   const [was, is] = [JSON.parse(L.sig || "[[],\"\",[]]"), JSON.parse(now)];
   const doneNow = is[0].map((d, i) => d && !was[0][i] ? i + 1 : 0).filter(Boolean);
+  const undone = is[0].map((d, i) => !d && was[0][i] ? i + 1 : 0).filter(Boolean);
   const why = doneNow.length ? `increment ${doneNow.join(", ")} done`
+    : undone.length ? `increment ${undone.join(", ")} reopened`
     : is[1] !== was[1] ? `the plan is ${is[1]}`
     : "a pull request opened or changed";
   L.due = why;
