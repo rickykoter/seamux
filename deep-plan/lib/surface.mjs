@@ -141,6 +141,9 @@ export const HU_CSS = `
 .dp-hu-run .dp-hu-node{padding:0 12px;font-size:var(--fs-2)}
 .dp-hu-step[aria-current="step"] .dp-hu-t{font-weight:600;color:var(--fg)}
 .dp-hu-t{font-size:var(--fs-2);line-height:1.3;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* A step's title gets two lines, so a plan's names read instead of
+   ending at the first word or two; a folded run's words stay one. */
+.dp-hu-step:not(.dp-hu-run) .dp-hu-t{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere}
 .dp-hu-m{font-size:var(--fs-1);color:var(--dim);display:flex;gap:4px;align-items:center;justify-content:center}
 .dp-hu-m .dp-mark{width:11px;height:11px}
 /* Each tick is a 6px bar in a 24px tall target (WCAG 2.5.8). */
@@ -176,12 +179,21 @@ export const HU_CSS = `
 .dp-hu-dots a[data-status="blocked"]::before{background:var(--bad);border-color:var(--bad)}
 .dp-hu-famd{margin-top:8px;font-size:var(--fs-2)}
 .dp-hu-famd>summary,.dp-live-plan>summary{cursor:pointer;color:var(--dim);list-style:none;display:flex;align-items:center;gap:8px;min-height:24px}
-.dp-hu-famd>summary::-webkit-details-marker,.dp-live-plan>summary::-webkit-details-marker,.dp-inc-done>summary::-webkit-details-marker{display:none}
-.dp-hu-famd>summary::before,.dp-live-plan>summary::before,.dp-inc-done>summary::before{content:"";width:5px;height:5px;border-right:1.5px solid var(--dim);
+.dp-hu-famd>summary::-webkit-details-marker,.dp-live-plan>summary::-webkit-details-marker,.dp-inc-done>summary::-webkit-details-marker,.dp-card-run>summary::-webkit-details-marker{display:none}
+.dp-hu-famd>summary::before,.dp-live-plan>summary::before,.dp-inc-done>summary::before,.dp-card-run>summary::before{content:"";width:5px;height:5px;border-right:1.5px solid var(--dim);
   border-bottom:1.5px solid var(--dim);transform:rotate(-45deg);margin:0 3px 2px 1px;flex:none}
-.dp-hu-famd[open]>summary::before,.dp-live-plan[open]>summary::before,.dp-inc-done[open]>summary::before{transform:rotate(45deg);margin-bottom:4px}
+.dp-hu-famd[open]>summary::before,.dp-live-plan[open]>summary::before,.dp-inc-done[open]>summary::before,.dp-card-run[open]>summary::before{transform:rotate(45deg);margin-bottom:4px}
 /* A done increment folds to one line under its title: what it landed. */
 .dp-inc-done{margin:6px 0 0}
+/* A done card whose checks did not all pass: never reads as clean. */
+.dp-done-short{color:var(--warn-t)}
+/* A folded run of cards (cardRunsHtml): one row in a card's own frame. */
+.dp-card-run{margin:10px 0;border:1px dashed var(--line2);border-radius:10px;background:var(--card2)}
+.dp-card-run>summary{cursor:pointer;list-style:none;display:flex;align-items:center;gap:8px;min-height:40px;padding:0 14px;box-sizing:border-box}
+.dp-card-run>summary:hover{background:var(--card3);border-radius:10px}
+.dp-card-run>summary:focus-visible{outline:2px solid var(--accent);outline-offset:1px;border-radius:10px}
+.dp-card-run[open]{border-style:solid;padding:0 10px 4px}
+.dp-card-run[data-kind="before"]>summary b{color:var(--good-t)}
 .dp-inc-done>summary{cursor:pointer;list-style:none;display:flex;align-items:center;gap:8px;min-height:24px;font-size:var(--fs-2);color:var(--dim)}
 .inc[data-status="done"]{padding-top:9px;padding-bottom:9px}
 /* A jump from the Heads Up lands with room above, and marks the card. */
@@ -213,11 +225,20 @@ export const HU_CSS = `
 /* The regatta app's Touch density ({regattaDensity}, SURFACE_JS): every
    control and fold row at least 44px. */
 :root[data-density="touch"] :is(.dp-act,details.dp-more>summary,.dp-files>summary,.dp-commits>summary,.dp-tree summary,.dp-pr,
-  .dp-hu-famd>summary,.dp-inc-done>summary,.dp-live-plan>summary,details.dp-run>summary,.dp-gate-fix){min-height:44px;box-sizing:border-box}
+  .dp-hu-famd>summary,.dp-inc-done>summary,.dp-live-plan>summary,details.dp-run>summary,.dp-card-run>summary,.dp-gate-fix){min-height:44px;box-sizing:border-box}
 :root[data-density="touch"] :is(.dp-act,details.dp-more>summary){min-width:44px;display:inline-flex;align-items:center;justify-content:center}
 :root[data-density="touch"] :is(.dp-files>summary,.dp-commits>summary,.dp-tree summary,.dp-hu-famd>summary,.dp-inc-done>summary,.dp-live-plan>summary,details.dp-run>summary){align-items:center}
 :root[data-density="touch"] .dp-hu-dots a{width:44px;height:44px}
 :root[data-density="touch"] .dp-hu-line a{height:44px}
+:root[data-density="touch"] :is(.dp-toc a,.dp-tbtn,.dp-pick,.dp-commit-list a,.dp-leaf a,.dp-dg-tabs button){min-height:44px;box-sizing:border-box;display:inline-flex;align-items:center}
+:root[data-density="touch"] .dp-toc a{display:flex}
+:root[data-density="touch"] .dp-pick{display:none;height:44px}
+@media (max-width:599px){:root[data-density="touch"] .dp-pick{display:block}}
+:root[data-density="touch"] .dp-tbtn{height:44px;min-width:44px}
+:root[data-density="touch"] #dp-rail #dp-mode{height:44px;min-height:44px}
+:root[data-density="touch"] #dp-rail label.auto{min-height:44px;padding:0 6px}
+:root[data-density="touch"] #dp-rail label.auto input{width:20px;height:20px}
+:root[data-density="touch"] .dp-fold{width:44px;height:44px;margin-left:-46px}
 :root[data-density="touch"] .dp-hu-t{white-space:normal;overflow:visible;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
 @media (prefers-reduced-motion:reduce){.dp-commits>summary::before,.dp-files>summary::before,.dp-tree summary::before{transition:none}}`;
 export const SURFACE_CSS = `<style>${HU_CSS}
@@ -229,7 +250,7 @@ body{max-width:none;margin:0;padding:0}
 #dp-main :is(p,blockquote,dd,li:not(.dp-check)):not(td *,th *){max-width:70ch}
 .dp-sec{scroll-margin-top:64px}
 .dp-sec>h2{display:flex;align-items:center;gap:6px}
-.dp-fold{background:none;border:0;color:var(--faint);padding:2px;margin-left:-22px;width:20px;height:20px;
+.dp-fold{background:none;border:0;color:var(--faint);padding:2px;margin-left:-26px;width:24px;height:24px;
   cursor:pointer;border-radius:4px;display:inline-flex;align-items:center;justify-content:center;flex:none}
 .dp-fold:hover{color:var(--fg);background:var(--card)}
 .dp-fold svg{transition:transform .15s}
@@ -280,6 +301,9 @@ body{max-width:none;margin:0;padding:0}
   border-radius:6px;background:var(--bg);color:var(--fg);font:500 var(--fs-3)/1 system-ui}
 .dp-pick:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 @media (max-width:599px){.dp-toc{display:none}.dp-pick{display:block}}
+/* The top strip scrolls sideways: its right edge fades, so a cut link
+   reads as "more this way", not as the end. */
+@media (max-width:979px){.dp-toc{-webkit-mask-image:linear-gradient(to right,#000 calc(100% - 32px),transparent);mask-image:linear-gradient(to right,#000 calc(100% - 32px),transparent);padding-right:24px}}
 @media (min-width:980px){
   #dp-shell{grid-template-columns:236px minmax(0,1fr)}
   #dp-rail{height:100vh;box-sizing:border-box;flex-direction:column;align-items:stretch;gap:10px;
@@ -368,7 +392,7 @@ body{max-width:none;margin:0;padding:0}
 
 /* ---- file trees ---- */
 .dp-files{margin:8px 0;font-size:var(--fs-3)}
-.dp-files>summary{cursor:pointer;color:var(--dim);list-style:none;display:flex;gap:8px;align-items:baseline;padding:2px 0}
+.dp-files>summary{cursor:pointer;color:var(--dim);list-style:none;display:flex;gap:8px;align-items:center;padding:2px 0;min-height:24px;box-sizing:border-box}
 .dp-files>summary::-webkit-details-marker,.dp-tree summary::-webkit-details-marker{display:none}
 .dp-files>summary::before,.dp-tree summary::before{content:"";width:5px;height:5px;border-right:1.5px solid var(--faint);
   border-bottom:1.5px solid var(--faint);transform:rotate(-45deg);margin:0 3px 2px 1px;transition:transform .12s;flex:none;align-self:center}
@@ -379,7 +403,7 @@ body{max-width:none;margin:0;padding:0}
 .dp-files[open] .dp-files-peek{display:none}
 .dp-n{font:500 var(--fs-1)/1 var(--mono);color:var(--faint)}
 .dp-tree{list-style:none;margin:2px 0 2px 6px;padding-left:12px;border-left:1px solid var(--line)}
-.dp-tree summary{cursor:pointer;list-style:none;display:flex;align-items:center;gap:6px;padding:1px 0}
+.dp-tree summary{cursor:pointer;list-style:none;display:flex;align-items:center;gap:6px;padding:1px 0;min-height:24px;box-sizing:border-box}
 .dp-dir{font:var(--fs-3)/1.5 var(--mono);color:var(--dim)}
 .dp-leaf{font:var(--fs-3)/1.6 var(--mono)}
 .dp-files1{font-size:var(--fs-3);margin:8px 0;display:flex;gap:8px;align-items:baseline;min-width:0}
@@ -712,7 +736,13 @@ addEventListener("message", function (e) {
   window.addEventListener("hashchange", unpin);
   document.addEventListener("click", function (e) {
     var a = e.target && e.target.closest && e.target.closest('a[href^="#"]');
-    if (a && !e.defaultPrevented) unpin();
+    if (a && !e.defaultPrevented) {
+      unpin();
+      // A link to a card inside a folded run (the Heads Up's steps) opens
+      // the run first, so the browser's own scroll lands on it.
+      var t = a.getAttribute("href").length > 1 && document.getElementById(a.getAttribute("href").slice(1));
+      if (t) reveal(t);
+    }
   });
   window.addEventListener("touchmove", unpin, { passive: true });
   document.addEventListener("mousedown", function (e) { if (e.target === document.documentElement) unpin(); });

@@ -14,6 +14,7 @@ import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
 import http from "node:http";
+import vm from "node:vm";
 import { execSync, spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { verdict } from "./lib/evidence.mjs";
@@ -27,6 +28,14 @@ import { sections } from "../tools/probe_sections.mjs";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const V = process.argv.includes("-v");
 const { want } = await sections(import.meta.url, { label: "deep-plan probe" });
+
+// Every inline script in an export must parse: a stray quote inside the
+// template literal once killed the whole annotation script.
+function scriptsParse(html) {
+  return [...html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/g)].every(m => {
+    try { new vm.Script(m[1]); return true; } catch (e) { console.error("  script does not parse:", e.message); return false; }
+  });
+}
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "dp-probe-"));
 const ENV = {
   ...process.env,
@@ -1585,6 +1594,7 @@ const art1 = fs.readFileSync(artPath, "utf8");
 cli("export-artifact", spec.slug, "--json");
 ok("export-artifact is deterministic (byte-identical on re-run)",
   fs.readFileSync(artPath, "utf8") === art1);
+ok("export-artifact: every inline script parses", scriptsParse(art1));
 ok("exported page has no base64 mermaid embed", !/data:text\/javascript;base64/.test(art1));
 ok("exported page uses native pre.mermaid", art1.includes('<pre class="mermaid">'));
 ok("exported page wears the synced palette and roles, with no raw palette of its own",
@@ -7779,6 +7789,7 @@ if (want("landed: commits, PRs and the live copy")) {
     /ask the person first/.test(meta.note), r.stdout + r.stderr);
   lcli("export-artifact", "landed-1", "--mode", "live", "--json");
   ok("export-artifact --mode live: the same state gives the same bytes", fs.readFileSync(meta.path, "utf8") === live);
+  ok("export-artifact --mode live: every inline script parses", scriptsParse(live));
   const keyJson = JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_KEYS_DIR, "landed-1.key.json"), "utf8"));
   ok("export-artifact --mode live: carries no quiz or key material",
     s.quiz.flatMap(q => [q.prompt, q.why, ...q.options]).concat(Object.values(keyJson.answers).map(a => a.why)).every(x => !live.includes(x.slice(0, 24))));
