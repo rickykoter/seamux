@@ -460,6 +460,7 @@ fn log_line(e: &Event) -> Option<String> {
         Body::Queued { id, text, held, .. } => format!("{} {id}: {}", if *held { "held" } else { "queued" }, clip(text, 80)),
         Body::Unqueued { id, sent } => format!("{} {id}", if *sent { "dequeued" } else { "cancelled" }),
         Body::Note { text, .. } => format!("note: {}", clip(text, 100)),
+        Body::Informational { content, level } => format!("info{}: {}", level.as_deref().map(|l| format!(" ({l})")).unwrap_or_default(), clip(content, 100)),
         Body::Shell { id, cmd, state, code, .. } => format!("shell {id} {state}{}: {}", code.map(|c| format!(" ({c})")).unwrap_or_default(), clip(cmd, 80)),
         Body::Aside { id, state, question, .. } => format!("aside {id} {state}: {}", clip(question, 80)),
         Body::Task { phase, task_id, description, .. } => format!("task {phase} {task_id} {}", clip(description, 60)),

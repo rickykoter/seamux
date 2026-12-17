@@ -85,6 +85,7 @@ export type Item =
   | Tool
   | { k: "hooks"; key: string; chips: { id: string; name: string; event: string; outcome: string }[] }
   | { k: "note"; key: string; text: string }
+  | { k: "info"; key: string; content: string; level: string }
   | { k: "compact"; key: string; trigger: string; pre: number; post: number }
   | { k: "card"; key: string; request_id: string; ev: Ev; state: "waiting" | "answered" | "withdrawn"; by: string; answer?: Record<string, unknown> }
   /** A turn that did not complete, or (status "api_error") an API error
@@ -281,7 +282,7 @@ function place(c: Chat, it: Item, parent?: unknown): string {
     // even when no user message preceded it (a subagent follow-up, say).
     // Checkpoints, end lines and feed separators stay outside that boundary.
     if (it.k === "user" || it.k === "resumed" || it.k === "gap" || it.k === "compact") c.turnClosed = false;
-    else if (c.turnClosed && it.k !== "ext" && it.k !== "end") {
+    else if (c.turnClosed && it.k !== "ext" && it.k !== "end" && it.k !== "info") {
       if (c.items.length) c.turnBreaks.add(it.key);
       c.turnClosed = false;
     }
@@ -807,6 +808,11 @@ function event(c: Chat, e: Ev, ch: Change): void {
     case "note":
       add({ k: "note", key: serial("note"), text: str(e.text) }, e.parent);
       return;
+    case "informational": {
+      const content = str(e.content).trim();
+      if (content) add({ k: "info", key: serial("info"), content, level: str(e.level) });
+      return;
+    }
     case "shell":
       shellEvent(c, e, ch);
       return;
@@ -1153,6 +1159,21 @@ export function endText(status: string, reason: string, result: string, code = 0
   if (status === "limited") return api ? apiErrorText("rate_limit", code, result) : `Usage limit reached${result ? `: ${result}` : "."}`;
   if (api) return apiErrorText("", code, result);
   return `The turn failed${reason && reason !== "error" ? ` (${reason.replace(/_/g, " ")})` : ""}${result ? `: ${result}` : "."}`;
+}
+
+/** Visual tone for an informational card from its level word. */
+export function infoTone(level: string): "info" | "warn" | "bad" {
+  const l = level.trim().toLowerCase();
+  if (l === "error" || l === "critical") return "bad";
+  if (l === "warning" || l === "warn") return "warn";
+  return "info";
+}
+
+/** Display label for an informational card's level, or "Notice" when none was given. */
+export function infoLabel(level: string): string {
+  const l = level.trim();
+  if (!l) return "Notice";
+  return l.charAt(0).toUpperCase() + l.slice(1).toLowerCase();
 }
 
 /** What Enter does in the composer: send the text, keep it as a new line

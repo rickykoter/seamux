@@ -10,13 +10,14 @@ import { mdBlocks, type Block, type Span } from "./bosun_model";
 import "./chat.css";
 import {
   stableCut, textEdit, keyedDiff, toolShape, cardShape, nextPinned, REPIN_GAP, type CardShape, type Question,
-  apply, contextGauge, oldRelay, settled, clipOutput, composerKey, endText, tokens, permissionChoices, denyResponse, oldestWaiting, pinnedWaiting, waitingPosition, answeredCount, questionsOf, questionResponse,
+  apply, contextGauge, oldRelay, settled, clipOutput, composerKey, endText, infoTone, infoLabel, tokens, permissionChoices, denyResponse, oldestWaiting, pinnedWaiting, waitingPosition, answeredCount, questionsOf, questionResponse,
   hookParts, hookGroups, answerWords, answerPicks, refusedHook, slashMatches, slashRoute, BTW, modeName, modelName, pillModes, PILL_MODELS, type Choice, type SlashItem, fresh, heldLine, queueCount, noteText, toolDiff, toolState, toolSummary,
   groupTurns, activitySummary, isEmptyThinking, busyWord, rawName, type ActivitySummary, type Turn,
   type Chat, type Ev, type ExtItem, type Item, type Line, type Tool,
 } from "./chat_model";
 import { chatTurns } from "./chat_turns";
 import { PromptEngineerControl } from "./chat_prompt_menu";
+import { ChatSelectionMenu } from "./chat_selection_menu";
 import { GLYPH, ShellPart } from "./chat_shell_view";
 import { AsidePart } from "./chat_aside";
 import { LanesView } from "./chat_lanes";
@@ -539,6 +540,8 @@ export class ChatView {
   private cmdBtn = el("button", "chat-cmdbtn");
   /** Prompt-engineer button and mindset menu in the composer row. */
   private promptEng: PromptEngineerControl;
+  /** Selection hover menu (Copy / Quote) for highlighted text in the feed. */
+  private selMenu: ChatSelectionMenu;
   // ---- hooks for the workflow views (chat_rail.ts, chat_cards.ts) ----
   /** Above the feed: the phase rail goes here. */
   readonly top = el("div", "chat-top");
@@ -784,6 +787,11 @@ export class ChatView {
         this.drawHint();
       },
     });
+    this.selMenu = new ChatSelectionMenu({
+      feed: this.feed,
+      canQuote: () => !this.box.disabled && this.box.offsetParent !== null,
+      quote: (text) => this.draft(text),
+    });
     this.lanes = new LanesView({
       item: (it) => this.item(it),
       update: (was, it) => this.updateNode(was, it),
@@ -906,7 +914,7 @@ export class ChatView {
     });
     this.feedRow.prepend(this.feed);
     this.wp.rail.append(this.find.ticks);
-    this.el.append(this.top, this.find.el, this.feedRow, this.dock);
+    this.el.append(this.top, this.find.el, this.feedRow, this.dock, ...this.selMenu.nodes());
     this.feed.addEventListener("scroll", () => {
       if (this.holdTo !== null) return;
       const f = this.feed;
@@ -1119,6 +1127,7 @@ export class ChatView {
       this.cmdModes.set(this.surface, this.cmdMode);
     }
     this.shell.closeMenu();
+    this.selMenu.close();
     this.surface = "";
     this.opened = new Set();
     this.resuming = false;
@@ -1927,6 +1936,7 @@ export class ChatView {
       this.setCmd(false);
     }
     this.box.value = this.box.value.trim() ? `${this.box.value.replace(/\s+$/, "")}\n\n${text}` : text;
+    this.drawSend();
     this.grow();
     this.drawHint();
     this.box.focus();
@@ -1990,6 +2000,8 @@ export class ChatView {
         return this.patchHooks(raw, it);
       case "note":
         return raw.classList.contains("chat-note") || raw.classList.contains("chat-note-fold");
+      case "info":
+        return raw.classList.contains("chat-info");
       case "card":
         return this.patchCard(raw, it);
       case "shell":
@@ -2028,6 +2040,11 @@ export class ChatView {
         const long = t.split("\n").length > 4 || t.length > 400;
         if (!long) return el("div", "chat-note", t);
         return this.fold(it.key, "chat-note-fold", [el("span", "", t.split("\n")[0].slice(0, 120))], () => [el("div", "chat-note", t)]);
+      }
+      case "info": {
+        const d = el("div", `chat-info ${infoTone(it.level)}`);
+        d.append(el("span", "chat-info-level", infoLabel(it.level)), el("div", "chat-info-body", it.content));
+        return d;
       }
       case "compact":
         return el("div", "chat-sep", `Compacted${it.trigger === "auto" ? " automatically" : ""} · ${it.pre.toLocaleString()} tokens before`);
