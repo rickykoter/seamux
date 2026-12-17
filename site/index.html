@@ -276,7 +276,15 @@
   .jury .ph.screen svg.badge { width: 84px; height: 84px; }
   @media (hover: hover) and (pointer: fine) { .jury .ph.screen:hover .in { transform: scale(1.015); } }
   .feature { margin-top: 44px; background: #fff; color: var(--ink); border: 3px solid var(--navy); border-radius: 22px; padding: 26px; }
-  .feature .lanes { margin-top: 0; grid-template-columns: repeat(3, 1fr); gap: 26px 28px; align-items: start; }
+  .feature .lanes { margin-top: 0; grid-template-columns: repeat(3, 1fr); gap: 30px 32px; align-items: start; }
+  .feature .lane p { margin: 0 0 12px; font-size: 16px; line-height: 1.55; color: var(--ink); }
+  .feature .lane p.q { margin: 2px 0 8px; font: 800 20px/1.25 var(--display); color: var(--navy); text-wrap: balance; }
+  .feature .lane code { font: .9em var(--mono); background: #eaf4f9; padding: 0 4px; border-radius: 4px; }
+  .ex { margin: 4px 0 14px; }
+  .ex pre { margin: 0; padding: 12px 14px; overflow-x: auto; background: #2d353b; color: #d3c6aa; border-left: 5px solid var(--lane); border-radius: 10px; font: 12.5px/1.6 var(--mono); }
+  .ex pre b { color: #fff; font-weight: 700; }
+  .ex .y { color: #dbbc7f; } .ex .g { color: #b1c88e; } .ex .r { color: #f0b0b1; }
+  .ex figcaption { margin-top: 6px; font: 600 14px/1.45 var(--sans); color: var(--muted); }
   @media (max-width: 1000px) { .jury .lead { grid-template-columns: 1fr; gap: 28px; } }
   @media (max-width: 900px) { .feature .lanes { grid-template-columns: 1fr; } }
   @media (max-width: 620px) { .feature { padding: 16px; margin-top: 32px; } .jury .ph.screen svg.badge { width: 54px; height: 54px; } }
@@ -523,10 +531,52 @@
 <section class="jury on-navy" id="proof" aria-labelledby="proof-h">
   <div class="wrap">
     <div class="lead">
-      <div class="head"><div class="kicker">THE JURY ROOM</div><h2 class="big rv" id="proof-h">How it knows it’s done</h2><p class="lede"><b>This is what’s getting most of our development right now: work you can hand off, because the agent has to prove it.</b> An agent that writes the code, writes the tests and decides that they pass is grading its own exam.</p><p class="flen">A technical film · 5 min 26 s</p></div>
+      <div class="head"><div class="kicker">THE JURY ROOM</div><h2 class="big rv" id="proof-h">How it knows it’s done</h2><p class="lede"><b>Most of our development is going here: work you can hand to an agent and trust when it comes back.</b> If the agent that wrote the code also writes the tests and tells you they pass, it’s grading its own exam. deep-plan asks three questions instead.</p><p class="flen">A technical film · 5 min 26 s</p></div>
       <button class="ph screen rv" type="button" data-readme="deep-plan/README.md#scenarios-a-judge-that-uses-the-change" data-dive="Scenarios in the deep-plan README" data-kind="film" data-title="How it knows it’s done" data-src="media/proof.mp4" data-poster="assets/proof.jpg" aria-label="Play How it knows it’s done, 5 minutes 26 seconds" aria-haspopup="dialog"><span class="in"><span class="glass" style="--poster:url(assets/proof.jpg)"></span><svg class="badge" aria-hidden="true"><use href="#play"/></svg></span></button>
     </div>
-    <div class="feature rv"><div class="lanes"><div class="lane" style="--lane:#e2383f"><h4><i aria-hidden="true">1</i>Scenarios</h4><ul><li>A separate writer drafts walkthroughs from the approved plan, before any code is written, into a folder the building agent cannot read.</li><li>Each check has a label and an expectation. The builder may see the label and never the expectation, so it cannot write code to the answer.</li><li>A different model judges them by using the change, in a throwaway worktree at <code>HEAD</code>.</li><li>A miss comes back with a score and a cause: product, harness, scenario or unbacked. Three failures in a row block the increment.</li></ul></div><div class="lane" style="--lane:#1f4e9a"><h4><i aria-hidden="true">2</i>Evidence</h4><ul><li>A check counts as met only if the judge kept proof: screenshots for a page (usually with a recording), commands with their output and exit codes for a CLI.</li><li>You watch the judge’s own recording. Each screenshot seeks the video to its moment.</li><li>On a retry, passes carry over with the commit they were judged on. Before a plan like this delivers, one full run judges every scenario again at <code>HEAD</code>. A family parent leaves that to its children.</li><li>A walkthrough that proved a feature can be promoted to a regression test.</li></ul></div><div class="lane" style="--lane:#f2c230"><h4><i aria-hidden="true">3</i>Policy</h4><ul><li>Every path gets one of four levels: supervised, auto-go, auto-pr or auto-merge. A change takes the lowest level of any file it touches.</li><li>The policy is read from the base branch, so a branch cannot raise its own level. One that cannot be read means supervised.</li><li>Before it merges, ship checks the scenarios, the base, the head commit, conflicts and CI again, then merges pinned to the judged commit.</li><li><code>observe</code> records what a higher level would have done, so you can read that before you grant it.</li></ul></div></div></div>
+    <div class="feature rv"><div class="lanes">
+      <div class="lane" style="--lane:#e2383f"><h4><i aria-hidden="true">1</i>Scenarios</h4>
+        <p class="q">Did it do what the plan said?</p>
+        <p>Before any code is written, a second model reads the plan you approved and writes down how a person would try the change. Each check has a name and an expected result. The agent doing the work sees the names, never the results, so it can’t build to the answer.</p>
+        <figure class="ex"><pre><b>A code counts once per order</b>
+Open checkout. Apply WELCOME10.
+Apply it again.
+
+discount applies
+  <span class="y">total drops from $32.40 to $29.16</span>
+one coupon per order
+  <span class="y">second Apply leaves it at $29.16</span>
+says why on repeat
+  <span class="y">page reads “already applied”</span></pre><figcaption>The builder sees the names. Only the judge sees the yellow lines.</figcaption></figure>
+        <p>When the work is done, another model opens the app and tries it. A miss comes back as a score and a short reason, not the answer. Three misses in a row and that step of the plan stops.</p>
+      </div>
+      <div class="lane" style="--lane:#1f4e9a"><h4><i aria-hidden="true">2</i>Evidence</h4>
+        <p class="q">How do we know?</p>
+        <p>A check passes only if the judge kept proof. For a web page that’s a screenshot after every step, usually with a video. For a command line tool, it’s every command with its output.</p>
+        <figure class="ex"><pre><b>s2/</b>
+  video.webm      the whole visit
+  01-open.png     0:00
+  02-applied.png  0:02
+  03-twice.png    0:03
+  walk.log        what the page said
+<b>s3/</b>
+  <span class="r">(nothing kept)  counts as a miss</span></pre><figcaption>What the judge kept for two scenarios.</figcaption></figure>
+        <p>You can watch the judge’s video yourself; the film’s poster is one. Old passes carry over while you iterate, but nothing merges by itself until every scenario passes again on the final commit. A walkthrough that worked can become a regression test with one command.</p>
+      </div>
+      <div class="lane" style="--lane:#f2c230"><h4><i aria-hidden="true">3</i>Policy</h4>
+        <p class="q">How far can it go without you?</p>
+        <p>You decide, folder by folder, where the agent has to stop and wait for you: at every step, at the pull request, or not at all.</p>
+        <figure class="ex"><pre><b>.seamux/policy.json</b>
+{ "default": <span class="y">"auto-pr"</span>,
+  "paths": [
+    { "match": "docs/**",
+      "level": <span class="g">"auto-merge"</span> },
+    { "match": "src/payments/**",
+      "level": <span class="r">"supervised"</span> }
+  ] }</pre><figcaption>Docs merge themselves. Payments wait for you at every step. Everything else stops at a pull request. A change that touches docs and payments waits at every step.</figcaption></figure>
+        <p>The rules are read from the branch you merge into, never from the agent’s own branch, so it can’t give itself more room. Before it merges, it checks everything again and merges only the commit that was judged. Not ready to trust a level? Set <code>observe</code>, and it writes down what it would have done.</p>
+      </div>
+    </div></div>
   </div>
 </section>
 
