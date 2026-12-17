@@ -60,14 +60,16 @@ ${dg.simple ? `<div class="dp-dg-view" data-view="simple">${pre(dg.simple)}</div
 // and in data-file (so the served page still opens it in VS Code). Single-child
 // directory chains collapse into one row, and top-level directories open with
 // the tree. A lone file needs no toggle.
-export function fileTreeHtml(files) {
+// `lead` goes before the count, for a list that is not the increment's own
+// files ("edited outside this increment's files: 14 files").
+export function fileTreeHtml(files, { lead = "" } = {}) {
   files = (files || []).filter(Boolean);
   if (!files.length) return "";
   const base = f => f.replace(/\/+$/, "").split("/").pop();
   const leaf = f => `<span class="dp-path" data-file="${esc(f)}" title="${esc(f)}">${esc(base(f))}</span>`;
   if (files.length === 1) {
     const dir = files[0].includes("/") ? files[0].slice(0, files[0].lastIndexOf("/") + 1) : "";
-    return `<p class="dp-files1"><span class="dp-files-n">1 file:</span> ${leaf(files[0])}${dir ? ` <span class="dp-files-peek">${esc(dir)}</span>` : ""}</p>`;
+    return `<p class="dp-files1"><span class="dp-files-n">${esc(lead)}1 file:</span> ${leaf(files[0])}${dir ? ` <span class="dp-files-peek">${esc(dir)}</span>` : ""}</p>`;
   }
   const root = { dirs: new Map(), files: [] };
   for (const f of files) {
@@ -97,7 +99,7 @@ export function fileTreeHtml(files) {
     return rows.join("");
   };
   const peek = files.slice(0, 3).map(base).join(" · ") + (files.length > 3 ? " …" : "");
-  return `<details class="dp-files"><summary><span class="dp-files-n">${files.length} files</span> <span class="dp-files-peek">${esc(peek)}</span></summary>` +
+  return `<details class="dp-files"><summary><span class="dp-files-n">${esc(lead)}${files.length} files</span> <span class="dp-files-peek">${esc(peek)}</span></summary>` +
     `<ul class="dp-tree">${walk(root, 0)}</ul></details>`;
 }
 
@@ -117,7 +119,74 @@ export function surfaceClose(foot = "") {
   return `</main><aside id="dp-margin" aria-label="comments"></aside>${foot}</div>`;
 }
 
-export const SURFACE_CSS = `<style>
+// The Heads Up (deep_plan.mjs headsUpHtml): on the working page, and inlined
+// in the live copy, which has no SURFACE_CSS.
+export const HU_CSS = `
+.dp-hu{border:1px solid var(--line);border-radius:12px;background:var(--card2);padding:16px 18px 12px;margin:6px 0 18px}
+.dp-hu-rail{display:grid;grid-template-columns:repeat(var(--steps),minmax(0,1fr));position:relative}
+.dp-hu-rail::before{content:"";position:absolute;left:calc(50% / var(--steps));right:calc(50% / var(--steps));top:15px;height:3px;background:var(--line2);border-radius:2px}
+.dp-hu-step{position:relative;display:flex;flex-direction:column;align-items:center;gap:2px;text-align:center;color:inherit;
+  text-decoration:none;padding:0 4px 4px;border-radius:8px;min-width:0}
+.dp-hu-step:hover{background:var(--card3);text-decoration:none}
+.dp-hu-step:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.dp-hu-node{--c:var(--faint);min-width:32px;height:32px;padding:0 6px;border-radius:16px;display:grid;place-items:center;grid-auto-flow:column;gap:4px;
+  font:700 var(--fs-3)/1 inherit;border:2px solid var(--c);background:var(--bg);color:var(--c);margin-bottom:4px;box-sizing:border-box}
+.dp-hu-step[data-status="done"] .dp-hu-node{--c:var(--good);background:var(--good);color:var(--bg)}
+.dp-hu-step[data-status="working"] .dp-hu-node{--c:var(--accent);color:var(--accent-t)}
+.dp-hu-step[data-status="authorized"] .dp-hu-node{--c:var(--warn);color:var(--warn-t)}
+.dp-hu-step[data-status="blocked"] .dp-hu-node{--c:var(--bad);color:var(--bad-t)}
+.dp-hu-step[aria-current="step"] .dp-hu-node{box-shadow:0 0 0 4px color-mix(in srgb,var(--accent) 30%,transparent)}
+.dp-hu-run .dp-hu-node{padding:0 12px;font-size:var(--fs-2)}
+.dp-hu-t{font-size:var(--fs-2);line-height:1.3;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dp-hu-m{font-size:var(--fs-1);color:var(--faint);display:flex;gap:4px;align-items:center;justify-content:center}
+.dp-hu-m .dp-mark{width:11px;height:11px}
+.dp-hu-line{display:flex;gap:2px;margin-top:10px}
+.dp-hu-line a{flex:1;height:6px;border-radius:3px;background:var(--card3)}
+.dp-hu-line a[data-status="done"]{background:var(--good)}
+.dp-hu-line a[data-status="working"]{background:var(--accent)}
+.dp-hu-line a[data-status="authorized"]{background:var(--warn)}
+.dp-hu-line a[data-status="blocked"]{background:var(--bad)}
+.dp-hu-line a.dp-hu-cur{outline:2px solid var(--accent-t);outline-offset:1px}
+.dp-hu-sum{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;font-size:var(--fs-2);
+  margin-top:12px;padding-top:10px;border-top:1px solid var(--line)}
+.dp-hu-lane{display:grid;grid-template-columns:150px minmax(0,1fr) 64px;gap:12px;align-items:center;padding:6px 0;font-size:var(--fs-2)}
+.dp-hu-me{background:var(--card3);border-radius:8px;padding:10px 8px;margin:2px -8px}
+.dp-hu-me .dp-hu-step:hover{background:var(--card2)}
+.dp-hu-nm{font-family:var(--mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dp-hu-role{font-size:var(--fs-1);color:var(--faint);margin-left:6px;font-family:inherit}
+.dp-hu-frac{text-align:right;color:var(--faint)}
+.dp-hu-dots{display:flex;gap:4px;flex-wrap:wrap}
+.dp-hu-dots a{width:11px;height:11px;border-radius:50%;border:1.5px solid var(--faint);box-sizing:border-box}
+.dp-hu-dots a[data-status="done"]{background:var(--good);border-color:var(--good)}
+.dp-hu-dots a[data-status="working"]{background:var(--accent);border-color:var(--accent)}
+.dp-hu-dots a[data-status="authorized"]{border-color:var(--warn)}
+.dp-hu-dots a[data-status="blocked"]{background:var(--bad);border-color:var(--bad)}
+.dp-hu-famd{margin-top:8px;font-size:var(--fs-2)}
+.dp-hu-famd>summary{cursor:pointer;color:var(--dim)}
+/* ---- commits and pull requests (lib/landed.mjs) ---- */
+.dp-commits{margin:8px 0;font-size:var(--fs-3)}
+.dp-commits>summary{cursor:pointer;list-style:none;display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:2px 0}
+.dp-commits>summary::-webkit-details-marker{display:none}
+.dp-commits>summary::before{content:"";width:5px;height:5px;border-right:1.5px solid var(--faint);
+  border-bottom:1.5px solid var(--faint);transform:rotate(-45deg);margin:0 3px 2px 1px;transition:transform .12s;flex:none}
+.dp-commits[open]>summary::before{transform:rotate(45deg);margin-bottom:4px}
+.dp-commit-list{list-style:none;margin:2px 0 2px 6px;padding-left:12px;border-left:1px solid var(--line)}
+.dp-commit-list li{padding:1px 0;line-height:1.5}
+.dp-commit-list a{text-decoration:none}
+.dp-commit-list a code{color:var(--accent-t)}
+.dp-commit-list a:hover code{text-decoration:underline}
+.dp-commits-none{font-size:var(--fs-3);margin:8px 0}
+.dp-pr{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line2);border-radius:999px;padding:1px 9px;
+  font-size:var(--fs-2);color:var(--fg);background:var(--card2);text-decoration:none;white-space:nowrap}
+.dp-pr:hover{border-color:var(--accent)}
+.dp-pr:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.dp-pr-dot{width:7px;height:7px;border-radius:50%;background:var(--accent)}
+.dp-pr-merged .dp-pr-dot{background:var(--good)}
+.dp-pr-closed .dp-pr-dot{background:var(--bad)}
+.dp-pr-draft .dp-pr-dot{background:var(--faint)}
+.dp-oos .dp-files-n{color:var(--warn-t)}
+@media (max-width:640px){.dp-hu-t{display:none}.dp-hu-lane{grid-template-columns:1fr 48px}.dp-hu-lane .dp-hu-body{grid-column:1/-1;grid-row:2}}`;
+export const SURFACE_CSS = `<style>${HU_CSS}
 body{max-width:none;margin:0;padding:0}
 #dp-shell{position:relative;display:grid;grid-template-columns:minmax(0,1fr)}
 #dp-main{min-width:0;width:100%;max-width:820px;margin:0 auto;padding:22px 22px 120px 28px;box-sizing:border-box}
@@ -281,6 +350,7 @@ body{max-width:none;margin:0;padding:0}
 .dp-leaf{font:var(--fs-3)/1.6 var(--mono)}
 .dp-files1{font-size:var(--fs-3);margin:8px 0;display:flex;gap:8px;align-items:baseline;min-width:0}
 .dp-files1 .dp-path{font:var(--fs-3)/1.5 var(--mono)}
+
 
 /* ---- diagrams ---- */
 .dp-dg{margin:14px 0 22px;border:1px solid var(--line);border-radius:10px;background:var(--card2);overflow:hidden}
