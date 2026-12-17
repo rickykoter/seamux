@@ -18,6 +18,12 @@ When you drop or paste a video recording into Regatta chat (or point Claude at a
 | 2 | `avfoundation` | macOS built-in `swift` (AVFoundation + CoreGraphics) | Hardware-accelerated frame extraction, luma-diff dedup, timestamped contact sheets (compiled binary cached in `/tmp/seamux-spyglass`) |
 | 3 | `fallback` | macOS built-in `mdls` + `qlmanage` | Metadata probe + single QuickLook poster thumbnail |
 
+## Install
+
+```
+/plugin install spyglass --marketplace rickykoter/seamux
+```
+
 ## Usage
 
 ```bash

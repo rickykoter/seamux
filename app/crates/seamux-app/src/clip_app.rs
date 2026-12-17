@@ -124,11 +124,14 @@ fn tiff_to_png(tiff: &[u8], dir: &Path) -> Result<Vec<u8>, String> {
     }
 }
 
-/// What the pasteboard holds now, read in the order that is right for a
-/// terminal: files first (Finder puts their icon and name on too), then text
+/// What the pasteboard holds now. For a terminal (`prefer_image = false`),
+/// files come first (Finder puts their icon and name on too), then text
 /// (a spreadsheet's cells come with a picture of themselves), then an image.
+/// For chat image pastes (`prefer_image = true`), files still come first, then
+/// PNG/TIFF image data before plain text (so Copy Image from a browser or
+/// Slack attaches the image rather than its URL/alt text).
 #[cfg(target_os = "macos")]
-fn read() -> Result<Clip, String> {
+fn read(prefer_image: bool) -> Result<Clip, String> {
     use objc2_app_kit::{NSPasteboard, NSPasteboardTypeFileURL, NSPasteboardTypePNG, NSPasteboardTypeString, NSPasteboardTypeTIFF};
 
     let pb = NSPasteboard::generalPasteboard();
@@ -145,15 +148,25 @@ fn read() -> Result<Clip, String> {
     if !paths.is_empty() {
         return Ok(Clip::Files { paths });
     }
-    if let Some(s) = pb.stringForType(unsafe { NSPasteboardTypeString }) {
-        let text = s.to_string();
-        if !text.is_empty() {
-            return Ok(Clip::Text { text });
+    if !prefer_image {
+        if let Some(s) = pb.stringForType(unsafe { NSPasteboardTypeString }) {
+            let text = s.to_string();
+            if !text.is_empty() {
+                return Ok(Clip::Text { text });
+            }
         }
     }
     let png = pb.dataForType(unsafe { NSPasteboardTypePNG }).map(|d| d.to_vec());
     let tiff = if png.is_none() { pb.dataForType(unsafe { NSPasteboardTypeTIFF }).map(|d| d.to_vec()) } else { None };
     if png.is_none() && tiff.is_none() {
+        if prefer_image {
+            if let Some(s) = pb.stringForType(unsafe { NSPasteboardTypeString }) {
+                let text = s.to_string();
+                if !text.is_empty() {
+                    return Ok(Clip::Text { text });
+                }
+            }
+        }
         return Ok(Clip::Empty);
     }
     let dir = paste_dir();
@@ -173,15 +186,16 @@ fn read() -> Result<Clip, String> {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn read() -> Result<Clip, String> {
+fn read(_prefer_image: bool) -> Result<Clip, String> {
     Ok(Clip::Empty)
 }
 
-/// The pasteboard, as a native pane should paste it (see Clip).
+/// The pasteboard, as a native pane or chat composer should paste it (see Clip).
 #[tauri::command]
-pub async fn clip_read() -> Result<Clip, String> {
+pub async fn clip_read(prefer_image: Option<bool>) -> Result<Clip, String> {
+    let pref = prefer_image.unwrap_or(false);
     // AppKit's pasteboard is safe off the main thread for reading.
-    tauri::async_runtime::spawn_blocking(read).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || read(pref)).await.map_err(|e| e.to_string())?
 }
 
 /// Largest decoded image Claude accepts (matches crew_core::chat::turns::IMAGE_MAX).

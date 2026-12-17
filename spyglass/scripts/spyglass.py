@@ -39,10 +39,9 @@ def die(msg: str, code: int = 1) -> None:
 
 
 def fmt_ts(seconds: float) -> str:
-    s = max(0.0, float(seconds))
-    mins = int(s) // 60
-    rem = s - mins * 60
-    return f"{mins}:{rem:04.1f}"
+    tenths = round(max(0.0, float(seconds)) * 10)
+    mins, rem_tenths = divmod(tenths, 600)
+    return f"{mins}:{rem_tenths / 10.0:04.1f}"
 
 
 def video_work_dir(video: Path) -> Path:
@@ -172,15 +171,28 @@ def ffmpeg_sheet(video: Path, out: Path, max_frames: int, cols: int, tile_w: int
 
     tile_paths: list[Path] = []
     manifest = []
-    for idx, ts in enumerate(timestamps):
-        tpath = tmp_dir / f"t-{idx:03d}.jpg"
+    for ts in timestamps:
+        next_idx = len(tile_paths)
+        tpath = tmp_dir / f"t-{next_idx:03d}.jpg"
         label = fmt_ts(ts)
-        # Escape colons for ffmpeg drawtext if available; fall back cleanly without drawtext.
+        badge = f"#{next_idx + 1} {label}".replace(":", r"\:")
+        vf_badge = (
+            f"scale={tile_w}:-2,"
+            f"drawtext=text='{badge}':x=6:y=6:fontsize=14:fontcolor=white:box=1:boxcolor=black@0.72:boxborderw=4"
+        )
         p = run([
             "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
             "-ss", f"{ts:.3f}", "-i", str(video), "-frames:v", "1",
-            "-vf", f"scale={tile_w}:-2", "-q:v", "4", str(tpath),
+            "-vf", vf_badge, "-q:v", "4", str(tpath),
         ], check=False)
+        if p.returncode != 0 or not tpath.exists():
+            # Retry without drawtext in case ffmpeg was built without libfreetype.
+            tpath.unlink(missing_ok=True)
+            p = run([
+                "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                "-ss", f"{ts:.3f}", "-i", str(video), "-frames:v", "1",
+                "-vf", f"scale={tile_w}:-2", "-q:v", "4", str(tpath),
+            ], check=False)
         if p.returncode == 0 and tpath.exists():
             tile_paths.append(tpath)
             manifest.append({"index": len(tile_paths), "timestamp_s": round(ts, 2), "label": label})
@@ -213,13 +225,16 @@ def ffmpeg_sheet(video: Path, out: Path, max_frames: int, cols: int, tile_w: int
 
 def ffmpeg_frame(video: Path, out_dir: Path, max_edge: int, timestamps: list[float]) -> dict:
     out_dir.mkdir(parents=True, exist_ok=True)
+    dur = ffmpeg_probe(video)["duration_s"]
+    safe_max = max(0.0, dur - 0.02) if dur > 0 else None
     frames = []
     vf = f"scale='min({max_edge},iw)':'min({max_edge},ih)':force_original_aspect_ratio=decrease"
-    for idx, ts in enumerate(timestamps, 1):
+    for idx, raw_ts in enumerate(timestamps, 1):
+        ts = min(max(0.0, raw_ts), safe_max) if safe_max is not None else max(0.0, raw_ts)
         fpath = out_dir / f"frame-{idx:02d}-{ts:.2f}s.jpg"
         p = run([
             "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
-            "-ss", f"{max(0.0, ts):.3f}", "-i", str(video),
+            "-ss", f"{ts:.3f}", "-i", str(video),
             "-frames:v", "1", "-vf", vf, "-q:v", "3", str(fpath),
         ], check=False)
         if p.returncode != 0 or not fpath.exists():
@@ -317,7 +332,7 @@ def fallback_probe(video: Path) -> dict:
     }
 
 
-def fallback_poster(video: Path, out_dir: Path) -> dict:
+def fallback_poster(video: Path, out_dir: Path, sheet_out: Path | None = None) -> dict:
     out_dir.mkdir(parents=True, exist_ok=True)
     if not shutil.which("qlmanage"):
         die("no video backend available (install ffmpeg or Xcode Command Line Tools)")
@@ -325,6 +340,25 @@ def fallback_poster(video: Path, out_dir: Path) -> dict:
     thumb = out_dir / f"{video.name}.png"
     if p.returncode != 0 or not thumb.exists():
         die("qlmanage could not generate a poster thumbnail; install ffmpeg (`brew install ffmpeg`)")
+    if sheet_out is not None:
+        sheet_out.parent.mkdir(parents=True, exist_ok=True)
+        if sheet_out.suffix.lower() in (".jpg", ".jpeg") and shutil.which("sips"):
+            conv = run(["sips", "-s", "format", "jpeg", str(thumb), "--out", str(sheet_out)], check=False)
+            if conv.returncode != 0 or not sheet_out.exists():
+                shutil.copy2(thumb, sheet_out)
+        else:
+            shutil.copy2(thumb, sheet_out)
+        return {
+            "backend": "fallback",
+            "degraded": True,
+            "note": "Only a single QuickLook poster thumbnail was extracted; install ffmpeg (`brew install ffmpeg`) or Xcode Command Line Tools for timestamped frames.",
+            "video": str(video),
+            "duration_s": fallback_probe(video)["duration_s"],
+            "sheet_path": str(sheet_out),
+            "cols": 1,
+            "rows": 1,
+            "frames": [{"index": 1, "timestamp_s": 0.0, "label": "0:00.0"}],
+        }
     return {
         "backend": "fallback",
         "degraded": True,
@@ -407,6 +441,7 @@ def main(argv: list[str] | None = None) -> int:
             res = fallback_probe(video)
     elif args.cmd == "sheet":
         out = args.out or (video_work_dir(video) / "sheet.jpg")
+        out.parent.mkdir(parents=True, exist_ok=True)
         if backend == "ffmpeg":
             res = ffmpeg_sheet(video, out, args.max_frames, args.cols, args.tile_width, args.dedup)
         elif backend == "avfoundation":
@@ -415,7 +450,7 @@ def main(argv: list[str] | None = None) -> int:
                 str(args.max_frames), str(args.cols), str(args.tile_width), str(args.dedup),
             ])
         else:
-            res = fallback_poster(video, video_work_dir(video))
+            res = fallback_poster(video, video_work_dir(video), sheet_out=out)
     elif args.cmd == "frame":
         ts = parse_timestamps(args.at, args.start, args.end, args.count)
         out_dir = args.out_dir or (video_work_dir(video) / "frames")
