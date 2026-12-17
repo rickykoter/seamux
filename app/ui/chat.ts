@@ -11,7 +11,7 @@ import "./chat.css";
 import {
   stableCut, textEdit, keyedDiff, toolShape, cardShape, nextPinned, REPIN_GAP, type CardShape, type Question,
   apply, contextGauge, oldRelay, settled, clipOutput, composerKey, endText, infoTone, infoLabel, tokens, permissionChoices, denyResponse, oldestWaiting, pinnedWaiting, waitingPosition, answeredCount, questionsOf, questionResponse,
-  hookParts, hookGroups, answerWords, answerPicks, refusedHook, slashMatches, slashRoute, modeName, modelName, pillModes, PILL_MODELS, type Choice, type SlashItem, fresh, heldLine, queueCount, noteText, toolDiff, toolState, toolSummary,
+  hookParts, hookGroups, answerWords, answerPicks, refusedHook, slashMatches, slashRoute, BTW, modeName, modelName, pillModes, PILL_MODELS, type Choice, type SlashItem, fresh, heldLine, queueCount, noteText, toolDiff, toolState, toolSummary,
   groupTurns, activitySummary, isEmptyThinking, busyWord, rawName, type ActivitySummary, type Turn,
   type Chat, type Ev, type ExtItem, type Item, type Line, type Tool,
 } from "./chat_model";
@@ -19,6 +19,7 @@ import { chatTurns } from "./chat_turns";
 import { PromptEngineerControl } from "./chat_prompt_menu";
 import { ChatSelectionMenu } from "./chat_selection_menu";
 import { GLYPH, ShellPart } from "./chat_shell_view";
+import { AsidePart } from "./chat_aside";
 import { LanesView } from "./chat_lanes";
 import { blockBody, isSpawn, type LanesEntry } from "./chat_lanes_model";
 import { ringPart, stackPart } from "./chat_glyphs";
@@ -530,6 +531,8 @@ export class ChatView {
   onShell: () => void = () => {};
   /** Command mode: its runs' cards and Run on Claude's suggestions. */
   private shell: ShellPart;
+  /** /btw's side questions to the Bosun, and their cards. */
+  private aside: AsidePart;
   /** The composer runs what is typed in the chat's shell instead of
    *  sending it to Claude (`!` first, or the $ button). */
   private cmdMode = false;
@@ -754,6 +757,16 @@ export class ChatView {
       },
       this.el,
     );
+    this.aside = new AsidePart({
+      surface: () => this.surface,
+      cwd: () => this.cwd,
+      chat: () => this.c,
+      redraw: (k) => this.redraw(k),
+      touch: (k) => this.touch(k),
+      draft: (t) => this.draft(t),
+      note: (m) => this.onNote(m),
+      md: (box, text) => mdInto(box, text),
+    });
     this.cmdBtn.type = "button";
     this.cmdBtn.addEventListener("mousedown", (e) => e.preventDefault());
     this.cmdBtn.addEventListener("click", () => {
@@ -1034,6 +1047,8 @@ export class ChatView {
         await opened(act);
       }
     }
+    // A folded /btw aside opens for its answer.
+    this.aside.unfold(d.target);
     const node = this.nodes.get(d.target);
     const fold = node instanceof HTMLDetailsElement ? node : node?.querySelector<HTMLDetailsElement>(":scope > details");
     if (fold && !fold.open) {
@@ -1991,6 +2006,8 @@ export class ChatView {
         return this.patchCard(raw, it);
       case "shell":
         return this.shell.patch(raw, it);
+      case "aside":
+        return this.aside.patch(raw, it);
       default:
         return false;
     }
@@ -2056,6 +2073,8 @@ export class ChatView {
         return this.ext.draw?.(it, this.c) ?? el("div", "chat-ext-none");
       case "shell":
         return this.shell.draw(it);
+      case "aside":
+        return this.aside.draw(it);
     }
   }
 
@@ -3030,7 +3049,9 @@ export class ChatView {
   // ---- the slash menu ----
 
   private drawSlash(): void {
-    const items = !this.cmdMode && (document.activeElement === this.box || this.slash) ? slashMatches(this.c, this.box.value) : null;
+    const found = !this.cmdMode && (document.activeElement === this.box || this.slash) ? slashMatches(this.c, this.box.value) : null;
+    // A share's guest has no Bosun to ask: its /btw goes to Claude.
+    const items = found && !this.aside.available() ? found.filter((s) => s !== BTW) : found;
     if (!items || !items.length) {
       this.slash = null;
       this.slashEl.hidden = true;
@@ -3553,6 +3574,23 @@ export class ChatView {
       this.box.value = "";
       this.grow();
       this.onTerminal(text.trim());
+      return;
+    }
+    if (route.kind === "bosun" && this.aside.available()) {
+      // A side question: the Bosun answers it, and Claude never sees it.
+      if (!route.args) {
+        this.onNote("/btw takes a question: /btw who else is editing this file?");
+        return;
+      }
+      this.sending = true;
+      this.drawDock();
+      this.toEnd();
+      if (await this.aside.ask(route.args)) {
+        if (this.box.value === text) this.box.value = "";
+        this.grow();
+      }
+      this.sending = false;
+      this.drawDock();
       return;
     }
     if (route.kind === "pill") {

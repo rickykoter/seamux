@@ -652,3 +652,26 @@ fn a_shell_command_s_start_and_end_land_in_the_feed_and_replay_without_reaching_
     c.send(json!({"op": "shell", "id": "s2", "cmd": "  ", "state": "run"}));
     assert_eq!(c.reply("shell")["op"], "error");
 }
+
+#[test]
+fn a_bosun_aside_lands_in_the_feed_and_replays_without_reaching_claude() {
+    let s = sock();
+    let _r = start(&s);
+    let (mut c, _) = Client::hello(&s, json!({}));
+    c.send(json!({"op": "aside", "id": "b1", "question": "who else edits relay.rs?", "state": "asking"}));
+    assert_eq!(c.reply("aside")["op"], "ok");
+    let asking = c.event("aside", 5).expect("the ask");
+    assert_eq!((asking["id"].as_str(), asking["state"].as_str()), (Some("b1"), Some("asking")));
+    let src = json!([{"kind": "url", "ref": "https://github.com/o/r/pull/9", "label": "PR #9"}]);
+    c.send(json!({"op": "aside", "id": "b1", "question": "who else edits relay.rs?", "state": "answered", "answer": "dev/x, in PR #9.", "sources": src}));
+    assert_eq!(c.reply("aside")["op"], "ok");
+    let done = c.event("aside", 5).expect("the answer");
+    assert_eq!((done["answer"].as_str(), done["sources"][0]["label"].as_str()), (Some("dev/x, in PR #9."), Some("PR #9")));
+    assert!(c.drain(300).iter().all(|e| e["kind"] != "sent" && e["kind"] != "message_start"));
+    let (mut late, _) = Client::hello(&s, json!({}));
+    assert_eq!(late.drain(500).into_iter().filter(|e| e["kind"] == "aside").count(), 2);
+    c.send(json!({"op": "aside", "id": "b2", "question": "q", "state": "maybe"}));
+    assert_eq!(c.reply("aside")["op"], "error");
+    c.send(json!({"op": "aside", "id": "b2", "question": " ", "state": "asking"}));
+    assert_eq!(c.reply("aside")["op"], "error");
+}

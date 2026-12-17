@@ -99,6 +99,7 @@ export type Item =
   | { k: "gap"; key: string }
   | { k: "raw"; key: string; line: string }
   | Shell
+  | Aside
   | ExtItem;
 
 /** A command the person ran from the chat's command mode, in its companion
@@ -116,6 +117,23 @@ export type Shell = {
   out: string;
   more: number;
   ms: number;
+  local?: boolean;
+};
+
+/** A side question the person asked the Bosun with `/btw` (chat_aside.ts).
+ *  The relay keeps it (its "aside" events); a relay from before them leaves
+ *  it to the page (`local`). Claude never sees it. `state` is "asking",
+ *  then "answered" (with the Bosun's `answer` and `sources`) or "failed"
+ *  (with `why`). */
+export type Aside = {
+  k: "aside";
+  key: string;
+  id: string;
+  question: string;
+  state: "asking" | "answered" | "failed";
+  answer: string;
+  sources: { kind: string; ref: string; label: string }[];
+  why: string;
   local?: boolean;
 };
 
@@ -307,6 +325,57 @@ export function localShell(c: Chat, it: Omit<Shell, "k" | "key" | "local">): str
     return topOf(c, key);
   }
   return place(c, { ...it, k: "shell", key, local: true });
+}
+
+/** The sources in an aside event, as the Bosun logged them. */
+function asideSources(v: unknown): Aside["sources"] {
+  if (!Array.isArray(v)) return [];
+  return v
+    .filter((s): s is Record<string, unknown> => !!s && typeof s === "object")
+    .map((s) => ({ kind: str(s.kind), ref: str(s.ref), label: str(s.label) }))
+    .filter((s) => s.ref);
+}
+
+function asideState(v: unknown): Aside["state"] {
+  return v === "answered" || v === "failed" ? v : "asking";
+}
+
+/** A /btw ask being queued or answered, from the relay's event. */
+function asideEvent(c: Chat, e: Ev, ch: Change): void {
+  const key = `aside:${str(e.id)}`;
+  const state = asideState(e.state);
+  const had = c.index.get(key)?.it;
+  if (had && had.k === "aside") {
+    // An answer once in stays: a late "asking" never takes it back.
+    if (had.state === "asking" || state !== "asking") {
+      had.state = state;
+      had.answer = str(e.answer);
+      had.sources = asideSources(e.sources);
+      had.why = str(e.why);
+    }
+    ch.items.add(topOf(c, key));
+    return;
+  }
+  const it: Aside = { k: "aside", key, id: str(e.id), question: str(e.question), state, answer: str(e.answer), sources: asideSources(e.sources), why: str(e.why) };
+  ch.items.add(place(c, it));
+}
+
+/** An ask the page keeps itself (its relay has no aside events): placed
+ *  at the feed's end when it is queued, then updated in place. Answers the
+ *  key to redraw. */
+export function localAside(c: Chat, it: Omit<Aside, "k" | "key" | "local">): string {
+  const key = `aside:${it.id}`;
+  const had = c.index.get(key)?.it;
+  if (had && had.k === "aside") {
+    Object.assign(had, it);
+    return topOf(c, key);
+  }
+  return place(c, { ...it, k: "aside", key, local: true });
+}
+
+/** How a finished ask reads from its end line ({state, answer, sources, why}). */
+export function asideEnd(v: Record<string, unknown>): Pick<Aside, "state" | "answer" | "sources" | "why"> {
+  return { state: asideState(v.state), answer: str(v.answer), sources: asideSources(v.sources), why: str(v.why) };
 }
 
 /** The calls still waiting for a result never get one now (their turn
@@ -746,6 +815,9 @@ function event(c: Chat, e: Ev, ch: Change): void {
     }
     case "shell":
       shellEvent(c, e, ch);
+      return;
+    case "aside":
+      asideEvent(c, e, ch);
       return;
     case "compact":
       add({ k: "compact", key: serial("compact"), trigger: str(e.trigger), pre: num(e.pre_tokens), post: num(e.post_tokens) });
@@ -1776,15 +1848,20 @@ export function needsTerminal(c: Chat, name: string): boolean {
   return !HEADLESS_OK.has(name) && (c.terminalOnly.includes(name) || TERMINAL_TOO.includes(name));
 }
 
+/** The chat's own /btw: a side question for the Bosun, not Claude. */
+export const BTW: SlashItem = { name: "btw", description: "ask the Bosun on the side; Claude doesn't see it", hint: "<question>", terminal: false };
+
 /** What sending `text` does when it is a slash command: "terminal" (the
  *  pane swaps to a terminal that runs it), "color" (it passes through and
  *  the workspace wears the color too), "pill" (a bare /model or /effort,
- *  whose picker is the composer's pill), or "send". */
-export type SlashRoute = { kind: "send" | "terminal" | "color" | "pill"; name: string; args: string };
+ *  whose picker is the composer's pill), "bosun" (/btw: `args` is asked of
+ *  the Bosun), or "send". */
+export type SlashRoute = { kind: "send" | "terminal" | "color" | "pill" | "bosun"; name: string; args: string };
 export function slashRoute(c: Chat, text: string): SlashRoute {
   const m = /^\/([^\s]+)\s*([\s\S]*)$/.exec(text.trim());
   if (!m) return { kind: "send", name: "", args: "" };
   const [name, args] = [m[1], m[2].trim()];
+  if (name === BTW.name) return { kind: "bosun", name, args };
   if (needsTerminal(c, name)) return { kind: "terminal", name, args };
   if (name === "color" && args) return { kind: "color", name, args };
   if (!args && (name === "model" || name === "effort")) return { kind: "pill", name, args };
@@ -1799,8 +1876,9 @@ export function slashMatches(c: Chat, text: string, max = 12): SlashItem[] | nul
   const m = /^\/([^\s]*)$/.exec(text);
   if (!m) return null;
   const q = m[1].toLowerCase();
-  const seen = new Set<string>();
-  const all: SlashItem[] = [];
+  // /btw is the chat's own, whatever claude says of it.
+  const seen = new Set<string>([BTW.name]);
+  const all: SlashItem[] = [BTW];
   for (const cmd of c.commands) {
     if (seen.has(cmd.name)) continue;
     seen.add(cmd.name);

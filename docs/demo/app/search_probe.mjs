@@ -178,7 +178,7 @@ try {
   const lit = async () => (await bar.locator('.chat-find-chip[aria-checked="true"]').getAttribute("data-chip"));
   await q.fill("auth");
   await sleep(300);
-  check((await lit()) === "all" && (await bar.locator(".chat-find-chip").count()) === 7, "seven chips, All lit for a plain query");
+  check((await lit()) === "all" && (await bar.locator(".chat-find-chip").count()) === 8, "eight chips, All lit for a plain query");
   const allAuth = await count.textContent();
   await chip("you").click();
   await sleep(300);

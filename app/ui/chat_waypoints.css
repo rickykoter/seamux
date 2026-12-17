@@ -19,6 +19,9 @@
 .chat-map-mark.error > i { width: 8px; height: 7px; clip-path: polygon(50% 0, 100% 100%, 0 100%); }
 .chat-map-mark.card { --wp: var(--ef-orange); }
 .chat-map-mark.card > i { border-radius: 1px; }
+/* A /btw aside: a hollow ring in the aside card's blue, apart from a prompt's dot. */
+.chat-map-mark.bosun { --wp: var(--ef-blue); }
+.chat-map-mark.bosun > i { border-radius: 50%; background: none; box-shadow: inset 0 0 0 1.5px var(--wp); }
 .chat-map-mark.compact { --wp: var(--ef-text-faint); }
 .chat-map-mark.compact > i { width: 8px; height: 2px; }
 .chat-map-mark.pin { --wp: var(--ef-purple); }

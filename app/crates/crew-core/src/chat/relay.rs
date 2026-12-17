@@ -462,6 +462,7 @@ fn log_line(e: &Event) -> Option<String> {
         Body::Note { text, .. } => format!("note: {}", clip(text, 100)),
         Body::Informational { content, level } => format!("info{}: {}", level.as_deref().map(|l| format!(" ({l})")).unwrap_or_default(), clip(content, 100)),
         Body::Shell { id, cmd, state, code, .. } => format!("shell {id} {state}{}: {}", code.map(|c| format!(" ({c})")).unwrap_or_default(), clip(cmd, 80)),
+        Body::Aside { id, state, question, .. } => format!("aside {id} {state}: {}", clip(question, 80)),
         Body::Task { phase, task_id, description, .. } => format!("task {phase} {task_id} {}", clip(description, 60)),
         Body::Background { count, .. } => format!("background tasks: {count}"),
         Body::Compact { trigger, pre_tokens, post_tokens } => format!("compact ({trigger}) {pre_tokens} -> {post_tokens} tokens"),
@@ -1457,6 +1458,21 @@ fn handle(op: &str, v: &Value, state: &Mutex<State>, stdin: &Mutex<ChildStdin>, 
                 return Err("a shell entry keeps at most 64 KB of output".into());
             }
             st.stamp(Body::Shell { id, cmd, state, cwd: s("cwd").unwrap_or_default(), code, out, more: n("more"), ms: n("ms") });
+            Ok(None)
+        }
+        "aside" => {
+            // A side question to the Bosun (/btw): the app asks it and says
+            // when the answer comes; the relay keeps it in the feed. Claude
+            // is not told.
+            let id = s("id").filter(|i| !i.is_empty() && i.len() <= 64).ok_or("aside needs an id")?;
+            let question = s("question").filter(|q| !q.trim().is_empty()).ok_or("aside needs a question")?;
+            let state = s("state").filter(|x| matches!(x.as_str(), "asking" | "answered" | "failed")).ok_or("aside's state is asking, answered or failed")?;
+            let answer = s("answer").unwrap_or_default();
+            let sources = v.get("sources").and_then(Value::as_array).cloned().unwrap_or_default();
+            if question.len() + answer.len() + Value::Array(sources.clone()).to_string().len() > SHELL_OUT_MAX {
+                return Err("an aside keeps at most 64 KB".into());
+            }
+            st.stamp(Body::Aside { id, question, state, answer, sources, why: s("why").unwrap_or_default() });
             Ok(None)
         }
         _ => Err(format!("unknown op {op:?}")),

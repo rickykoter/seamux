@@ -706,6 +706,11 @@ cards. The tour above shows the same session both ways.
 - **Split terminal** (⌘J) opens the chat's own shell under the feed. A
   command you run there is the app's, not Claude's: Claude sees a run only
   when you press **Send to Claude** ([ADR 0140](docs/adr/0140-a-chat-pane-s-command-mode-runs-in-its-companion-shell-and-the-relay-keeps-the-runs.md)).
+- **`/btw` asks the Bosun.** A side question typed as `/btw <question>`
+  goes to the Bosun, not Claude, and its answer lands as an aside card
+  with its sources and a mark on the waypoint rail; ⌘F finds it under
+  **Bosun**. Claude sees it only when you press **Send to Claude**
+  ([ADR 0143](docs/adr/0143-btw-in-a-chat-pane-asks-the-bosun-and-the-relay-keeps-the-aside.md)).
 
 | | |
 |---|---|
