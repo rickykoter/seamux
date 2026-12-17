@@ -32,6 +32,7 @@ change in a later step, with a fallback for the old name
 | **lookout** | Opens a diff beside the terminal, riskiest files first, with a reviewer's findings on their lines for you and the agent to talk through. A plan can make an increment wait on its review. | anywhere Claude Code runs | [guide](lookout/ADOPTING.md) |
 | **humanize** | Rewrites prose so it reads like a careful human wrote it: strips AI writing tells and untangles sentences that are hard to parse. Other regatta skills use it on the text they write. | anywhere Claude Code runs | [guide](humanize/ADOPTING.md) |
 | **chartroom** | Draws the UX mocks, architecture views and domain maps you'd otherwise ask an Artifact for, keeps them with the repo, and shows them in a studio beside the terminal, where you pin comments, flip versions and pick an option. Publishes only on your yes. | anywhere Claude Code runs | [guide](chartroom/ADOPTING.md) |
+| **spyglass** | Inspects local video files and screen recordings by rendering one timestamped contact sheet first, then pulling full-resolution frames only at the moments that matter. Uses `ffmpeg` when installed and degrades to native macOS AVFoundation with no extra installs. | macOS (or anywhere with `ffmpeg`) | [guide](spyglass/ADOPTING.md) |
 | **bosun** | A skill for the Bosun, a read-only Claude session the regatta app keeps over your code root. It gives sitreps, answers with a source on every fact, and hands real work to a new workspace. Any other session can ask it a question. | macOS, with the regatta app on tmux | [guide](bosun/ADOPTING.md) |
 | **seamux-mods** *(optional)* | Draws deep-plan inside the terminal: a plan pane, a `go next` prompt when the gate blocks an edit, and the plan in the status line. | Claude Code 2.1.287+ | [guide](seamux-mods/ADOPTING.md) |
 
@@ -207,7 +208,7 @@ Details: [scenarios](deep-plan/references/scenarios.md),
 
 The plugins in detail: [deep-plan](deep-plan/README.md),
 [lookout](lookout/README.md), [restack](restack/README.md),
-[humanize](humanize/README.md), [chartroom](chartroom/README.md), [crew](crew/README.md),
+[humanize](humanize/README.md), [chartroom](chartroom/README.md), [spyglass](spyglass/README.md), [crew](crew/README.md),
 [bosun](bosun/README.md) and [seamux-mods](seamux-mods/README.md).
 
 
@@ -591,6 +592,16 @@ any element, and pick an option; the session hears each comment and pick as
 you make them. It runs on its own on any laptop, and publishes a chart to
 claude.ai only when you say yes. [chartroom's README](chartroom/README.md).
 
+### spyglass: scan a recording, then zoom in on exact frames
+
+Drop or paste a screen recording into chat (or point Claude at any `.mov`,
+`.mp4`, `.webm`, `.m4v` or `.mkv` file), and Claude inspects it in two steps
+instead of dumping dozens of frames into context: one timestamped contact
+sheet to scan the whole clip, then full-resolution stills only at the moments
+that matter. It uses `ffmpeg` and `ffprobe` when they are on `PATH`, and
+degrades cleanly to native macOS AVFoundation (or QuickLook) with no extra
+installs. [spyglass's README](spyglass/README.md).
+
 ### bosun: questions across your repos, answered with sources
 
 The Bosun is one Claude session the regatta app keeps running over your code
@@ -756,7 +767,7 @@ Stop and ask the person wherever a step says to.
    Never install from a git worktree: the plugins run from the folder you
    install from, and break when that folder is removed.
 2. Ask the person which parts they want (every plugin, or just
-   deep-plan, restack, lookout, chartroom or crew), and whether they use Jira, GitHub Issues, or
+   deep-plan, restack, lookout, chartroom, spyglass or crew), and whether they use Jira, GitHub Issues, or
    Datadog, Splunk or Grafana. For crew, also ask which repo their worktrees
    come from. Don't guess any of these; leaving them off is fine.
 3. Preview with `./install.sh --dry-run` plus the flags from step 2
@@ -806,6 +817,7 @@ environment), or push anything.
 | Rust (`cargo`) + Xcode command line tools *(optional)* | building the regatta app with `./install.sh --app` | no app; everything else works |
 
 deep-plan, lookout, restack, humanize and chartroom need only Claude Code and `node`;
+spyglass needs only Claude Code and `python3` (using `ffmpeg` when installed or native macOS AVFoundation);
 the macOS and tmux rows are for crew and the app.
 
 ### Install
@@ -895,7 +907,7 @@ is in, so they stay on the checkout you keep.
 For scripted installs, `--main-repo PATH`, `--with-jira=SITE`, `--with-shortcut=SLUG`,
 `--with-github-issues` and `--with-observability=STACK` set the crew plugin's
 options, and `--no-crew`, `--no-restack`, `--no-guard`, `--no-lookout`,
-`--no-humanize`, `--no-chartroom` and `--no-bosun` skip plugins. bosun installs only with crew.
+`--no-humanize`, `--no-chartroom`, `--no-spyglass` and `--no-bosun` skip plugins. bosun installs only with crew.
 
 ### Without the app: Claude desktop, Orca, a terminal, the cloud
 
@@ -1098,6 +1110,7 @@ Read these before you rely on regatta.
 | `lookout/` | plugin: the review skill, `bin/lookout`, the page and the comments hook (see its `README.md` and `SKILL.md`) |
 | `humanize/` | plugin: the prose skill other skills run over their text (see its `README.md`) |
 | `chartroom/` | plugin: charts kept with the repo and reviewed in a local studio; the skill, `bin/chartroom`, the studio page, the comments hook and the starter templates (see its `README.md` and `SKILL.md`) |
+| `spyglass/` | plugin: deterministic video inspection via contact sheets and exact frame extraction; the skill, `scripts/spyglass.py` and the native macOS `scripts/avframes.swift` helper (see its `README.md` and `SKILL.md`) |
 | `bosun/` | plugin: the Bosun's skill, for sitreps, cited answers, dispatch and asking (see its `README.md`) |
 | `bash-guard/` | plugin: blocks destructive commands on every Bash call |
 | `crew/` | plugin: Claude hooks and options; `crew apply` copies it to `~/.config/cmux/crew` (see `crew/README.md`) |
