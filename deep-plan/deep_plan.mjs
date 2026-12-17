@@ -1703,7 +1703,7 @@ code{background:var(--card);border-radius:4px;padding:1px 5px;font:var(--fs-3) v
 .dp-hand[data-by="person"],.dp-hand[data-by="parent"]{color:var(--accent-t);font-weight:600}
 .dp-hand[data-by="person"] .dim,.dp-hand[data-by="parent"] .dim{font-weight:400}
 .dp-pol{list-style:none;padding-left:0;margin:8px 0}.dp-pol li{margin:4px 0}
-.st-done{color:var(--good-t)}.st-working{color:var(--accent-t)}.st-authorized{color:var(--accent-t)}
+.st-done{color:var(--good-t)}.st-working{color:var(--accent-t);border-color:var(--accent)}.st-authorized{color:var(--accent-t)}
 .st-blocked{color:var(--bad-t)}.st-pending{color:var(--dim)}
 .dp-checks-st{list-style:none;padding-left:0;margin-bottom:4px}
 .dp-run-c{display:block;margin:8px 0 0}.dp-run-c>b{display:block;font-weight:600;color:var(--fg)}
@@ -1711,7 +1711,7 @@ code{background:var(--card);border-radius:4px;padding:1px 5px;font:var(--fs-3) v
 .dp-run-cmd{display:block;width:fit-content;max-width:100%;box-sizing:border-box;margin:2px 0 0;padding:3px 8px 3px calc(8px + 2ch);text-indent:-2ch;
 white-space:pre-wrap;overflow-wrap:anywhere;color:var(--fg)}
 .dp-act{margin-right:6px;background:var(--card3);color:var(--fg);border:1px solid var(--line);
-border-radius:6px;padding:3px 12px;cursor:pointer}
+border-radius:6px;padding:3px 12px;cursor:pointer;min-height:28px}
 .dp-act[disabled]{opacity:.45;cursor:default}
 /* The app's one neutral primary: text colour on the page ground. On disk it
    cannot act, but it stays full contrast: it names the next step. */
@@ -1742,7 +1742,13 @@ details.dp-more[open]{display:inline}
 .dp-act[data-kind="quiet"]:not([disabled]):hover{color:var(--fg);text-decoration:underline}
 .dp-act[data-kind="quiet"][disabled]{opacity:.8}
 details.dp-run{display:block;margin:2px 0 4px;padding-left:14px;color:var(--dim);font-size:var(--fs-3)}
-details.dp-run>summary{cursor:pointer;width:fit-content;font-size:var(--fs-3);margin-left:-14px}
+details.dp-run>summary{cursor:pointer;width:fit-content;font-size:var(--fs-3);margin-left:-14px;min-height:24px}
+/* The increment being built, and the one that has its go next: the cards a
+   glance looks for. */
+.inc[data-status="working"]{border-color:var(--accent);background:var(--card2)}
+/* A done card is one line: its ⋯ (block, reset) sits at the end of it. */
+.inc[data-status="done"]{position:relative}
+.inc[data-status="done"]>.dp-acts{position:absolute;right:10px;bottom:6px;margin:0}
 .dp-path{color:var(--fg);cursor:default}
 .dp-live .dp-path{color:var(--accent-t);text-decoration:underline;cursor:pointer}
 .dp-path.dp-bad{color:var(--bad-t)}
@@ -2668,7 +2674,7 @@ function prPillHtml(pr, cls = "") {
   const word = pr.state === "merged" ? "merged" : pr.state === "closed" ? "closed" : pr.draft ? "draft" : "open";
   const c = pr.checks || {};
   const ci = c.pass + c.fail + c.pending
-    ? ` · CI ${c.fail ? `${c.fail} failing` : c.pending ? `${c.pass}/${c.pass + c.fail + c.pending}` : "passing"}` : "";
+    ? ` · CI ${c.fail ? `${c.fail} failing` : c.pending ? `running, ${c.pass} of ${c.pass + c.pending} passed` : "passing"}` : "";
   return `<a class="dp-pr dp-pr-${word}${cls ? " " + cls : ""}" href="${esc(pr.url)}" target="_blank" rel="noopener" title="${esc(pr.title)}">` +
     `<span class="dp-pr-dot" aria-hidden="true"></span>PR #${Number(pr.number)} ${word}${ci}</a>`;
 }
@@ -3069,7 +3075,8 @@ function huRail(incs, commits, { label = true } = {}) {
     const agg = shownAggregate(inc);
     const c = (commits.get(inc.n) || {}).total || 0;
     const mark = inc.status === "pending" || agg === "pending" || !CHECK_GLYPH[agg] ? "" : CHECK_GLYPH[agg];
-    const meta = c ? huCount(c) : HU_WORD[inc.status] || inc.status;
+    // The step being built says so before its count.
+    const meta = inc === cur && c ? `${HU_WORD[inc.status] || inc.status} · ${huCount(c)}` : c ? huCount(c) : HU_WORD[inc.status] || inc.status;
     return `<a class="dp-hu-step" href="#inc-${inc.n}" data-status="${esc(inc.status)}"${inc === cur ? ' aria-current="step"' : ""} ` +
       `title="${inc.n}. ${esc(inc.title)}: ${esc(HU_WORD[inc.status] || inc.status)}${c ? ", " + huCount(c) : ""}">` +
       `<span class="dp-hu-node">${inc.status === "done" ? HU_TICK : inc.n}</span>` +
@@ -3106,17 +3113,19 @@ function planPr(st, landed) {
   const latest = [...(st.increments || [])].filter(i => i.branch).sort((a, b) => (b.authorizedAt || 0) - (a.authorizedAt || 0))[0];
   return LANDED.prFor(landed, latest ? latest.branch : "");
 }
-function headsUpHtml(st, commits, landed, { family = "" } = {}) {
+function headsUpHtml(st, commits, landed, { family = "", action = "" } = {}) {
   const incs = st.increments || [];
   if (!incs.length) return "";
   const done = incs.filter(i => i.status === "done").length;
   const cur = incs.find(i => i.status !== "done");
   const total = [...commits.values()].reduce((a, c) => a + (c.total || 0), 0);
   const pr = planPr(st, landed);
-  const where = [`${done} of ${incs.length} done`,
-    cur ? `${cur.status === "working" ? "building" : cur.status === "blocked" ? "blocked at" : "next"} ${cur.n}. ${cur.title}` : "every increment done",
-    total ? huCount(total) : ""].filter(Boolean);
-  const sum = `<div class="dp-hu-sum"><span class="dim">${where.map(esc).join(" · ")}</span>${prPillHtml(pr)}</div>`;
+  // Where it stands, said first and plainest; the counts after it, quieter.
+  const now = cur ? `${cur.status === "working" ? "Building" : cur.status === "blocked" ? "Blocked at" : "Next:"} ${cur.n}. ${cur.title}` : "Every increment done";
+  const counts = [`${done} of ${incs.length} done`, total ? huCount(total) : ""].filter(Boolean);
+  const say = (extra = []) => `<span class="dp-hu-say"><span class="dp-hu-now">${esc(now)}</span><span class="dim">${[...extra, ...counts].map(esc).join(" · ")}</span></span>`;
+  const end = `<span class="dp-hu-end">${prPillHtml(pr)}${action}</span>`;
+  const sum = `<div class="dp-hu-sum">${say()}${end}</div>`;
   const idx = family && familyOf(st.slug);
   const f = idx && familyRow(idx, st.slug);
   if (!f) return `<section class="dp-hu" id="dp-headsup" aria-label="progress">${huRail(incs, commits)}${sum}</section>`;
@@ -3128,7 +3137,7 @@ function headsUpHtml(st, commits, landed, { family = "" } = {}) {
   }).join("");
   const plansDone = f.members.filter(m => m.phase === "done" || (m.total && m.done === m.total)).length;
   return `<section class="dp-hu dp-hu-fam" id="dp-headsup" aria-label="progress">${lanes}` +
-    `<div class="dp-hu-sum"><span class="dim">family ${esc(f.parent)} · ${plansDone} of ${f.members.length} plans done · ${where.map(esc).join(" · ")}</span>${prPillHtml(pr)}</div>` +
+    `<div class="dp-hu-sum">${say([`family ${f.parent}: ${plansDone} of ${f.members.length} plans done`])}${end}</div>` +
     `<details class="dp-hu-famd"><summary>the family in detail</summary>${family}</details></section>`;
 }
 
@@ -3196,15 +3205,26 @@ function workingHtml(spec, st, b64) {
       ? `<p class="dim">edited outside this increment's files: ${oosList.map(f => `<code>${esc(f)}</code>`).join(", ")}</p>`
       : `<div class="dp-oos">${fileTreeHtml(oosList, { lead: "edited outside this increment's files: " })}</div>`;
     const landedHtml = commitsFoldHtml(inc, landedCommits.get(inc.n), landed, web, headPr);
-    return handoffHtml(gv.incGo(inc.n), inc.n, gv.go.mode === "human") +
-`<div class="inc" id="inc-${inc.n}" data-status="${esc(inc.status)}"><span class="st st-${esc(inc.status)}">${esc(inc.status)}</span>
-<b>${inc.n}. ${esc(inc.title)}</b>${inc.level ? ` <span class="dp-level" title="the repo policy's level for this increment's files (${esc(inc.levelBy || "")})">${esc(inc.level)}</span>` : ""}
-<p>${esc(d.body || "")}</p>
+    // A done increment folds to one line of what it landed.
+    const isDone = inc.status === "done";
+    const detail = `<p>${esc(d.body || "")}</p>
 ${files}
 ${oos}
 ${landedHtml}
 ${dcommits ? `<ul class="dim">${dcommits}</ul>` : ""}
-${checks}
+${checks}`;
+    const doneSum = () => {
+      const c = (landedCommits.get(inc.n) || {}).total || 0;
+      const all = Object.values(checksOf(inc)).filter(v => !v.retired);
+      const passed = all.filter(v => v.status === "pass").length;
+      return [c ? `${c} commit${c === 1 ? "" : "s"}` : "no commits",
+        all.length ? (passed === all.length ? `checks passed` : `${passed} of ${all.length} checks passed`) : "",
+        (inc.outOfScope || []).length ? `${inc.outOfScope.length} edited outside its files` : ""].filter(Boolean).join(" · ");
+    };
+    return handoffHtml(gv.incGo(inc.n), inc.n, gv.go.mode === "human") +
+`<div class="inc" id="inc-${inc.n}" data-status="${esc(inc.status)}"><span class="st st-${esc(inc.status)}">${esc(HU_WORD[inc.status] || inc.status)}</span>
+<b>${inc.n}. ${esc(inc.title)}</b>${inc.level ? ` <span class="dp-level" title="the repo policy's level for this increment's files (${esc(inc.levelBy || "")})">files: ${esc(inc.level)}</span>` : ""}
+${isDone ? `<details class="dp-inc-done"><summary>${esc(doneSum())}</summary>${detail}</details>` : detail}
 ${acts ? `<div class="dp-acts">${acts}</div>` : ""}</div>`;
   }).join("\n");
   const g = gateView(st);
@@ -3218,7 +3238,12 @@ ${acts ? `<div class="dp-acts">${acts}</div>` : ""}</div>`;
   const drift = !!st.approved && st.approved.spec_hash !== specHash(spec);
   const approved = st.approved ? `<p class="dim dp-approved"><span class="dp-path" data-file="${esc(st.approved.path)}" title="${esc(st.approved.path)}">approved copy ↗</span>${
       drift ? ' · <span class="dp-drift">changed since you approved it</span>' : ""}</p>\n` : "";
-  const work = headsUpHtml(st, landedCommits, landed, { family: familyStripHtml(spec.slug) }) + "\n" + approved +
+  // The plan's next move, beside where it stands: the card's button again
+  // (plan.js enables both), drawn plain, since the page keeps one primary. None in review: the gate line says
+  // to take the alignment check.
+  const huAct = next && nextAct && !inReview
+    ? `<button class="dp-act dp-hu-act" data-a="${nextAct}" data-n="${next.n}" disabled title="${nextAct} increment ${next.n} — available when served">${nextAct} ${next.n}</button>` : "";
+  const work = headsUpHtml(st, landedCommits, landed, { family: familyStripHtml(spec.slug), action: huAct }) + "\n" + approved +
     `<h2>Gate</h2>${gateLineHtml(st, g, next, nextAct, drift)}
 <h2>Policies</h2>${policiesHtml(spec, st, gv)}
 <h2>Increments</h2>${sharedLine}${rows}
@@ -3971,7 +3996,7 @@ ${live ? LIVE_ARTIFACT_CSS + HU_CSS : ""}
 <h1>${esc(spec.title)}</h1>
 ${live ? liveArtifactBody(spec, st) : `<p class="dim">plan <code>${esc(spec.slug)}</code> — shared for annotation; the plan itself
 is read-only here and changes only by the author re-rendering.</p>`}
-${live ? "<details><summary><h2>The plan</h2></summary>" : ""}
+${live ? `<details class="dp-live-plan"><summary><h2>The plan</h2></summary>` : ""}
 <h2>Context</h2><p>${esc(spec.context).replace(/\n\s*\n/g, "</p><p>")}</p>
 ${decs ? `<h2>Decisions</h2><ul>${decs}</ul>` : ""}
 ${workstreamsHtml(spec)}
@@ -3985,7 +4010,7 @@ ${live ? "</details>" : ""}
 <h2>Annotations</h2>
 <div class="annot">
   <p id="dp-ro" class="ro" hidden>Read-only view — annotation needs a shared grant; ask the author to share with you.</p>
-  <p>
+  <p class="annot-row">
     <select id="dp-inc" aria-label="what this annotation is about">
       <option value="">whole plan</option>${incOpts}
     </select>
@@ -3997,8 +4022,11 @@ ${live ? "</details>" : ""}
 <script>
 (async function(){
   var $ = function(id){ return document.getElementById(id); };
-  var db = await claude.use("db");
-  if (!db) { $("dp-ro").hidden = false; return; }
+  // Outside claude.ai's frame there is no claude at all: say read-only, as
+  // for a viewer without the grant, and leave the button off.
+  var db = null;
+  try { db = typeof claude !== "undefined" && claude.use ? await claude.use("db") : null; } catch (e) { db = null; }
+  if (!db) { $("dp-ro").hidden = false; $("dp-list").innerHTML = "<li class=\"dim\">Annotations show here in the published page.</li>"; return; }
   $("dp-add").disabled = false;
   var who = null;
   try { who = localStorage.getItem("dp-annotator-name"); } catch(e){}
@@ -4012,7 +4040,7 @@ ${live ? "</details>" : ""}
         (v.increment ? " <span class=\\"dim\\">on increment " + safe(v.increment) + "</span>" : "") +
         " — " + safe(v.text) + "</li>";
     });
-    $("dp-list").innerHTML = html;
+    $("dp-list").innerHTML = html || "<li class=\"dim\">No annotations yet.</li>";
   });
   $("dp-add").addEventListener("click", async function(){
     var t = $("dp-text").value.trim();
@@ -4076,21 +4104,34 @@ function liveArtifactBody(spec, st) {
     const passed = all.filter(([, v]) => v.status === "pass").length;
     const failed = all.filter(([, v]) => v.status === "fail").length;
     const checks = all.length ? `<p class="dim dp-live-checks">checks: ${passed} of ${all.length} passed${failed ? `, ${failed} failed` : ""}</p>` : "";
-    return `<div class="inc" id="inc-${inc.n}" data-status="${esc(inc.status)}"><span class="st st-${esc(inc.status)}">${esc(STATUS_WORD[inc.status] || inc.status)}</span> ` +
-      `<b>${inc.n}. ${esc(inc.title)}</b><p>${esc(d.body || "")}</p>${commitsFoldHtml(inc, commits.get(inc.n), landed, web, planPr(st, landed))}${checks}</div>`;
+    const body = `<p>${esc(d.body || "")}</p>${commitsFoldHtml(inc, commits.get(inc.n), landed, web, planPr(st, landed))}${checks}`;
+    // A done increment folds to one line, as on the working page.
+    const c = (commits.get(inc.n) || {}).total || 0;
+    const doneSum = [c ? `${c} commit${c === 1 ? "" : "s"}` : "no commits", all.length ? `${passed} of ${all.length} checks passed` : ""].filter(Boolean).join(" · ");
+    return `<div class="inc" id="inc-${inc.n}" data-status="${esc(inc.status)}"><span class="st st-${esc(inc.status)}">${esc(HU_WORD[inc.status] || inc.status)}</span> ` +
+      `<b>${inc.n}. ${esc(inc.title)}</b>${inc.status === "done" ? `<details class="dp-inc-done"><summary>${esc(doneSum)}</summary>${body}</details>` : body}</div>`;
   }).join("\n");
-  return `<p class="dim">plan <code>${esc(spec.slug)}</code> — the plan as it stands${asOf ? `, as of ${esc(asOf)}` : ""}; ` +
-    `republished by its author at each milestone.</p>
+  // What the change is for, first: a reader arriving cold needs it before the status.
+  const lead = String(spec.context || "").split(/\n\s*\n/)[0].split(/(?<=[.!?])\s/)[0];
+  return `${lead ? `<p class="dp-live-lead">${esc(lead)}</p>` : ""}<p class="dim">Progress of plan <code>${esc(spec.slug)}</code>${asOf ? `, as of ${esc(asOf)}` : ""}. ` +
+    `Its author republishes this page when an increment is done, the plan is delivered, or its PR opens or merges. ` +
+    `"Has its go" means approved and next.</p>
 ${headsUpHtml(st, commits, landed)}
 <h2>Increments</h2>${cards}`;
 }
-const STATUS_WORD = { done: "done", working: "building", authorized: "has its go", pending: "not started", blocked: "blocked" };
 const LIVE_ARTIFACT_CSS = `
 .st{font-size:var(--fs-1);text-transform:uppercase;letter-spacing:.05em;border-radius:4px;padding:1px 6px;background:var(--card2);color:var(--dim)}
-.st-done{color:var(--good-t)}.st-working{color:var(--accent-t)}.st-authorized,.st-blocked{color:var(--warn-t)}
+.st-done{color:var(--good-t)}.st-working,.st-authorized{color:var(--accent-t)}.st-blocked{color:var(--bad-t)}
 .inc[data-status="working"]{border-color:var(--accent)}
-details>summary h2{display:inline;border:0}
-details>summary{cursor:pointer;margin-top:2em}
+.dp-live-plan>summary h2{display:inline;border:0;margin:0}
+.dp-live-plan>summary{margin-top:2em}
+.dp-live-lead{font-size:var(--fs-4);color:var(--fg)}
+.dp-live-checks{font-size:var(--fs-2);margin:4px 0 0}
+.annot .annot-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.annot .annot-row input[type=text]{flex:1;min-width:12em;width:auto}
+.annot button,.annot select,.annot input[type=text]{min-height:32px;box-sizing:border-box}
+.annot button:disabled{opacity:.5;cursor:not-allowed}
+@media (prefers-reduced-motion:reduce){*{transition:none !important}}
 a{color:var(--accent-t)}`;
 
 // ---------------------------------------------------------------- adr apply

@@ -12768,7 +12768,7 @@ if (want("policy and ship: levels from the base branch")) {
     r.status === 0 && stOf("pol-none").increments.every(i => i.level === "auto-go") && stOf("pol-none").policy.source === "none", r.stderr);
   ok("policy: status --json carries each increment's level",
     JSON.parse(pc("status", "--json").stdout).find(p => p.slug === "pol-none").increments[1].level === "auto-go");
-  ok("policy: the plan page shows the level", /class="dp-level"[^>]*>auto-go</.test(fs.readFileSync(path.join(ENV.DEEP_PLAN_PLANS_DIR, "pol-none.working.html"), "utf8")));
+  ok("policy: the plan page shows the level", /class="dp-level"[^>]*>files: auto-go</.test(fs.readFileSync(path.join(ENV.DEEP_PLAN_PLANS_DIR, "pol-none.working.html"), "utf8")));
 
   setPolicy(POLICY);
   r = render(mk("pol-sup", [["src/a.js"], ["secret/b.js"]]));

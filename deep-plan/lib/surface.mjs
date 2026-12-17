@@ -129,40 +129,64 @@ export const HU_CSS = `
   text-decoration:none;padding:0 4px 4px;border-radius:8px;min-width:0}
 .dp-hu-step:hover{background:var(--card3);text-decoration:none}
 .dp-hu-step:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-.dp-hu-node{--c:var(--faint);min-width:32px;height:32px;padding:0 6px;border-radius:16px;display:grid;place-items:center;grid-auto-flow:column;gap:4px;
+.dp-hu-node{--c:var(--dim);min-width:32px;height:32px;padding:0 6px;border-radius:16px;display:grid;place-items:center;grid-auto-flow:column;gap:4px;
   font:700 var(--fs-3)/1 inherit;border:2px solid var(--c);background:var(--bg);color:var(--c);margin-bottom:4px;box-sizing:border-box}
 .dp-hu-step[data-status="done"] .dp-hu-node{--c:var(--good);background:var(--good);color:var(--bg)}
-.dp-hu-step[data-status="working"] .dp-hu-node{--c:var(--accent);color:var(--accent-t)}
-.dp-hu-step[data-status="authorized"] .dp-hu-node{--c:var(--warn);color:var(--warn-t)}
+/* The step being built wins the eye: filled. One that has its go is the
+   agent's turn too, so it wears the accent (amber is needs-you), only ringed. */
+.dp-hu-step[data-status="working"] .dp-hu-node{--c:var(--accent);background:var(--accent);color:var(--bg)}
+.dp-hu-step[data-status="authorized"] .dp-hu-node{--c:var(--accent);color:var(--accent-t)}
 .dp-hu-step[data-status="blocked"] .dp-hu-node{--c:var(--bad);color:var(--bad-t)}
 .dp-hu-step[aria-current="step"] .dp-hu-node{box-shadow:0 0 0 4px color-mix(in srgb,var(--accent) 30%,transparent)}
 .dp-hu-run .dp-hu-node{padding:0 12px;font-size:var(--fs-2)}
+.dp-hu-step[aria-current="step"] .dp-hu-t{font-weight:600;color:var(--fg)}
 .dp-hu-t{font-size:var(--fs-2);line-height:1.3;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.dp-hu-m{font-size:var(--fs-1);color:var(--faint);display:flex;gap:4px;align-items:center;justify-content:center}
+.dp-hu-m{font-size:var(--fs-1);color:var(--dim);display:flex;gap:4px;align-items:center;justify-content:center}
 .dp-hu-m .dp-mark{width:11px;height:11px}
-.dp-hu-line{display:flex;gap:2px;margin-top:10px}
-.dp-hu-line a{flex:1;height:6px;border-radius:3px;background:var(--card3)}
-.dp-hu-line a[data-status="done"]{background:var(--good)}
-.dp-hu-line a[data-status="working"]{background:var(--accent)}
-.dp-hu-line a[data-status="authorized"]{background:var(--warn)}
-.dp-hu-line a[data-status="blocked"]{background:var(--bad)}
-.dp-hu-line a.dp-hu-cur{outline:2px solid var(--accent-t);outline-offset:1px}
+/* Each tick is a 6px bar in a 24px tall target (WCAG 2.5.8). */
+.dp-hu-line{display:flex;gap:2px;margin-top:4px}
+.dp-hu-line a{--c:var(--line2);flex:1;height:24px;display:flex;align-items:center}
+.dp-hu-line a::before{content:"";flex:1;height:6px;border-radius:3px;background:var(--c)}
+.dp-hu-line a:hover::before{height:10px}
+.dp-hu-line a[data-status="done"]{--c:var(--good)}
+.dp-hu-line a[data-status="working"]{--c:var(--accent)}
+.dp-hu-line a[data-status="authorized"]{--c:color-mix(in srgb,var(--accent) 55%,var(--line2))}
+.dp-hu-line a[data-status="blocked"]{--c:var(--bad)}
+.dp-hu-line a.dp-hu-cur::before{height:10px;box-shadow:0 0 0 2px var(--accent-t)}
 .dp-hu-sum{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;font-size:var(--fs-2);
   margin-top:12px;padding-top:10px;border-top:1px solid var(--line)}
-.dp-hu-lane{display:grid;grid-template-columns:150px minmax(0,1fr) 64px;gap:12px;align-items:center;padding:6px 0;font-size:var(--fs-2)}
+.dp-hu-say{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 6px;min-width:0}
+.dp-hu-now{font-size:var(--fs-3);font-weight:600;color:var(--fg)}
+.dp-hu-end{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.dp-hu-end .dp-act{margin:0;border-color:var(--accent);font-weight:600}
+.dp-hu-lane{display:grid;grid-template-columns:minmax(120px,max-content) minmax(0,1fr) 64px;gap:12px;align-items:center;padding:6px 0;font-size:var(--fs-2)}
 .dp-hu-me{background:var(--card3);border-radius:8px;padding:10px 8px;margin:2px -8px}
 .dp-hu-me .dp-hu-step:hover{background:var(--card2)}
-.dp-hu-nm{font-family:var(--mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.dp-hu-role{font-size:var(--fs-1);color:var(--faint);margin-left:6px;font-family:inherit}
-.dp-hu-frac{text-align:right;color:var(--faint)}
-.dp-hu-dots{display:flex;gap:4px;flex-wrap:wrap}
-.dp-hu-dots a{width:11px;height:11px;border-radius:50%;border:1.5px solid var(--faint);box-sizing:border-box}
-.dp-hu-dots a[data-status="done"]{background:var(--good);border-color:var(--good)}
-.dp-hu-dots a[data-status="working"]{background:var(--accent);border-color:var(--accent)}
-.dp-hu-dots a[data-status="authorized"]{border-color:var(--warn)}
-.dp-hu-dots a[data-status="blocked"]{background:var(--bad);border-color:var(--bad)}
+.dp-hu-nm{font-family:var(--mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:260px}
+.dp-hu-role{font-size:var(--fs-1);color:var(--dim);margin-left:6px;font-family:system-ui,sans-serif}
+.dp-hu-frac{text-align:right;color:var(--dim)}
+/* An 11px dot in a 24px target. */
+.dp-hu-dots{display:flex;flex-wrap:wrap}
+.dp-hu-dots a{--c:var(--dim);width:24px;height:24px;display:grid;place-items:center;border-radius:6px}
+.dp-hu-dots a:hover{background:var(--card3)}
+.dp-hu-dots a::before{content:"";width:11px;height:11px;border-radius:50%;border:1.5px solid var(--c);box-sizing:border-box}
+.dp-hu-dots a[data-status="done"]::before{background:var(--good);border-color:var(--good)}
+.dp-hu-dots a[data-status="working"]::before{background:var(--accent);border-color:var(--accent)}
+.dp-hu-dots a[data-status="authorized"]{--c:var(--accent)}
+.dp-hu-dots a[data-status="blocked"]::before{background:var(--bad);border-color:var(--bad)}
 .dp-hu-famd{margin-top:8px;font-size:var(--fs-2)}
-.dp-hu-famd>summary{cursor:pointer;color:var(--dim)}
+.dp-hu-famd>summary,.dp-live-plan>summary{cursor:pointer;color:var(--dim);list-style:none;display:flex;align-items:center;gap:8px;min-height:24px}
+.dp-hu-famd>summary::-webkit-details-marker,.dp-live-plan>summary::-webkit-details-marker,.dp-inc-done>summary::-webkit-details-marker{display:none}
+.dp-hu-famd>summary::before,.dp-live-plan>summary::before,.dp-inc-done>summary::before{content:"";width:5px;height:5px;border-right:1.5px solid var(--dim);
+  border-bottom:1.5px solid var(--dim);transform:rotate(-45deg);margin:0 3px 2px 1px;flex:none}
+.dp-hu-famd[open]>summary::before,.dp-live-plan[open]>summary::before,.dp-inc-done[open]>summary::before{transform:rotate(45deg);margin-bottom:4px}
+/* A done increment folds to one line under its title: what it landed. */
+.dp-inc-done{margin:6px 0 0}
+.dp-inc-done>summary{cursor:pointer;list-style:none;display:flex;align-items:center;gap:8px;min-height:24px;font-size:var(--fs-2);color:var(--dim)}
+.inc[data-status="done"]{padding-top:9px;padding-bottom:9px}
+/* A jump from the Heads Up lands with room above, and marks the card. */
+.inc{scroll-margin-top:72px}
+.inc:target{outline:2px solid var(--accent);outline-offset:2px}
 /* ---- commits and pull requests (lib/landed.mjs) ---- */
 .dp-commits{margin:8px 0;font-size:var(--fs-3)}
 .dp-commits>summary{cursor:pointer;list-style:none;display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:2px 0}
@@ -176,7 +200,7 @@ export const HU_CSS = `
 .dp-commit-list a code{color:var(--accent-t)}
 .dp-commit-list a:hover code{text-decoration:underline}
 .dp-commits-none{font-size:var(--fs-3);margin:8px 0}
-.dp-pr{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line2);border-radius:999px;padding:1px 9px;
+.dp-pr{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line2);border-radius:999px;padding:2px 10px;min-height:24px;box-sizing:border-box;
   font-size:var(--fs-2);color:var(--fg);background:var(--card2);text-decoration:none;white-space:nowrap}
 .dp-pr:hover{border-color:var(--accent)}
 .dp-pr:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
@@ -185,7 +209,17 @@ export const HU_CSS = `
 .dp-pr-closed .dp-pr-dot{background:var(--bad)}
 .dp-pr-draft .dp-pr-dot{background:var(--faint)}
 .dp-oos .dp-files-n{color:var(--warn-t)}
-@media (max-width:640px){.dp-hu-t{display:none}.dp-hu-lane{grid-template-columns:1fr 48px}.dp-hu-lane .dp-hu-body{grid-column:1/-1;grid-row:2}}`;
+@media (max-width:640px){.dp-hu-t{display:none}.dp-hu-lane{grid-template-columns:1fr 48px}.dp-hu-lane .dp-hu-body{grid-column:1/-1;grid-row:2}}
+/* The regatta app's Touch density ({regattaDensity}, SURFACE_JS): every
+   control and fold row at least 44px. */
+:root[data-density="touch"] :is(.dp-act,details.dp-more>summary,.dp-files>summary,.dp-commits>summary,.dp-tree summary,.dp-pr,
+  .dp-hu-famd>summary,.dp-inc-done>summary,.dp-live-plan>summary,details.dp-run>summary,.dp-gate-fix){min-height:44px;box-sizing:border-box}
+:root[data-density="touch"] :is(.dp-act,details.dp-more>summary){min-width:44px;display:inline-flex;align-items:center;justify-content:center}
+:root[data-density="touch"] :is(.dp-files>summary,.dp-commits>summary,.dp-tree summary,.dp-hu-famd>summary,.dp-inc-done>summary,.dp-live-plan>summary,details.dp-run>summary){align-items:center}
+:root[data-density="touch"] .dp-hu-dots a{width:44px;height:44px}
+:root[data-density="touch"] .dp-hu-line a{height:44px}
+:root[data-density="touch"] .dp-hu-t{white-space:normal;overflow:visible;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+@media (prefers-reduced-motion:reduce){.dp-commits>summary::before,.dp-files>summary::before,.dp-tree summary::before{transition:none}}`;
 export const SURFACE_CSS = `<style>${HU_CSS}
 body{max-width:none;margin:0;padding:0}
 #dp-shell{position:relative;display:grid;grid-template-columns:minmax(0,1fr)}
@@ -422,9 +456,17 @@ body.dp-lb-open{overflow:hidden}
 .dp-help-box dt{font:600 var(--fs-2)/1.6 var(--mono);color:var(--fg)}
 .dp-help-box dd{margin:0;color:var(--dim)}
 @media (prefers-reduced-motion:reduce){.dp-fold svg,#dp-margin .dp-quote{transition:none}}
+/* Narrow, the Heads Up lists the increments: the top bar's chips would say it twice. */
+@media (max-width:979px){body:has(#dp-headsup) .dp-toc .dp-sub{display:none}}
 </style>`;
 
 export const SURFACE_JS = String.raw`<script>
+// The regatta app tells a framed page its density ({regattaDensity}); Touch
+// raises every target to 44px (HU_CSS). As lookout's review page does.
+addEventListener("message", function (e) {
+  var v = e.source === parent && e.data && e.data.regattaDensity;
+  if (v === "compact" || v === "comfortable" || v === "touch") document.documentElement.setAttribute("data-density", v);
+});
 (function () {
   "use strict";
   var P = window.DP_PAGE || { slug: "", kind: "" };
