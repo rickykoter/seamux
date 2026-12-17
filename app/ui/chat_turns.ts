@@ -4,12 +4,12 @@
 // a diff's lines, which wait in the composer as chips and go with the next
 // message; and Revert (with Undo) of a turn's files. The state is
 // chat_turns_model.ts; the git work is chat_turns_app.rs's.
-import { convertFileSrc, invoke, listen, openPage, openVisual } from "./chat_transport";
+import { convertFileSrc, invoke, listen, onDrop, openMedia, openPage, openVisual, transport } from "./chat_transport";
 import type { ChatExt, ChatHost } from "./chat";
 import { settled, type Chat, type ExtItem, type Tool } from "./chat_model";
 import {
-  chipLabel, commentOn, diffArgs, effortName, imagesLine, imageWhyNot, parsePatch, rangeText, reviewTitle, sizeText, snapNote, snapOf,
-  stashKey, stashLabel, stashPush, stashRead, statLine, steerKey, withChips, EFFORTS, FILE_LINES, IMAGE_TYPES, SCOPES, STASH_KEY,
+  chipLabel, commentOn, diffArgs, effortName, imagesLine, imageWhyNot, parsePatch, pasteNeedsClip, rangeText, reviewTitle, sizeText, snapNote, snapOf,
+  stashKey, stashLabel, stashPush, stashRead, statLine, steerKey, withChips, EFFORTS, FILE_LINES, IMAGES_MAX, IMAGE_TYPES, SCOPES, STASH_KEY,
   atQuery, dropAt, refMatches, suggestKey, usageOfEvent, usageOfLimits, usageParts, REF_KINDS, USAGE_WARN,
   visualGone, visualHeight, visualOf, visualSlug, type Visual, agentPath, chartNewsLine, type ChartNews,
   type Ref, type Usage, type Chip, type Commit, type DiffAnswer, type FilePatch, type Scope, type Snap, type Stashed,
@@ -60,6 +60,7 @@ const AT_ICON = "M8 6a2 2 0 1 1-4 0 2 2 0 0 1 4 0zM8 6v1a1.5 1.5 0 0 0 3 0V6a5 5
 /** How long an @ menu's list is kept before chat_refs is asked again. */
 const REFS_FOR_MS = 30_000;
 const IMG_ICON = "M1.5 2.5h9v7h-9zM1.5 8l3-3 2.5 2.5L8.5 6l2 2M8 4.2h.01";
+const VIDEO_ICON = "M1.5 2.5h9v7h-9zM4.8 4.2 8.2 6 4.8 7.8z";
 
 /** An image waiting to go with the next message. */
 type Img = { id: string; name: string; media_type: string; size: number; data: string };
@@ -186,7 +187,7 @@ export function chatTurns(host: ChatHost): ChatExt {
   effortSel.setAttribute("aria-label", "Effort");
   effortSel.title = "How hard Claude thinks on the turns that follow";
   effortSel.dataset.k = "turn-effort";
-  const attachBtn = button("chat-pill turn-attach", "", "turn-attach", "Attach images: PNG, JPEG, GIF or WebP (or paste or drop them on the box)");
+  const attachBtn = button("chat-pill turn-attach", "", "turn-attach", "Attach images (or paste with ⌘V, or drop them on the chat)");
   attachBtn.append(icon(IMG_ICON), document.createTextNode("Image"));
   const fileIn = el("input");
   fileIn.type = "file";
@@ -227,28 +228,106 @@ export function chatTurns(host: ChatHost): ChatExt {
     if (!fileIn.isConnected) attachBtn.after(fileIn);
     if (wired) return;
     wired = true;
-    // Images by paste, by drop on the composer, or from the Image pill.
+    const dropTarget = host.box.closest<HTMLElement>(".chat-view") ?? host.box.closest<HTMLElement>("form");
+    const isOtherEditable = (t: EventTarget | null) =>
+      t instanceof HTMLElement && t !== host.box && (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t.isContentEditable);
+    const clipboardImageFiles = (d: DataTransfer | null): File[] => {
+      if (!d) return [];
+      const fromFiles = [...d.files].filter((f) => f.type.startsWith("image/"));
+      if (fromFiles.length) return fromFiles;
+      const out: File[] = [];
+      for (const it of [...d.items]) {
+        if (it.kind === "file" && it.type.startsWith("image/")) {
+          const f = it.getAsFile();
+          if (f) out.push(f);
+        }
+      }
+      return out;
+    };
+    // Images by paste (clipboard-aware in the app via NSPasteboard, HTML5
+    // fallback on guest pages), by drop on the chat pane, or from Image pill.
     host.box.addEventListener("paste", (e) => {
-      const files = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith("image/"));
+      const d = e.clipboardData;
+      if (transport().kind === "app") {
+        const types = [...(d?.types ?? [])];
+        const items = [...(d?.items ?? [])].map((i) => ({ kind: i.kind, type: i.type }));
+        const hasText = (d?.getData("text/plain") ?? "").length > 0;
+        if (!pasteNeedsClip(types, items, hasText)) return;
+        e.preventDefault();
+        void pasteClip(true);
+        return;
+      }
+      const files = clipboardImageFiles(d);
       if (!files.length) return;
       e.preventDefault();
       void addFiles(files);
     });
-    const form = host.box.closest("form");
-    form?.addEventListener("dragover", (e) => {
-      if (!e.dataTransfer?.types.includes("Files")) return;
+    // Pasting an image while focused on the chat feed (not another input)
+    // attaches it to the composer and focuses the box.
+    dropTarget?.addEventListener("paste", (e) => {
+      if (e.target === host.box || isOtherEditable(e.target) || host.box.disabled) return;
+      const d = e.clipboardData;
+      if (transport().kind === "app") {
+        const types = [...(d?.types ?? [])];
+        const items = [...(d?.items ?? [])].map((i) => ({ kind: i.kind, type: i.type }));
+        const hasText = (d?.getData("text/plain") ?? "").length > 0;
+        if (!pasteNeedsClip(types, items, hasText)) return;
+        e.preventDefault();
+        void pasteClip(false);
+        return;
+      }
+      const files = clipboardImageFiles(d);
+      if (!files.length) return;
       e.preventDefault();
-      form.classList.add("turn-drop");
+      void addFiles(files);
+      host.box.focus();
     });
-    form?.addEventListener("dragleave", (e) => {
-      if (!form.contains(e.relatedTarget as Node | null)) form.classList.remove("turn-drop");
+    // On macOS WKWebView, Cmd+V on a non-editable element (like the feed) may
+    // not fire a DOM paste event; catch it on keydown and check the pasteboard.
+    dropTarget?.addEventListener("keydown", (e) => {
+      if (transport().kind !== "app" || e.defaultPrevented || e.isComposing || host.box.disabled) return;
+      if (e.target === host.box || isOtherEditable(e.target)) return;
+      if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== "v") return;
+      e.preventDefault();
+      void pasteClip(false);
     });
-    form?.addEventListener("drop", (e) => {
-      form.classList.remove("turn-drop");
+    // Native OS file drops in the Tauri desktop app (Tauri intercepts drag-drop
+    // before HTML5 DOM events fire).
+    void onDrop((ev) => {
+      const target = dropTarget;
+      if (!target || !target.isConnected || target.offsetParent === null || document.hidden || host.box.disabled) {
+        target?.classList.remove("turn-drop");
+        return;
+      }
+      if (ev.type === "leave") {
+        target.classList.remove("turn-drop");
+        return;
+      }
+      const r = target.getBoundingClientRect();
+      const inside = ev.x >= r.left && ev.x < r.right && ev.y >= r.top && ev.y < r.bottom;
+      target.classList.toggle("turn-drop", (ev.type === "enter" || ev.type === "over") && inside);
+      if (ev.type === "drop" && inside && ev.paths.length) {
+        void addPaths(ev.paths);
+        host.box.focus();
+      }
+    }).catch(() => {});
+    // HTML5 drag-and-drop fallback for the guest web page / browser.
+    dropTarget?.addEventListener("dragover", (e) => {
+      if (host.box.disabled || !e.dataTransfer?.types.includes("Files")) return;
+      e.preventDefault();
+      dropTarget.classList.add("turn-drop");
+    });
+    dropTarget?.addEventListener("dragleave", (e) => {
+      if (!dropTarget.contains(e.relatedTarget as Node | null)) dropTarget.classList.remove("turn-drop");
+    });
+    dropTarget?.addEventListener("drop", (e) => {
+      dropTarget.classList.remove("turn-drop");
+      if (host.box.disabled) return;
       const files = [...(e.dataTransfer?.files ?? [])];
       if (!files.length) return;
       e.preventDefault();
       void addFiles(files);
+      host.box.focus();
     });
     attachBtn.addEventListener("click", () => fileIn.click());
     fileIn.addEventListener("change", () => {
@@ -405,6 +484,82 @@ export function chatTurns(host: ChatHost): ChatExt {
     toastTimer = window.setTimeout(() => (toast.hidden = true), 3000);
   };
 
+  const addPaths = async (paths: string[], overrideName?: string) => {
+    if (!paths.length) return;
+    const mine = surface;
+    type ReadImage =
+      | { kind: "image"; name: string; media_type: string; size: number; data: string }
+      | { kind: "video"; name: string; path: string; size: number; duration_s?: number | null; width?: number | null; height?: number | null }
+      | { kind: "error"; name: string; error: string };
+    const results = await invoke<ReadImage[]>("chat_read_images", { paths }).catch((err) => {
+      say(`Couldn't read media: ${err}`);
+      return null;
+    });
+    if (!results || mine !== surface) return;
+    let added = 0;
+    for (const r of results) {
+      if (r.kind === "error") {
+        say(`${r.name ? `${r.name}: ` : ""}${r.error}`);
+        continue;
+      }
+      if (r.kind === "video") {
+        if (!chips.some((c) => c.k === "video" && c.path === r.path)) {
+          chips = [
+            ...chips,
+            {
+              id: `c${serial++}`,
+              k: "video",
+              path: r.path,
+              name: r.name,
+              size: r.size,
+              duration_s: r.duration_s ?? undefined,
+              width: r.width ?? undefined,
+              height: r.height ?? undefined,
+            },
+          ];
+          added++;
+        }
+        continue;
+      }
+      if (imgs.length >= IMAGES_MAX) {
+        say(`At most ${IMAGES_MAX} images go with one message`);
+        break;
+      }
+      imgs = [...imgs, { id: `i${serial++}`, name: overrideName || r.name || "pasted-image.png", media_type: r.media_type, size: r.size, data: r.data }];
+      added++;
+    }
+    if (added) drawChips();
+  };
+
+  const insertBoxText = (text: string) => {
+    const start = host.box.selectionStart ?? host.box.value.length;
+    const end = host.box.selectionEnd ?? start;
+    host.box.value = host.box.value.slice(0, start) + text + host.box.value.slice(end);
+    const caret = start + text.length;
+    host.box.setSelectionRange(caret, caret);
+    host.box.dispatchEvent(new Event("input"));
+  };
+
+  const pasteClip = async (allowText: boolean) => {
+    type Clip = { kind: "files"; paths: string[] } | { kind: "image"; path: string } | { kind: "text"; text: string } | { kind: "empty" };
+    const mine = surface;
+    const c = await invoke<Clip>("clip_read").catch((err) => {
+      say(`Couldn't read the clipboard: ${err}`);
+      return null;
+    });
+    if (!c || mine !== surface) return;
+    if (c.kind === "image") {
+      await addPaths([c.path], "pasted-image.png");
+      host.box.focus();
+    } else if (c.kind === "files") {
+      await addPaths(c.paths);
+      host.box.focus();
+    } else if (c.kind === "text" && allowText) {
+      insertBoxText(c.text);
+      host.box.focus();
+    }
+  };
+
   const addFiles = async (files: File[]) => {
     const mine = surface;
     for (const f of files) {
@@ -502,7 +657,7 @@ export function chatTurns(host: ChatHost): ChatExt {
 
   const steer = async () => {
     const text = host.box.value;
-    if (!text.trim() && !imgs.length) return;
+    if (!text.trim() && !imgs.length && !chips.some((c) => c.k === "video")) return;
     const mine = surface;
     const goingChips = [...chips];
     const goingImgs = [...imgs];
@@ -583,8 +738,13 @@ export function chatTurns(host: ChatHost): ChatExt {
       ...chips.map((ch) => {
         const chip = el("span", `turn-chip ${ch.k}`);
         chip.setAttribute("role", "listitem");
-        chip.append(icon(ch.k === "comment" ? NOTE_ICON : ch.k === "ref" ? AT_ICON : BACK_ICON), el("span", "turn-chip-l", chipLabel(ch)));
-        chip.title = ch.k === "comment" ? ch.c.text : ch.k === "ref" ? ch.r.text : ch.files.join("\n");
+        const ico = ch.k === "comment" ? NOTE_ICON : ch.k === "ref" ? AT_ICON : ch.k === "video" ? VIDEO_ICON : BACK_ICON;
+        const label = el("span", "turn-chip-l", chipLabel(ch));
+        if (ch.k === "video") {
+          label.addEventListener("click", (e) => void openMedia(ch.path, "video", e));
+        }
+        chip.append(icon(ico), label);
+        chip.title = ch.k === "comment" ? ch.c.text : ch.k === "ref" ? ch.r.text : ch.k === "video" ? `${ch.path} (click to preview)` : ch.files.join("\n");
         const x = button("turn-chip-x", "", `turn-chip-x:${ch.id}`, "Take this out of the next message");
         x.setAttribute("aria-label", `Take ${chipLabel(ch)} out of the next message`);
         x.append(icon(X_ICON));
