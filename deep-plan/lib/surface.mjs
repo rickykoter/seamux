@@ -187,6 +187,9 @@ export const HU_CSS = `
 .dp-inc-done{margin:6px 0 0}
 /* A done card whose checks did not all pass: never reads as clean. */
 .dp-done-short{color:var(--warn-t)}
+.st.st-short{color:var(--warn-t);border-color:var(--warn)}
+.dp-hu-step[data-short] .dp-hu-node{--c:var(--warn);background:none;color:var(--warn-t)}
+.dp-commit-list a{display:inline-flex;align-items:center;min-height:24px}
 /* A folded run of cards (cardRunsHtml): one row in a card's own frame. */
 .dp-card-run{margin:10px 0;border:1px dashed var(--line2);border-radius:10px;background:var(--card2)}
 .dp-card-run>summary{cursor:pointer;list-style:none;display:flex;align-items:center;gap:8px;min-height:40px;padding:0 14px;box-sizing:border-box}
@@ -197,7 +200,10 @@ export const HU_CSS = `
 .dp-inc-done>summary{cursor:pointer;list-style:none;display:flex;align-items:center;gap:8px;min-height:24px;font-size:var(--fs-2);color:var(--dim)}
 .inc[data-status="done"]{padding-top:9px;padding-bottom:9px}
 /* A jump from the Heads Up lands with room above, and marks the card. */
-.inc{scroll-margin-top:72px}
+/* Within the rail's spy line (stickyOffset + 40), so the rail names the
+   card the jump landed on, not the one above it. */
+.inc{scroll-margin-top:44px}
+@media (max-width:979px){.inc{scroll-margin-top:84px}}
 .inc:target{outline:2px solid var(--accent);outline-offset:2px}
 /* ---- commits and pull requests (lib/landed.mjs) ---- */
 .dp-commits{margin:8px 0;font-size:var(--fs-3)}
@@ -220,6 +226,8 @@ export const HU_CSS = `
 .dp-pr-merged .dp-pr-dot{background:var(--good)}
 .dp-pr-closed .dp-pr-dot{background:var(--bad)}
 .dp-pr-draft .dp-pr-dot{background:var(--faint)}
+.dp-pr-ci-fail .dp-pr-dot{background:var(--bad)}
+.dp-pr-ci-pass .dp-pr-dot{background:var(--good)}
 .dp-oos .dp-files-n{color:var(--warn-t)}
 @media (max-width:640px){.dp-hu-t{display:none}.dp-hu-lane{grid-template-columns:1fr 48px}.dp-hu-lane .dp-hu-body{grid-column:1/-1;grid-row:2}}
 /* The regatta app's Touch density ({regattaDensity}, SURFACE_JS): every
@@ -230,15 +238,16 @@ export const HU_CSS = `
 :root[data-density="touch"] :is(.dp-files>summary,.dp-commits>summary,.dp-tree summary,.dp-hu-famd>summary,.dp-inc-done>summary,.dp-live-plan>summary,details.dp-run>summary){align-items:center}
 :root[data-density="touch"] .dp-hu-dots a{width:44px;height:44px}
 :root[data-density="touch"] .dp-hu-line a{height:44px}
-:root[data-density="touch"] :is(.dp-toc a,.dp-tbtn,.dp-pick,.dp-commit-list a,.dp-leaf a,.dp-dg-tabs button){min-height:44px;box-sizing:border-box;display:inline-flex;align-items:center}
+/* .dp-pick keeps its own display (phone width only): never in a rule that sets one. */
+:root[data-density="touch"] :is(.dp-toc a,.dp-tbtn,.dp-commit-list a,.dp-leaf a,.dp-dg-tabs button,.dp-fam-link){min-height:44px;box-sizing:border-box;display:inline-flex;align-items:center}
 :root[data-density="touch"] .dp-toc a{display:flex}
-:root[data-density="touch"] .dp-pick{display:none;height:44px}
-@media (max-width:599px){:root[data-density="touch"] .dp-pick{display:block}}
+:root[data-density="touch"] .dp-pick{height:44px}
 :root[data-density="touch"] .dp-tbtn{height:44px;min-width:44px}
 :root[data-density="touch"] #dp-rail #dp-mode{height:44px;min-height:44px}
 :root[data-density="touch"] #dp-rail label.auto{min-height:44px;padding:0 6px}
 :root[data-density="touch"] #dp-rail label.auto input{width:20px;height:20px}
 :root[data-density="touch"] .dp-fold{width:44px;height:44px;margin-left:-46px}
+@media (max-width:979px){:root[data-density="touch"] .dp-fold{margin-left:-12px}}
 :root[data-density="touch"] .dp-hu-t{white-space:normal;overflow:visible;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
 @media (prefers-reduced-motion:reduce){.dp-commits>summary::before,.dp-files>summary::before,.dp-tree summary::before{transition:none}}`;
 export const SURFACE_CSS = `<style>${HU_CSS}

@@ -2674,8 +2674,10 @@ function prPillHtml(pr, cls = "") {
   const word = pr.state === "merged" ? "merged" : pr.state === "closed" ? "closed" : pr.draft ? "draft" : "open";
   const c = pr.checks || {};
   const ci = c.pass + c.fail + c.pending
-    ? ` · CI ${c.fail ? `${c.fail} failing` : c.pending ? `running, ${c.pass} of ${c.pass + c.pending} passed` : "passing"}` : "";
-  return `<a class="dp-pr dp-pr-${word}${cls ? " " + cls : ""}" href="${esc(pr.url)}" target="_blank" rel="noopener" title="${esc(pr.title)}">` +
+    ? ` · CI ${c.fail ? `${c.fail} failing` : c.pending ? `running, ${c.pass} passed, ${c.pending} to go` : "passing"}` : "";
+  // The dot says CI's health when the PR is open: red failing, green passing.
+  const health = word === "open" || word === "draft" ? (c.fail ? " dp-pr-ci-fail" : c.pass && !c.pending ? " dp-pr-ci-pass" : "") : "";
+  return `<a class="dp-pr dp-pr-${word}${health}${cls ? " " + cls : ""}" href="${esc(pr.url)}" target="_blank" rel="noopener" title="${esc(pr.title)}">` +
     `<span class="dp-pr-dot" aria-hidden="true"></span>PR #${Number(pr.number)} ${word}${ci}</a>`;
 }
 // `shown` is the PR the Heads Up already names: a card repeats no pill the
@@ -2692,7 +2694,7 @@ function commitsFoldHtml(inc, rec, landed, web, shown = null) {
     ? `<a href="${esc(web)}/commit/${esc(c.sha)}" target="_blank" rel="noopener"><code>${esc(c.sha.slice(0, 7))}</code></a>`
     : `<code>${esc(c.sha.slice(0, 7))}</code>`;
   const more = n > rec.commits.length ? `<li class="dim">and ${n - rec.commits.length} earlier</li>` : "";
-  return `<details class="dp-commits"${inc.status === "working" ? " open" : ""}><summary><span class="dp-files-n">${noun}</span>` +
+  return `<details class="dp-commits"${inc.status === "working" || inc.status === "done" ? " open" : ""}><summary><span class="dp-files-n">${noun}</span>` +
     `${pr ? ` ${prPillHtml(pr)}` : ""}</summary><ul class="dp-commit-list">${more}` +
     rec.commits.map(c => `<li>${sha(c)} ${esc(c.subject)}</li>`).join("") + `</ul></details>`;
 }
@@ -3060,6 +3062,10 @@ const huCount = n => `${n} commit${n === 1 ? "" : "s"}`;
 // A done card's one folded line: what it landed and how its checks went. A
 // done whose checks did not all pass (a done --force) says so in warn, so it
 // never reads as clean.
+function doneShort(inc) {
+  const all = Object.values(checksOf(inc)).filter(v => !v.retired);
+  return inc.status === "done" && all.length > 0 && all.some(v => v.status !== "pass");
+}
 function doneSumHtml(commits, passed, total, oos = 0) {
   const short = total && passed < total;
   const bits = [commits ? huCount(commits) : "no commits",
@@ -3082,8 +3088,10 @@ function cardRunsHtml(incs, cardOf, commits, { tail = true } = {}) {
     if (s.kind === "before" && !s.run.every(i => i.status === "done")) return cards;
     const a = s.run[0].n, b = s.run[s.run.length - 1].n;
     const c = s.run.reduce((t, i) => t + ((commits.get(i.n) || {}).total || 0), 0);
+    const short = s.run.filter(doneShort).map(i => i.n);
     const what = s.kind === "before" ? `all done${c ? ` · ${huCount(c)}` : ""}` : "not started";
-    return `<details class="dp-card-run" data-kind="${s.kind}"><summary><b>Increments ${a}–${b}</b> <span class="dim">${what}</span></summary>${cards}</details>`;
+    const warn = short.length ? ` <span class="dp-done-short">· ${short.length === 1 ? `${short[0]} is` : `${short.join(", ")} are`} short of ${short.length === 1 ? "its" : "their"} checks</span>` : "";
+    return `<details class="dp-card-run" data-kind="${s.kind}"><summary><b>Increments ${a}–${b}</b> <span class="dim">${what}</span>${warn}</summary>${cards}</details>`;
   }).join("\n");
 }
 
@@ -3110,10 +3118,12 @@ function huRail(incs, commits, { label = true } = {}) {
     const c = (commits.get(inc.n) || {}).total || 0;
     // The tick on a done node already says its checks passed; a mark shows
     // only what differs (failing, running, a done short of its checks).
-    const mark = inc.status === "pending" || agg === "pending" || (inc.status === "done" && agg === "pass") || !CHECK_GLYPH[agg] ? "" : CHECK_GLYPH[agg];
+    const short = doneShort(inc);
+    const mark = short ? CHECK_GLYPH.stale
+      : inc.status === "pending" || agg === "pending" || (inc.status === "done" && agg === "pass") || !CHECK_GLYPH[agg] ? "" : CHECK_GLYPH[agg];
     // The step being built says so before its count.
-    const meta = inc === cur && c ? `${HU_WORD[inc.status] || inc.status} · ${huCount(c)}` : c ? huCount(c) : HU_WORD[inc.status] || inc.status;
-    return `<a class="dp-hu-step" href="#inc-${inc.n}" data-status="${esc(inc.status)}"${inc === cur ? ' aria-current="step"' : ""} ` +
+    const meta = short ? "done, checks short" : inc === cur && c ? `${HU_WORD[inc.status] || inc.status} · ${huCount(c)}` : c ? huCount(c) : HU_WORD[inc.status] || inc.status;
+    return `<a class="dp-hu-step" href="#inc-${inc.n}" data-status="${esc(inc.status)}"${short ? ' data-short="1"' : ""}${inc === cur ? ' aria-current="step"' : ""} ` +
       `title="${inc.n}. ${esc(inc.title)}: ${esc(HU_WORD[inc.status] || inc.status)}${c ? ", " + huCount(c) : ""}">` +
       `<span class="dp-hu-node">${inc.status === "done" ? HU_TICK : inc.n}</span>` +
       (label ? `<span class="dp-hu-t">${esc(inc.title)}</span>` : "") +
@@ -3255,7 +3265,7 @@ ${checks}`;
       return doneSumHtml((landedCommits.get(inc.n) || {}).total || 0, all.filter(v => v.status === "pass").length, all.length, (inc.outOfScope || []).length);
     };
     return handoffHtml(gv.incGo(inc.n), inc.n, gv.go.mode === "human") +
-`<div class="inc" id="inc-${inc.n}" data-status="${esc(inc.status)}"><span class="st st-${esc(inc.status)}">${esc(HU_WORD[inc.status] || inc.status)}</span>
+`<div class="inc" id="inc-${inc.n}" data-status="${esc(inc.status)}"><span class="st st-${esc(inc.status)}${doneShort(inc) ? " st-short" : ""}">${esc(HU_WORD[inc.status] || inc.status)}</span>
 <b>${inc.n}. ${esc(inc.title)}</b>${inc.level ? ` <span class="dp-level" title="the repo policy's level for this increment's files (${esc(inc.levelBy || "")})">files: ${esc(inc.level)}</span>` : ""}
 ${isDone ? `<details class="dp-inc-done"><summary>${doneSum()}</summary>${detail}</details>` : detail}
 ${acts ? `<div class="dp-acts">${acts}</div>` : ""}</div>`;
@@ -4062,7 +4072,7 @@ ${live ? "</details>" : ""}
   // for a viewer without the grant, and leave the button off.
   var db = null;
   try { db = typeof claude !== "undefined" && claude.use ? await claude.use("db") : null; } catch (e) { db = null; }
-  if (!db) { $("dp-ro").hidden = false; $("dp-list").innerHTML = "<li class=\\"dim\\">Annotations show here in the published page.</li>"; return; }
+  if (!db) { $("dp-ro").hidden = false; ["dp-inc", "dp-text"].forEach(function (id) { $(id).disabled = true; }); $("dp-list").innerHTML = "<li class=\\"dim\\">Annotations show here in the published page.</li>"; return; }
   $("dp-add").disabled = false;
   var who = null;
   try { who = localStorage.getItem("dp-annotator-name"); } catch(e){}
@@ -4088,6 +4098,7 @@ ${live ? "</details>" : ""}
       $("dp-who").hidden = true;
     }
     $("dp-msg").textContent = "";
+    $("dp-add").disabled = true;
     var id = "a" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
     try {
       await db.doc("annotations/" + id).set({
@@ -4097,7 +4108,9 @@ ${live ? "</details>" : ""}
         created_at: Date.now(), resolved: false
       });
       $("dp-text").value = "";
+      $("dp-msg").textContent = "Saved.";
     } catch (e) { $("dp-msg").textContent = "Could not save: " + (e && e.code || e) + ". Your text is still in the box."; }
+    $("dp-add").disabled = false;
   });
 })();
 </script>`;
@@ -4142,18 +4155,19 @@ function liveArtifactBody(spec, st) {
     const all = Object.entries(checksOf(inc)).filter(([, v]) => !v.retired);
     const passed = all.filter(([, v]) => v.status === "pass").length;
     const failed = all.filter(([, v]) => v.status === "fail").length;
-    const checks = all.length ? `<p class="dim dp-live-checks">checks: ${passed} of ${all.length} passed${failed ? `, ${failed} failed` : ""}</p>` : "";
+    const running = all.filter(([, v]) => v.status === "running").length;
+    const checks = all.length ? `<p class="dim dp-live-checks">checks: ${passed} of ${all.length} passed${failed ? `, ${failed} failed` : ""}${running ? `, ${running} running` : ""}</p>` : "";
     const body = `<p>${esc(d.body || "")}</p>${commitsFoldHtml(inc, commits.get(inc.n), landed, web, planPr(st, landed))}${checks}`;
     // A done increment folds to one line, as on the working page.
     const doneSum = doneSumHtml((commits.get(inc.n) || {}).total || 0, passed, all.length);
-    return `<div class="inc" id="inc-${inc.n}" data-status="${esc(inc.status)}"><span class="st st-${esc(inc.status)}">${esc(HU_WORD[inc.status] || inc.status)}</span> ` +
+    return `<div class="inc" id="inc-${inc.n}" data-status="${esc(inc.status)}"><span class="st st-${esc(inc.status)}${doneShort(inc) ? " st-short" : ""}">${esc(HU_WORD[inc.status] || inc.status)}</span> ` +
       `<b>${inc.n}. ${esc(inc.title)}</b>${inc.status === "done" ? `<details class="dp-inc-done"><summary>${doneSum}</summary>${body}</details>` : body}</div>`;
   };
   const cards = cardRunsHtml(st.increments || [], cardOf, commits);
   // What the change is for, first: a reader arriving cold needs it before the status.
   // The first sentence, not cut at an "e.g." or "i.e.".
   const lead = String(spec.context || "").split(/\n\s*\n/)[0].split(/(?<=[.!?])(?<!\b(?:e\.g|i\.e|etc|vs|cf)\.)\s/)[0];
-  return `${lead ? `<p class="dp-live-lead"><b>Goal:</b> ${esc(lead)}</p>` : ""}<p class="dim">Progress of plan <code>${esc(spec.slug)}</code>${asOf ? `, as of ${esc(asOf)}` : ""}. ` +
+  return `${lead ? `<p class="dp-live-lead"><b>Context:</b> ${esc(lead)}</p>` : ""}<p class="dim">Progress of plan <code>${esc(spec.slug)}</code>${asOf ? `, as of ${esc(asOf)}` : ""}. ` +
     `Its author republishes this page when an increment is done, the plan is delivered, or its PR opens or merges. ` +
     `"Has its go" means approved and next.</p>
 ${headsUpHtml(st, commits, landed)}

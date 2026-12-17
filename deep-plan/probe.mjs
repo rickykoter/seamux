@@ -7767,8 +7767,8 @@ if (want("landed: commits, PRs and the live copy")) {
   ok("landed: the Heads Up has a step per increment, each a link to its card, the one being built marked",
     (hu.match(/class="dp-hu-step"/g) || []).length === 3 && hu.includes('href="#inc-3"') &&
     /<a class="dp-hu-step" href="#inc-2" data-status="working" aria-current="step"/.test(hu) && /2 of 3 done|1 of 3 done/.test(hu), hu);
-  ok("landed: the increment being built opens its commits; a done one keeps them folded",
-    /<details class="dp-commits" open>/.test(card(2)) && /<details class="dp-commits">/.test(card(1)));
+  ok("landed: the increment being built opens its commits; a done one folds whole, its commits open inside",
+    /<details class="dp-commits" open>/.test(card(2)) && /<details class="dp-inc-done"><summary>[^]*<details class="dp-commits" open>/.test(card(1)));
   ok("landed: five paths edited out of scope fold into a tree behind their count",
     card(2).includes('class="dp-oos"') && card(2).includes("edited outside this increment's files: 5 files"), card(2));
   ok("landed: a render reaches no network: gh ran only for landed",
