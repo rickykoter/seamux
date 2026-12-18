@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use seamux_app::voyage_hub::{build, publish_prompt, FILE_MAX};
+use seamux_app::voyage_hub::{build, publish_prompt, write, FILES_MAX, FILE_MAX};
 use serde_json::{json, Value};
 
 const HOME: &str = "/Users/tester";
@@ -122,18 +122,48 @@ fn media_go_along_and_a_file_past_the_cap_stays() {
 }
 
 #[test]
-fn the_publish_prompt_is_one_line_and_names_the_files() {
+fn the_publish_prompt_is_one_line_and_the_files_map_is_beside_the_page() {
     let d = temp("prompt");
     put(&d, "demo-coupons/evidence-1/s4/shots/1.png", 10);
     let hub = build(&voyage(&["evidence-1/s4/shots/1.png"]), &d, &[HOME]);
-    let index = Path::new("/hub/coupon-codes/index.html");
-    let first = publish_prompt(index, &hub.media, "");
+    let out = d.join("hub");
+    let index = write(&hub, &out).unwrap();
+    let files: Value = serde_json::from_str(&std::fs::read_to_string(out.join("files.json")).unwrap()).unwrap();
+    assert_eq!(files["media/demo-coupons/s4/shots/1.png"].as_str().unwrap(), hub.media[0].source.to_str().unwrap());
+    let first = publish_prompt(&index, hub.media.len(), "");
     assert!(!first.contains('\n'));
-    assert!(first.contains("Publish the page /hub/coupon-codes/index.html"));
-    assert!(first.contains("\"media/demo-coupons/s4/shots/1.png\":"), "the files map names each published path");
+    assert!(first.contains(&format!("Publish the page {}", index.display())));
+    assert!(first.contains(&format!("Read {}: it maps 1 published paths", out.join("files.json").display())));
     assert!(!first.contains("in place"));
-    let again = publish_prompt(index, &hub.media, "https://claude.ai/artifact/abc");
+    let again = publish_prompt(&index, 1, "https://claude.ai/artifact/abc");
     assert!(again.contains("Update the existing artifact at https://claude.ai/artifact/abc in place") && again.contains("overwrite_unread"));
-    assert!(!publish_prompt(index, &[], "https://evil.example/x").contains("in place"), "only a claude.ai page is updated");
+    assert!(!publish_prompt(&index, 0, "https://evil.example/x").contains("in place"), "only a claude.ai page is updated");
+    assert!(!publish_prompt(&index, 0, "").contains("files.json"), "no media, no map");
+    std::fs::remove_dir_all(&d).ok();
+}
+
+#[test]
+fn the_key_moves_when_the_page_or_its_media_change() {
+    let d = temp("key");
+    put(&d, "demo-coupons/evidence-1/s4/shots/1.png", 10);
+    let one = build(&voyage(&["evidence-1/s4/shots/1.png"]), &d, &[HOME]);
+    assert_eq!(one.key(), build(&voyage(&["evidence-1/s4/shots/1.png"]), &d, &[HOME]).key(), "the same voyage, the same key");
+    assert_ne!(one.key(), build(&voyage(&[]), &d, &[HOME]).key());
+    put(&d, "demo-coupons/evidence-1/s4/shots/1.png", 20);
+    assert_ne!(one.key(), build(&voyage(&["evidence-1/s4/shots/1.png"]), &d, &[HOME]).key(), "a file that changed size");
+    std::fs::remove_dir_all(&d).ok();
+}
+
+#[test]
+fn past_the_file_count_the_rest_stays() {
+    let d = temp("count");
+    let names: Vec<String> = (0..FILES_MAX + 3).map(|i| format!("evidence-1/s4/shots/{i}.png")).collect();
+    for n in &names {
+        put(&d, &format!("demo-coupons/{n}"), 1);
+    }
+    let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    let hub = build(&voyage(&refs), &d, &[HOME]);
+    assert_eq!(hub.media.len(), FILES_MAX);
+    assert_eq!(hub.kept.len(), 3);
     std::fs::remove_dir_all(&d).ok();
 }

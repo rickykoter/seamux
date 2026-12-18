@@ -3280,12 +3280,14 @@ const handlers = {
     const big = media.findIndex((m) => m.video);
     const kept = big >= 0 ? [`${media[big].name.split("/")[0]} ${media[big].name.split("/")[1]}: walkthrough.webm (22.4 MB), kept on the owner's machine`] : [];
     if (big >= 0) media.splice(big, 1);
-    return { title: v.title, url: v.hub_url, items: v.items.length, media, kept, bytes: media.reduce((n, m) => n + m.bytes, 46_000) };
+    return { title: v.title, url: v.hub_url, items: v.items.length, media, kept, bytes: media.reduce((n, m) => n + m.bytes, 46_000), key: `${slug}:${v.items.length}:${media.length}` };
   },
   // voyage_export: the page written and a terminal publishing it; the URL
   // lands a moment later, as the index would find it.
-  voyage_export: ({ slug }) => {
+  voyage_export: ({ slug, key }) => {
     const v = voyNeed(slug);
+    const sh = voyShow(v);
+    if (key !== `${slug}:${sh.items.length}:${handlers.voyage_export_preview({ slug }).media.length}`) throw "the voyage changed since you looked; press Export again to see what would be sent";
     v.exported_at = iso(Date.now());
     setTimeout(() => { v.hub_url ||= `https://claude.ai/artifact/demo-${slug}`; }, 2500);
     return { said: `publishing ${v.title} in a terminal; the URL lands here when it finishes`, media: 0, kept: 0 };

@@ -380,5 +380,16 @@ fn an_export_finds_its_url_through_the_index_and_drops_its_local_page() {
     f.write(vec![row(&p, "https://claude.ai/artifact/new", &at)]);
     assert_eq!(voyage::show("hub", false).unwrap().voyage.hub_url, "https://claude.ai/artifact/new");
     assert!(!index.exists(), "the page with scenario text is not kept once published");
+    // Exported again, published in place: the same row, its first created_at kept,
+    // its updated_at moved. The page written for this export still goes.
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    std::fs::write(&index, "<p>proof again</p>").unwrap();
+    let again = voyage::exported("hub").unwrap().exported_at.unwrap();
+    voyage::show("hub", false).unwrap();
+    assert!(index.is_file(), "nothing published since this export: the page stays");
+    f.write(vec![json!({"ws": ws, "kind": "artifact", "locator": "https://claude.ai/artifact/new", "url": "https://claude.ai/artifact/new",
+        "title": "Hub", "path": p, "created_at": "2099-01-01T00:00:00.000Z", "updated_at": again})]);
+    assert_eq!(voyage::show("hub", false).unwrap().voyage.hub_url, "https://claude.ai/artifact/new");
+    assert!(!index.exists(), "a republish in place counts by its updated_at");
     assert!(matches!(voyage::exported("nope"), Err(voyage::Refused::NoVoyage(_))));
 }

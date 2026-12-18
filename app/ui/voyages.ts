@@ -608,7 +608,7 @@ export class VoyagesView {
     }
     box.append(h("p", "vy-quiet", a.after));
     const bar = h("div", "vy-form-bar");
-    const send = btn("vy-btn vy-pri", "Send to claude.ai", () => void this.sendExport(v.slug));
+    const send = btn("vy-btn vy-pri", "Send to claude.ai", () => void this.sendExport(v.slug, ask.key));
     send.dataset.fk = "x:send";
     const cancel = btn("vy-btn", "Cancel", () => this.cancelExport());
     cancel.dataset.fk = "x:cancel";
@@ -644,13 +644,13 @@ export class VoyagesView {
   }
 
   /** The person said Send: the page is written and a terminal publishes it. */
-  private async sendExport(slug: string): Promise<void> {
+  private async sendExport(slug: string, key: string): Promise<void> {
     this.ask = null;
     this.sending = true;
     if (this.shownV) this.drawSide(this.shownV);
     this.refocus("x:ask");
     try {
-      const r = await invoke<{ said: string }>("voyage_export", { slug });
+      const r = await invoke<{ said: string }>("voyage_export", { slug, key });
       say(r.said);
     } catch (e) {
       say(`Not exported: ${String(e)}`, undefined, true);

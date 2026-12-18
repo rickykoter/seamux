@@ -21,6 +21,9 @@ pub const FILE_MAX: u64 = 15 * 1024 * 1024;
 /// What one export sends at most, under the tool's 64 MB a publish, with
 /// room for the page.
 pub const TOTAL_MAX: u64 = 60 * 1024 * 1024;
+/// The most media files one export sends, under the tool's 255 a publish
+/// with room for the page and its files list.
+pub const FILES_MAX: usize = 250;
 
 /// A picture or recording the page shows, published beside it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -45,6 +48,19 @@ pub struct Hub {
 impl Hub {
     pub fn bytes(&self) -> u64 {
         self.media.iter().map(|m| m.bytes).sum::<u64>() + self.html.len() as u64
+    }
+
+    /// A key for exactly this page and media set: the ask shows it, and
+    /// Send refuses when the voyage built again gives another, so what
+    /// leaves is what the person saw.
+    pub fn key(&self) -> String {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        self.html.hash(&mut h);
+        for m in &self.media {
+            (&m.published, &m.source, m.bytes).hash(&mut h);
+        }
+        format!("{:016x}", h.finish())
     }
 }
 
@@ -200,7 +216,7 @@ pub fn build(v: &Value, sealed: &Path, homes: &[&str]) -> Hub {
                 for rel in it["media"].as_array().into_iter().flatten().filter_map(Value::as_str) {
                     let Some(m) = media_for(sealed, slug, id, rel) else { continue };
                     let name = m.published.rsplit('/').next().unwrap_or("").to_string();
-                    if m.bytes > FILE_MAX || total + m.bytes > TOTAL_MAX {
+                    if m.bytes > FILE_MAX || total + m.bytes > TOTAL_MAX || hub.media.len() >= FILES_MAX {
                         let why = format!("{} {}: {} ({}), kept on the owner's machine", slug, id, name, size(m.bytes));
                         hub.kept.push(why.clone());
                         (if m.video { &mut videos } else { &mut shots }).push_str(&format!("<p class=\"dim\">{}</p>", t(&why)));
@@ -274,32 +290,38 @@ pub fn size(b: u64) -> String {
     }
 }
 
-/// Write the page into `dir` (the voyage's hub folder) and give its path.
+/// Write the page into `dir` (the voyage's hub folder), with files.json
+/// beside it holding the media map (published path to local file), and
+/// give the page's path.
 pub fn write(hub: &Hub, dir: &Path) -> std::io::Result<PathBuf> {
     std::fs::create_dir_all(dir)?;
     let index = dir.join("index.html");
     std::fs::write(&index, &hub.html)?;
+    let files: serde_json::Map<String, Value> =
+        hub.media.iter().map(|m| (m.published.clone(), Value::String(m.source.to_string_lossy().into_owned()))).collect();
+    std::fs::write(dir.join("files.json"), Value::Object(files).to_string())?;
     Ok(index)
 }
 
-/// The one-line prompt the limited claude gets: publish `index` with its
-/// media as files beside it, unchanged, in place at `url` when the voyage
-/// was exported before. One line, so a terminal never submits it early.
-pub fn publish_prompt(index: &Path, media: &[Media], url: &str) -> String {
-    let files: serde_json::Map<String, Value> =
-        media.iter().map(|m| (m.published.clone(), Value::String(m.source.to_string_lossy().into_owned()))).collect();
+/// The one-line prompt the limited claude gets: publish `index` with the
+/// media files.json beside it lists, unchanged, in place at `url` when the
+/// voyage was exported before. The map stays in the file, so the prompt is
+/// short however many files go, and on one line, so a terminal never
+/// submits it early.
+pub fn publish_prompt(index: &Path, media: usize, url: &str) -> String {
     let mut p = format!(
         "Publish the page {} to claude.ai with the Artifact tool, exactly as it is: read it first and do not edit or rewrite it.",
         index.display()
     );
-    if !files.is_empty() {
+    if media > 0 {
+        let files = index.with_file_name("files.json");
         p.push_str(&format!(
-            " Publish these files beside it in the same call, as the files map (published path to local file): {}. Do not read them; they are pictures and recordings.",
-            Value::Object(files)
+            " Read {}: it maps {media} published paths to local files. Pass that map as the files parameter of the same publish. Do not read the files it names; they are pictures and recordings.",
+            files.display()
         ));
     }
     if url.starts_with("https://claude.ai/") {
-        p.push_str(&format!(" Update the existing artifact at {url} in place (pass it as url), with overwrite_unread listing index.html and every published path above."));
+        p.push_str(&format!(" Update the existing artifact at {url} in place (pass it as url), with overwrite_unread listing index.html and every published path in that map."));
     }
     p.push_str(" Then reply with only the URL.");
     p

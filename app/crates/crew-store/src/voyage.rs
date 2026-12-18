@@ -459,15 +459,18 @@ pub fn hub_dir(slug: &str) -> std::path::PathBuf {
 /// The hub page's URL from the index, once an export's publish lands: the
 /// Artifact row whose file is this voyage's index.html. The newest wins,
 /// so a republish that made a new page moves the voyage to it. Once a
-/// publish made after the last export lands, the local index.html goes:
+/// publish made after the last export lands, the local index.html (and
+/// the files.json beside it) goes:
 /// it holds scenario titles and check labels, which a building session
 /// must not read; the next export writes it again.
 fn sync_hub(db: &Connection, v: &Voyage) -> Res<()> {
     let index = hub_dir(&v.slug).join("index.html");
     let found: Option<(String, String)> = db
         .query_row(
-            "SELECT url, created_at FROM artifacts WHERE kind = 'artifact' AND path = ? AND url LIKE 'https://claude.ai/%' \
-             ORDER BY created_at DESC LIMIT 1",
+            // The row's latest time: a republish in place upserts the same row,
+            // which keeps its first created_at and moves updated_at.
+            "SELECT url, MAX(created_at, updated_at) AS at FROM artifacts WHERE kind = 'artifact' AND path = ? \
+             AND url LIKE 'https://claude.ai/%' ORDER BY at DESC LIMIT 1",
             [index.to_string_lossy().as_ref()],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
@@ -478,6 +481,7 @@ fn sync_hub(db: &Connection, v: &Voyage) -> Res<()> {
     }
     if v.exported_at.as_deref().is_some_and(|e| at.as_str() >= e) {
         let _ = std::fs::remove_file(&index);
+        let _ = std::fs::remove_file(index.with_file_name("files.json"));
     }
     Ok(())
 }

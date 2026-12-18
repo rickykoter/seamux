@@ -128,7 +128,7 @@ ok("ago: steps", [ago("2026-12-18T11:59:30Z", NOW), ago("2026-12-18T11:55:00Z", 
 
 // ---- export: the ask before anything leaves -------------------------------
 {
-  const P = (more: Partial<ExportPreview> = {}): ExportPreview => ({ title: "X", url: "", items: 6, media: [], kept: [], bytes: 3000, ...more });
+  const P = (more: Partial<ExportPreview> = {}): ExportPreview => ({ title: "X", url: "", items: 6, media: [], kept: [], bytes: 3000, key: "k", ...more });
   const a = exportAsk(P());
   ok("ask: new page, counts items", a.lead === "This sends 6 items to claude.ai as a new page.", a.lead);
   ok("ask: page alone, its size", a.going === "Going with it: the page (3 KB in all).", a.going);

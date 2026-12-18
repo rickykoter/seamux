@@ -285,6 +285,8 @@ export type ExportPreview = {
   media: { name: string; bytes: number; video: boolean }[];
   kept: string[];
   bytes: number;
+  /** This page and media set: Send passes it back, so what leaves is what was shown. */
+  key: string;
 };
 
 /** A size as the hub page writes it: KB under a megabyte, else MB. */

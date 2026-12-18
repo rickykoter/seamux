@@ -67,27 +67,32 @@ pub async fn voyage_export_preview(slug: String) -> Result<Value, String> {
             "media": hub.media.iter().map(|m| json!({
                 "name": m.published.trim_start_matches("media/"), "bytes": m.bytes, "video": m.video,
             })).collect::<Vec<_>>(),
-            "kept": hub.kept, "bytes": hub.bytes(),
+            "kept": hub.kept, "bytes": hub.bytes(), "key": hub.key(),
         }))
     })
     .await
 }
 
-/// Export after the person said yes: write the hub page to the voyage's
+/// Export after the person said yes to the ask whose `key` they saw: write the hub page to the voyage's
 /// hub folder, then publish it in a terminal they see, through a claude
 /// limited to Artifact and Read (in place when the voyage has a URL). The
 /// URL comes back through the index (crew_store::voyage sync_hub).
 #[tauri::command]
-pub async fn voyage_export(slug: String) -> Result<Value, String> {
+pub async fn voyage_export(slug: String, key: String) -> Result<Value, String> {
     blocking(move || {
         let (v, hub) = hub_of(&slug)?;
+        // What leaves is what the ask showed: a voyage that changed since asks again.
+        if hub.key() != key {
+            return Err("the voyage changed since you looked; press Export again to see what would be sent".into());
+        }
         let dir = crew_store::voyage::hub_dir(&slug);
         let index = seamux_app::voyage_hub::write(&hub, &dir).map_err(|e| format!("the hub page could not be written: {e}"))?;
-        let prompt = seamux_app::voyage_hub::publish_prompt(&index, &hub.media, v["hub_url"].as_str().unwrap_or(""));
+        let prompt = seamux_app::voyage_hub::publish_prompt(&index, hub.media.len(), v["hub_url"].as_str().unwrap_or(""));
         let title = v["title"].as_str().unwrap_or(&slug).to_string();
         let (ok, said) = crew_board::wake::publish_in_terminal(&dir.to_string_lossy(), &prompt, &title);
         if !ok {
             let _ = std::fs::remove_file(&index);
+            let _ = std::fs::remove_file(dir.join("files.json"));
             return Err(said);
         }
         crew_store::voyage::exported(&slug).map_err(err)?;
