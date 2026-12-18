@@ -286,12 +286,38 @@ export function setStatus(review, id, to, by, note = "") {
   if (x.kind === "thread" && to !== "resolved" && to !== "open") throw new Error("a comment thread is open or resolved");
   if (to === "addressed" && x.kind === "finding" && !isOpen(x.it)) throw new Error(`${id} is already ${x.it.status}`);
   const from = x.it.status || "open";
+  // A fix answers the doubt a raise put to the person: address clears it.
+  if (to === "addressed" && x.kind === "finding") delete x.it.raised;
   x.it.status = to;
   x.it.statusBy = by;
   x.it.statusAt = now();
   message(msgsOf(x.kind, x.it), by, note || "", { kind: "status", from, to });
   return x.it;
 }
+
+// Raise: the agent is not sure how to dispose of a finding and puts it to
+// the person at their next check-in. A field on an open or addressed
+// finding, not a status (ADR 0145): every reader that treats anything not
+// resolved or dismissed as open keeps working. The person's resolve or
+// dismiss takes it off every raised list; an address clears it.
+export function raise(review, id, why, by = "agent") {
+  const x = item(review, id);
+  if (!x) throw new Error("no finding " + id);
+  if (x.kind !== "finding") throw new Error(`${id} is a comment thread; only a finding is raised`);
+  if (!isOpen(x.it)) throw new Error(`${id} is already ${x.it.status}: a closed finding is not raised`);
+  if (!clip(why)) throw new Error("say why you are unsure: the person reads it at their next check-in");
+  x.it.raised = { why: clip(why, 600), at: now() };
+  message(msgsOf("finding", x.it), by, why, { kind: "status", from: x.it.status || "open", to: "raised" });
+  return x.it;
+}
+// A raise counts until the finding's status moves after it: a reopen (from
+// the page, ops.mjs, or the app's review.rs, none of which go through
+// setStatus) makes it a fresh finding again, so an old raise must not pass it.
+const liveRaise = f => !!f.raised && !(f.statusAt && Date.parse(f.statusAt) > Date.parse(f.raised.at));
+export const isRaised = f => isOpen(f) && liveRaise(f);
+// Open with nothing done about it: no address, no live raise, no close. Only
+// a reply leaves a finding untouched, since a reply decides nothing.
+export const isUntouched = f => (f.status || "open") === "open" && !liveRaise(f);
 
 // Re-review rounds. Findings the agent marks addressed wait in a pending
 // round; `lookout prompt <id> --round` briefs a fresh reviewer on just their
@@ -323,8 +349,15 @@ export function roundAdvice(review) {
 // The gate's answer. 3: nothing to judge (no review, or no reviewer has run);
 // 4: the reviewer wrote assumptions that no claims check has answered yet
 // (lib/claims.mjs), so the review is not finished; 1: a blocker or major
-// finding is open or only addressed; 0: pass. Minor and nit findings never
-// hold the gate. 4 comes before 1: the claims check may add the blockers.
+// finding is open or only addressed, or, on a plan's review, any finding is
+// untouched; 0: pass. 4 comes before 1: the claims check may add the
+// blockers.
+//
+// On a standalone review minor and nit findings never hold the gate (ADR
+// 0015). On a plan's review (source.plan set) a finding of any severity the
+// agent never touched holds it, so a minor or nit cannot slip past an auto
+// go unread (ADR 0144). It passes once addressed, raised or closed; a
+// blocker or major still waits on its close, raised or not.
 export function gate(review) {
   if (!review) return { code: 3, why: "no review" };
   if (!review.reviewedAt) return { code: 3, why: "no reviewer has reported on this review yet" };
@@ -333,10 +366,25 @@ export function gate(review) {
     return { code: 4, why: `${owed.length} assumption(s) wait on the claims check: ${owed.join(", ")}`, claims: owed };
   const open = (review.findings || []).filter(f => isOpen(f));
   const blocking = open.filter(f => BLOCKING.has(f.severity));
+  const plan = !!review.source?.plan;
+  // Blockers and majors are named in their own list; this one is the rest.
+  const untouched = plan ? open.filter(f => isUntouched(f) && !BLOCKING.has(f.severity)) : [];
   const tail = `${open.length} open finding(s)`;
-  if (blocking.length)
-    return { code: 1, why: `${blocking.length} blocker/major finding(s) open: ` +
-      blocking.map(f => `${f.id} ${f.severity} ${f.file}:${f.line}${f.status === "addressed" ? " (addressed, awaiting the human)" : ""}`).join("; "),
-      blocking: blocking.map(f => f.id), open: open.length };
-  return { code: 0, why: open.length ? `no blocker or major open (${tail}, minor/nit only)` : "no open findings", open: open.length };
+  if (blocking.length || untouched.length) {
+    const parts = [];
+    if (blocking.length)
+      parts.push(`${blocking.length} blocker/major finding(s) open: ` +
+        blocking.map(f => `${f.id} ${f.severity} ${f.file}:${f.line}${f.status === "addressed" ? " (addressed, awaiting the human)" : liveRaise(f) ? " (raised, awaiting the human)" : ""}`).join("; "));
+    if (untouched.length) {
+      const close = review.policy?.agentMayClose ? `, close it if it is not real (\`lookout dismiss ${review.id} <f#> "<why>"\`),` : "";
+      parts.push(`${untouched.length} finding(s) untouched: ` +
+        untouched.map(f => `${f.id} ${f.severity} ${f.file}:${f.line}`).join("; ") +
+        ` (each one: fix it and \`lookout address ${review.id} <f#>\`${close} or, if unsure, \`lookout raise ${review.id} <f#> "<why unsure>"\` for the person)`);
+    }
+    return { code: 1, why: parts.join("; and "), blocking: blocking.map(f => f.id), untouched: untouched.map(f => f.id), open: open.length };
+  }
+  const raised = open.filter(liveRaise).length;
+  return { code: 0, why: !open.length ? "no open findings"
+    : plan ? `no blocker or major open, and every finding is worked (${tail}${raised ? `, ${raised} raised for the person` : ""})`
+    : `no blocker or major open (${tail}, minor/nit only)`, open: open.length };
 }

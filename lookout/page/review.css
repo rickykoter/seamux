@@ -416,6 +416,8 @@ tr.thread-row > td { padding: 6px 12px 10px 60px; background: var(--side); borde
 .card .status.st-addressed { color: var(--addressed); border-color: var(--addressed); }
 /* An addressed blocker or major: open, and blocking, until the human resolves it. */
 .card .status.st-addressed.blocks { cursor: help; }
+/* Raised: the agent put it to the person (lookout raise); the tooltip says why. */
+.card .status.st-raised { color: var(--role-attend-t); border-color: var(--role-attend-t); cursor: help; }
 .card-body { padding: 0 10px 8px; }
 .card-body .failure { margin-top: 4px; color: var(--muted); }
 /* The label is quiet: normal weight and muted, the scenario after it in the text colour. */

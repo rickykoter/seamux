@@ -518,8 +518,8 @@
   // small "changed 4 times" opens to each change. Any other message is drawn
   // by message().
   const RUN_GAP = 5 * 60000;
-  const DID = { open: "reopened it", resolved: "resolved it", dismissed: "dismissed it", addressed: "marked it addressed" };
-  const DOING = { open: "reopening", resolved: "resolving", dismissed: "dismissing", addressed: "marking it addressed" };
+  const DID = { open: "reopened it", resolved: "resolved it", dismissed: "dismissed it", addressed: "marked it addressed", raised: "raised it for you" };
+  const DOING = { open: "reopening", resolved: "resolving", dismissed: "dismissing", addressed: "marking it addressed", raised: "raising it for you" };
   function messages(thread, pill, folded) {
     const quiet = m => m.kind === "status" && !m.text && !(folded && m === folded.m);
     const out = [];
@@ -555,12 +555,17 @@
     if (m === pill) return m.text ? el("div", { class: "msg by-" + m.by }, el("div", { class: "who" }, m.by, el("span", { class: "at" }, " · " + when(m.at))),
       el("div", { class: "text" }, m.text)) : null;
     if (m.kind === "status")
-      return el("div", { class: "msg change" }, `${byName(m.by)} marked it ${m.to}`, m.text ? " — " + m.text : "",
+      return el("div", { class: "msg change" }, `${byName(m.by)} ${m.to === "raised" ? DID.raised : "marked it " + m.to}`, m.text ? " — " + m.text : "",
         el("span", { class: "at" }, " · " + when(m.at)));
     return el("div", { class: "msg by-" + m.by }, el("div", { class: "who" }, m.by, el("span", { class: "at" }, " · " + when(m.at))),
       el("div", { class: "text" }, m.text));
   }
 
+  // Raised: the agent was unsure and put the finding to the person (lookout
+  // raise). It stays on their list until they resolve or dismiss it.
+  // A reopen after the raise makes it a fresh finding (findings.mjs liveRaise).
+  const liveRaise = x => !!x.raised && !(x.statusAt && Date.parse(x.statusAt) > Date.parse(x.raised.at));
+  const raisedOpen = x => x.id.startsWith("f") && liveRaise(x) && (x.status || "open") !== "resolved" && x.status !== "dismissed";
   const stillBlocks = x => x.id.startsWith("f") && x.status === "addressed" && (x.severity === "blocker" || x.severity === "major");
 
   // Two words kept apart: the CURRENT card (curFinding, class "cur") is the
@@ -684,6 +689,8 @@
     const isPicked = picked.has(x.id);
     const mark = pickControl(x);
     const closedChip = closed ? el("span", { class: "status st-" + x.status }, x.status) : null;
+    // A raised finding waits on the person: its pill shows folded or open.
+    const raisedPill = raisedOpen(x) ? el("span", { class: "status st-raised", title: "The agent was unsure and raised it for you: " + x.raised.why }, "raised for you") : null;
     if (foldedClosed(x)) {
       const title = finding ? x.short_summary || x.summary : ((x.messages || [])[0] || {}).text || "";
       const open = () => { expandedClosed.add(x.id); openCard(x.id); };
@@ -700,7 +707,7 @@
         tabindex: "0", role: "button", "aria-expanded": "false", title: x.id + ": open this " + (finding ? "finding" : "comment"),
         onclick: e => pickCard(x.id, e),
         onkeydown: e => { if ((e.key === "Enter" || e.key === " ") && e.target === e.currentTarget) { e.preventDefault(); openCard(x.id, true); } } },
-        el("div", { class: "card-head" }, mark, sev, chips, el("span", { class: "title" }, title), ghMeta(x)));
+        el("div", { class: "card-head" }, mark, sev, chips, el("span", { class: "title" }, title), ghMeta(x), raisedPill));
     }
     // An opened closed card's head folds it back, in place.
     const head = el("div", { class: "card-head", title: closed ? "Fold it to one row" : null,
@@ -715,10 +722,11 @@
       // the card is focused or current. The id stays in the tooltip.
       finding ? el("span", { class: "meta" }, el("span", { class: "cat" }, metaWords(x))) : null,
       // Open is the usual state: only the others get a pill. An addressed
-      // blocker or major still blocks the gate, and its pill says so.
-      (x.status || "open") !== "open" ? (stillBlocks(x)
+      // blocker or major still blocks the gate, and its pill says so. A
+      // raised finding waits on the person: its pill says so, and why.
+      raisedPill || ((x.status || "open") !== "open" ? (stillBlocks(x)
         ? el("span", { class: "status st-addressed blocks", title: "Still blocks the gate until you resolve it" }, "addressed · still blocks")
-        : el("span", { class: "status st-" + x.status }, x.gh ? "resolved on GitHub" : x.status)) : null);
+        : el("span", { class: "status st-" + x.status }, x.gh ? "resolved on GitHub" : x.status)) : null));
     const thread = finding ? x.thread || [] : (x.messages || []).slice(1);
     // The latest status change, when it is the one the pill shows.
     const last = [...thread].reverse().find(m => m.kind === "status");
@@ -1616,11 +1624,18 @@
     i = i < 0 ? (d > 0 ? 0 : list.length - 1) : (i + d + list.length) % list.length;
     goTo(list[i].id);
   }
-  // The gate pill: to the first open blocker or major, in the side list's
-  // order; with none, on like n.
+  // On a plan's review, a minor or nit nobody addressed, raised or closed
+  // (lookout's findings.mjs isUntouched): it holds the gate there.
+  function untouchedOf(list) {
+    return R.source && R.source.plan
+      ? list.filter(x => (x.status || "open") === "open" && !liveRaise(x) && x.severity !== "blocker" && x.severity !== "major") : [];
+  }
+  // The gate pill: to the first open blocker or major (or untouched finding,
+  // on a plan's review), in the side list's order; with none, on like n.
   function firstBlocking() {
     const pos = x => [ORDER.indexOf(x.file), x.line];
-    const list = (R.findings || []).filter(x => isOpen(x) && (x.severity === "blocker" || x.severity === "major"))
+    const open = (R.findings || []).filter(isOpen), held = new Set(untouchedOf(open));
+    const list = open.filter(x => x.severity === "blocker" || x.severity === "major" || held.has(x))
       .sort((a, b) => pos(a)[0] - pos(b)[0] || a.line - b.line);
     if (list.length) goTo(list[0].id);
     else stepFinding(1);
@@ -1693,16 +1708,21 @@
   let wasCramped = cramped();
   new ResizeObserver(() => { if (cramped() !== wasCramped) { wasCramped = cramped(); drawLayout(); drawMain(); } }).observe($("main"));
 
-  // The gate as the page sees it, the same rule `lookout gate` applies.
+  // The gate as the page sees it, the same rule `lookout gate` applies: on a
+  // plan's review a finding nobody addressed, raised or closed holds it too.
   function gateText() {
     if (!R.reviewedAt) return { cls: "none", text: "not reviewed yet" };
     const open = (R.findings || []).filter(isOpen);
     const blocking = open.filter(x => x.severity === "blocker" || x.severity === "major");
+    const untouched = untouchedOf(open);
+    const raised = open.filter(liveRaise).length;
     const counts = SEV.map(s => [s, open.filter(x => x.severity === s).length]).filter(([, n]) => n)
       .map(([s, n]) => `${n} ${s}`).join(", ");
     // The pill says how many; its tooltip says which.
-    const detail = open.length ? `${counts} open.` : "";
-    if (blocking.length) return { cls: "blocked", text: `blocked · ${open.length} open`, detail };
+    const detail = (open.length ? `${counts} open.` : "") +
+      (untouched.length ? ` ${untouched.length} not yet addressed, raised or closed: on a plan's review that holds the gate.` : "") +
+      (raised ? ` ${raised} raised for you.` : "");
+    if (blocking.length || untouched.length) return { cls: "blocked", text: `blocked · ${open.length} open`, detail };
     return { cls: "pass", text: open.length ? `pass · ${open.length} open` : "pass · no open findings", detail };
   }
 
