@@ -290,7 +290,7 @@ fn undo_forgets_an_add_a_feed_and_a_new_voyage() {
     assert_eq!(s.items.len(), 3, "the feed brings the plan the undo forgot");
     // A hand add beside the feed stays when the feed is undone.
     voyage::add_key("undo", &ws, "review", "rv-1", "chat").unwrap();
-    voyage::forget_feed("undo", "session", "s-1", &since).unwrap();
+    voyage::forget_feed("undo", "session", "s-1", &since, None).unwrap();
     let s = voyage::show("undo", false).unwrap();
     assert!(s.feeds.is_empty());
     assert_eq!(titles(&s), vec!["Search review"]);
@@ -299,16 +299,16 @@ fn undo_forgets_an_add_a_feed_and_a_new_voyage() {
     // it brought the first time.
     voyage::feed("undo", "session", "s-1").unwrap();
     let first = voyage::show("undo", false).unwrap().items.len();
-    voyage::stop_feed("undo", "session", "s-1").unwrap();
+    let stop = voyage::stop_feed("undo", "session", "s-1").unwrap().unwrap().stopped_at;
     std::thread::sleep(std::time::Duration::from_millis(5));
     let again = voyage::clock();
     voyage::feed("undo", "session", "s-1").unwrap();
     voyage::show("undo", false).unwrap();
-    voyage::forget_feed("undo", "session", "s-1", &again).unwrap();
+    voyage::forget_feed("undo", "session", "s-1", &again, stop.as_deref()).unwrap();
     let s = voyage::show("undo", false).unwrap();
     assert_eq!(s.items.len(), first, "the first run's items stay");
     assert_eq!(s.feeds.len(), 1);
-    assert!(s.feeds[0].stopped_at.is_some(), "the feed is stopped again");
+    assert_eq!(s.feeds[0].stopped_at, stop, "the feed is stopped where it was, so its window is unchanged");
     // A voyage holding more than it was made with is not undone.
     assert!(matches!(voyage::unmake("undo", None, None), Err(voyage::Refused::Grown(t)) if t == "Undo"));
     // One made with a feed and one add goes whole, what the feed brought too.

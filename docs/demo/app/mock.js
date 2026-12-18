@@ -3236,21 +3236,22 @@ const handlers = {
     let f = v.feeds.find((x) => x.kind === kind && x.value === val);
     const fresh = !f || !!f.stopped_at;
     const since = iso(Date.now());
+    const stopped = f?.stopped_at ?? null;
     if (!f) {
       f = { id: v.feeds.length + 1, kind, value: val, started_at: iso(Date.now()), stopped_at: null };
       v.feeds.push(f);
     } else f.stopped_at = null;
     voyTouch(v);
-    return { feed: { ...f }, new: fresh, since };
+    return { feed: { ...f }, new: fresh, since, stopped };
   },
   // crew_store::voyage::forget_feed: what the feed brought since goes; a
-  // feed that ran before goes back to stopped.
-  voyage_unfeed: ({ slug, kind, value, since }) => {
+  // feed that ran before goes back to its old stop.
+  voyage_unfeed: ({ slug, kind, value, since, stopped }) => {
     const v = voyNeed(slug);
     const val = String(value ?? "").trim().replace(/\/+$/, "");
     v.items = v.items.filter((i) => !(i.source === `feed:${kind}:${val}` && i.added_at >= since));
     v.feeds = v.feeds.filter((x) => !(x.kind === kind && x.value === val && x.started_at >= since));
-    for (const x of v.feeds) if (x.kind === kind && x.value === val && !x.stopped_at) x.stopped_at = iso(Date.now());
+    for (const x of v.feeds) if (x.kind === kind && x.value === val && !x.stopped_at) x.stopped_at = stopped ?? since;
     voyTouch(v);
     return null;
   },

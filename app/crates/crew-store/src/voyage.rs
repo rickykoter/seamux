@@ -640,9 +640,10 @@ pub fn clock() -> String {
 
 /// Undo a feed started at `since` (a `clock()` read just before it): the
 /// items it brought since then go, as if it had not run. A feed that had
-/// run before and was stopped goes back to stopped, keeping what it brought
-/// then; a feed new at `since` goes whole. Items added by hand stay.
-pub fn forget_feed(slug: &str, kind: &str, value: &str, since: &str) -> Res<()> {
+/// run before goes back to stopped at `stopped`, its old stop, so its
+/// window is what it was and it keeps what it brought then; a feed new at
+/// `since` goes whole. Items added by hand stay.
+pub fn forget_feed(slug: &str, kind: &str, value: &str, since: &str, stopped: Option<&str>) -> Res<()> {
     if !FEED_KINDS.contains(&kind) {
         return Err(Refused::FeedKind(kind.to_string()));
     }
@@ -660,7 +661,7 @@ pub fn forget_feed(slug: &str, kind: &str, value: &str, since: &str) -> Res<()> 
         )?;
         db.execute(
             "UPDATE voyage_feeds SET stopped_at = ? WHERE voyage_id = ? AND kind = ? AND value = ? AND stopped_at IS NULL",
-            (now(), v.id, kind, &value),
+            (stopped.unwrap_or(since), v.id, kind, &value),
         )?;
         touch(&db, v.id)?;
         Ok(())

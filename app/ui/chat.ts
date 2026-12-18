@@ -3583,9 +3583,9 @@ export class ChatView {
       if (!session) return this.onNote("/voyage needs this chat's session: send a first prompt, then try again.");
       const had = findVoyage(list, name);
       const v = had ?? (await invoke<Listed>("voyage_new", { title: name }));
-      let f: { new: boolean; since: string };
+      let f: { new: boolean; since: string; stopped: string | null };
       try {
-        f = await invoke<{ new: boolean; since: string }>("voyage_feed", { slug: v.slug, kind: "session", value: session });
+        f = await invoke<{ new: boolean; since: string; stopped: string | null }>("voyage_feed", { slug: v.slug, kind: "session", value: session });
       } catch (e) {
         // A voyage made only for this feed is no use without it.
         if (!had) await invoke("voyage_unmake", { slug: v.slug }).catch(() => undefined);
@@ -3600,7 +3600,7 @@ export class ChatView {
         return `Undone: ${v.title} is gone`;
       });
       else if (f.new) this.onUndoable(said, async () => {
-        await invoke("voyage_unfeed", { slug: v.slug, kind: "session", value: session, since: f.since });
+        await invoke("voyage_unfeed", { slug: v.slug, kind: "session", value: session, since: f.since, stopped: f.stopped });
         return `Undone: this chat no longer feeds ${v.title}`;
       });
     } catch (e) {

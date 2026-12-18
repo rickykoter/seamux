@@ -118,10 +118,15 @@ pub async fn voyage_restore(slug: String, item_id: i64) -> Result<Value, String>
 pub async fn voyage_feed(slug: String, kind: String, value: String) -> Result<Value, String> {
     blocking(move || {
         let was = crew_store::voyage::feeding(&slug, &kind, &value).map_err(err)?;
-        // Undo forgets only what the feed brings from here on.
+        // Undo forgets only what the feed brings from here on, and puts a
+        // stopped feed's stop back where it was.
+        let key = crew_store::voyage::feed_value(&kind, &value);
+        let stopped = crew_store::voyage::show(&slug, false).map_err(err)?.feeds.into_iter()
+            .find(|f| f.kind == kind && f.value == key)
+            .and_then(|f| f.stopped_at);
         let since = crew_store::voyage::clock();
         let f = crew_store::voyage::feed(&slug, &kind, &value).map_err(err)?;
-        Ok(json!({"feed": f.to_json(), "new": !was, "since": since}))
+        Ok(json!({"feed": f.to_json(), "new": !was, "since": since, "stopped": stopped}))
     })
     .await
 }
@@ -129,8 +134,8 @@ pub async fn voyage_feed(slug: String, kind: String, value: String) -> Result<Va
 /// Undo a feed started at `since` (voyage_feed's answer): the items it
 /// brought since go, and a feed that ran before goes back to stopped.
 #[tauri::command]
-pub async fn voyage_unfeed(slug: String, kind: String, value: String, since: String) -> Result<(), String> {
-    blocking(move || crew_store::voyage::forget_feed(&slug, &kind, &value, &since).map_err(err)).await
+pub async fn voyage_unfeed(slug: String, kind: String, value: String, since: String, stopped: Option<String>) -> Result<(), String> {
+    blocking(move || crew_store::voyage::forget_feed(&slug, &kind, &value, &since, stopped.as_deref()).map_err(err)).await
 }
 
 /// Undo a voyage just made, with the one item and the feed the making
