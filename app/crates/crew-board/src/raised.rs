@@ -90,15 +90,18 @@ pub fn counts() -> HashMap<String, usize> {
     counts_in(&reviews_dir())
 }
 
-/// The chip: "⚑ N raised", amber, opening the plan's page.
+/// The mark: "⚑ N raised", amber, a status signal with no action. In the
+/// app the board draws cards bare and drops every actionable signal
+/// (crew/board/render.js, env.app), but it still draws status signals in the
+/// card's footer; the card's click opens the workspace and its Wake, which
+/// lists each raised finding.
 pub fn chip(n: usize) -> Value {
     let mut e = Map::new();
     e.insert("t".into(), json!(format!("⚑ {n} raised")));
     e.insert("c".into(), json!(AMBER));
     e.insert("h".into(), json!(format!(
-        "{n} finding{} the agent was unsure of and raised for you: open the plan's page to read {}",
+        "{n} finding{} the agent was unsure of and raised for you: the Wake lists {}, and the plan's page says why",
         if n == 1 { "" } else { "s" }, if n == 1 { "it" } else { "them" })));
-    e.insert("a".into(), json!("plan"));
     Value::Object(e)
 }
 
@@ -174,7 +177,7 @@ mod tests {
         assert_eq!(s.len(), 2, "one chip, however often it is marked: {s:?}");
         assert_eq!(s[1]["t"], "⚑ 2 raised");
         assert_eq!(s[1]["c"], AMBER);
-        assert_eq!(s[1]["a"], "plan");
+        assert!(s[1].get("a").is_none(), "a status signal: the app's bare cards still draw it");
         assert_eq!(rows[0]["tier"], "working", "the tier is left alone");
         assert!(rows[1]["signals"].as_array().unwrap().is_empty());
     }

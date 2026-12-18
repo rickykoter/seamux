@@ -1063,6 +1063,14 @@ checks.push(["and it has something to say about each",
     checks.push(["chips: in the app the verbs move to the card's ⋯ menu, all but jump (the card is that)",
       /<span class="tkm"><span class="tkh" role="presentation">a1<\/span><span class="tki" role="menuitem" tabindex="0" data-v="reclaim" title="[^"]*">Reclaim<\/span><span class="tki" role="menuitem" tabindex="0" data-a="pr"[^>]*>checks failed<\/span>/.test(app) &&
       /<span class="tk tkv" data-a="tk" role="button" tabindex="0"/.test(app) && !/>jump</.test(app), app]);
+    // A plan's raised findings (crew-board raised.rs) are a status signal, so
+    // the app's bare card still draws them in its footer.
+    const RZ = R4("rz", "running", { signals: [{ t: "⚑ 1 raised", c: "#F5A524", h: "1 finding the agent was unsure of and raised for you" }] });
+    render({ rows: [RZ], quiet: "", stamp: "9" }, { app: true });
+    const rz = els.rows.innerHTML;
+    render({ rows: [RZ], quiet: "", stamp: "9" });
+    checks.push(["chips: the raised mark, a status signal, shows on the app's bare card with its tooltip",
+      /<span class="sig[^"]*"[^>]* title="1 finding the agent was unsure of and raised for you">⚑ 1 raised<\/span>/.test(rz), rz]);
   }
   render({ rows: [R4("c1", "done")], quiet: "", stamp: "2" });
   checks.push(["confetti: ...and only on the push it turned done", !els.rows.innerHTML.includes("confetti")]);
