@@ -65,6 +65,8 @@ export class VoyagesView {
   private shown = false;
   private timer: number | undefined;
   private reading = false;
+  /** A read was asked for while one ran: run another once it ends. */
+  private again = false;
   private failed = "";
   /** The list has been read once (or failed): an empty rail is then the answer, not a wait. */
   private loaded = false;
@@ -102,18 +104,31 @@ export class VoyagesView {
 
   /** Read the list and the open voyage, then draw. */
   async read(): Promise<void> {
-    if (this.reading) return;
+    // One read at a time; a call made meanwhile (a voyage picked mid-read)
+    // runs once this one ends, so the page never keeps an older pick's items.
+    if (this.reading) {
+      this.again = true;
+      return;
+    }
     this.reading = true;
     try {
       this.list = await invoke<Listed[]>("voyage_list");
       this.slug = pick(this.list, this.slug);
-      this.shownV = this.slug ? await invoke<Shown>("voyage_show", { slug: this.slug }) : null;
+      const want = this.slug;
+      const v = want ? await invoke<Shown>("voyage_show", { slug: want }) : null;
+      // Picked another while this one was read: drop it; the next read has it.
+      if (want === this.slug) this.shownV = v;
+      else this.again = true;
       this.failed = "";
     } catch (e) {
       this.failed = String(e);
     } finally {
       this.reading = false;
       this.loaded = true;
+    }
+    if (this.again) {
+      this.again = false;
+      return this.read();
     }
     if (this.shown) this.draw();
   }
@@ -131,11 +146,21 @@ export class VoyagesView {
     this.main.replaceChildren(h("p", "vy-quiet", "Reading voyages…"));
   }
 
+  /** The focused control's key (data-fk), to focus its new copy after a redraw. */
+  private focusKey(): string | undefined {
+    const a = document.activeElement as HTMLElement | null;
+    return a && this.root.contains(a) ? a.dataset.fk : undefined;
+  }
+
+  private refocus(key: string | undefined): void {
+    if (key) this.root.querySelector<HTMLElement>(`[data-fk="${CSS.escape(key)}"]`)?.focus();
+  }
+
   private draw(): void {
-    // Keep the focused rail button focused across a redraw.
-    const had = (document.activeElement as HTMLElement | null)?.dataset?.slug;
+    // Keep the focused control focused across a redraw: a rail button, a pill or an item.
+    const had = this.focusKey();
     this.drawRail();
-    if (had) this.rail.querySelector<HTMLElement>(`[data-slug="${CSS.escape(had)}"]`)?.focus();
+    this.refocus(had);
     if (this.failed) {
       this.main.replaceChildren(h("p", "vy-quiet vy-bad", `Voyages can't be read: ${this.failed}`));
       this.side.replaceChildren();
@@ -147,6 +172,7 @@ export class VoyagesView {
     }
     this.drawMain(this.shownV);
     this.drawSide(this.shownV);
+    this.refocus(had);
   }
 
   private drawRail(): void {
@@ -156,6 +182,7 @@ export class VoyagesView {
       const li = h("li");
       const b = btn(`vy-v${v.slug === this.slug ? " on" : ""}`, "", () => this.open(v.slug));
       b.dataset.slug = v.slug;
+      b.dataset.fk = `v:${v.slug}`;
       if (v.slug === this.slug) b.setAttribute("aria-current", "true");
       const name = h("span", "vy-v-name", v.title);
       const n = h("small", "vy-v-n", String(v.items));
@@ -194,6 +221,9 @@ export class VoyagesView {
 
   private drawMain(v: Shown): void {
     const now = Date.now();
+    // A filter whose section is gone (its items removed since) shows everything.
+    const ps = pills(v.items);
+    if (!ps.some((p) => p.id === this.filter)) this.filter = "all";
     const top = h("header", "vy-head");
     top.append(h("h1", "vy-title", v.title));
     const desc = descLine(v);
@@ -201,11 +231,13 @@ export class VoyagesView {
     const bar = h("div", "vy-pills");
     bar.setAttribute("role", "toolbar");
     bar.setAttribute("aria-label", "Show");
-    for (const p of pills(v.items)) {
+    for (const p of ps) {
       const b = btn(`vy-pill${this.filter === p.id ? " on" : ""}`, p.label, () => {
         this.filter = p.id;
         this.drawMain(v);
+        this.refocus(`p:${p.id}`);
       });
+      b.dataset.fk = `p:${p.id}`;
       b.setAttribute("aria-pressed", String(this.filter === p.id));
       bar.append(b);
     }
@@ -240,6 +272,7 @@ export class VoyagesView {
     const kind = h("span", "vy-kind");
     kind.append(icon(it.kind), document.createTextNode(KIND_WORD[it.kind]));
     const title = btn("vy-open", it.title || it.locator, () => void this.openItem(it), it.gone && !it.url ? "Its row is gone: this shows what was kept" : "Open");
+    title.dataset.fk = `i:${tile ? "t" : "r"}:${it.id}`;
     const meta = h("span", "vy-meta", itemMeta(it, now));
     const line = h("div", "vy-item-h");
     line.append(kind, title);

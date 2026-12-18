@@ -1,4 +1,4 @@
-//! The Bosun's commands for the app's pages (bosun.ts: the ⌘4 tab, its rail
+//! The Bosun's commands for the app's pages (bosun.ts: the ⌘5 tab, its rail
 //! and the ⌘B drop-down; bosun_ask.ts: Ask the Bosun on Radar and Lookout).
 //! Each wraps crew_core::bosun, so no page reads the Bosun's files itself.
 

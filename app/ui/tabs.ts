@@ -149,7 +149,7 @@ export class Tabs {
     this.onSelect(id);
   }
 
-  /** Command-1 to Command-4 pick the views. */
+  /** Command-1 to Command-5 pick the views. */
   selectIndex(i: number): void {
     const tab = TABS[i];
     if (tab) this.select(tab.id);
