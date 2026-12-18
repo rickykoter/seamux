@@ -980,7 +980,7 @@ mod tests {
         let after = row(&build(&o));
         let chips: Vec<&Value> = after["signals"].as_array().unwrap().iter().filter(|s| s["t"] == "⚑ 1 raised").collect();
         assert_eq!(chips.len(), 1, "{after}");
-        assert_eq!((chips[0]["c"].as_str(), chips[0]["a"].as_str()), (Some(crate::raised::AMBER), Some("plan")));
+        assert_eq!((chips[0]["c"].as_str(), chips[0].get("a")), (Some(crate::raised::AMBER), None), "a status signal, drawn on bare cards");
         for k in ["kind", "badge", "tier", "said", "id"] {
             assert_eq!(before.get(k), after.get(k), "{k} moved: {before} → {after}");
         }
