@@ -434,6 +434,43 @@
     document.addEventListener("visibilitychange", askLanded);
   }
 
+  // Raised for you: findings the agent was unsure of and put to the person
+  // (lookout raise), read live from /plan-raised, since a close on lookout's
+  // page never re-renders this one. Every 10 seconds while in view (the server
+  // answers from its cache until a review file moves), and on coming back.
+  var raisedBox = PAGE === SLUG && document.getElementById("dp-raised");
+  if (raisedBox) {
+    var drawRaised = function(list){
+      raisedBox.textContent = "";
+      if (!list.length) { raisedBox.hidden = true; return; }
+      var h = el("h2"); h.textContent = "Raised for you (" + list.length + ")"; raisedBox.appendChild(h);
+      var p = el("p"); p.textContent = "The agent was unsure of these and left them for you. Each stays here until you resolve or dismiss it on its review.";
+      raisedBox.appendChild(p);
+      var ul = el("ul");
+      list.forEach(function(f){
+        var li = el("li"), head = el("div", "dp-raised-head");
+        var sev = el("span", "dp-raised-sev"); sev.textContent = f.severity || "";
+        var a = el("a"); a.href = "/review/" + encodeURIComponent(f.review); a.textContent = f.short_summary || f.id;
+        var where = el("span", "dp-raised-where"); where.textContent = f.review + " " + f.id + " · " + f.file + ":" + f.line;
+        head.appendChild(sev); head.appendChild(a); head.appendChild(where); li.appendChild(head);
+        if (f.why) { var why = el("div", "dp-raised-why"); why.textContent = "Why unsure: " + f.why; li.appendChild(why); }
+        ul.appendChild(li);
+      });
+      raisedBox.appendChild(ul);
+      raisedBox.hidden = false;
+    };
+    var askRaised = function(){
+      if (document.hidden) return;
+      fetch("/plan-raised?t=" + encodeURIComponent(T) + "&slug=" + encodeURIComponent(SLUG))
+        .then(function(r){ return r.json(); })
+        .then(function(j){ if (j && j.ok) drawRaised(j.raised || []); })
+        .catch(function(){});
+    };
+    askRaised();
+    setInterval(askRaised, 10000);
+    document.addEventListener("visibilitychange", askRaised);
+  }
+
   // The page armed its timer before this script ran, so it captured no probe.
   // Re-arm it now that one exists -- a change event is the only handle the page
   // exposes, and toggling twice lands back on whatever the reader chose.
