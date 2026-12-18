@@ -8,7 +8,7 @@ use rusqlite::{Connection, OptionalExtension};
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::time::Duration;
 
-pub const VERSION: i64 = 4;
+pub const VERSION: i64 = 5;
 
 pub const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS artifacts(
@@ -178,11 +178,13 @@ fn version(db: &Connection) -> i64 {
 ///    still there and the upsert sets `made` on the rows it finds. No row is
 ///    deleted, so history whose transcript is gone stays.
 /// 4  voyages: the voyages, voyage_feeds, voyage_items and voyage_threads
-///    tables (voyage.rs). A thread's rows carry whether Claude may answer
-///    it (activated) and whether it is resolved; a voyage when it was last
-///    pulled. Only new tables, which SCHEMA creates; no artifacts
-///    row or cursor changes. A binary from before reads a v4 store as its
-///    own, since it returns early on any version at or above its own.
+///    tables (voyage.rs). Only new tables, which SCHEMA creates; no
+///    artifacts row or cursor changes.
+/// 5  a thread's rows carry whether Claude may answer it (activated) and
+///    whether it is resolved, and a voyage when it was last pulled: three
+///    columns added to a v4 store, which a fresh one gets from SCHEMA.
+///    A binary from before reads a newer store as its own, since it
+///    returns early on any version at or above its own.
 pub fn migrate(db: &Connection) -> Result<()> {
     if version(db) >= VERSION {
         return Ok(());
@@ -196,6 +198,17 @@ pub fn migrate(db: &Connection) -> Result<()> {
         db.execute_batch(SCHEMA)?;
         if (1..3).contains(&have) && !has_column(db, "artifacts", "made")? {
             db.execute_batch("ALTER TABLE artifacts ADD COLUMN made TEXT NOT NULL DEFAULT ''")?;
+        }
+        if have == 4 {
+            for (table, col, ty) in [
+                ("voyages", "pulled_at", "TEXT"),
+                ("voyage_threads", "activated", "INTEGER NOT NULL DEFAULT 0"),
+                ("voyage_threads", "resolved", "INTEGER NOT NULL DEFAULT 0"),
+            ] {
+                if !has_column(db, table, col)? {
+                    db.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {col} {ty}"))?;
+                }
+            }
         }
         if (2..3).contains(&have) {
             db.execute("DELETE FROM cursors", [])?;

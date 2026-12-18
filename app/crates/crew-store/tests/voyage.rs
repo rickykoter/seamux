@@ -2,7 +2,7 @@
 //! XDG_CACHE_HOME point into a temp dir, never the person's store): hand
 //! adds and removes, feeds that never bring a removed item back, snapshots
 //! that outlive their row, the kinds a voyage refuses, the CLI's verbs, and
-//! the v3 to v4 migration.
+//! the v3 to v4 and v4 to v5 migrations.
 //!
 //! The store reads its paths from the environment, which is process-wide,
 //! so every test holds ENV for its whole run.
@@ -342,11 +342,35 @@ fn a_v3_store_migrates_and_keeps_its_rows() {
     voyage::create("After", None, "").unwrap();
     let db = crew_store::connect().unwrap();
     let v: i64 = db.query_row("SELECT version FROM meta", [], |r| r.get(0)).unwrap();
-    assert_eq!(v, 4);
+    assert_eq!(v, crew_store::VERSION);
     let n: i64 = db.query_row("SELECT COUNT(*) FROM artifacts", [], |r| r.get(0)).unwrap();
     assert_eq!(n, 6, "no artifacts row is dropped");
     let c: i64 = db.query_row("SELECT COUNT(*) FROM cursors", [], |r| r.get(0)).unwrap();
     assert_eq!(c, 1, "the cursors stay, so nothing is re-indexed");
+}
+
+#[test]
+fn a_v4_store_gains_the_thread_columns() {
+    let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let f = Fixture::new("v4");
+    let _ = f.ws("shop");
+    let slug = voyage::create("Before", None, "").unwrap().slug;
+    {
+        let db = crew_store::connect().unwrap();
+        db.execute_batch(
+            "ALTER TABLE voyages DROP COLUMN pulled_at;
+             ALTER TABLE voyage_threads DROP COLUMN activated;
+             ALTER TABLE voyage_threads DROP COLUMN resolved;
+             UPDATE meta SET version = 4;",
+        )
+        .unwrap();
+    }
+    let p = voyage::Pulled { id: "t1".into(), activated: true, comments: vec![c("c1", "Dana", "2026-12-01", "hi")], ..Default::default() };
+    assert_eq!(voyage::pull(&slug, &[p]).unwrap(), 1, "a v4 store takes a pull once migrated");
+    assert!(voyage::threads(&slug).unwrap()[0].activated);
+    let db = crew_store::connect().unwrap();
+    let v: i64 = db.query_row("SELECT version FROM meta", [], |r| r.get(0)).unwrap();
+    assert_eq!(v, crew_store::VERSION);
 }
 
 #[test]

@@ -25,7 +25,9 @@ pub const BODY_MAX: usize = 8000;
 
 /// The --settings JSON a run carries: one PreToolUse hook, the guard.
 pub fn settings(seamux: &str) -> String {
-    let cmd = format!("{} voyage guard", sh_quote(seamux));
+    // A hook that cannot run exits other than 2, which lets the call
+    // through: any failure of the guard refuses instead.
+    let cmd = format!("{} voyage guard || exit 2", sh_quote(seamux));
     json!({"hooks": {"PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": cmd}]}]}}).to_string()
 }
 
@@ -113,11 +115,17 @@ pub fn parse_pulled(answer: &str) -> Result<Vec<Pulled>, String> {
     Ok(out)
 }
 
+/// An id for a comment the page showed none for: FNV-1a over its fields,
+/// which stays the same across builds, so a later pull finds it again.
 fn made_id(thread: &str, at: &str, author: &str, body: &str) -> String {
-    use std::hash::{Hash, Hasher};
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    (thread, at, author, body).hash(&mut h);
-    format!("{thread}:{:016x}", h.finish())
+    let mut h: u64 = 0xcbf29ce484222325;
+    for part in [thread, at, author, body] {
+        for b in part.bytes().chain([0u8]) {
+            h ^= b as u64;
+            h = h.wrapping_mul(0x100000001b3);
+        }
+    }
+    format!("{thread}:{h:016x}")
 }
 
 /// A run's outcome from its `--output-format json` output: its answer, or
@@ -187,6 +195,6 @@ mod tests {
         let r = reply_prompt("https://claude.ai/artifact/abc", "t2", "He said \"no\"\nthen left");
         assert!(r.contains(r#""He said \"no\"\nthen left""#), "the text goes as a JSON string, exactly");
         let s: Value = serde_json::from_str(&settings("/opt/a b/.local/bin/seamux")).unwrap();
-        assert_eq!(s["hooks"]["PreToolUse"][0]["hooks"][0]["command"], "'/opt/a b/.local/bin/seamux' voyage guard");
+        assert_eq!(s["hooks"]["PreToolUse"][0]["hooks"][0]["command"], "'/opt/a b/.local/bin/seamux' voyage guard || exit 2");
     }
 }

@@ -47,6 +47,12 @@ fn take_flag(args: &mut Vec<String>, flag: &str) -> bool {
 }
 
 /// The store's UTC ISO time as this machine's local `YYYY-MM-DD HH:MM`.
+/// Text other people wrote, without the control characters a terminal
+/// would act on; newlines stay.
+fn plain(s: &str) -> String {
+    s.chars().filter(|c| *c == '\n' || !c.is_control()).collect()
+}
+
 pub fn local(iso: &str) -> String {
     let fallback = || crate::py_prefix(iso, 16).replace('T', " ");
     // strptime refuses a day the month does not have (Feb 30, Apr 31).
@@ -443,12 +449,12 @@ pub fn voyage_main(argv: &[String]) -> i32 {
                         for t in &ts {
                             let state = [if t.resolved { "resolved" } else { "" }, if t.activated { "sent to Claude" } else { "" }]
                                 .into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(", ");
-                            println!("\nthread {}{}", t.id, if state.is_empty() { String::new() } else { format!("  ({state})") });
+                            println!("\nthread {}{}", plain(&t.id), if state.is_empty() { String::new() } else { format!("  ({state})") });
                             for c in &t.comments {
-                                println!("  {} {}: {}", local(&c.at), c.author, c.body.replace('\n', "\n    "));
+                                println!("  {} {}: {}", plain(&local(&c.at)), plain(&c.author), plain(&c.body).replace('\n', "\n    "));
                             }
                             if !t.reply.is_empty() {
-                                println!("  you replied: {}", t.reply.replace('\n', "\n    "));
+                                println!("  you replied: {}", plain(&t.reply).replace('\n', "\n    "));
                             }
                         }
                     }

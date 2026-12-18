@@ -288,7 +288,7 @@ pub async fn voyage_pull(slug: String) -> Result<Value, String> {
 pub async fn voyage_reply(slug: String, thread: String, text: String) -> Result<Value, String> {
     blocking(move || {
         let text = text.trim().to_string();
-        if text.is_empty() || text.len() > 4000 {
+        if text.is_empty() || text.chars().count() > 4000 {
             return Err("a reply is 1 to 4000 characters".into());
         }
         let v = crew_store::voyage::show(&slug, false).map_err(err)?.voyage;
