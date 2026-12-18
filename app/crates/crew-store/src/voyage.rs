@@ -181,6 +181,8 @@ pub enum Refused {
     FeedValue,
     NoItem(i64),
     Title,
+    /// An undo of a new voyage, refused: things were added to it since.
+    Grown(String),
     Store(crate::Error),
 }
 
@@ -194,6 +196,7 @@ impl std::fmt::Display for Refused {
             Refused::FeedValue => write!(f, "a feed needs a session id or a workspace directory"),
             Refused::NoItem(n) => write!(f, "no item {n} in this voyage"),
             Refused::Title => write!(f, "a voyage needs a title"),
+            Refused::Grown(t) => write!(f, "{t} holds more than it was made with; remove those first"),
             Refused::Store(e) => write!(f, "{e}"),
         }
     }
@@ -629,9 +632,17 @@ pub fn feeding(slug: &str, kind: &str, value: &str) -> Res<bool> {
     Ok(feeds_in(&db, v.id)?.iter().any(|f| f.kind == kind && f.value == value && f.stopped_at.is_none()))
 }
 
-/// Undo a feed that was just started: the feed goes, and so do the items
-/// it brought, as if it had never run. Items added by hand stay.
-pub fn forget_feed(slug: &str, kind: &str, value: &str) -> Res<()> {
+/// The store's clock, as voyage times are written: an undo of a feed
+/// passes the time read just before the feed started.
+pub fn clock() -> String {
+    now()
+}
+
+/// Undo a feed started at `since` (a `clock()` read just before it): the
+/// items it brought since then go, as if it had not run. A feed that had
+/// run before and was stopped goes back to stopped, keeping what it brought
+/// then; a feed new at `since` goes whole. Items added by hand stay.
+pub fn forget_feed(slug: &str, kind: &str, value: &str, since: &str) -> Res<()> {
     if !FEED_KINDS.contains(&kind) {
         return Err(Refused::FeedKind(kind.to_string()));
     }
@@ -639,18 +650,46 @@ pub fn forget_feed(slug: &str, kind: &str, value: &str) -> Res<()> {
     let db = connect()?;
     tx(&db, || {
         let v = need(&db, slug)?;
-        db.execute("DELETE FROM voyage_feeds WHERE voyage_id = ? AND kind = ? AND value = ?", (v.id, kind, &value))?;
         db.execute(
-            "DELETE FROM voyage_items WHERE voyage_id = ? AND source = ?",
-            (v.id, format!("feed:{kind}:{value}")),
+            "DELETE FROM voyage_items WHERE voyage_id = ? AND source = ? AND added_at >= ?",
+            (v.id, format!("feed:{kind}:{value}"), since),
+        )?;
+        db.execute(
+            "DELETE FROM voyage_feeds WHERE voyage_id = ? AND kind = ? AND value = ? AND started_at >= ?",
+            (v.id, kind, &value, since),
+        )?;
+        db.execute(
+            "UPDATE voyage_feeds SET stopped_at = ? WHERE voyage_id = ? AND kind = ? AND value = ? AND stopped_at IS NULL",
+            (now(), v.id, kind, &value),
         )?;
         touch(&db, v.id)?;
         Ok(())
     })
 }
 
-/// Delete a voyage with its feeds, items and threads. Only the undo of a
-/// voyage just made calls it; nothing else in the app deletes one.
+/// Undo a voyage just made: delete it, unless it holds more than it was
+/// made with. `item` is the one add the making did (the picker's), and
+/// `feed` the feed it started; what any feed brought comes back from the
+/// store, so only a hand-added item or another feed counts as more.
+pub fn unmake(slug: &str, item: Option<i64>, feed: Option<(&str, &str)>) -> Res<()> {
+    let db = connect()?;
+    let v = need(&db, slug)?;
+    let hand: i64 = db.query_row(
+        "SELECT COUNT(*) FROM voyage_items WHERE voyage_id = ? AND source NOT LIKE 'feed:%' AND id != ?",
+        (v.id, item.unwrap_or(-1)),
+        |r| r.get(0),
+    )?;
+    let keep = feed.map(|(k, val)| (k.to_string(), feed_value(k, val)));
+    let other = feeds_in(&db, v.id)?.into_iter().any(|f| keep.as_ref() != Some(&(f.kind.clone(), f.value.clone())));
+    if hand > 0 || other {
+        return Err(Refused::Grown(v.title));
+    }
+    drop(db);
+    delete(slug)
+}
+
+/// Delete a voyage with its feeds, items and threads. Only `unmake` and a
+/// voyage_new whose feed failed call it; nothing else in the app deletes one.
 pub fn delete(slug: &str) -> Res<()> {
     let db = connect()?;
     tx(&db, || {

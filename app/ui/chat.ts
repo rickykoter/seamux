@@ -3583,17 +3583,24 @@ export class ChatView {
       if (!session) return this.onNote("/voyage needs this chat's session: send a first prompt, then try again.");
       const had = findVoyage(list, name);
       const v = had ?? (await invoke<Listed>("voyage_new", { title: name }));
-      const f = await invoke<{ new: boolean }>("voyage_feed", { slug: v.slug, kind: "session", value: session });
+      let f: { new: boolean; since: string };
+      try {
+        f = await invoke<{ new: boolean; since: string }>("voyage_feed", { slug: v.slug, kind: "session", value: session });
+      } catch (e) {
+        // A voyage made only for this feed is no use without it.
+        if (!had) await invoke("voyage_unmake", { slug: v.slug }).catch(() => undefined);
+        throw e;
+      }
       clear();
       const said = feedSaid(v.title, !had, f.new);
       this.onNote(said);
       // Undo where it happened: the app's toast (onUndoable) offers it.
       if (!had) this.onUndoable(said, async () => {
-        await invoke("voyage_delete", { slug: v.slug });
+        await invoke("voyage_unmake", { slug: v.slug, feedKind: "session", feedValue: session });
         return `Undone: ${v.title} is gone`;
       });
       else if (f.new) this.onUndoable(said, async () => {
-        await invoke("voyage_unfeed", { slug: v.slug, kind: "session", value: session });
+        await invoke("voyage_unfeed", { slug: v.slug, kind: "session", value: session, since: f.since });
         return `Undone: this chat no longer feeds ${v.title}`;
       });
     } catch (e) {

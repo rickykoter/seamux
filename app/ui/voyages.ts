@@ -36,6 +36,7 @@ export type AddRow = { id: number; title: string; kind: string; session_id: stri
 
 let picker: HTMLElement | null = null;
 let pickerAway: ((e: PointerEvent) => void) | null = null;
+let pickSeq = 0;
 
 /** Close the open picker, giving focus back to what opened it. */
 function closePicker(back?: HTMLElement | null): void {
@@ -62,6 +63,8 @@ async function unadd(slug: string, title: string, a: { item: { id: number }; res
  *  gives focus back to it when it closes. */
 export async function pickVoyage(row: AddRow, source: "wake" | "tab", at?: HTMLElement | null): Promise<void> {
   closePicker();
+  // A second call while this one reads the list wins; this one drops out.
+  const mine = ++pickSeq;
   // Focus goes back where it was (the Wake's list for ⇧V), else to the opener.
   const had = document.activeElement;
   const back = had instanceof HTMLElement && had !== document.body ? had : at;
@@ -71,6 +74,8 @@ export async function pickVoyage(row: AddRow, source: "wake" | "tab", at?: HTMLE
   } catch (e) {
     return say(`Voyages can't be read: ${String(e)}`, undefined, true);
   }
+  if (mine !== pickSeq) return;
+  closePicker();
   const box = h("div", "vy-pick");
   box.setAttribute("role", "dialog");
   box.setAttribute("aria-label", `Add ${row.title} to a voyage`);
@@ -111,11 +116,19 @@ export async function pickVoyage(row: AddRow, source: "wake" | "tab", at?: HTMLE
     done();
     void (async () => {
       try {
-        const v = await invoke<Shown>("voyage_new", { title, ...(row.session_id ? { feedKind: "session", feedValue: row.session_id } : {}) });
-        await invoke("voyage_add", { slug: v.slug, rowId: row.id, source });
+        const fed = row.session_id ? { feedKind: "session", feedValue: row.session_id } : {};
+        const v = await invoke<Shown>("voyage_new", { title, ...fed });
+        let a: { item: { id: number } };
+        try {
+          a = await invoke<{ item: { id: number } }>("voyage_add", { slug: v.slug, rowId: row.id, source });
+        } catch (e) {
+          // Made for this row alone: without it the voyage goes too.
+          await invoke("voyage_unmake", { slug: v.slug, ...fed }).catch(() => undefined);
+          throw e;
+        }
         say(`Made ${v.title} with ${row.title}${row.session_id ? ", fed from this session" : ""}`, {
           label: "Undo",
-          run: () => void invoke("voyage_delete", { slug: v.slug }).then(() => say(`Undone: ${v.title} is gone`), (e) => say(`Couldn't undo: ${String(e)}`, undefined, true)),
+          run: () => void invoke("voyage_unmake", { slug: v.slug, itemId: a.item.id, ...fed }).then(() => say(`Undone: ${v.title} is gone`), (e) => say(`Couldn't undo: ${String(e)}`, undefined, true)),
         });
       } catch (e) {
         say(`No voyage made: ${String(e)}`, undefined, true);
@@ -388,7 +401,11 @@ export class VoyagesView {
       void (async () => {
         try {
           const v = await invoke<Shown>("voyage_new", { title: t, about: about.value.trim(), ...(kind ? { feedKind: kind, feedValue: value } : {}) });
-          say(`Made ${v.title}`, { label: "Undo", run: () => void invoke("voyage_delete", { slug: v.slug }).then(() => { say(`Undone: ${v.title} is gone`); void this.read(); }) });
+          const fed = kind ? { feedKind: kind, feedValue: value } : {};
+          say(`Made ${v.title}`, {
+            label: "Undo",
+            run: () => void invoke("voyage_unmake", { slug: v.slug, ...fed }).then(() => { say(`Undone: ${v.title} is gone`); void this.read(); }, (e) => say(`Couldn't undo: ${String(e)}`, undefined, true)),
+          });
           this.slug = v.slug;
           try { localStorage.setItem("voyages.open", v.slug); } catch { /* private mode */ }
           await this.read();

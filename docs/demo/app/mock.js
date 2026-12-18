@@ -3235,23 +3235,32 @@ const handlers = {
     if (!val) throw "a feed needs a session id or a workspace directory";
     let f = v.feeds.find((x) => x.kind === kind && x.value === val);
     const fresh = !f || !!f.stopped_at;
+    const since = iso(Date.now());
     if (!f) {
       f = { id: v.feeds.length + 1, kind, value: val, started_at: iso(Date.now()), stopped_at: null };
       v.feeds.push(f);
     } else f.stopped_at = null;
     voyTouch(v);
-    return { feed: { ...f }, new: fresh };
+    return { feed: { ...f }, new: fresh, since };
   },
-  voyage_unfeed: ({ slug, kind, value }) => {
+  // crew_store::voyage::forget_feed: what the feed brought since goes; a
+  // feed that ran before goes back to stopped.
+  voyage_unfeed: ({ slug, kind, value, since }) => {
     const v = voyNeed(slug);
     const val = String(value ?? "").trim().replace(/\/+$/, "");
-    v.feeds = v.feeds.filter((x) => !(x.kind === kind && x.value === val));
-    v.items = v.items.filter((i) => i.source !== `feed:${kind}:${val}`);
+    v.items = v.items.filter((i) => !(i.source === `feed:${kind}:${val}` && i.added_at >= since));
+    v.feeds = v.feeds.filter((x) => !(x.kind === kind && x.value === val && x.started_at >= since));
+    for (const x of v.feeds) if (x.kind === kind && x.value === val && !x.stopped_at) x.stopped_at = iso(Date.now());
     voyTouch(v);
     return null;
   },
-  voyage_delete: ({ slug }) => {
-    voyNeed(slug);
+  // crew_store::voyage::unmake: refused once the voyage holds more than
+  // the making's own item and feed.
+  voyage_unmake: ({ slug, itemId, feedKind, feedValue }) => {
+    const v = voyNeed(slug);
+    const hand = v.items.some((i) => !i.source.startsWith("feed:") && i.id !== itemId);
+    const other = v.feeds.some((x) => !(x.kind === feedKind && x.value === String(feedValue ?? "").trim().replace(/\/+$/, "")));
+    if (hand || other) throw `${v.title} holds more than it was made with; remove those first`;
     voyages.delete(slug);
     return null;
   },

@@ -142,7 +142,7 @@ macro_rules! handlers {
             crate::voyage_app::voyage_restore,
             crate::voyage_app::voyage_feed,
             crate::voyage_app::voyage_unfeed,
-            crate::voyage_app::voyage_delete,
+            crate::voyage_app::voyage_unmake,
             crate::voyage_app::voyage_workspaces,
             crate::wake_app::wake_keep,
             crate::wake_app::wake_publish,

@@ -283,21 +283,45 @@ fn undo_forgets_an_add_a_feed_and_a_new_voyage() {
     voyage::forget("undo", a.item.id).unwrap();
     assert!(voyage::show("undo", true).unwrap().items.is_empty());
     assert!(matches!(voyage::forget("undo", a.item.id), Err(voyage::Refused::NoItem(_))));
+    let since = voyage::clock();
     voyage::feed("undo", "session", "s-1").unwrap();
     assert!(voyage::feeding("undo", "session", "s-1").unwrap());
     let s = voyage::show("undo", false).unwrap();
     assert_eq!(s.items.len(), 3, "the feed brings the plan the undo forgot");
     // A hand add beside the feed stays when the feed is undone.
     voyage::add_key("undo", &ws, "review", "rv-1", "chat").unwrap();
-    voyage::forget_feed("undo", "session", "s-1").unwrap();
+    voyage::forget_feed("undo", "session", "s-1", &since).unwrap();
     let s = voyage::show("undo", false).unwrap();
     assert!(s.feeds.is_empty());
     assert_eq!(titles(&s), vec!["Search review"]);
     assert!(!voyage::feeding("undo", "session", "s-1").unwrap());
-    // A voyage just made goes whole.
+    // A feed started again and undone goes back to stopped and keeps what
+    // it brought the first time.
+    voyage::feed("undo", "session", "s-1").unwrap();
+    let first = voyage::show("undo", false).unwrap().items.len();
+    voyage::stop_feed("undo", "session", "s-1").unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    let again = voyage::clock();
+    voyage::feed("undo", "session", "s-1").unwrap();
+    voyage::show("undo", false).unwrap();
+    voyage::forget_feed("undo", "session", "s-1", &again).unwrap();
+    let s = voyage::show("undo", false).unwrap();
+    assert_eq!(s.items.len(), first, "the first run's items stay");
+    assert_eq!(s.feeds.len(), 1);
+    assert!(s.feeds[0].stopped_at.is_some(), "the feed is stopped again");
+    // A voyage holding more than it was made with is not undone.
+    assert!(matches!(voyage::unmake("undo", None, None), Err(voyage::Refused::Grown(t)) if t == "Undo"));
+    // One made with a feed and one add goes whole, what the feed brought too.
+    voyage::create("Fresh", None, "").unwrap();
+    voyage::feed("fresh", "session", "s-1").unwrap();
+    let a = voyage::add_key("fresh", &ws, "review", "rv-1", "wake").unwrap();
+    assert_eq!(voyage::show("fresh", false).unwrap().items.len(), 4);
+    voyage::unmake("fresh", Some(a.item.id), Some(("session", "s-1"))).unwrap();
+    assert!(voyage::get("fresh").unwrap().is_none());
+    assert!(matches!(voyage::show("fresh", false), Err(voyage::Refused::NoVoyage(_))));
+    // delete takes any voyage whole.
     voyage::delete("undo").unwrap();
     assert!(voyage::get("undo").unwrap().is_none());
-    assert!(matches!(voyage::show("undo", false), Err(voyage::Refused::NoVoyage(_))));
 }
 
 #[test]
