@@ -608,7 +608,7 @@ function cmdFindings() {
     if (flag("json")) { process.stdout.write(JSON.stringify({ findings: fs_, threads: r.threads || [], notes: r.notes || [] }, null, 2) + "\n"); return; }
     if (!fs_.length && !(r.threads || []).length) { say("no findings"); return; }
     for (const f of fs_) {
-      say(`${f.id} [${f.status}] ${f.severity} ${f.category} ${f.verdict} ${f.file}:${f.line}${f.side === "old" ? " (old)" : ""}`);
+      say(`${f.id} [${f.status}]${FD.isRaised(f) ? " [raised]" : ""} ${f.severity} ${f.category} ${f.verdict} ${f.file}:${f.line}${f.side === "old" ? " (old)" : ""}`);
       say(`   ${f.summary}`);
       for (const m of f.thread || []) say(`   ${m.by}: ${m.kind === "status" ? `→ ${m.to}` + (m.text ? " — " + m.text : "") : m.text}`);
     }
@@ -621,7 +621,6 @@ function cmdFindings() {
   die("findings add <id> <file|-> | findings list <id> [--open] [--json]");
 }
 
-// reply / address / resolve / dismiss / reopen <id> <finding-or-thread> [text]
 // `lookout claims add <id> <file|->`: the claims check's verdicts, validated
 // and stored. A broken or unchecked claim files its cross-system finding.
 function cmdClaims() {
@@ -651,6 +650,7 @@ function cmdClaims() {
   if (items.length && !v.accepted.length && !v.repeats) process.exitCode = 1;
 }
 
+// reply / address / raise / resolve / dismiss / reopen <id> <finding-or-thread> [text]
 function cmdThread(op) {
   const [id, fid, ...words] = positional();
   if (!id || !fid) die(`${op} <review-id> <finding-or-thread-id> [text]`);
@@ -659,16 +659,19 @@ function cmdThread(op) {
   try {
     const { out } = mutate(id, cur => {
       if (op === "reply") return FD.reply(cur, fid, text, "agent");
+      if (op === "raise") return FD.raise(cur, fid, text, "agent");
       const to = { address: "addressed", resolve: "resolved", dismiss: "dismissed", reopen: "open" }[op];
       return FD.setStatus(cur, fid, to, "agent", text);
     });
-    say(op === "reply" ? `replied on ${fid} (${out.id})` : `${fid} is now ${out.status}`);
+    say(op === "reply" ? `replied on ${fid} (${out.id})`
+      : op === "raise" ? `${fid} is raised for the person (${out.status}); it shows at their next check-in until they close it`
+      : `${fid} is now ${out.status}`);
     if (op === "address") { const a = FD.roundAdvice(S.read(id)); if (a) say(a); }
   } catch (e) { die(e.message); }
 }
 
-// The gate deep-plan's review check runs. Exit 0 pass, 1 blocker/major open,
-// 3 nothing to judge.
+// The gate deep-plan's review check runs. Exit 0 pass, 1 blocker/major open
+// (or, on a plan's review, a finding untouched), 3 nothing to judge.
 function cmdGate() {
   let id = positional()[0];
   if (!id && opt("plan")) id = S.planId(opt("plan"), opt("inc"));
@@ -771,9 +774,12 @@ function usage() {
   lookout findings list <id> [--open] [--json]
   lookout reply <id> <f#|t#> <text>      answer in a finding's or comment's thread
   lookout address <id> <f#> [note]       say a finding is fixed; the human closes it
+  lookout raise <id> <f#> <why unsure>   put a finding you are unsure of to the person; it
+                            passes a plan's gate as minor or nit, and shows at their next check-in
   lookout resolve|dismiss <id> <f#> [note]  refused unless opened --agent-may-close
   lookout reopen <id> <f#|t#> [note]
-  lookout gate <id> | --plan SLUG --inc N   exit 0 pass, 1 blocker/major open, 3 no review,
+  lookout gate <id> | --plan SLUG --inc N   exit 0 pass, 1 blocker/major open (on a plan's
+                            review, also any finding not addressed, raised or closed), 3 no review,
                             4 assumptions wait on the claims check
   lookout gh link <id> [--pr REF]   find (or set) the review's pull request and sync it
   lookout gh sync <id> [--force]    read the PR's head, review threads and checks; mark stale items
@@ -1034,7 +1040,7 @@ switch (verb) {
   case "prompt": cmdPrompt(); break;
   case "findings": cmdFindings(); break;
   case "claims": cmdClaims(); break;
-  case "reply": case "address": case "resolve": case "dismiss": case "reopen": cmdThread(verb); break;
+  case "reply": case "address": case "raise": case "resolve": case "dismiss": case "reopen": cmdThread(verb); break;
   case "gate":   cmdGate(); break;
   case "show":   cmdShow(); break;
   case "list":   cmdList(); break;

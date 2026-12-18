@@ -36,6 +36,8 @@ const LOOKOUT_ENGINE_FILE = process.env.LOOKOUT_ENGINE_FILE ||
   path.join(os.homedir(), ".claude", "lookout", "engine.json");
 
 export const SLUG_OK = /^[a-z0-9][a-z0-9._-]{0,120}$/;
+// lookout's reviews folder (lookout/lib/store.mjs REVIEWS_DIR, the local case).
+const REVIEWS_DIR = process.env.LOOKOUT_REVIEWS_DIR || path.join(PLANS_DIR, "reviews");
 const CHECK_ID_OK = /^[a-z0-9-]{1,120}$/;
 const ENV_NAME_OK = /^[A-Z_][A-Z0-9_]{0,63}$/;
 const EVIDENCE_OK = /^inc\d+-[A-Za-z0-9._-]+-\d+\/(frame-\d{1,6}\.png|trace\.jsonl)$/;
@@ -453,8 +455,16 @@ function send(res, code, ctype, body, cache = "no-store") {
 const reply = (res, code, obj) => send(res, code, "application/json", typeof obj === "string" ? obj : JSON.stringify(obj));
 
 const LANDED_EVERY_MS = 60000;
+const RAISED_EVERY_MS = 30000;
 export function makeServer({ script, version, root, token, onRequest = () => {}, run }) {
   const landedAsked = new Map();
+  // /plan-raised answers, kept per plan with the reviews folder's stamp:
+  // lookout writes a review by a rename, which moves the folder's stamp, so a
+  // poll that finds it unmoved costs one stat and no node. With no stamp (no
+  // folder yet, or reviews kept elsewhere) an answer is reused for
+  // RAISED_EVERY_MS, so polls never run deep-plan back to back.
+  const raisedCache = new Map();
+  const raisedRuns = new Map();
   const asset = name => fs.readFileSync(path.join(SERVE_DIR, name), "utf8");
   let port = 0;
   const server = http.createServer(async (req, res) => {
@@ -504,6 +514,30 @@ export function makeServer({ script, version, root, token, onRequest = () => {},
         if (!r || r.code !== 0) return reply(res, 200, { ok: false, detail: r ? lastLine(r.out + r.err, 200) : "deep-plan landed timed out" });
         try { return reply(res, 200, { ok: true, ...JSON.parse(r.out) }); }
         catch { return reply(res, 200, { ok: false, detail: "deep-plan landed gave no JSON" }); }
+      }
+      // Findings the agent raised for the person on the plan's reviews
+      // (deep-plan raised --json), for the working page's Raised section.
+      if (p === "/plan-raised") {
+        if (!tokenOk()) return deny("/plan-raised");
+        const slug = one("slug");
+        if (!SLUG_OK.test(slug) || !planPage(slug)) return reply(res, 404, '{"error":"no such plan"}');
+        const stamp = fileStamp(REVIEWS_DIR);
+        const hit = raisedCache.get(slug);
+        // Kept with a stamp: good while the folder's stamp is the same. Kept
+        // without one (a failure, or no folder then): good for RAISED_EVERY_MS.
+        if (hit && (hit.stamp ? hit.stamp === stamp : Date.now() - hit.t < RAISED_EVERY_MS)) return reply(res, 200, hit.body);
+        // One run per plan at a time: polls that land during it share it.
+        if (!raisedRuns.has(slug)) raisedRuns.set(slug, (async () => {
+          const r = await runEngine(script, ["raised", slug, "--json"], 30);
+          let body;
+          if (!r || r.code !== 0) body = { ok: false, raised: [], detail: r ? lastLine(r.out + r.err, 200) : "deep-plan raised timed out" };
+          else { try { body = { ok: true, raised: JSON.parse(r.out).raised || [] }; } catch { body = { ok: false, raised: [], detail: "deep-plan raised gave no JSON" }; } }
+          // A failure is kept by time only, so the next answer is tried again
+          // once RAISED_EVERY_MS has passed, stamp moved or not.
+          raisedCache.set(slug, { stamp: body.ok ? stamp : "", t: Date.now(), body });
+          return body;
+        })().finally(() => raisedRuns.delete(slug)));
+        return reply(res, 200, await raisedRuns.get(slug));
       }
       if (p === "/open") {
         if (!tokenOk()) return deny("/open");

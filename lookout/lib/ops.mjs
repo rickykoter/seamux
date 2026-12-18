@@ -23,7 +23,12 @@ function nextId(items, prefix) {
 const isInt = v => typeof v === "number" && Number.isInteger(v);
 const list = (o, k) => { if (!Array.isArray(o[k])) o[k] = []; return o[k]; };
 
-export function applyOp(review, body, at = new Date().toISOString()) {
+export function applyOp(review, body, when = new Date().toISOString()) {
+  // One time format for every writer: a pulled page row's own time may be any
+  // string Date.parse reads, and readers order statusAt against a raise's
+  // ISO time (findings.mjs liveRaise, crew-board raised.rs).
+  const ms = Date.parse(when);
+  const at = new Date(Number.isFinite(ms) ? ms : Date.now()).toISOString();
   const op = body && typeof body.op === "string" ? body.op : "";
   if (!OPS.includes(op)) return [400, { error: "unknown op" }];
   if (!review || typeof review !== "object" || Array.isArray(review)) return [409, { error: "the review record is not an object" }];

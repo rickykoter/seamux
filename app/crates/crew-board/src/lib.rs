@@ -19,6 +19,7 @@ pub mod companion;
 pub mod judgments;
 pub mod plans;
 pub mod proxy;
+pub mod raised;
 pub mod pyval;
 pub mod rank;
 pub mod review;

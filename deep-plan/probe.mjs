@@ -6644,7 +6644,8 @@ if (want("review checks (lookout)")) {
   lk("findings", "add", "rv-1-inc1", fjson);
   r = lc(LENV, "check", "run", "rv-1", "1", "review-code-review");
   ok("review check: fails while a major is open, saying the human closes it",
-    r.status === 1 && /human closes it/.test(ck("rv-1", "review-code-review").note));
+    r.status === 1 && /human closes it/.test(ck("rv-1", "review-code-review").note) &&
+    /1 blocker\/major finding\(s\) open: f1 major src\/a\.ts:1/.test(ck("rv-1", "review-code-review").note), ck("rv-1", "review-code-review").note);
   ok("review check: an open major is a fail in status", shown("rv-1", "review-code-review") === "fail fail", shown("rv-1", "review-code-review"));
   const dr = lc(LENV, "done", "rv-1", "1");
   ok("done is refused while the review check fails, naming the reviewer's brief",
@@ -6773,7 +6774,8 @@ if (want("review checks (lookout)")) {
     fs.writeFileSync(djson, JSON.stringify([{ file: "src/a.ts", line: 1, severity: "major", summary: "a is 5", failure_scenario: "callers expect 1", evidence: "export const a = 5;" }]));
     lk("findings", "add", "rv-d-delivery", djson);
     d = lc(LENV, "deliver", "rv-d");
-    ok("deliver is refused while a blocker or major is open", d.status === 1 && /deliver refused/.test(d.stderr) && stOf("rv-d").phase === "delivery", d.stderr);
+    ok("deliver is refused while a blocker or major is open, naming it", d.status === 1 && /deliver refused/.test(d.stderr) && stOf("rv-d").phase === "delivery" &&
+      /blocker\/major finding\(s\) open: f1 major src\/a\.ts:1/.test(d.stderr), d.stderr);
     const cl = JSON.parse(fs.readFileSync(dstore, "utf8"));
     cl.findings[0].status = "resolved"; cl.findings[0].statusBy = "human";
     fs.writeFileSync(dstore, JSON.stringify(cl));
@@ -6974,6 +6976,138 @@ if (want("review checks (lookout)")) {
     for (const n of ["frv-par", "frv-kid"]) lc(LENV, "close", n);
   }
   for (const n of ["rv-1", "rv-2", "rv-q", "rv-pick", "rv-all", "rv-none", "rv-d", "rv-b", "rv-bd", "rv-cl"]) lc(LENV, "close", n);
+}
+
+// ---------------------------------------------------------------- raised for you
+// Findings the agent raised for the person (lookout raise, ADR 0145) print at
+// a human stop: a done that stops or ends the chain, any done on a human-go
+// plan, a go, plain status and deliver; never mid-chain on an auto plan. The
+// working page fills its Raised section from /plan-raised (ADR 0146).
+if (want("raised for you")) {
+  const LK = path.join(HERE, "..", "lookout");
+  const D = path.join(TMP, "raised");
+  const RV = path.join(D, "root");
+  const G = "git -c user.email=probe@deep-plan -c user.name=probe";
+  fs.mkdirSync(path.join(RV, "src"), { recursive: true });
+  fs.writeFileSync(path.join(RV, "src", "a.ts"), "export const a = 1;\n");
+  execSync(`git init -q && git add -A && ${G} commit -q -m init`, { cwd: RV });
+  const RE = { ...ENV, DEEP_PLAN_STATE_DIR: path.join(D, "state"), DEEP_PLAN_KEYS_DIR: path.join(D, "keys"),
+    DEEP_PLAN_PLANS_DIR: path.join(D, "plans"), LOOKOUT_ENGINE: LK, LOOKOUT_REVIEWS_DIR: path.join(D, "plans", "reviews"),
+    LOOKOUT_TYPESAFE_CLIENT: "", LOOKOUT_VENDOR_DIR: path.join(TMP, "lookout-vendor"),
+    LOOKOUT_ENGINE_FILE: path.join(D, "lookout-engine.json"), LOOKOUT_BIN_DIR: path.join(D, "lookout-bin"),
+    LOOKOUT_SERVE_FILE: path.join(D, "lk-serve.json"),
+    DEEP_PLAN_SERVE_FILE: path.join(D, "serve.json"), DEEP_PLAN_SERVE_IDLE_MS: "8000", DEEP_PLAN_OPENER: "true" };
+  const dp = (...a) => spawnSync("node", [path.join(HERE, "deep_plan.mjs"), ...a], { encoding: "utf8", env: RE, cwd: RV });
+  const lk = (...a) => spawnSync("node", [path.join(LK, "lookout.mjs"), ...a], { encoding: "utf8", env: RE, cwd: RV });
+  const plan = (slug, extra = {}) => {
+    const s = JSON.parse(JSON.stringify(spec));
+    s.slug = slug;
+    Object.assign(s, extra);
+    s.verifiedFacts = [...s.verifiedFacts, { claim: "a starts at 1", evidence: "src/a.ts:1" }];
+    s.deliverables = [0, 1].map(i => ({ title: `Step ${i + 1}`, body: "A step.", files: ["src/a.ts"], checks: [{ kind: "manual", name: "looked", id: "looked" }] }));
+    s.review = { increments: "none", delivery: false, agentMayClose: true, ...(extra.review || {}) };
+    const r = dp("render", tmpSpec(s), "--root", RV);
+    const key = JSON.parse(fs.readFileSync(path.join(RE.DEEP_PLAN_KEYS_DIR, slug + ".key.json"), "utf8"));
+    dp("grade", slug, ...Object.entries(key.answers).map(([q, v]) => `${q}=${v.letter}`));
+    return r;
+  };
+  // A review of the plan with one minor finding the agent raised.
+  const raiseOn = (slug, inc, why) => {
+    const id = JSON.parse(lk("open", "--plan", slug, "--inc", String(inc), "--base", "HEAD", "--agent-may-close", "--no-open", "--json").stdout).id;
+    const fj = path.join(D, id + ".findings.json");
+    fs.writeFileSync(fj, JSON.stringify([{ file: "src/a.ts", line: 1, severity: "minor", summary: "a is reset", short_summary: "a is reset",
+      failure_scenario: "a caller sees 2", evidence: "export const a = 2;" }]));
+    lk("findings", "add", id, fj);
+    const r = lk("raise", id, "f1", why);
+    return { id, r };
+  };
+  const pass1 = (slug, n) => dp("check", "pass", slug, String(n), "looked", "looked at it");
+
+  // A human-go plan.
+  ok("raised: the plan renders", plan("rs-h").status === 0);
+  let r = dp("go", "rs-h", "1");
+  ok("raised: a go with nothing raised prints no raised list", r.status === 0 && !/raised for you/.test(r.stdout), r.stdout + r.stderr);
+  dp("start", "rs-h", "1");
+  fs.writeFileSync(path.join(RV, "src", "a.ts"), "export const a = 2;\n");
+  const { id, r: rr } = raiseOn("rs-h", 1, "not sure callers rely on 1");
+  ok("raised: lookout raises the finding", rr.status === 0, rr.stdout + rr.stderr);
+  r = dp("raised", "rs-h", "--json");
+  const j = JSON.parse(r.stdout || "{}");
+  ok("raised: deep-plan raised --json lists the review, id, severity, place, summary and why",
+    j.raised && j.raised.length === 1 && j.raised[0].review === id && j.raised[0].id === "f1" && j.raised[0].severity === "minor" &&
+    j.raised[0].file === "src/a.ts" && j.raised[0].line === 1 && j.raised[0].why === "not sure callers rely on 1", r.stdout + r.stderr);
+  r = dp("status");
+  ok("raised: plain status lists it under the plan", /rs-h[\s\S]*raised for you: 1 finding\(s\)[\s\S]*f1 minor src\/a\.ts:1 — a is reset[\s\S]*why unsure: not sure callers rely on 1/.test(r.stdout), r.stdout);
+  { const sj = dp("status", "--json").stdout;
+    ok("raised: status --json stays a cheap read, with no raised list", !/raised for you|not sure callers/.test(sj), sj.slice(0, 300)); }
+  pass1("rs-h", 1);
+  r = dp("done", "rs-h", "1");
+  ok("raised: a done on a human-go plan prints it", r.status === 0 && /raised for you: 1 finding/.test(r.stdout) && /not sure callers rely on 1/.test(r.stdout), r.stdout + r.stderr);
+  r = dp("go", "rs-h", "2");
+  ok("raised: a go prints it", r.status === 0 && /raised for you: 1 finding/.test(r.stdout), r.stdout + r.stderr);
+
+  // The working page: an empty slot, filled live from /plan-raised.
+  const html = fs.readFileSync(path.join(RE.DEEP_PLAN_PLANS_DIR, "rs-h.working.html"), "utf8");
+  ok("raised: the working page carries an empty, hidden Raised section after the Heads Up",
+    html.includes('<section class="dp-raised" id="dp-raised" aria-label="raised for you" hidden></section>') &&
+    html.indexOf('id="dp-headsup"') < html.indexOf('id="dp-raised"'));
+  ok("raised: rehydrate stays byte-identical with the slot", /byte-identical/.test(dp("rehydrate", "rs-h").stdout + dp("rehydrate", "rs-h").stderr));
+  const js = fs.readFileSync(path.join(HERE, "serve", "plan.js"), "utf8");
+  ok("raised: plan.js asks /plan-raised with the token and draws the list as text",
+    js.includes('fetch("/plan-raised?t=" + encodeURIComponent(T) + "&slug=" + encodeURIComponent(SLUG))') &&
+    js.includes('why.textContent = "Why unsure: " + f.why') && !/innerHTML/.test(js.slice(js.indexOf("drawRaised"), js.indexOf("askRaised"))));
+  r = dp("serve", "--url", "/plan/rs-h");
+  const R = JSON.parse(fs.readFileSync(RE.DEEP_PLAN_SERVE_FILE, "utf8"));
+  const B = `http://127.0.0.1:${R.port}`;
+  const get = async u => { const x = await fetch(B + u); const t = await x.text(); let v = null; try { v = JSON.parse(t); } catch { /* not json */ } return { status: x.status, json: v }; };
+  let g = await get(`/plan-raised?t=wrong&slug=rs-h`);
+  ok("raised: /plan-raised refuses a bad token", g.status === 403);
+  g = await get(`/plan-raised?t=${R.token}&slug=no-such-plan`);
+  ok("raised: …and an unknown plan", g.status === 404);
+  g = await get(`/plan-raised?t=${R.token}&slug=rs-h`);
+  ok("raised: /plan-raised answers the plan's raised findings", g.status === 200 && g.json.ok && g.json.raised.length === 1 && g.json.raised[0].why === "not sure callers rely on 1", JSON.stringify(g.json));
+  lk("dismiss", id, "f1", "fine as is");
+  g = await get(`/plan-raised?t=${R.token}&slug=rs-h`);
+  ok("raised: a close on the review clears it at the next ask (the cache follows the reviews folder)", g.status === 200 && g.json.ok && g.json.raised.length === 0, JSON.stringify(g.json));
+  dp("serve", "--stop");
+  ok("raised: deep-plan raised says when nothing is raised", /rs-h: nothing raised for you/.test(dp("raised", "rs-h").stdout));
+  {
+    // A lookout that cannot answer is said, never shown as nothing raised.
+    const BAD = path.join(D, "bad-lookout");
+    fs.mkdirSync(BAD, { recursive: true });
+    fs.writeFileSync(path.join(BAD, "lookout.mjs"), "process.exit(2);\n");
+    const bad = (...a) => spawnSync("node", [path.join(HERE, "deep_plan.mjs"), ...a], { encoding: "utf8", env: { ...RE, LOOKOUT_ENGINE: BAD }, cwd: RV });
+    const b1 = bad("raised", "rs-h"), b2 = bad("raised", "rs-h", "--json");
+    ok("raised: a lookout that cannot list its reviews is said, and exits 1, plain or --json",
+      b1.status === 1 && /lookout could not list its reviews/.test(b1.stderr) && !/nothing raised/.test(b1.stdout) &&
+      b2.status === 1 && JSON.parse(b2.stdout).error === "lookout could not list its reviews", b1.stdout + b1.stderr + b2.stdout);
+    ok("raised: …and status says so once", (bad("status").stdout.match(/lookout could not list its reviews/g) || []).length === 1);
+  }
+
+  // An auto plan: quiet mid-chain, said where the chain ends.
+  plan("rs-a", { go: { mode: "auto", between: "commit" } });
+  dp("go", "rs-a", "1"); dp("start", "rs-a", "1");
+  raiseOn("rs-a", 1, "unsure about the default");
+  pass1("rs-a", 1);
+  r = dp("done", "rs-a", "1");
+  ok("raised: a mid-chain auto go prints nothing", r.status === 0 && /auto-go: increment 2/.test(r.stdout) && !/raised for you/.test(r.stdout), r.stdout + r.stderr);
+  pass1("rs-a", 2);
+  r = dp("done", "rs-a", "2");
+  ok("raised: the done that ends the increments prints it", r.status === 0 && /raised for you: 1 finding/.test(r.stdout) && /unsure about the default/.test(r.stdout), r.stdout + r.stderr);
+
+  // check run's review note names an untouched finding and the ways out.
+  plan("rs-r", { review: { increments: [1] } });
+  dp("go", "rs-r", "1"); dp("start", "rs-r", "1");
+  fs.writeFileSync(path.join(RV, "src", "a.ts"), "export const a = 3;\n");
+  dp("check", "run", "rs-r", "1", "review-code-review");
+  const fj = path.join(D, "rs-r.findings.json");
+  fs.writeFileSync(fj, JSON.stringify([{ file: "src/a.ts", line: 1, severity: "nit", summary: "a name", short_summary: "a name",
+    failure_scenario: "a reader misreads it", evidence: "export const a = 3;" }]));
+  lk("findings", "add", "rs-r-inc1", fj);
+  dp("check", "run", "rs-r", "1", "review-code-review");
+  const note = JSON.parse(fs.readFileSync(path.join(RE.DEEP_PLAN_STATE_DIR, "rs-r.json"), "utf8")).increments[0].checks["review-code-review"].note || "";
+  ok("raised: check run's review note names the untouched finding and the ways out",
+    /1 finding\(s\) untouched: f1 nit src\/a\.ts:1/.test(note) && /an untouched finding wants an address, a close or a raise/.test(note), note);
 }
 
 // ---------------------------------------------------------------- host detection

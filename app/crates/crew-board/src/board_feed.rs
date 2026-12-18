@@ -209,8 +209,9 @@ impl Feed {
         // Plan state files, the app's tucked.json (a tuck shows at once) and
         // resume.json (arming shows at once), the pane-status files and the
         // registry (a Claude that asks there is only a pane file write), the
-        // notification log (a banner in the footer), and the landings (a
-        // stage moving, or a retry, on the card): heard, not looked at.
+        // notification log (a banner in the footer), the landings (a stage
+        // moving, or a retry, on the card), and lookout's reviews (a raised
+        // finding's chip): heard, not looked at.
         let (w, rx) = match crew_core::watch::Watch::start() {
             Ok(x) => x,
             Err(e) => return log(&format!("FAIL board feed: no watcher ({e}); the heartbeat carries the board")),
@@ -229,6 +230,8 @@ impl Feed {
             Folder::new(crew_core::backend::tmux::state_dir(), |n| n == "workspaces.json"),
             Folder::new(crew_core::notifications::dir(), |n| n.ends_with(".jsonl")),
             Folder::new(crew_core::landing::home().join("landings"), json).deep(),
+            // lookout's reviews: a raise or a close moves the raised chip.
+            Folder::new(crate::review::reviews_dir(), json),
         ]);
         // Its first wake is a change like any other: one made while the
         // folders were being registered rides on it (review f7).

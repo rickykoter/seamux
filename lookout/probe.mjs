@@ -826,6 +826,92 @@ if (want("re-review rounds")) {
   ok("rounds: the gate is unchanged by rounds", cli(RR, "gate", id).status === 1);
 }
 
+// A plan's review: a finding of any severity the agent never touched holds the
+// gate; raise puts one to the person (ADR 0144, 0145). Standalone keeps the
+// old rule (findings + gate).
+if (want("raise and the plan-review gate")) {
+  const FD = await import("./lib/findings.mjs");
+  const SM = await import("./lib/summary.mjs");
+  const RP = repo("raise");
+  write(RP, "a.js", "1\n"); sh(RP, `git add -A && ${G} commit -q -m base`);
+  write(RP, "a.js", "2\n3\n4\n");
+  const id = JSON.parse(cli(RP, "open", "--plan", "raise-plan", "--inc", "1", "--base", "HEAD", "--json").stdout).id;
+  const F = (n, severity) => ({ file: "a.js", line: n, side: "new", severity, category: "correctness", verdict: "PLAUSIBLE",
+    summary: `thing ${n}`, short_summary: `thing ${n}`, failure_scenario: "f", outside: false });
+  S.update(id, cur => { FD.ingest(cur, [F(1, "minor"), F(2, "nit"), F(3, "major")]); cur.reviewedAt = new Date().toISOString(); return cur; });
+  const gate = () => cli(RP, "gate", id);
+  let g = gate();
+  ok("plan gate: untouched minor and nit hold it beside the major, each named with both ways out",
+    g.status === 1 && /f3 major a\.js:3/.test(g.stdout) && /2 finding\(s\) untouched: f1 minor a\.js:1; f2 nit a\.js:2/.test(g.stdout) &&
+    g.stdout.includes(`lookout address ${id} <f#>`) && g.stdout.includes(`lookout raise ${id} <f#> "<why unsure>"`) &&
+    !/lookout dismiss/.test(g.stdout), g.stdout);
+  ok("plan gate: --json lists the untouched ids", JSON.parse(cli(RP, "gate", id, "--json").stdout).untouched.join() === "f1,f2");
+  cli(RP, "reply", id, "f1", "looking");
+  ok("plan gate: a reply alone is not a disposition", /untouched: f1 minor/.test(gate().stdout));
+  ok("raise: a reason is required", cli(RP, "raise", id, "f1").status !== 0 && !S.read(id).findings[0].raised);
+  let r = cli(RP, "raise", id, "f1", "not sure the empty case can happen");
+  const f1 = S.read(id).findings[0];
+  ok("raise: sets raised {why, at} on the open finding, and leaves a status message",
+    r.status === 0 && /raised for the person/.test(r.stdout) && f1.status === "open" && f1.raised.why === "not sure the empty case can happen" &&
+    !!f1.raised.at && f1.thread.at(-1).kind === "status" && f1.thread.at(-1).to === "raised", r.stdout + r.stderr);
+  ok("raise: a thread is refused", (S.update(id, cur => { FD.comment(cur, { file: "a.js", line: 1, text: "hm" }); return cur; }),
+    cli(RP, "raise", id, "t1", "why").status !== 0));
+  cli(RP, "address", id, "f2", "renamed it");
+  cli(RP, "raise", id, "f3", "a judgment call on the API");
+  g = gate();
+  ok("plan gate: raised and addressed minor/nit pass; a raised major still holds for the human",
+    g.status === 1 && !/untouched/.test(g.stdout) && /f3 major a\.js:3 \(raised, awaiting the human\)/.test(g.stdout), g.stdout);
+  ok("findings list: shows [raised] on a raised one", /f1 \[open\] \[raised\] minor/.test(cli(RP, "findings", "list", id).stdout));
+  let sm = SM.summarize(S.read(id));
+  ok("summary: raised[] carries id, severity, place, summary and why, and its ids are in closeIds",
+    sm.raised.map(x => x.id).join() === "f1,f3" && sm.raised[0].why === "not sure the empty case can happen" && sm.raised[0].file === "a.js" &&
+    sm.raised[0].line === 1 && sm.raised[0].short_summary === "thing 1" && sm.raised[0].severity === "minor" &&
+    sm.closeIds.includes("f1") && sm.closeIds.includes("f3") && sm.needsPerson, JSON.stringify(sm));
+  ok("summary: a raised finding is not 'fix'", sm.stage !== "fix", sm.stage);
+  const listed = JSON.parse(cli(RP, "list", "--json").stdout).find(x => x.id === id);
+  ok("list --json: carries raised[]", listed && listed.raised.length === 2, JSON.stringify(listed));
+  r = cli(RP, "address", id, "f1", "guarded it after all");
+  ok("address: clears raised", r.status === 0 && !S.read(id).findings[0].raised && S.read(id).findings[0].status === "addressed");
+  S.update(id, cur => { FD.setStatus(cur, "f3", "resolved", "human", "fine"); return cur; });
+  ok("raise: refused on a closed finding", cli(RP, "raise", id, "f3", "again").status !== 0);
+  // The person's reopen goes through ops.mjs (or the app), not setStatus: a
+  // raise older than the reopen no longer counts, and the finding holds again.
+  const OP = await import("./lib/ops.mjs");
+  await new Promise(r => setTimeout(r, 5));
+  S.update(id, cur => { OP.applyOp(cur, { op: "reopen", item: "f3" }); return cur; });
+  {
+    // A pulled page row's time, in any form Date.parse reads, is stored as ISO.
+    const t = { findings: [{ id: "f1", status: "resolved", thread: [] }], threads: [] };
+    OP.applyOp(t, { op: "reopen", item: "f1" }, "Fri, 18 Dec 2026 13:00:00 GMT");
+    ok("ops: a status time is always stored as ISO", t.findings[0].statusAt === "2026-12-18T13:00:00.000Z", t.findings[0].statusAt);
+  }
+  ok("reopen: an old raise does not pass the reopened finding", !FD.isRaised(S.read(id).findings[2]) &&
+    gate().status === 1 && !SM.summarize(S.read(id)).raised.some(x => x.id === "f3"), gate().stdout);
+  S.update(id, cur => { FD.setStatus(cur, "f3", "resolved", "human", "fine"); return cur; });
+  sm = SM.summarize(S.read(id));
+  ok("summary: a closed raised finding leaves the raised list", !sm.raised.some(x => x.id === "f3"), JSON.stringify(sm.raised));
+  g = gate();
+  ok("plan gate: 0 once every finding is worked and the major is closed", g.status === 0 && /every finding is worked/.test(g.stdout), g.stdout);
+  // With agentMayClose, the why offers the close too.
+  const idc = JSON.parse(cli(RP, "open", "--plan", "raise-plan", "--inc", "2", "--base", "HEAD", "--agent-may-close", "--json").stdout).id;
+  S.update(idc, cur => { FD.ingest(cur, [F(1, "nit")]); cur.reviewedAt = new Date().toISOString(); return cur; });
+  g = cli(RP, "gate", idc);
+  ok("plan gate: under agentMayClose the why offers a dismiss", g.status === 1 && g.stdout.includes(`lookout dismiss ${idc} <f#>`), g.stdout);
+  ok("plan gate: the agent's dismiss clears it", cli(RP, "dismiss", idc, "f1", "not real").status === 0 && cli(RP, "gate", idc).status === 0);
+  // Standalone: the old rule, minor and nit never hold.
+  const sid = JSON.parse(cli(RP, "open", "--worktree", "--id", "raise-solo", "--json").stdout).id;
+  S.update(sid, cur => { FD.ingest(cur, [F(1, "minor")]); cur.reviewedAt = new Date().toISOString(); return cur; });
+  g = cli(RP, "gate", sid);
+  ok("standalone gate: an untouched minor does not hold it", g.status === 0 && /minor\/nit only/.test(g.stdout), g.stdout);
+  const js = fs.readFileSync(path.join(HERE, "page", "review.js"), "utf8");
+  const css = fs.readFileSync(path.join(HERE, "page", "review.css"), "utf8");
+  ok("page: a raised finding gets a 'raised for you' pill with its why, folded or open, styled; the gate pill holds on an untouched finding of a plan's review",
+    /const raisedPill = raisedOpen\(x\) \? el\("span", \{ class: "status st-raised", title: "The agent was unsure and raised it for you: " \+ x\.raised\.why \}, "raised for you"\)/.test(js) &&
+    /ghMeta\(x\), raisedPill\)\);/.test(js) && js.includes("raisedPill || ((x.status") &&
+    /function untouchedOf\(list\) \{\s+return R\.source && R\.source\.plan/.test(js) && /if \(blocking\.length \|\| untouched\.length\) return \{ cls: "blocked"/.test(js) &&
+    /\.card \.status\.st-raised \{/.test(css));
+}
+
 // A panel's briefs (lookout/workflows/review.js), the stale-tree refusal and
 // the reviewer policy.
 if (want("panel briefs")) {
@@ -2153,7 +2239,7 @@ if (want("page script")) {
      /function firstBlocking\(\) \{[\s\S]{0,400}x\.severity === "blocker" \|\| x\.severity === "major"[\s\S]{0,200}goTo\(list\[0\]\.id\);\s*else stepFinding\(1\);/.test(js));
   ok("page: a card puts the PR's chips by its severity chip, then its title, and shows a status pill only when it is not open",
      /el\("span", \{ class: "title", title: x\.id[^\n]*\n(\s*\/\/[^\n]*\n)*\s*finding \? el\("span", \{ class: "meta" \}, el\("span", \{ class: "cat" \}, metaWords\(x\)\)\) : null,/.test(js) &&
-     js.includes('(x.status || "open") !== "open" ? (stillBlocks(x)') && js.includes(': el("span", { class: "status st-" + x.status }, x.gh ? "resolved on GitHub" : x.status)) : null);') &&
+     js.includes('raisedPill || ((x.status || "open") !== "open" ? (stillBlocks(x)') && js.includes(': el("span", { class: "status st-" + x.status }, x.gh ? "resolved on GitHub" : x.status)) : null));') &&
      js.includes("mark, sev, chips,\n      // Title next;"));
   const app = fs.readFileSync(path.join(HERE, "..", "app", "ui", "review.ts"), "utf8");
   const appCss = fs.readFileSync(path.join(HERE, "..", "app", "ui", "review.css"), "utf8");
@@ -2161,7 +2247,7 @@ if (want("page script")) {
   ok("page: the gate pill says how many are open (\"blocked · 3 open\"); its tooltip, mirrored in the app, gives the breakdown by severity",
      js.includes('.map(([s, n]) => `${n} ${s}`).join(", ");') && js.includes("text: `blocked · ${open.length} open`, detail }") &&
      js.includes("text: open.length ? `pass · ${open.length} open` : \"pass · no open findings\", detail }") &&
-     js.includes('const detail = open.length ? `${counts} open.` : "";') &&
+     js.includes('const detail = (open.length ? `${counts} open.` : "") +') && js.includes("if (blocking.length || untouched.length) return { cls: \"blocked\"") &&
      js.includes('return { go, title: (g.detail ? g.detail + " " : "") +') && !js.includes("`blocked · ${counts} open`") &&
      js.includes("gate: { cls: g.cls, text: g.text, title: gt.title, go: gt.go }") && app.includes("gate.title = p.gate.title;"));
   ok("app: one findings control, \"N open ▾\" or \"N open · M picked ▾\": no Findings ▸ beside an Act ▾, and the gate pill keeps the counts by severity",
@@ -2329,7 +2415,7 @@ if (want("page script")) {
      js.includes("Date.parse(thread[j + 1].at) - Date.parse(thread[j].at) <= RUN_GAP) j++;") &&
      js.includes("const net = to === state ? null") && js.includes('el("details", { class: "msg change run",') &&
      js.includes("`changed ${run.length} times`") && js.includes('const DID = { open: "reopened it",') &&
-     js.includes('return el("div", { class: "msg change" }, `${byName(m.by)} marked it ${m.to}`') &&
+     js.includes('return el("div", { class: "msg change" }, `${byName(m.by)} ${m.to === "raised" ? DID.raised : "marked it " + m.to}`') &&
      !js.includes("`${m.by} marked it ${m.to}`"));
   ok("page: a status change its author made with a reply, within two minutes, rides on that reply's line instead of a second message",
      js.includes("const prev = pill && pill.text ? thread[thread.indexOf(pill) - 1] : null;") &&
@@ -2370,7 +2456,7 @@ if (want("page script")) {
   ok("page: blocker and major cards stay open; a minor, nit or comment folds to one row (chip and short title) unless current or holding a draft, and opens on click, Enter or n/p",
      js.includes('const holdsOpen = x => x.severity === "blocker" || x.severity === "major";') &&
      js.includes('const foldedCard = x => isOpen(x) && !holdsOpen(x) && x.id !== curFinding && !draftText("r:" + x.id).trim() && !editingGhNote.has(x.id);') &&
-     /if \(foldedCard\(x\)\) \{[\s\S]{0,300}class: "card folded"[\s\S]{0,300}tabindex: "0", role: "button", "aria-expanded": "false"[\s\S]{0,300}onclick: e => pickCard\(x\.id, e\),[\s\S]{0,200}e\.key === "Enter" \|\| e\.key === " "[\s\S]{0,100}openCard\(x\.id, true\);[\s\S]{0,100}el\("div", \{ class: "card-head" \}, mark, sev, chips, el\("span", \{ class: "title" \}, title\), ghMeta\(x\)\)\);/.test(js) &&
+     /if \(foldedCard\(x\)\) \{[\s\S]{0,300}class: "card folded"[\s\S]{0,300}tabindex: "0", role: "button", "aria-expanded": "false"[\s\S]{0,300}onclick: e => pickCard\(x\.id, e\),[\s\S]{0,200}e\.key === "Enter" \|\| e\.key === " "[\s\S]{0,100}openCard\(x\.id, true\);[\s\S]{0,100}el\("div", \{ class: "card-head" \}, mark, sev, chips, el\("span", \{ class: "title" \}, title\), ghMeta\(x\), raisedPill\)\);/.test(js) &&
      /function goTo\(id\) \{[\s\S]{0,500}redrawCards\(\[prev, id\]\);/.test(js) &&
      /function stepFinding\(d\) \{\s*let list = \(R\.findings \|\| \[\]\)\.filter\(isOpen\);/.test(js) &&
      css.includes(".card.folded .card-head { padding: 3px 10px; flex-wrap: nowrap; }"));
@@ -2436,11 +2522,13 @@ if (want("page script")) {
      css.includes(".buttons button.primary { background: var(--role-primary); border-color: var(--role-primary); color: var(--role-on-primary); }") &&
      css.includes("--sev-blocker: var(--role-broken-t); --sev-major: var(--ef-text-orange);"));
   {
-    // Amber is the colour role for "needs you", and nothing on the review
-    // page is a call: no state token, and no rule outside the synced block,
-    // wears the palette's yellow, its mark or the attend role. Syntax
-    // highlighting (--hl-*) is a palette of its own and may.
-    const own = css.slice(css.indexOf("/* everforest:end */")).replace(/\/\*[\s\S]*?\*\//g, "");
+    // Amber is the colour role for "needs you", and the review page has one
+    // call: a finding the agent raised for the person (lookout raise). No
+    // other state token, and no other rule outside the synced block, wears
+    // the palette's yellow, its mark or the attend role. Syntax highlighting
+    // (--hl-*) is a palette of its own and may.
+    const own = css.slice(css.indexOf("/* everforest:end */")).replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(".card .status.st-raised { color: var(--role-attend-t); border-color: var(--role-attend-t); cursor: help; }", "");
     const amber = own.split(/[;{}]/).filter((d) => /--ef-(text-)?(yellow|mark|warn)\b|--ef-bg-yellow|--role-attend/.test(d) && !/^\s*--hl-/.test(d));
     ok("page: no state wears amber: medium risk, addressed, stale notes, modified files and the find flash moved off it",
        amber.length === 0 && /--risk-medium: var\(--ef-text-orange\)/.test(own) && /\.card \.status\.st-addressed \{ color: var\(--addressed\)/.test(own) &&

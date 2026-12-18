@@ -743,6 +743,13 @@ pub fn build(o: &Opts) -> Value {
         }
     }
     crate::tucked::break_snoozes(&mut all);
+    // Findings a plan's agent raised for the person (lookout raise): a chip on
+    // the plan's card, after ranking, so both rank paths carry it and no
+    // tier moves. A fixture reads reviews only from an explicit
+    // LOOKOUT_REVIEWS_DIR, never the person's own (L10).
+    if o.fixture.is_none() || std::env::var("LOOKOUT_REVIEWS_DIR").is_ok_and(|d| !d.is_empty()) {
+        crate::raised::mark(&mut all, &crate::raised::counts());
+    }
     // On tmux the diff chip stays: framed by the regatta app, the app runs it
     // and opens the review in the Dock's side column (plan board-tmux-chips).
     // Each workspace's panes: what each is doing, which owns the plan,
@@ -940,6 +947,47 @@ pub fn main(args: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // The raised chip, through build() as the board runs it: a plan whose
+    // review holds a raised finding gets "⚑ N raised", and nothing else on
+    // its row moves. The reviews are a temp LOOKOUT_REVIEWS_DIR (L10).
+    #[test]
+    fn a_plan_with_a_raised_finding_wears_the_raised_chip_through_build() {
+        let dir = std::env::temp_dir().join(format!("board-raised-build-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // Put back however the test ends: other build() tests in this binary
+        // must not read this folder after it is gone.
+        struct Restore(Option<std::ffi::OsString>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                match self.0.take() {
+                    Some(v) => std::env::set_var("LOOKOUT_REVIEWS_DIR", v),
+                    None => std::env::remove_var("LOOKOUT_REVIEWS_DIR"),
+                }
+            }
+        }
+        let _restore = Restore(std::env::var_os("LOOKOUT_REVIEWS_DIR"));
+        std::env::set_var("LOOKOUT_REVIEWS_DIR", &dir);
+        let mut plans = Map::new();
+        plans.insert("/w/raised-chip".into(), json!({"slug": "raised-chip", "phase": "implementing", "gate": {"allow": true},
+            "progress": {"open": [{"title": "Runs"}]}}));
+        let o = Opts { screens: false, fast: false, selected: None, fixture: Some((plans, Vec::new())), fixture_panes: None };
+        let row = |d: &Value| d["rows"].as_array().unwrap().iter().find(|r| r["slug"] == "raised-chip").cloned().unwrap();
+        let before = row(&build(&o));
+        std::fs::write(dir.join("raised-chip-inc1.json"), json!({"id": "raised-chip-inc1", "source": {"plan": "raised-chip"},
+            "findings": [{"id": "f1", "status": "open", "raised": {"why": "unsure", "at": "2026-12-18T12:00:00.000Z"}}]}).to_string()).unwrap();
+        let after = row(&build(&o));
+        let chips: Vec<&Value> = after["signals"].as_array().unwrap().iter().filter(|s| s["t"] == "⚑ 1 raised").collect();
+        assert_eq!(chips.len(), 1, "{after}");
+        assert_eq!((chips[0]["c"].as_str(), chips[0]["a"].as_str()), (Some(crate::raised::AMBER), Some("plan")));
+        for k in ["kind", "badge", "tier", "said", "id"] {
+            assert_eq!(before.get(k), after.get(k), "{k} moved: {before} → {after}");
+        }
+        std::fs::remove_file(dir.join("raised-chip-inc1.json")).unwrap();
+        assert!(!row(&build(&o))["signals"].as_array().unwrap().iter().any(|s| s["t"] == "⚑ 1 raised"), "a close clears it");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn a_tmux_row_wears_the_colour_crew_color_registered_for_its_root() {

@@ -970,6 +970,66 @@ function runLookout(args, { cwd } = {}) {
   return { ok: r.status === 0, code: r.status, out: ((r.stdout || "") + (r.stderr || "")).trim() };
 }
 
+// Raised findings: the ones the agent was unsure of and put to the person
+// (lookout raise, ADR 0145), still open until the person resolves or
+// dismisses them. Every one on the plan's reviews counts, not only those
+// since a go: an agent's go on the person's word is recorded as self, so
+// "since the last human go" cannot be told apart. One `lookout list --json`
+// per call; `reviews` lets a caller that lists many plans (plain status)
+// read lookout once. null when lookout cannot answer.
+function lookoutSummaries(root) {
+  const lr = lookoutRoot();
+  if (!lr) return null;
+  const r = spawnSync(process.execPath, [path.join(lr, "lookout.mjs"), "list", "--json", ...(root ? ["--root", root] : [])],
+    // Every review's summary: about 450 bytes each, well past Node's 1 MB
+    // default once a machine keeps a few thousand reviews.
+    { encoding: "utf8", cwd: root && fs.existsSync(root) ? root : process.cwd(), timeout: 60000, maxBuffer: 256 * 1024 * 1024 });
+  if (r.status !== 0) return null;
+  try { const v = JSON.parse(r.stdout); return Array.isArray(v) ? v : null; } catch { return null; }
+}
+// A plan's reviews: its own (source.plan is the slug: a family review of a
+// member is opened with the member's slug, so the member sees it), and for a
+// family parent, the family reviews it ran on its members
+// (<parent>-family-<member>, at each member's root).
+function raisedFor(slug, reviews) {
+  const mine = r => r.plan === slug || String(r.id || "").startsWith(`${slug}-family-`);
+  return (reviews || []).filter(mine).flatMap(r => (r.raised || []).map(f => ({ review: r.id, ...f })));
+}
+// null when lookout is installed but could not answer: said, never shown as
+// "nothing raised". With no lookout at all there is nothing to raise.
+function raisedOf(st) {
+  if (!st || !lookoutRoot()) return [];
+  const fam = familyOf(st.slug);
+  const parent = fam && fam.parent === st.slug;
+  const list = lookoutSummaries(parent ? "" : st.root);
+  return list ? raisedFor(st.slug, list) : null;
+}
+const RAISED_UNREAD = "raised for you: lookout could not list its reviews, so findings raised for you are not shown here (try: lookout list --json)";
+// The lines a human stop prints: a heading, then one line a finding.
+function raisedLines(list) {
+  if (!list.length) return [];
+  return [`raised for you: ${list.length} finding(s) the agent was unsure of; each stays here until you resolve or dismiss it on its review:`,
+    ...list.flatMap(f => [`  ${f.review} ${f.id} ${f.severity} ${f.file}:${f.line} — ${f.short_summary}`, ...(f.why ? [`      why unsure: ${f.why}`] : [])]),
+    `  open a review: lookout serve --url /review/<review>`];
+}
+function sayRaised(st) {
+  const list = raisedOf(st);
+  if (list === null) { say(RAISED_UNREAD); return; }
+  for (const l of raisedLines(list)) say(l);
+}
+function raisedCmd(slug, asJson) {
+  const st = readState(slug) || die("no plan " + slug);
+  const list = raisedOf(st);
+  if (list === null) {
+    if (asJson) process.stdout.write(JSON.stringify({ slug, raised: [], error: "lookout could not list its reviews" }) + "\n");
+    else console.error(RAISED_UNREAD);
+    process.exit(1);
+  }
+  if (asJson) { process.stdout.write(JSON.stringify({ slug, raised: list }) + "\n"); return; }
+  if (!list.length) { say(`${slug}: nothing raised for you`); return; }
+  for (const l of raisedLines(list)) say(l);
+}
+
 // Each deliverable's checks as render resolved them: declared checks, with a
 // named recipe bound to the config its files land on; then every default
 // recipe whose match covers its files, inferred; then the legacy fields. The
@@ -3188,6 +3248,10 @@ function headsUpHtml(st, commits, landed, { family = "", action = "" } = {}) {
     `<details class="dp-hu-famd"><summary>the family in detail</summary>${family}</details></section>`;
 }
 
+// Findings the agent raised for the person (lookout raise), drawn by
+// serve/plan.js from /plan-raised; hidden until it has something to show.
+const RAISED_SLOT = `<section class="dp-raised" id="dp-raised" aria-label="raised for you" hidden></section>`;
+
 function workingHtml(spec, st, b64) {
   // The plan's next step: the lowest increment not done, and its first allowed
   // move (go, start or done). That one button is primary; block and reset are
@@ -3287,7 +3351,9 @@ ${acts ? `<div class="dp-acts">${acts}</div>` : ""}</div>`;
   // to take the alignment check.
   const huAct = next && nextAct && !inReview
     ? `<button class="dp-act dp-hu-act" data-a="${nextAct}" data-n="${next.n}" disabled title="${nextAct} increment ${next.n} — available when served">${esc(HU_ACT_WORD[nextAct] ? HU_ACT_WORD[nextAct](next.n) : `${nextAct} ${next.n}`)}</button>` : "";
-  const work = headsUpHtml(st, landedCommits, landed, { family: familyStripHtml(spec.slug), action: huAct }) + "\n" + approved +
+  // The Raised slot stays empty here: lookout's closes never write deep-plan
+  // state, so plan.js fills it live from /plan-raised (ADR 0146).
+  const work = headsUpHtml(st, landedCommits, landed, { family: familyStripHtml(spec.slug), action: huAct }) + "\n" + RAISED_SLOT + "\n" + approved +
     `<h2>Gate</h2>${gateLineHtml(st, g, next, nextAct, drift)}
 <h2>Policies</h2>${policiesHtml(spec, st, gv)}
 <h2>Increments</h2>${sharedLine}${rows}
@@ -4690,6 +4756,9 @@ function transition(action, slug, n, why, force = false, { byHuman = false } = {
     } else if (nx && nx.stop) {
       say(`auto-go stops: increment ${nx.stop} needs a person's go — ${nx.why}. Ask the human; only on their word: deep-plan go ${slug} next`);
     }
+    // A human stop: the chain stops, the increments end, or the plan is not
+    // auto at all. Mid-chain auto goes stay quiet.
+    if ((nx && nx.stop) || st.phase === "done" || st.phase === "delivery" || !goPolicy(spec).auto) sayRaised(st);
     if (goPolicy(spec).between === "draft-pr" && (st.phase === "done" || st.phase === "delivery"))
       say("  push the branch and update the draft PR with the last increment.");
     return;
@@ -4698,6 +4767,9 @@ function transition(action, slug, n, why, force = false, { byHuman = false } = {
   if (action === "go") beadsSync(slug, [{ n: plan.n, action: "go" }]);
   if (action === "go") {
     for (const l of safeStaleLines(st)) say(l);
+    // A go from the CLI is a person's, a parent's or the agent's on the
+    // person's word, never auto (done's own go prints above): a human stop.
+    sayRaised(st);
     const url = openWorkingSurface(st);
     if (url) { say(`  served at ${url} (host: ${detectHost().host})`); orcaSay(url); }
     else if (!process.env.DEEP_PLAN_FROM_SERVE && detectHost().host === "remote")
@@ -7521,6 +7593,9 @@ function status(json) {
   if (warn) console.error(warn);
   if (json) { process.stdout.write(JSON.stringify(rows)); return; }
   if (!rows.length) { say("no tracked plans"); return; }
+  // Raised findings, read from lookout once for every plan listed.
+  const reviews = lookoutRoot() ? lookoutSummaries("") : [];
+  if (reviews === null) say(RAISED_UNREAD);
   for (const r of rows) {
     say(`${r.slug}  [${r.phase}]  ${r.gate.allow ? "gate open" : "GATE SHUT"} — ${r.gate.why}`);
     say(`  root ${r.root}${r.rootBroken ? "  ⚠ BROKEN ROOT — gone; the gate FAILS OPEN here" : ""}`);
@@ -7547,6 +7622,7 @@ function status(json) {
     const sst = readState(r.slug);
     if (sst && (sst.increments || []).some(i => i.status === "authorized"))
       for (const l of safeStaleLines(sst)) say(l);
+    for (const l of raisedLines(raisedFor(r.slug, reviews || []))) say("  " + l);
   }
 }
 
@@ -8032,11 +8108,12 @@ function checkRun(slug, n, ids, opts) {
           : `no verdict yet, and the review could not be opened: ${(o.out || "").split("\n").pop()}`;
         if (o.ok) kickoffs.push({ out: o.out, agent: o.agent, quiz: o.quiz, reviewer: o.reviewer });
       } else res.note = code === 127 ? LOOKOUT_MISSING
-        : code === 1 ? "a blocker or major finding is open — the human closes it on the review page"
+        : code === 1 ? `${(() => { const g = runLookout(["gate", reviewId(slug, n)], { cwd: st.root }); return (g.out.split("\n").find(l => /^lookout gate /.test(l)) || "").replace(/^lookout gate [^:]+: blocked — /, ""); })() || "a finding holds the review"} — ` +
+          "a blocker or major waits on its close (the human closes it on the review page, unless the plan lets the agent); an untouched finding wants an address, a close or a raise"
         : code === LOOKOUT_CLAIMS ? `${CLAIMS_UNCHECKED} — ${claimsLine(reviewId(slug, n))}`
         : res.note;
       if (code === 1 && /^\d+$/.test(String(n))) engineMiss(readState(slug), "review",
-        `the lookout review of increment ${n} held a blocker or major finding open`, Number(n));
+        `the lookout review of increment ${n} held a finding open (a blocker or major, or one left untouched)`, Number(n));
     }
     // The tree the pass is recorded against, over what the check covers, is
     // the one after the run: its own outputs (a report, a formatter's or a
@@ -8841,6 +8918,7 @@ const HELP = `deep-plan — plan as artifact, gate per increment
   attach-artifact <slug> --live off           stop asking to republish the live copy
   landed <slug> [--json]                      read each increment's commits and the plan's PRs
                                               again; re-renders the page when they moved
+  raised <slug> [--json]                      findings the agent raised for the person on the plan's reviews, still open
   grade <slug> [q1=a q2=c ...]                the alignment check; pass -> implementing
                                               (no answers on a TTY: prompts, keeps them out of history)
   status [--json]                             tracked plans (the board reads --json)
@@ -9010,7 +9088,7 @@ const BUILTIN_VERBS = new Set([
   "open-gate", "shut-gate", "close", "diff", "review", "deliver", "ask", "help", "setup", "engine", "verify",
   "family", "redraw", "map", "overviews", "protects", "await-go", "note", "notes", "search", "scenarios", "ship", "watch", "policy", "pack", "ci",
   "serve", "page", "export-state", "import-state", "install-repo", "state", "doctor", "amend", "proof", "lesson",
-  "intake", "handoff", "retro", "land", "seamux", "beads", "owed", "video",
+  "intake", "handoff", "retro", "land", "seamux", "beads", "owed", "video", "raised",
 ]);
 
 // A state lock held past its wait refuses the write (lib/state.mjs): said in
@@ -9301,6 +9379,7 @@ switch (cmd) {
   }
   case "export-artifact": exportArtifact(args[0] || die("export-artifact <slug> [--mode review|live] [--json]"), flags.json, flags.mode || "review"); break;
   case "landed": landedCmd(args[0] || die("landed <slug> [--json]"), flags.json); break;
+  case "raised": raisedCmd(args[0] || die("raised <slug> [--json]"), flags.json); break;
   case "attach-artifact":
     if (flags.liveOff) { attachArtifact(args[0] || die("attach-artifact <slug> --live off"), "", "off"); break; }
     attachArtifact(args[0], args[1] || die("attach-artifact <slug> <url> [--mode review|live]"), flags.mode || "review"); break;
@@ -9618,8 +9697,11 @@ switch (cmd) {
       say(`then: deep-plan deliver ${slug}`);
       process.exit(1);
     }
-    if (g.code !== 0) die(`the delivery review holds the plan open — ${g.out.split("\n")[0]}\n` +
-      `deliver refused: a blocker or major is open on ${reviewId(slug, "all")}`);
+    if (g.code !== 0) {
+      sayRaised(st);
+      die(`the delivery review holds the plan open — ${g.out.split("\n").find(l => /^lookout gate /.test(l)) || g.out.split("\n")[0]}\n` +
+        `deliver refused: a blocker or major is open, or a finding is untouched, on ${reviewId(slug, "all")}`);
+    }
     { const hold = scenariosHold(st); if (hold) die(`deliver refused: ${hold}, then deep-plan deliver ${slug}`); }
     settleNotes(st, "deliver");
     settleCandidates(st, "deliver");
@@ -9627,6 +9709,7 @@ switch (cmd) {
     log1(st, `deliver: the delivery review passed (${g.out.split("\n")[0]}); the gate retires`);
     writeState(st); rerenderWorking(slug);
     say(`delivered ${slug} — plan complete`);
+    sayRaised(st);
     announceLive(slug);
     { const ow = owedOf(readState(slug) || st).owed;
       if (ow.length) say(`  owed after the merge: ${ow.map(r => `increment ${r.n} ${r.id}`).join(", ")} — deep-plan owed ${slug} says how to record each`); }

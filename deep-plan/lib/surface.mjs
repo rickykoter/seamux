@@ -249,7 +249,19 @@ export const HU_CSS = `
 :root[data-density="touch"] .dp-fold{width:44px;height:44px;margin-left:-46px}
 @media (max-width:979px){:root[data-density="touch"] .dp-fold{margin-left:-12px}}
 :root[data-density="touch"] .dp-hu-t{white-space:normal;overflow:visible;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
-@media (prefers-reduced-motion:reduce){.dp-commits>summary::before,.dp-files>summary::before,.dp-tree summary::before{transition:none}}`;
+@media (prefers-reduced-motion:reduce){.dp-commits>summary::before,.dp-files>summary::before,.dp-tree summary::before{transition:none}}
+/* Raised for you (deep_plan.mjs RAISED_SLOT, filled by serve/plan.js): findings
+   the agent was unsure of, open until the person resolves or dismisses them. */
+.dp-raised{border:1px solid var(--warn);border-left-width:4px;border-radius:12px;background:var(--card2);padding:12px 16px;margin:0 0 18px}
+.dp-raised h2{margin:0 0 6px;font-size:var(--fs-4);color:var(--warn-t)}
+.dp-raised>p{margin:0 0 8px;color:var(--dim)}
+.dp-raised ul{list-style:none;margin:0;padding:0}
+.dp-raised li{padding:6px 0;border-top:1px solid var(--line)}
+.dp-raised li:first-child{border-top:0}
+.dp-raised .dp-raised-head{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
+.dp-raised .dp-raised-sev{font-size:var(--fs-1);text-transform:uppercase;border:1px solid var(--line2);border-radius:8px;padding:0 6px;color:var(--dim)}
+.dp-raised .dp-raised-where{font-family:var(--mono);font-size:var(--fs-2);color:var(--dim)}
+.dp-raised .dp-raised-why{margin-top:2px;color:var(--fg)}`;
 export const SURFACE_CSS = `<style>${HU_CSS}
 body{max-width:none;margin:0;padding:0}
 #dp-shell{position:relative;display:grid;grid-template-columns:minmax(0,1fr)}
