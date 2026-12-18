@@ -3,6 +3,7 @@
 // check, where each item came from, and the voyage's lines. Node runs this
 // file as TypeScript.
 import {
+  ADDABLE, addSaid, feedSaid, findVoyage, listNote, recent, slugify,
   addsLine, ago, descLine, failingLine, fedCounts, feedLabel, itemMeta, mediaLine, pick, pills,
   scenarioCounts, sections, sourceLabel, verdictLine, type Feed, type Item, type Scenario, type Shown,
 } from "./voyages_model.ts";
@@ -103,6 +104,26 @@ ok("ago: steps", [ago("2026-12-18T11:59:30Z", NOW), ago("2026-12-18T11:55:00Z", 
   ok("pick: the one asked for", pick(list, "b") === "b");
   ok("pick: a gone one falls back to the first", pick(list, "zz") === "a");
   ok("pick: none", pick([], "a") === null);
+}
+
+// ---- adding: the picker, /voyage and Undo ---------------------------------
+{
+  const L = (slug: string, title: string, updated: string, items = 1) => ({ slug, title, about: "", created_at: "", updated_at: updated, hub_url: "", exported_at: null, items, feeds: 0 });
+  const list = [L("chat-search", "Chat search", "2026-12-18T09:00:00Z", 12), L("bosun-btw", "Bosun /btw", "2026-12-18T11:00:00Z", 5), L("q4", "Q4 cleanup", "2026-12-17T09:00:00Z", 0)];
+  ok("slugify: as voyage.rs makes them", [slugify("Chat search, round 2!"), slugify("  --  "), slugify("Bosun /btw")].join("|") === "chat-search-round-2|voyage|bosun-btw");
+  ok("find: by slug", findVoyage(list, "bosun-btw")?.title === "Bosun /btw");
+  ok("find: by title, case and spaces ignored", findVoyage(list, "  chat   SEARCH ")?.slug === "chat-search");
+  ok("find: by the slug a name makes", findVoyage(list, "Bosun btw")?.slug === "bosun-btw");
+  ok("find: none for a new name", findVoyage(list, "Release notes") === null);
+  ok("find: none for nothing", findVoyage(list, "  ") === null);
+  ok("recent: newest first, capped", recent(list, 2).map((v) => v.slug).join() === "bosun-btw,chat-search");
+  ok("list note: names and counts", listNote(list) === "Voyages: Bosun /btw (5 items), Chat search (12 items), Q4 cleanup (0 items). /voyage <name> feeds one from this chat.", listNote(list));
+  ok("list note: none yet", listNote([]).startsWith("No voyages yet."));
+  ok("added: new has Undo", JSON.stringify(addSaid("X", { new: true, restored: false })) === '{"text":"Added to X","undo":true}');
+  ok("added: put back has Undo", addSaid("X", { new: false, restored: true }).undo);
+  ok("added: already there has none", !addSaid("X", { new: false, restored: false }).undo && addSaid("X", { new: false, restored: false }).text === "Already in X");
+  ok("fed: made, fresh, already", [feedSaid("X", true, true).startsWith("Made voyage X."), feedSaid("X", false, true) === "This chat's session now feeds X.", feedSaid("X", false, false) === "This chat's session already feeds X."].every(Boolean));
+  ok("addable kinds", ["artifact", "chart", "plan", "review"].every((k) => ADDABLE.has(k)) && !ADDABLE.has("doc") && !ADDABLE.has("pr"));
 }
 
 let bad = 0;

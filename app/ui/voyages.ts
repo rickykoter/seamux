@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { say } from "./tuck";
 import {
-  addsLine, descLine, failingLine, fedCounts, feedLabel, itemMeta, KIND_WORD, mediaLine, pick, pills,
+  addSaid, recent, addsLine, descLine, failingLine, fedCounts, feedLabel, itemMeta, KIND_WORD, mediaLine, pick, pills,
   sections, verdictLine, type Item, type Listed, type SectionId, type Shown,
 } from "./voyages_model";
 
@@ -29,6 +29,130 @@ function btn(cls: string, text: string, fn: () => void, title = ""): HTMLButtonE
   if (title) b.title = title;
   b.addEventListener("click", fn);
   return b;
+}
+
+/** A row the picker can add: a Wake row of a kind a voyage holds. */
+export type AddRow = { id: number; title: string; kind: string; session_id: string };
+
+let picker: HTMLElement | null = null;
+let pickerAway: ((e: PointerEvent) => void) | null = null;
+
+/** Close the open picker, giving focus back to what opened it. */
+function closePicker(back?: HTMLElement | null): void {
+  picker?.remove();
+  picker = null;
+  if (pickerAway) document.removeEventListener("pointerdown", pickerAway, true);
+  pickerAway = null;
+  back?.focus();
+}
+
+/** Undo an add: forget a new item, remove one that came back. */
+async function unadd(slug: string, title: string, a: { item: { id: number }; restored: boolean }): Promise<void> {
+  try {
+    await invoke("voyage_unadd", { slug, itemId: a.item.id, restored: a.restored });
+    say(`Undone: not in ${title}`);
+  } catch (e) {
+    say(`Couldn't undo: ${String(e)}`, undefined, true);
+  }
+}
+
+/** Add `row` to a voyage the person picks: recent voyages first, then New
+ *  voyage from this session (fed from the row's session when it has one).
+ *  The add records `source` and shows Undo. The picker sits by `at` and
+ *  gives focus back to it when it closes. */
+export async function pickVoyage(row: AddRow, source: "wake" | "tab", at?: HTMLElement | null): Promise<void> {
+  closePicker();
+  // Focus goes back where it was (the Wake's list for ⇧V), else to the opener.
+  const had = document.activeElement;
+  const back = had instanceof HTMLElement && had !== document.body ? had : at;
+  let list: Listed[] = [];
+  try {
+    list = await invoke<Listed[]>("voyage_list");
+  } catch (e) {
+    return say(`Voyages can't be read: ${String(e)}`, undefined, true);
+  }
+  const box = h("div", "vy-pick");
+  box.setAttribute("role", "dialog");
+  box.setAttribute("aria-label", `Add ${row.title} to a voyage`);
+  box.append(h("div", "vy-pick-h", "Add to a voyage"));
+  const done = () => closePicker(back?.isConnected ? back : at);
+  const add = async (slug: string, title: string) => {
+    done();
+    try {
+      const a = await invoke<{ item: { id: number }; new: boolean; restored: boolean }>("voyage_add", { slug, rowId: row.id, source });
+      const said = addSaid(title, a);
+      say(said.text, said.undo ? { label: "Undo", run: () => void unadd(slug, title, a) } : undefined);
+    } catch (e) {
+      say(`Not added: ${String(e)}`, undefined, true);
+    }
+  };
+  const ul = h("ul", "vy-pick-list");
+  for (const v of recent(list)) {
+    const li = h("li");
+    const b = btn("vy-pick-v", "", () => void add(v.slug, v.title));
+    b.append(icon("voyage"), h("span", "vy-v-name", v.title), h("small", "vy-v-n", String(v.items)));
+    li.append(b);
+    ul.append(li);
+  }
+  if (list.length) box.append(ul);
+  // New voyage from this session: a title, then Enter.
+  const form = h("form", "vy-pick-new");
+  const input = h("input", "vy-input");
+  input.type = "text";
+  input.placeholder = row.session_id ? "New voyage from this session…" : "New voyage…";
+  input.setAttribute("aria-label", input.placeholder);
+  const make = h("button", "vy-btn", "Make");
+  make.type = "submit";
+  form.append(input, make);
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const title = input.value.trim();
+    if (!title) return input.focus();
+    done();
+    void (async () => {
+      try {
+        const v = await invoke<Shown>("voyage_new", { title, ...(row.session_id ? { feedKind: "session", feedValue: row.session_id } : {}) });
+        await invoke("voyage_add", { slug: v.slug, rowId: row.id, source });
+        say(`Made ${v.title} with ${row.title}${row.session_id ? ", fed from this session" : ""}`, {
+          label: "Undo",
+          run: () => void invoke("voyage_delete", { slug: v.slug }).then(() => say(`Undone: ${v.title} is gone`), (e) => say(`Couldn't undo: ${String(e)}`, undefined, true)),
+        });
+      } catch (e) {
+        say(`No voyage made: ${String(e)}`, undefined, true);
+      }
+    })();
+  });
+  box.append(form);
+  // Up and Down move through the choices; Esc closes; a click outside closes.
+  box.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      return done();
+    }
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    const stops = [...box.querySelectorAll<HTMLElement>(".vy-pick-v, .vy-input")];
+    const i = stops.indexOf(document.activeElement as HTMLElement);
+    const j = Math.max(0, Math.min(stops.length - 1, i + (e.key === "ArrowDown" ? 1 : -1)));
+    e.preventDefault();
+    e.stopPropagation();
+    stops[j]?.focus();
+  });
+  // A click elsewhere closes and leaves focus where that click puts it.
+  pickerAway = (e: PointerEvent) => {
+    if (picker && !picker.contains(e.target as Node)) closePicker();
+  };
+  document.addEventListener("pointerdown", pickerAway, true);
+  document.body.append(box);
+  picker = box;
+  // By the opener when there is room, else in the window's middle.
+  const r = at?.getBoundingClientRect();
+  const w = box.offsetWidth, hgt = box.offsetHeight;
+  const left = r ? Math.min(Math.max(8, r.right - w), innerWidth - w - 8) : (innerWidth - w) / 2;
+  const top = r ? (r.bottom + hgt + 8 < innerHeight ? r.bottom + 4 : Math.max(8, r.top - hgt - 4)) : (innerHeight - hgt) / 3;
+  box.style.left = `${Math.round(left)}px`;
+  box.style.top = `${Math.round(top)}px`;
+  (box.querySelector<HTMLElement>(".vy-pick-v") ?? input).focus();
 }
 
 /** A small drawn mark, 16 by 16: a sail for a voyage, and one per kind. */
@@ -177,6 +301,8 @@ export class VoyagesView {
 
   private drawRail(): void {
     const head = h("div", "vy-rail-h", "Voyages");
+    const nu = btn("vy-btn vy-new", "New voyage", () => this.newForm(), "A voyage of your own, fed from a workspace or a session if you like");
+    nu.dataset.fk = "new";
     const ul = h("ul", "vy-list");
     for (const v of this.list) {
       const li = h("li");
@@ -203,7 +329,92 @@ export class VoyagesView {
         bs[j].click();
       }
     });
-    this.rail.replaceChildren(head, ul);
+    this.rail.replaceChildren(head, ul, nu);
+  }
+
+  /** New voyage: a title, an about line, and an optional feed (one of the
+   *  store's workspaces, or a session id). */
+  private async newForm(): Promise<void> {
+    let spaces: { ws: string; name: string }[] = [];
+    try {
+      spaces = await invoke<{ ws: string; name: string }[]>("voyage_workspaces");
+    } catch { /* no workspaces: a session or nothing */ }
+    const form = h("form", "vy-form");
+    form.setAttribute("aria-label", "New voyage");
+    const field = (label: string, el: HTMLElement) => {
+      const l = h("label", "vy-field");
+      l.append(h("span", "", label), el);
+      return l;
+    };
+    const title = h("input", "vy-input");
+    title.type = "text";
+    title.required = true;
+    title.placeholder = "Chat search";
+    const about = h("input", "vy-input");
+    about.type = "text";
+    about.placeholder = "What it gathers, in a line (optional)";
+    const feed = h("select", "vy-input");
+    feed.append(new Option("No feed: add items by hand", ""));
+    for (const w of spaces) feed.append(new Option(`Workspace ${w.name}`, `workspace:${w.ws}`));
+    feed.append(new Option("A session, by its id…", "session"));
+    const sess = h("input", "vy-input");
+    sess.type = "text";
+    sess.placeholder = "Session id";
+    const sessRow = field("Session id", sess);
+    sessRow.hidden = true;
+    feed.addEventListener("change", () => {
+      sessRow.hidden = feed.value !== "session";
+      if (!sessRow.hidden) sess.focus();
+    });
+    const bar = h("div", "vy-form-bar");
+    const make = h("button", "vy-btn vy-pri", "Make voyage");
+    make.type = "submit";
+    bar.append(make, btn("vy-btn", "Cancel", () => this.draw()));
+    form.append(h("h1", "vy-title", "New voyage"), field("Title", title), field("About", about), field("Fed from", feed), sessRow, bar);
+    form.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        this.draw();
+        this.focusMain();
+      }
+    });
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const t = title.value.trim();
+      if (!t) return title.focus();
+      const [kind, value] = feed.value === "session" ? ["session", sess.value.trim()] : feed.value ? ["workspace", feed.value.slice("workspace:".length)] : ["", ""];
+      if (kind === "session" && !value) return sess.focus();
+      void (async () => {
+        try {
+          const v = await invoke<Shown>("voyage_new", { title: t, about: about.value.trim(), ...(kind ? { feedKind: kind, feedValue: value } : {}) });
+          say(`Made ${v.title}`, { label: "Undo", run: () => void invoke("voyage_delete", { slug: v.slug }).then(() => { say(`Undone: ${v.title} is gone`); void this.read(); }) });
+          this.slug = v.slug;
+          try { localStorage.setItem("voyages.open", v.slug); } catch { /* private mode */ }
+          await this.read();
+          this.focusMain();
+        } catch (err) {
+          say(`No voyage made: ${String(err)}`, undefined, true);
+        }
+      })();
+    });
+    this.main.replaceChildren(form);
+    this.side.replaceChildren();
+    title.focus();
+  }
+
+  /** Take an item out; Undo puts it back. */
+  private async removeItem(it: Item): Promise<void> {
+    const slug = this.slug;
+    if (!slug) return;
+    try {
+      await invoke("voyage_remove", { slug, itemId: it.id });
+      const name = it.title || it.locator;
+      say(`Removed ${name}`, { label: "Undo", run: () => void invoke("voyage_restore", { slug, itemId: it.id }).then(() => void this.read(), (e) => say(`Couldn't undo: ${String(e)}`, undefined, true)) });
+      await this.read();
+    } catch (e) {
+      say(`Not removed: ${String(e)}`, undefined, true);
+    }
   }
 
   private drawEmpty(): void {
@@ -212,8 +423,7 @@ export class VoyagesView {
       icon("voyage"),
       h("h1", "", "No voyages yet"),
       h("p", "", "A voyage gathers what sessions made (charts, claude.ai pages, plans with their scenario verdicts, and reviews) across sessions and workspaces, on this machine."),
-      h("p", "vy-quiet", "Start one from a terminal:"),
-      h("code", "vy-code", "seamux voyage new \"Chat search\" --workspace ."),
+      h("p", "vy-quiet", "Start one here with New voyage, from a Wake row's menu (Add to voyage), or in a chat with /voyage <name>."),
     );
     this.main.replaceChildren(box);
     this.side.replaceChildren();
@@ -247,7 +457,7 @@ export class VoyagesView {
     if (!v.items.length) {
       body.push(h("p", "vy-quiet", v.feeds.length
         ? "Nothing here yet. Its feeds bring charts, claude.ai pages, plans and reviews in as their sessions make them."
-        : "Nothing here yet. Add items from the CLI with seamux voyage add, or feed it a session or workspace."));
+        : "Nothing here yet. Add from the Wake: Add to voyage in a row's menu, or ⇧V on the picked row."));
     }
     for (const s of secs) {
       const sec = h("section", `vy-sec vy-sec-${s.id}`);
@@ -280,6 +490,11 @@ export class VoyagesView {
       const bad = it.scenarios.items.filter((s) => !s.pass).length;
       line.append(h("span", `vy-badge ${bad ? "bad" : "good"}`, bad ? `${bad} failing` : "scenarios pass"));
     }
+    const rm = btn("vy-rm", "", () => void this.removeItem(it), `Remove from this voyage${it.source.startsWith("feed:") ? "; its feed won't bring it back" : ""}`);
+    rm.setAttribute("aria-label", `Remove ${it.title || it.locator}`);
+    rm.dataset.fk = `rm:${it.id}`;
+    rm.append(icon("fail"));
+    line.append(rm);
     li.append(line, meta);
     return li;
   }

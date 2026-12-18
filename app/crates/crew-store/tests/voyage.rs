@@ -272,6 +272,35 @@ fn the_cli_verbs_drive_the_same_store() {
 }
 
 #[test]
+fn undo_forgets_an_add_a_feed_and_a_new_voyage() {
+    let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let f = Fixture::new("undo");
+    let ws = f.ws("shop");
+    seed(&f, &ws, "s-1");
+    voyage::create("Undo", None, "").unwrap();
+    // An undone hand add is forgotten: a feed can still bring the row.
+    let a = voyage::add_row("undo", f.row_id("plan", "chat-search"), "wake").unwrap();
+    voyage::forget("undo", a.item.id).unwrap();
+    assert!(voyage::show("undo", true).unwrap().items.is_empty());
+    assert!(matches!(voyage::forget("undo", a.item.id), Err(voyage::Refused::NoItem(_))));
+    voyage::feed("undo", "session", "s-1").unwrap();
+    assert!(voyage::feeding("undo", "session", "s-1").unwrap());
+    let s = voyage::show("undo", false).unwrap();
+    assert_eq!(s.items.len(), 3, "the feed brings the plan the undo forgot");
+    // A hand add beside the feed stays when the feed is undone.
+    voyage::add_key("undo", &ws, "review", "rv-1", "chat").unwrap();
+    voyage::forget_feed("undo", "session", "s-1").unwrap();
+    let s = voyage::show("undo", false).unwrap();
+    assert!(s.feeds.is_empty());
+    assert_eq!(titles(&s), vec!["Search review"]);
+    assert!(!voyage::feeding("undo", "session", "s-1").unwrap());
+    // A voyage just made goes whole.
+    voyage::delete("undo").unwrap();
+    assert!(voyage::get("undo").unwrap().is_none());
+    assert!(matches!(voyage::show("undo", false), Err(voyage::Refused::NoVoyage(_))));
+}
+
+#[test]
 fn a_v3_store_migrates_and_keeps_its_rows() {
     let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
     let f = Fixture::new("v3");

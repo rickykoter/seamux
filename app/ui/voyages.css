@@ -91,3 +91,43 @@
 .vy-code { display: inline-block; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: var(--fs-2); padding: 6px 10px; border-radius: var(--r-ctl); background: var(--card); color: var(--fg); user-select: all; }
 
 #voyages :is(.vy-v, .vy-pill, .vy-open, .vy-btn):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* New voyage, in the rail and as a form in the main column. */
+.vy-new { width: 100%; margin-top: 10px; }
+.vy-form { max-width: 520px; display: flex; flex-direction: column; gap: 10px; }
+.vy-field { display: flex; flex-direction: column; gap: 4px; font-size: var(--fs-2); color: var(--muted); }
+.vy-field[hidden] { display: none; }
+.vy-input {
+  min-height: var(--tap); box-sizing: border-box; padding: 4px 10px; border-radius: var(--r-ctl); border: 1px solid var(--line);
+  background: var(--bg); color: var(--fg); font: inherit;
+}
+.vy-input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.vy-form-bar { display: flex; gap: 8px; margin-top: 4px; }
+.vy-pri { background: var(--role-primary, var(--card)); color: var(--role-on-primary, var(--fg)); border-color: transparent; font-weight: 600; }
+
+/* An item's remove button: quiet until its row is hovered or focused. */
+.vy-rm {
+  margin-left: auto; flex: none; min-width: var(--tap); min-height: var(--tap); display: inline-flex; align-items: center; justify-content: center;
+  border: 0; border-radius: var(--r-ctl); background: none; color: var(--muted); cursor: pointer; opacity: 0.35;
+}
+.vy-badge + .vy-rm { margin-left: 4px; }
+.vy-item:hover .vy-rm, .vy-rm:focus-visible { opacity: 1; }
+.vy-rm:hover { background: var(--card); color: var(--bad-t); }
+:root[data-density="touch"] .vy-rm { opacity: 0.8; }
+
+/* The Add to voyage picker: over everything, by what opened it. */
+.vy-pick {
+  position: fixed; z-index: 1000; width: 300px; max-height: 70vh; overflow: auto; padding: 8px;
+  border: 1px solid var(--line2, var(--line)); border-radius: var(--r-surf); background: var(--bg); color: var(--fg);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+}
+.vy-pick-h { font-size: var(--fs-1); color: var(--section); text-transform: uppercase; letter-spacing: 0.06em; padding: 2px 6px 6px; }
+.vy-pick-list { list-style: none; margin: 0 0 6px; padding: 0; }
+.vy-pick-v {
+  width: 100%; min-height: var(--tap); display: flex; align-items: center; gap: 8px; padding: var(--row-pad) 8px;
+  border: 0; border-radius: var(--r-ctl); background: none; color: var(--fg); font: inherit; text-align: left; cursor: pointer;
+}
+.vy-pick-v:hover, .vy-pick-v:focus-visible { background: var(--card); outline: none; box-shadow: inset 2px 0 0 var(--accent); }
+.vy-pick-new { display: flex; gap: 6px; border-top: 1px solid var(--line); padding-top: 8px; }
+.vy-pick-new .vy-input { flex: 1 1 auto; min-width: 0; }
+#voyages :is(.vy-rm, .vy-new):focus-visible, .vy-pick :is(.vy-btn):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }

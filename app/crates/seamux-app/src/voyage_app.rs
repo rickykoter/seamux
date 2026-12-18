@@ -44,6 +44,118 @@ pub async fn voyage_show(slug: String) -> Result<Value, String> {
     .await
 }
 
+fn err(e: crew_store::voyage::Refused) -> String {
+    e.to_string()
+}
+
+/// The sources a hand add may name: where it was made, so the tab can say
+/// it and an undo can find it. Anything else is stored as "app".
+fn source_ok(s: &str) -> &str {
+    if ["wake", "chat", "tab"].contains(&s) { s } else { "app" }
+}
+
+/// Make a voyage, fed from `feed_kind` (session or workspace) `feed_value`
+/// when both are given. Answers the voyage as voyage_show does.
+#[tauri::command]
+pub async fn voyage_new(title: String, about: Option<String>, feed_kind: Option<String>, feed_value: Option<String>) -> Result<Value, String> {
+    blocking(move || {
+        let v = crew_store::voyage::create(&title, None, about.as_deref().unwrap_or("")).map_err(err)?;
+        if let (Some(k), Some(val)) = (feed_kind.filter(|k| !k.is_empty()), feed_value.filter(|v| !v.trim().is_empty())) {
+            if let Err(e) = crew_store::voyage::feed(&v.slug, &k, &val) {
+                // A voyage half made is no use: take it back.
+                let _ = crew_store::voyage::delete(&v.slug);
+                return Err(err(e));
+            }
+        }
+        let mut out = crew_store::voyage::show(&v.slug, false).map_err(err)?.to_json();
+        let sealed = crew_board::scenarios::sealed_dir();
+        if let Some(items) = out["items"].as_array_mut() {
+            for it in items.iter_mut() {
+                enrich(it, &sealed);
+            }
+        }
+        Ok(out)
+    })
+    .await
+}
+
+/// Add a store row (a Wake row's id) to a voyage. Answers {item, new,
+/// restored}: what an Undo needs (voyage_unadd).
+#[tauri::command]
+pub async fn voyage_add(slug: String, row_id: i64, source: String) -> Result<Value, String> {
+    blocking(move || Ok(crew_store::voyage::add_row(&slug, row_id, source_ok(&source)).map_err(err)?.to_json())).await
+}
+
+/// Undo an add: a new item is forgotten; one that came back from removed
+/// is removed again.
+#[tauri::command]
+pub async fn voyage_unadd(slug: String, item_id: i64, restored: bool) -> Result<(), String> {
+    blocking(move || {
+        if restored {
+            crew_store::voyage::remove(&slug, item_id).map(|_| ()).map_err(err)
+        } else {
+            crew_store::voyage::forget(&slug, item_id).map_err(err)
+        }
+    })
+    .await
+}
+
+/// Take an item out of a voyage; a feed will not bring it back.
+#[tauri::command]
+pub async fn voyage_remove(slug: String, item_id: i64) -> Result<Value, String> {
+    blocking(move || Ok(crew_store::voyage::remove(&slug, item_id).map_err(err)?.to_json())).await
+}
+
+/// Undo a remove: the item is back as it was.
+#[tauri::command]
+pub async fn voyage_restore(slug: String, item_id: i64) -> Result<Value, String> {
+    blocking(move || Ok(crew_store::voyage::restore(&slug, item_id).map_err(err)?.to_json())).await
+}
+
+/// Feed a voyage from a session or a workspace. Answers {feed, new}: `new`
+/// is false when that feed was already running, so there is nothing to undo.
+#[tauri::command]
+pub async fn voyage_feed(slug: String, kind: String, value: String) -> Result<Value, String> {
+    blocking(move || {
+        let was = crew_store::voyage::feeding(&slug, &kind, &value).map_err(err)?;
+        let f = crew_store::voyage::feed(&slug, &kind, &value).map_err(err)?;
+        Ok(json!({"feed": f.to_json(), "new": !was}))
+    })
+    .await
+}
+
+/// Undo a feed just started: it goes, with the items it brought.
+#[tauri::command]
+pub async fn voyage_unfeed(slug: String, kind: String, value: String) -> Result<(), String> {
+    blocking(move || crew_store::voyage::forget_feed(&slug, &kind, &value).map_err(err)).await
+}
+
+/// Undo a voyage just made: it goes whole.
+#[tauri::command]
+pub async fn voyage_delete(slug: String) -> Result<(), String> {
+    blocking(move || crew_store::voyage::delete(&slug).map_err(err)).await
+}
+
+/// The workspaces the store knows, most recent first, for New voyage's
+/// feed: each directory and its name. At most 30.
+#[tauri::command]
+pub async fn voyage_workspaces() -> Result<Value, String> {
+    blocking(|| {
+        let ws = crew_store::workspaces().map_err(|e| e.to_string())?;
+        Ok(Value::Array(
+            ws.into_iter()
+                .filter(|w| !w.ws.is_empty())
+                .take(30)
+                .map(|w| {
+                    let name = Path::new(&w.ws).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| w.ws.clone());
+                    json!({"ws": w.ws, "name": name, "last": w.last})
+                })
+                .collect(),
+        ))
+    })
+    .await
+}
+
 /// What the app adds to one item, in place.
 fn enrich(it: &mut Value, sealed: &Path) {
     match it["kind"].as_str().unwrap_or("") {

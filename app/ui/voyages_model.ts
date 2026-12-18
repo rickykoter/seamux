@@ -225,3 +225,54 @@ export function pick(list: Listed[], want: string | null): string | null {
   if (want && list.some((v) => v.slug === want)) return want;
   return list[0]?.slug ?? null;
 }
+
+/** The Wake rows a voyage holds: the kinds the store's voyages take. */
+export const ADDABLE = new Set<string>(["artifact", "chart", "plan", "review"]);
+
+/** A slug as crew-store makes one from a title (voyage.rs slugify). */
+export function slugify(title: string): string {
+  let s = "";
+  for (const c of title.toLowerCase()) {
+    if (/^[a-z0-9]$/.test(c)) s += c;
+    else if (s && !s.endsWith("-")) s += "-";
+  }
+  s = s.replace(/-+$/, "").slice(0, 48).replace(/-+$/, "");
+  return s || "voyage";
+}
+
+/** The voyage a name means: its slug, its title (case and spacing
+ *  ignored), or the slug the name would make. null when none: /voyage
+ *  makes one. */
+export function findVoyage(list: Listed[], name: string): Listed | null {
+  const n = name.trim().replace(/\s+/g, " ").toLowerCase();
+  if (!n) return null;
+  return list.find((v) => v.slug === n) ?? list.find((v) => v.title.trim().replace(/\s+/g, " ").toLowerCase() === n)
+    ?? list.find((v) => v.slug === slugify(n)) ?? null;
+}
+
+/** The picker's voyages: the most recently changed first, at most `max`. */
+export function recent(list: Listed[], max = 8): Listed[] {
+  return [...list].sort((a, b) => (a.updated_at < b.updated_at ? 1 : a.updated_at > b.updated_at ? -1 : 0)).slice(0, max);
+}
+
+/** What /voyage with no name says: the voyages, and how to feed one. */
+export function listNote(list: Listed[]): string {
+  if (!list.length) return "No voyages yet. /voyage <name> makes one, fed from this chat.";
+  const names = recent(list, 6).map((v) => `${v.title} (${v.items} item${v.items === 1 ? "" : "s"})`);
+  const more = list.length > 6 ? `, and ${list.length - 6} more` : "";
+  return `Voyages: ${names.join(", ")}${more}. /voyage <name> feeds one from this chat.`;
+}
+
+/** What an add says, and whether it has an Undo: a new item or one put
+ *  back can be undone; one already there cannot. */
+export function addSaid(title: string, a: { new: boolean; restored: boolean }): { text: string; undo: boolean } {
+  if (a.new) return { text: `Added to ${title}`, undo: true };
+  if (a.restored) return { text: `Put back in ${title}`, undo: true };
+  return { text: `Already in ${title}`, undo: false };
+}
+
+/** What /voyage <name> says once the chat feeds it. */
+export function feedSaid(title: string, made: boolean, fresh: boolean): string {
+  if (made) return `Made voyage ${title}. This chat's session feeds it: what it makes joins the voyage.`;
+  return fresh ? `This chat's session now feeds ${title}.` : `This chat's session already feeds ${title}.`;
+}

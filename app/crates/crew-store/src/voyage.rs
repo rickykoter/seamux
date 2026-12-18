@@ -604,6 +604,65 @@ pub fn stop_feed(slug: &str, kind: &str, value: &str) -> Res<Option<Feed>> {
     })
 }
 
+/// Undo a hand add that made a new item: the item is forgotten, as if it
+/// had never been added, so a feed may still bring its row later. (A
+/// removal is the other way out: it keeps the item, marked, so no feed
+/// brings it back.)
+pub fn forget(slug: &str, item_id: i64) -> Res<()> {
+    let db = connect()?;
+    tx(&db, || {
+        let v = need(&db, slug)?;
+        let n = db.execute("DELETE FROM voyage_items WHERE voyage_id = ? AND id = ?", (v.id, item_id))?;
+        if n == 0 {
+            return Err(Refused::NoItem(item_id));
+        }
+        touch(&db, v.id)?;
+        Ok(())
+    })
+}
+
+/// Whether a feed of this kind and value is running on the voyage now.
+pub fn feeding(slug: &str, kind: &str, value: &str) -> Res<bool> {
+    let db = connect()?;
+    let v = need(&db, slug)?;
+    let value = feed_value(kind, value);
+    Ok(feeds_in(&db, v.id)?.iter().any(|f| f.kind == kind && f.value == value && f.stopped_at.is_none()))
+}
+
+/// Undo a feed that was just started: the feed goes, and so do the items
+/// it brought, as if it had never run. Items added by hand stay.
+pub fn forget_feed(slug: &str, kind: &str, value: &str) -> Res<()> {
+    if !FEED_KINDS.contains(&kind) {
+        return Err(Refused::FeedKind(kind.to_string()));
+    }
+    let value = feed_value(kind, value);
+    let db = connect()?;
+    tx(&db, || {
+        let v = need(&db, slug)?;
+        db.execute("DELETE FROM voyage_feeds WHERE voyage_id = ? AND kind = ? AND value = ?", (v.id, kind, &value))?;
+        db.execute(
+            "DELETE FROM voyage_items WHERE voyage_id = ? AND source = ?",
+            (v.id, format!("feed:{kind}:{value}")),
+        )?;
+        touch(&db, v.id)?;
+        Ok(())
+    })
+}
+
+/// Delete a voyage with its feeds, items and threads. Only the undo of a
+/// voyage just made calls it; nothing else in the app deletes one.
+pub fn delete(slug: &str) -> Res<()> {
+    let db = connect()?;
+    tx(&db, || {
+        let v = need(&db, slug)?;
+        for t in ["voyage_threads", "voyage_items", "voyage_feeds"] {
+            db.execute(&format!("DELETE FROM {t} WHERE voyage_id = ?"), [v.id])?;
+        }
+        db.execute("DELETE FROM voyages WHERE id = ?", [v.id])?;
+        Ok(())
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
