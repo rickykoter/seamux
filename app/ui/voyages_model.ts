@@ -13,6 +13,7 @@ export type Listed = {
   updated_at: string;
   hub_url: string;
   exported_at: string | null;
+  pulled_at?: string | null;
   items: number;
   feeds: number;
 };
@@ -330,4 +331,44 @@ export function mediaGroups(media: ExportPreview["media"]): string[] {
   }
   const n = (k: number, one: string) => `${k} ${one}${k === 1 ? "" : "s"}`;
   return [...groups].map(([k, g]) => `${k}: ${[g.shots ? n(g.shots, "screenshot") : "", g.clips ? n(g.clips, "recording") : ""].filter(Boolean).join(" and ")}`);
+}
+
+/** A thread pulled from the hub page (crew_store::voyage::Thread). Its
+ *  comments are other people's words: shown as text, never as markup. */
+export type Thread = {
+  id: string;
+  anchor: string;
+  activated: boolean;
+  resolved: boolean;
+  new: number;
+  reply: string;
+  reply_sent_at: string | null;
+  comments: { id: string; author: string; at: string; body: string }[];
+};
+
+/** The Came back box's line: when the page's comments were last read. */
+export function pullLine(v: { hub_url: string; pulled_at?: string | null }, now: number): string {
+  if (!v.hub_url) return "";
+  return v.pulled_at ? `Comments read ${ago(v.pulled_at, now)}.` : "Comments not read yet.";
+}
+
+/** Pull once on its own after an export's page lands: the page is there
+ *  and nothing was read since that export. */
+export function wantsPull(v: { hub_url: string; exported_at: string | null; pulled_at?: string | null }): boolean {
+  return !!v.hub_url && !!v.exported_at && (!v.pulled_at || v.pulled_at < v.exported_at);
+}
+
+/** What a pull says when it is done. */
+export function pulledSaid(n: number): string {
+  return n === 0 ? "No new comments" : n === 1 ? "1 new comment" : `${n} new comments`;
+}
+
+/** Why a thread has no Reply, or "" when it has one. */
+export function replyBlocked(t: Pick<Thread, "activated">): string {
+  return t.activated ? "" : "Claude can answer only a thread someone sent to Claude. Reply on claude.ai, or ask them to send it.";
+}
+
+/** A thread's tags: how many comments are new, sent to Claude, resolved. */
+export function threadTags(t: Pick<Thread, "new" | "activated" | "resolved">): string[] {
+  return [t.new ? `${t.new} new` : "", t.activated ? "sent to Claude" : "", t.resolved ? "resolved" : ""].filter(Boolean);
 }

@@ -142,3 +142,17 @@
 .vy-ask-list li { overflow: hidden; text-overflow: ellipsis; }
 .vy-ask .vy-form-bar { flex-wrap: wrap; }
 .vy-ask .vy-btn { white-space: nowrap; }
+
+/* Came back: comments pulled from the page, as text. */
+.vy-back { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.vy-back > p { margin: 0; }
+.vy-thread { align-self: stretch; border-top: 1px solid var(--line); padding-top: 8px; margin-top: 4px; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.vy-thread.done { opacity: 0.75; }
+.vy-thread p { margin: 0; }
+.vy-thread-h { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.vy-tag { font-size: var(--fs-1); border: 1px solid var(--line); border-radius: 99px; padding: 0 8px; color: var(--muted, var(--fg)); }
+.vy-tag.new { border-color: var(--role-primary, var(--line)); color: var(--fg); }
+.vy-comment { align-self: stretch; }
+.vy-comment-by { font-size: var(--fs-1); color: var(--muted, var(--fg)); }
+.vy-comment-body { white-space: pre-wrap; overflow-wrap: anywhere; }
+.vy-reply { align-self: stretch; resize: vertical; min-height: 64px; }

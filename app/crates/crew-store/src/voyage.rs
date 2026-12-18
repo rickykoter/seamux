@@ -35,6 +35,8 @@ pub struct Voyage {
     pub updated_at: String,
     pub hub_url: String,
     pub exported_at: Option<String>,
+    /// When the hub page's comments were last pulled.
+    pub pulled_at: Option<String>,
 }
 
 impl Voyage {
@@ -48,6 +50,7 @@ impl Voyage {
             updated_at: r.get(5)?,
             hub_url: r.get(6)?,
             exported_at: r.get(7)?,
+            pulled_at: r.get(8)?,
         })
     }
 
@@ -55,12 +58,12 @@ impl Voyage {
         json!({
             "slug": self.slug, "title": self.title, "about": self.about,
             "created_at": self.created_at, "updated_at": self.updated_at,
-            "hub_url": self.hub_url, "exported_at": self.exported_at,
+            "hub_url": self.hub_url, "exported_at": self.exported_at, "pulled_at": self.pulled_at,
         })
     }
 }
 
-const VOYAGE_COLS: &str = "id, slug, title, about, created_at, updated_at, hub_url, exported_at";
+const VOYAGE_COLS: &str = "id, slug, title, about, created_at, updated_at, hub_url, exported_at, pulled_at";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Feed {
@@ -183,6 +186,10 @@ pub enum Refused {
     Title,
     /// An undo of a new voyage, refused: things were added to it since.
     Grown(String),
+    /// No pulled thread of that id.
+    NoThread(String),
+    /// A reply to a thread nobody sent to Claude: the tool would refuse it.
+    NotActivated,
     Store(crate::Error),
 }
 
@@ -197,6 +204,8 @@ impl std::fmt::Display for Refused {
             Refused::NoItem(n) => write!(f, "no item {n} in this voyage"),
             Refused::Title => write!(f, "a voyage needs a title"),
             Refused::Grown(t) => write!(f, "{t} holds more than it was made with; remove those first"),
+            Refused::NoThread(t) => write!(f, "no thread {t} on this voyage's page"),
+            Refused::NotActivated => write!(f, "Claude can answer only a thread someone sent to Claude on claude.ai; reply there yourself, or ask them to send it"),
             Refused::Store(e) => write!(f, "{e}"),
         }
     }
@@ -329,7 +338,7 @@ pub fn list() -> Result<Vec<Listed>> {
          FROM voyages v ORDER BY updated_at DESC, id DESC"
     ))?;
     let v = st
-        .query_map([], |r| Ok(Listed { voyage: Voyage::from_sql(r)?, items: r.get(8)?, feeds: r.get(9)? }))?
+        .query_map([], |r| Ok(Listed { voyage: Voyage::from_sql(r)?, items: r.get(9)?, feeds: r.get(10)? }))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(v)
 }
@@ -750,6 +759,198 @@ pub fn delete(slug: &str) -> Res<()> {
         db.execute("DELETE FROM voyages WHERE id = ?", [v.id])?;
         Ok(())
     })
+}
+
+/// One comment of a thread pulled from the hub page.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Comment {
+    pub id: String,
+    pub author: String,
+    pub at: String,
+    pub body: String,
+}
+
+/// A thread as pulled: its id, where it sits on the page, whether someone
+/// sent it to Claude (so a reply can land) and whether it is resolved, and
+/// its comments oldest first.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Pulled {
+    pub id: String,
+    pub anchor: String,
+    pub activated: bool,
+    pub resolved: bool,
+    pub comments: Vec<Comment>,
+}
+
+/// A thread as the voyage keeps it, with the person's last reply.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Thread {
+    pub id: String,
+    pub anchor: String,
+    pub activated: bool,
+    pub resolved: bool,
+    pub comments: Vec<Comment>,
+    /// Comments first seen at the last pull.
+    pub new: usize,
+    pub reply: String,
+    pub reply_sent_at: Option<String>,
+}
+
+impl Thread {
+    pub fn to_json(&self) -> Value {
+        json!({
+            "id": self.id, "anchor": self.anchor, "activated": self.activated, "resolved": self.resolved,
+            "new": self.new, "reply": self.reply, "reply_sent_at": self.reply_sent_at,
+            "comments": self.comments.iter().map(|c| json!({"id": c.id, "author": c.author, "at": c.at, "body": c.body})).collect::<Vec<_>>(),
+        })
+    }
+}
+
+/// Keep what a pull read: each comment once, by its id (a pull that sees
+/// it again changes nothing), and each thread's activated and resolved as
+/// the page has them now. Marks the voyage pulled. Answers how many
+/// comments were new.
+pub fn pull(slug: &str, threads: &[Pulled]) -> Res<usize> {
+    let db = connect()?;
+    tx(&db, || {
+        let v = need(&db, slug)?;
+        let t = now();
+        let mut new = 0;
+        for th in threads.iter().filter(|th| !th.id.is_empty()) {
+            for c in th.comments.iter().filter(|c| !c.id.is_empty()) {
+                new += db.execute(
+                    "INSERT OR IGNORE INTO voyage_threads(voyage_id, comment_id, parent_id, author, body, anchor, created_at, pulled_at)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    (v.id, &c.id, &th.id, &c.author, &c.body, &th.anchor, &c.at, &t),
+                )?;
+            }
+            db.execute(
+                "UPDATE voyage_threads SET activated = ?, resolved = ? WHERE voyage_id = ? AND parent_id = ?",
+                (th.activated as i64, th.resolved as i64, v.id, &th.id),
+            )?;
+        }
+        db.execute("UPDATE voyages SET pulled_at = ? WHERE id = ?", (&t, v.id))?;
+        Ok(new)
+    })
+}
+
+/// The voyage's threads, the newest activity first, each comment oldest first.
+pub fn threads(slug: &str) -> Res<Vec<Thread>> {
+    let db = connect()?;
+    let v = need(&db, slug)?;
+    let mut st = db.prepare(
+        "SELECT parent_id, comment_id, author, body, anchor, created_at, pulled_at, reply, reply_sent_at, activated, resolved
+         FROM voyage_threads WHERE voyage_id = ? ORDER BY created_at, id",
+    )?;
+    let rows = st
+        .query_map([v.id], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                Comment { id: r.get(1)?, author: r.get(2)?, body: r.get(3)?, at: r.get(5)? },
+                r.get::<_, String>(4)?,
+                r.get::<_, String>(6)?,
+                r.get::<_, String>(7)?,
+                r.get::<_, Option<String>>(8)?,
+                r.get::<_, i64>(9)? != 0,
+                r.get::<_, i64>(10)? != 0,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let last = v.pulled_at.clone().unwrap_or_default();
+    let mut out: Vec<Thread> = Vec::new();
+    for (tid, c, anchor, pulled, reply, sent, activated, resolved) in rows {
+        let i = match out.iter().position(|t| t.id == tid) {
+            Some(i) => i,
+            None => {
+                out.push(Thread { id: tid, anchor, activated, resolved, comments: vec![], new: 0, reply: String::new(), reply_sent_at: None });
+                out.len() - 1
+            }
+        };
+        let t = &mut out[i];
+        if !last.is_empty() && pulled == last {
+            t.new += 1;
+        }
+        if sent.is_some() && sent >= t.reply_sent_at {
+            t.reply = reply;
+            t.reply_sent_at = sent;
+        }
+        t.comments.push(c);
+    }
+    let latest = |t: &Thread| t.comments.iter().map(|c| c.at.clone()).max().unwrap_or_default().max(t.reply_sent_at.clone().unwrap_or_default());
+    out.sort_by_key(|t| std::cmp::Reverse(latest(t)));
+    Ok(out)
+}
+
+/// Whether a reply to thread `tid` can land: the thread was pulled and
+/// someone sent it to Claude. The app asks before it runs the post.
+pub fn can_reply(slug: &str, tid: &str) -> Res<()> {
+    let db = connect()?;
+    let v = need(&db, slug)?;
+    let a: Option<i64> = db
+        .query_row("SELECT MAX(activated) FROM voyage_threads WHERE voyage_id = ? AND parent_id = ?", (v.id, tid), |r| r.get(0))
+        .optional()?
+        .flatten();
+    match a {
+        None => Err(Refused::NoThread(tid.to_string())),
+        Some(0) => Err(Refused::NotActivated),
+        Some(_) => Ok(()),
+    }
+}
+
+/// Record a reply the person sent and the page took, on the thread's first comment.
+pub fn replied(slug: &str, tid: &str, text: &str) -> Res<()> {
+    let db = connect()?;
+    tx(&db, || {
+        let v = need(&db, slug)?;
+        let n = db.execute(
+            "UPDATE voyage_threads SET reply = ?, reply_sent_at = ? WHERE id = (SELECT MIN(id) FROM voyage_threads WHERE voyage_id = ? AND parent_id = ?)",
+            (text, now(), v.id, tid),
+        )?;
+        if n == 0 {
+            return Err(Refused::NoThread(tid.to_string()));
+        }
+        Ok(())
+    })
+}
+
+/// The PreToolUse guard a pull or reply run of claude carries (`seamux
+/// voyage guard`), as a verdict on one tool call: the hook refuses anything
+/// else before it runs, whatever the model was told by a comment. `mode`
+/// "read": only ArtifactComments read on `url` (and loading that tool). Mode
+/// "reply": only ArtifactComments reply on `url`, to `thread`, with `text`
+/// exactly as the person wrote it.
+pub fn guard(call: &Value, mode: &str, url: &str, thread: &str, text: &str) -> std::result::Result<(), String> {
+    let tool = call["tool_name"].as_str().unwrap_or("");
+    let inp = &call["tool_input"];
+    if tool == "ToolSearch" {
+        return if inp["query"].as_str().map(str::trim) == Some("select:ArtifactComments") {
+            Ok(())
+        } else {
+            Err("this run may only load ArtifactComments".into())
+        };
+    }
+    if tool != "ArtifactComments" {
+        return Err(format!("this run may not use {tool}"));
+    }
+    if url.is_empty() || inp["url"].as_str() != Some(url) {
+        return Err("this run may only touch the voyage's own page".into());
+    }
+    let action = inp["action"].as_str().unwrap_or("");
+    match mode {
+        "read" if action == "read" => Ok(()),
+        "read" => Err("this run only reads comments".into()),
+        "reply"
+            if action == "reply"
+                && !thread.is_empty()
+                && inp["thread_id"].as_str() == Some(thread)
+                && inp["text"].as_str() == Some(text)
+                && inp["acknowledge_duplicate"] != Value::Bool(true) =>
+        {
+            Ok(())
+        }
+        "reply" => Err("this run only posts the person's reply, as written, to that thread".into()),
+        _ => Err("no guard mode".into()),
+    }
 }
 
 #[cfg(test)]

@@ -393,3 +393,85 @@ fn an_export_finds_its_url_through_the_index_and_drops_its_local_page() {
     assert!(!index.exists(), "a republish in place counts by its updated_at");
     assert!(matches!(voyage::exported("nope"), Err(voyage::Refused::NoVoyage(_))));
 }
+
+fn c(id: &str, author: &str, at: &str, body: &str) -> voyage::Comment {
+    voyage::Comment { id: id.into(), author: author.into(), at: at.into(), body: body.into() }
+}
+
+#[test]
+fn threads_import_once_per_comment_id() {
+    let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let _f = Fixture::new("threads");
+    voyage::create("Threads", None, "").unwrap();
+    let t1 = voyage::Pulled { id: "t1".into(), anchor: "Proof".into(), activated: false, resolved: false,
+        comments: vec![c("c1", "Dana", "2026-12-18T10:00:00.000Z", "Does s4 still fail?"), c("c2", "Lee", "2026-12-18T10:05:00.000Z", "<b>yes</b>")] };
+    let t2 = voyage::Pulled { id: "t2".into(), anchor: "".into(), activated: true, resolved: false,
+        comments: vec![c("c3", "Dana", "2026-12-18T11:00:00.000Z", "@claude what changed?")] };
+    assert_eq!(voyage::pull("threads", &[t1.clone(), t2.clone()]).unwrap(), 3);
+    let first = voyage::get("threads").unwrap().unwrap().pulled_at.unwrap();
+    // The same comments again: nothing new, nothing doubled.
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    assert_eq!(voyage::pull("threads", &[t1.clone(), t2.clone()]).unwrap(), 0);
+    let ts = voyage::threads("threads").unwrap();
+    assert_eq!(ts.len(), 2);
+    assert_eq!(ts[0].id, "t2", "the newest activity first");
+    assert_eq!(ts[1].comments.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), vec!["c1", "c2"]);
+    assert_eq!(ts[1].comments[1].body, "<b>yes</b>", "kept as text, as written");
+    assert!(ts.iter().all(|t| t.new == 0), "nothing new at the last pull");
+    assert!(voyage::get("threads").unwrap().unwrap().pulled_at.unwrap() > first);
+    // A new comment and t1 sent to Claude and resolved since.
+    let mut t1b = t1.clone();
+    t1b.activated = true;
+    t1b.resolved = true;
+    t1b.comments.push(c("c4", "Dana", "2026-12-18T12:00:00.000Z", "thanks"));
+    assert_eq!(voyage::pull("threads", &[t1b, t2]).unwrap(), 1);
+    let ts = voyage::threads("threads").unwrap();
+    let t1n = ts.iter().find(|t| t.id == "t1").unwrap();
+    assert_eq!((t1n.new, t1n.activated, t1n.resolved, t1n.comments.len()), (1, true, true, 3));
+    assert!(matches!(voyage::pull("nope", &[]), Err(voyage::Refused::NoVoyage(_))));
+}
+
+#[test]
+fn a_reply_goes_only_to_a_thread_sent_to_claude() {
+    let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let _f = Fixture::new("reply");
+    voyage::create("Reply", None, "").unwrap();
+    let plain = voyage::Pulled { id: "t1".into(), comments: vec![c("c1", "Dana", "2026-12-18T10:00:00.000Z", "hi")], ..Default::default() };
+    let sent = voyage::Pulled { id: "t2".into(), activated: true, comments: vec![c("c2", "Dana", "2026-12-18T10:00:00.000Z", "@claude?")], ..Default::default() };
+    voyage::pull("reply", &[plain, sent]).unwrap();
+    assert!(matches!(voyage::can_reply("reply", "t1"), Err(voyage::Refused::NotActivated)));
+    assert!(matches!(voyage::can_reply("reply", "t9"), Err(voyage::Refused::NoThread(_))));
+    voyage::can_reply("reply", "t2").unwrap();
+    voyage::replied("reply", "t2", "It rounds down now.").unwrap();
+    let t = voyage::threads("reply").unwrap().into_iter().find(|t| t.id == "t2").unwrap();
+    assert_eq!(t.reply, "It rounds down now.");
+    assert!(t.reply_sent_at.is_some());
+    assert!(matches!(voyage::replied("reply", "t9", "x"), Err(voyage::Refused::NoThread(_))));
+    assert_eq!(cli(&["threads", "reply"]), 0);
+    assert_eq!(cli(&["threads", "reply", "--json"]), 0);
+    assert_eq!(cli(&["threads"]), 2);
+    assert_eq!(cli(&["threads", "nope"]), 1);
+}
+
+#[test]
+fn the_guard_lets_through_only_what_the_run_is_for() {
+    let url = "https://claude.ai/artifact/abc";
+    let call = |tool: &str, input: Value| json!({"tool_name": tool, "tool_input": input});
+    let read = call("ArtifactComments", json!({"action": "read", "url": url}));
+    let reply = call("ArtifactComments", json!({"action": "reply", "url": url, "thread_id": "t2", "text": "It rounds down now."}));
+    assert!(voyage::guard(&call("ToolSearch", json!({"query": "select:ArtifactComments"})), "read", url, "", "").is_ok());
+    assert!(voyage::guard(&call("ToolSearch", json!({"query": "select:Bash"})), "read", url, "", "").is_err());
+    assert!(voyage::guard(&read, "read", url, "", "").is_ok());
+    assert!(voyage::guard(&reply, "read", url, "", "").is_err(), "a pull never replies, whatever a comment asks");
+    assert!(voyage::guard(&call("ArtifactComments", json!({"action": "resolve", "url": url, "thread_id": "t2"})), "read", url, "", "").is_err());
+    assert!(voyage::guard(&call("ArtifactComments", json!({"action": "read", "url": "https://claude.ai/artifact/other"})), "read", url, "", "").is_err());
+    assert!(voyage::guard(&call("Artifact", json!({"action": "publish"})), "read", url, "", "").is_err());
+    assert!(voyage::guard(&read, "read", "", "", "").is_err(), "no page, nothing runs");
+    assert!(voyage::guard(&reply, "reply", url, "t2", "It rounds down now.").is_ok());
+    assert!(voyage::guard(&reply, "reply", url, "t2", "It rounds down.").is_err(), "only the text as written");
+    assert!(voyage::guard(&reply, "reply", url, "t1", "It rounds down now.").is_err(), "only that thread");
+    let dup = call("ArtifactComments", json!({"action": "reply", "url": url, "thread_id": "t2", "text": "It rounds down now.", "acknowledge_duplicate": true}));
+    assert!(voyage::guard(&dup, "reply", url, "t2", "It rounds down now.").is_err());
+    assert!(voyage::guard(&read, "reply", url, "t2", "x").is_err());
+    assert!(voyage::guard(&read, "", url, "", "").is_err());
+}

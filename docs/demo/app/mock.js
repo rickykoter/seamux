@@ -611,6 +611,8 @@ const VOYAGE_SCENARIOS = {
 // back, and a feed brings its rows in at each read.
 let voyNext = 1;
 const voyages = new Map();
+// Threads pulled from each voyage's page, by slug.
+const voyThreads = new Map();
 const voyKey = (r) => `${r.ws}|${r.kind}|${r.locator || r.url}`;
 function voyItem(r, source, at, more = {}) {
   return {
@@ -3291,6 +3293,40 @@ const handlers = {
     v.exported_at = iso(Date.now());
     setTimeout(() => { v.hub_url ||= `https://claude.ai/artifact/demo-${slug}`; }, 2500);
     return { said: `publishing ${v.title} in a terminal; the URL lands here when it finishes`, media: 0, kept: 0 };
+  },
+  // Comments on the hub page (voyage_app.rs voyage_pull, through a guarded
+  // claude run): two threads come back at the first pull, one sent to
+  // Claude so a reply can land on it; a reply shows on the page as Claude.
+  voyage_threads: ({ slug }) => (voyThreads.get(slug) ?? []).map((t) => ({ ...t, comments: t.comments.map((c) => ({ ...c })) })),
+  voyage_pull: ({ slug }) => {
+    const v = voyNeed(slug);
+    if (!v.hub_url) throw "this voyage has no page on claude.ai yet: export it first";
+    const had = voyThreads.get(slug);
+    const at = iso(Date.now());
+    let fresh = 0;
+    if (!had) {
+      voyThreads.set(slug, [
+        { id: "8f1c2d3e-0000-4000-8000-000000000001", anchor: "Proof", activated: true, resolved: false, new: 1, reply: "", reply_sent_at: null,
+          comments: [{ id: "c1", author: "Dana", at: iso(ago(6)), body: "@claude s4 still fails on rounding. Is a fix in this release?" }] },
+        { id: "8f1c2d3e-0000-4000-8000-000000000002", anchor: "Decisions", activated: false, resolved: false, new: 1, reply: "", reply_sent_at: null,
+          comments: [{ id: "c2", author: "Lee", at: iso(ago(3)), body: "Inline field looks right. <b>Ship it</b> once s4 passes." }] },
+      ]);
+      fresh = 2;
+    } else for (const t of had) t.new = 0;
+    v.pulled_at = at;
+    return { new: fresh, threads: handlers.voyage_threads({ slug }) };
+  },
+  voyage_reply: ({ slug, thread, text }) => {
+    const v = voyNeed(slug);
+    const t = (voyThreads.get(slug) ?? []).find((x) => x.id === thread);
+    if (!t) throw `no thread ${thread} on this voyage's page`;
+    if (!t.activated) throw "Claude can answer only a thread someone sent to Claude on claude.ai; reply there yourself, or ask them to send it";
+    const body = String(text ?? "").trim();
+    if (!body || body.length > 4000) throw "a reply is 1 to 4000 characters";
+    t.reply = body;
+    t.reply_sent_at = iso(Date.now());
+    voyTouch(v);
+    return { posted: true };
   },
   voyage_workspaces: () => ws.map((w) => ({ ws: treeOf(w), name: w.title, last: iso(ago(w.sinceMin ?? 0)) })),
   wake_plans: ({ dir }) => {

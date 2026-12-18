@@ -24,4 +24,6 @@ pub mod tuck;
 pub mod views;
 // A voyage's hub page for claude.ai (plan voyages).
 pub mod voyage_hub;
+// Comments on that page, pulled and answered through a guarded claude run.
+pub mod voyage_comments;
 pub mod wall;

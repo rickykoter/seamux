@@ -206,6 +206,107 @@ pub async fn voyage_unmake(slug: String, item_id: Option<i64>, feed_kind: Option
     .await
 }
 
+/// The threads pulled from the voyage's page, the newest activity first.
+#[tauri::command]
+pub async fn voyage_threads(slug: String) -> Result<Value, String> {
+    blocking(move || {
+        let ts = crew_store::voyage::threads(&slug).map_err(err)?;
+        Ok(Value::Array(ts.iter().map(|t| t.to_json()).collect()))
+    })
+    .await
+}
+
+/// How long a pull or reply run of claude may take before it is stopped.
+const RUN_LIMIT: std::time::Duration = std::time::Duration::from_secs(240);
+
+/// Run `claude -p` limited to the comment tool, with the guard hook in
+/// `mode` and its `env`, and give its answer or why it failed.
+fn run_guarded(prompt: &str, env: &[(&str, &str)]) -> Result<String, String> {
+    use seamux_app::voyage_comments as vc;
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+    let seamux = crew_core::bosun::launch::seamux_bin();
+    let mut cmd = Command::new("claude");
+    cmd.args(["-p", prompt, "--model", "sonnet", "--output-format", "json", "--strict-mcp-config", "--settings", &vc::settings(&seamux)])
+        .arg("--tools")
+        .args(vc::TOOLS.split(' '))
+        .arg("--allowedTools")
+        .args(vc::ALLOWED.split(' '))
+        .current_dir(crew_core::py::home())
+        .env("PATH", crate::shell::login_path())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    for (k, v) in env {
+        cmd.env(k, v);
+    }
+    let mut child = cmd.spawn().map_err(|e| format!("could not run claude: {e}"))?;
+    let mut out = child.stdout.take().ok_or("claude gave no output")?;
+    let reader = std::thread::spawn(move || {
+        let mut s = String::new();
+        let _ = out.read_to_string(&mut s);
+        s
+    });
+    let start = std::time::Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if start.elapsed() >= RUN_LIMIT => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("claude did not finish in {}s", RUN_LIMIT.as_secs()));
+            }
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(200)),
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    vc::outcome(&reader.join().unwrap_or_default())
+}
+
+/// Pull the page's comments: a guarded claude run reads every thread, and
+/// each comment new to the voyage is kept once. Answers {new, threads}.
+#[tauri::command]
+pub async fn voyage_pull(slug: String) -> Result<Value, String> {
+    blocking(move || {
+        let v = crew_store::voyage::show(&slug, false).map_err(err)?.voyage;
+        if !v.hub_url.starts_with("https://claude.ai/") {
+            return Err("this voyage has no page on claude.ai yet: export it first".into());
+        }
+        let answer = run_guarded(&seamux_app::voyage_comments::pull_prompt(&v.hub_url), &[("VOYAGE_GUARD", "read"), ("VOYAGE_URL", &v.hub_url)])?;
+        let pulled = seamux_app::voyage_comments::parse_pulled(&answer)?;
+        let new = crew_store::voyage::pull(&slug, &pulled).map_err(err)?;
+        let ts = crew_store::voyage::threads(&slug).map_err(err)?;
+        Ok(json!({"new": new, "threads": ts.iter().map(|t| t.to_json()).collect::<Vec<_>>()}))
+    })
+    .await
+}
+
+/// Post the person's reply, as written, to a thread someone sent to Claude
+/// on the page. Only the person's Send calls this; the guard lets the run
+/// post nothing else.
+#[tauri::command]
+pub async fn voyage_reply(slug: String, thread: String, text: String) -> Result<Value, String> {
+    blocking(move || {
+        let text = text.trim().to_string();
+        if text.is_empty() || text.len() > 4000 {
+            return Err("a reply is 1 to 4000 characters".into());
+        }
+        let v = crew_store::voyage::show(&slug, false).map_err(err)?.voyage;
+        if !v.hub_url.starts_with("https://claude.ai/") {
+            return Err("this voyage has no page on claude.ai".into());
+        }
+        crew_store::voyage::can_reply(&slug, &thread).map_err(err)?;
+        let answer = run_guarded(
+            &seamux_app::voyage_comments::reply_prompt(&v.hub_url, &thread, &text),
+            &[("VOYAGE_GUARD", "reply"), ("VOYAGE_URL", &v.hub_url), ("VOYAGE_THREAD", &thread), ("VOYAGE_TEXT", &text)],
+        )?;
+        seamux_app::voyage_comments::posted(&answer).map_err(|why| format!("not posted: {why}"))?;
+        crew_store::voyage::replied(&slug, &thread, &text).map_err(err)?;
+        Ok(json!({"posted": true}))
+    })
+    .await
+}
+
 /// The workspaces the store knows, most recent first, for New voyage's
 /// feed: each directory and its name. At most 30.
 #[tauri::command]

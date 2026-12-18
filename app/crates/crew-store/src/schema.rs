@@ -49,7 +49,7 @@ CREATE TABLE IF NOT EXISTS voyages(
   slug TEXT NOT NULL UNIQUE, title TEXT NOT NULL,
   about TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL DEFAULT '',
-  hub_url TEXT NOT NULL DEFAULT '', exported_at TEXT);
+  hub_url TEXT NOT NULL DEFAULT '', exported_at TEXT, pulled_at TEXT);
 CREATE TABLE IF NOT EXISTS voyage_feeds(
   id INTEGER PRIMARY KEY,
   voyage_id INTEGER NOT NULL REFERENCES voyages(id) ON DELETE CASCADE,
@@ -73,6 +73,7 @@ CREATE TABLE IF NOT EXISTS voyage_threads(
   anchor TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL DEFAULT '', pulled_at TEXT NOT NULL DEFAULT '',
   reply TEXT NOT NULL DEFAULT '', reply_sent_at TEXT,
+  activated INTEGER NOT NULL DEFAULT 0, resolved INTEGER NOT NULL DEFAULT 0,
   UNIQUE(voyage_id, comment_id));
 ";
 
@@ -177,7 +178,9 @@ fn version(db: &Connection) -> i64 {
 ///    still there and the upsert sets `made` on the rows it finds. No row is
 ///    deleted, so history whose transcript is gone stays.
 /// 4  voyages: the voyages, voyage_feeds, voyage_items and voyage_threads
-///    tables (voyage.rs). Only new tables, which SCHEMA creates; no artifacts
+///    tables (voyage.rs). A thread's rows carry whether Claude may answer
+///    it (activated) and whether it is resolved; a voyage when it was last
+///    pulled. Only new tables, which SCHEMA creates; no artifacts
 ///    row or cursor changes. A binary from before reads a v4 store as its
 ///    own, since it returns early on any version at or above its own.
 pub fn migrate(db: &Connection) -> Result<()> {

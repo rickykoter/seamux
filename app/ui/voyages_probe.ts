@@ -3,7 +3,7 @@
 // check, where each item came from, and the voyage's lines. Node runs this
 // file as TypeScript.
 import {
-  ADDABLE, addSaid, feedSaid, findVoyage, listNote, recent, slugify, exportAsk, exportLine, mediaGroups, sizeOf, type ExportPreview,
+  ADDABLE, addSaid, feedSaid, findVoyage, listNote, recent, slugify, exportAsk, exportLine, mediaGroups, sizeOf, pullLine, wantsPull, pulledSaid, replyBlocked, threadTags, type ExportPreview,
   addsLine, ago, descLine, failingLine, fedCounts, feedLabel, itemMeta, mediaLine, pick, pills,
   scenarioCounts, sections, sourceLabel, verdictLine, type Feed, type Item, type Scenario, type Shown,
 } from "./voyages_model.ts";
@@ -146,6 +146,21 @@ ok("ago: steps", [ago("2026-12-18T11:59:30Z", NOW), ago("2026-12-18T11:55:00Z", 
   ok("line: on claude.ai", exportLine({ hub_url: "https://claude.ai/artifact/abc", exported_at: "2026-12-18T09:00:00Z" }, now) === "On claude.ai, last sent 3h ago.");
   ok("media: grouped by scenario", mediaGroups([{ name: "p/s1/shots/1.png", bytes: 1, video: false }, { name: "p/s1/shots/2.png", bytes: 1, video: false }, { name: "p/s1/c.webm", bytes: 1, video: true }, { name: "p/s2/1.png", bytes: 1, video: false }]).join(" | ") === "p s1: 2 screenshots and 1 recording | p s2: 1 screenshot");
   ok("size: KB and MB", sizeOf(1) === "1 KB" && sizeOf(1536 * 1024) === "1.5 MB");
+}
+
+// ---- came back: comments pulled from the page ------------------------------
+{
+  const now = Date.parse("2026-12-18T12:00:00Z");
+  ok("pull line: no page, nothing", pullLine({ hub_url: "" }, now) === "");
+  ok("pull line: not read", pullLine({ hub_url: "u", pulled_at: null }, now) === "Comments not read yet.");
+  ok("pull line: read", pullLine({ hub_url: "u", pulled_at: "2026-12-18T11:50:00Z" }, now) === "Comments read 10m ago.");
+  ok("auto pull: once after an export lands", wantsPull({ hub_url: "u", exported_at: "2026-12-18T11:00:00Z", pulled_at: null })
+    && wantsPull({ hub_url: "u", exported_at: "2026-12-18T11:00:00Z", pulled_at: "2026-12-18T10:00:00Z" })
+    && !wantsPull({ hub_url: "u", exported_at: "2026-12-18T11:00:00Z", pulled_at: "2026-12-18T11:01:00Z" })
+    && !wantsPull({ hub_url: "", exported_at: "2026-12-18T11:00:00Z", pulled_at: null }));
+  ok("pulled: counts", [pulledSaid(0), pulledSaid(1), pulledSaid(3)].join("|") === "No new comments|1 new comment|3 new comments");
+  ok("reply: only on a thread sent to Claude", replyBlocked({ activated: true }) === "" && replyBlocked({ activated: false }).startsWith("Claude can answer only"));
+  ok("tags", threadTags({ new: 2, activated: true, resolved: true }).join(", ") === "2 new, sent to Claude, resolved" && threadTags({ new: 0, activated: false, resolved: false }).length === 0);
 }
 
 let bad = 0;

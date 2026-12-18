@@ -1,8 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { say } from "./tuck";
 import {
-  addSaid, recent, addsLine, descLine, failingLine, fedCounts, feedLabel, itemMeta, KIND_WORD, mediaLine, pick, pills,
-  sections, verdictLine, exportAsk, exportLine, mediaGroups, type ExportPreview, type Item, type Listed, type SectionId, type Shown,
+  ago, addSaid, recent, addsLine, descLine, failingLine, fedCounts, feedLabel, itemMeta, KIND_WORD, mediaLine, pick, pills,
+  sections, verdictLine, exportAsk, exportLine, mediaGroups, pullLine, wantsPull, pulledSaid, replyBlocked, threadTags, type ExportPreview, type Thread, type Item, type Listed, type SectionId, type Shown,
 } from "./voyages_model";
 
 // The Voyages tab (⌘2): named groups of what sessions made, across sessions
@@ -211,6 +211,13 @@ export class VoyagesView {
   private ask: { slug: string; p: ExportPreview } | null = null;
   /** An export on its way to the terminal. */
   private sending = false;
+  /** The open voyage's threads from its page, as last read. */
+  private threads: Thread[] = [];
+  /** A pull running (by its voyage), and the voyages pulled on their own once this run. */
+  private pulling: string | null = null;
+  private autoPulled = new Set<string>();
+  /** A reply being written: its thread and text, kept across redraws. */
+  private replying: { slug: string; tid: string; text: string; sending: boolean } | null = null;
 
   /** main.ts: open a page of the intent server (a plan, a review, a chart's
    *  scenarios) in the Dock, beside the terminal working in `dir`. */
@@ -257,9 +264,12 @@ export class VoyagesView {
       this.slug = pick(this.list, this.slug);
       const want = this.slug;
       const v = want ? await invoke<Shown>("voyage_show", { slug: want }) : null;
+      const ts = v?.hub_url ? await invoke<Thread[]>("voyage_threads", { slug: v.slug }) : [];
       // Picked another while this one was read: drop it; the next read has it.
-      if (want === this.slug) this.shownV = v;
-      else this.again = true;
+      if (want === this.slug) {
+        this.shownV = v;
+        this.threads = ts;
+      } else this.again = true;
       this.failed = "";
     } catch (e) {
       this.failed = String(e);
@@ -272,6 +282,12 @@ export class VoyagesView {
       return this.read();
     }
     if (this.shown) this.draw();
+    // Once an export's page lands, read its comments once on its own.
+    const v = this.shownV;
+    if (v && this.shown && wantsPull(v) && !this.autoPulled.has(v.slug) && !this.pulling) {
+      this.autoPulled.add(v.slug);
+      void this.pull(v.slug, false);
+    }
   }
 
   private open(slug: string): void {
@@ -567,6 +583,127 @@ export class VoyagesView {
     const adds = addsLine(v.items);
     if (adds) feeds.append(h("p", "vy-quiet", adds));
     this.side.replaceChildren(feeds, this.exportBox(v));
+    if (v.hub_url) this.side.append(this.cameBack(v));
+  }
+
+  /** Came back: the page's comment threads, as text, with Pull, and a
+   *  reply on a thread someone sent to Claude, posted only on Send. */
+  private cameBack(v: Shown): HTMLElement {
+    const box = h("section", "vy-box vy-back");
+    box.setAttribute("aria-label", "Came back");
+    box.append(h("h3", "", "Came back"), h("p", "vy-quiet", pullLine(v, Date.now())));
+    const pulling = this.pulling === v.slug;
+    const pb = btn("vy-btn", pulling ? "Reading comments…" : "Pull comments", () => void this.pull(v.slug, true), "read the page's comments now");
+    pb.dataset.fk = "y:pull";
+    pb.disabled = pulling;
+    box.append(pb);
+    if (!this.threads.length) {
+      if (v.pulled_at) box.append(h("p", "vy-quiet", "No comments on the page yet."));
+      return box;
+    }
+    const now = Date.now();
+    for (const t of this.threads.slice(0, 30)) {
+      const th = h("article", `vy-thread${t.resolved ? " done" : ""}`);
+      const head = h("div", "vy-thread-h");
+      if (t.anchor) head.append(h("span", "vy-quiet", `on ${t.anchor}`));
+      for (const tag of threadTags(t)) head.append(h("span", `vy-tag${tag.endsWith("new") ? " new" : ""}`, tag));
+      th.append(head);
+      for (const c of t.comments) {
+        const row = h("div", "vy-comment");
+        row.append(h("div", "vy-comment-by", `${c.author || "someone"}${c.at ? ` · ${ago(c.at, now) || c.at}` : ""}`), h("div", "vy-comment-body", c.body));
+        th.append(row);
+      }
+      if (t.reply) th.append(h("p", "vy-quiet", `You replied: ${t.reply}`));
+      const blocked = replyBlocked(t);
+      const r = this.replying?.slug === v.slug && this.replying.tid === t.id ? this.replying : null;
+      if (blocked) {
+        const note = h("p", "vy-quiet", blocked);
+        const o = btn("vy-btn", "Open the page", () => void invoke("open_url", { url: v.hub_url }).catch((e) => say(String(e), undefined, true)));
+        o.dataset.fk = `y:o:${t.id}`;
+        th.append(note, o);
+      } else if (!r) {
+        const rb = btn("vy-btn", "Reply", () => {
+          this.replying = { slug: v.slug, tid: t.id, text: "", sending: false };
+          this.drawSide(v);
+          this.refocus(`y:t:${t.id}`);
+        }, "answer on the page, as Claude for you");
+        rb.dataset.fk = `y:r:${t.id}`;
+        th.append(rb);
+      } else {
+        const ta = h("textarea", "vy-input vy-reply") as HTMLTextAreaElement;
+        ta.value = r.text;
+        ta.rows = 3;
+        ta.maxLength = 4000;
+        ta.disabled = r.sending;
+        ta.setAttribute("aria-label", "Your reply");
+        ta.dataset.fk = `y:t:${t.id}`;
+        ta.addEventListener("input", () => { r.text = ta.value; });
+        const bar = h("div", "vy-form-bar");
+        const send = btn("vy-btn vy-pri", r.sending ? "Sending…" : "Send", () => void this.sendReply(v.slug, t.id), "posts on the page as Claude for you; only this text, to this thread");
+        send.dataset.fk = `y:s:${t.id}`;
+        send.disabled = r.sending;
+        const cancel = btn("vy-btn", "Cancel", () => {
+          this.replying = null;
+          this.drawSide(v);
+          this.refocus(`y:r:${t.id}`);
+        });
+        cancel.dataset.fk = `y:c:${t.id}`;
+        cancel.disabled = r.sending;
+        bar.append(send, cancel);
+        ta.addEventListener("keydown", (e) => {
+          if (e.key === "Escape") {
+            e.preventDefault();
+            e.stopPropagation();
+            cancel.click();
+          } else if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+            e.preventDefault();
+            send.click();
+          }
+        });
+        th.append(ta, h("p", "vy-quiet", "It shows on the page as Claude, for you."), bar);
+      }
+      box.append(th);
+    }
+    if (this.threads.length > 30) box.append(h("p", "vy-quiet", `and ${this.threads.length - 30} more threads on the page`));
+    return box;
+  }
+
+  /** Read the page's comments through the guarded run. `asked`: the person
+   *  pressed Pull, so the answer is said either way. */
+  private async pull(slug: string, asked: boolean): Promise<void> {
+    if (this.pulling) return;
+    this.pulling = slug;
+    if (this.shownV) this.drawSide(this.shownV);
+    try {
+      const r = await invoke<{ new: number; threads: Thread[] }>("voyage_pull", { slug });
+      if (this.slug === slug) this.threads = r.threads;
+      if (asked || r.new) say(pulledSaid(r.new));
+    } catch (e) {
+      say(`Comments not read: ${String(e)}`, undefined, true);
+    } finally {
+      this.pulling = null;
+      await this.read();
+    }
+  }
+
+  /** The person pressed Send on a reply: post it, as written, to that thread. */
+  private async sendReply(slug: string, tid: string): Promise<void> {
+    const r = this.replying;
+    if (!r || r.slug !== slug || r.tid !== tid || r.sending) return;
+    if (!r.text.trim()) return this.refocus(`y:t:${tid}`);
+    r.sending = true;
+    if (this.shownV) this.drawSide(this.shownV);
+    try {
+      await invoke("voyage_reply", { slug, thread: tid, text: r.text });
+      this.replying = null;
+      say("Replied on the page");
+    } catch (e) {
+      r.sending = false;
+      say(`Reply not sent: ${String(e)}`, undefined, true);
+    } finally {
+      await this.read();
+      this.refocus(this.replying ? `y:t:${tid}` : `y:r:${tid}`);
+    }
   }
 
   /** The Export box: where the voyage stands, and the ask before anything
