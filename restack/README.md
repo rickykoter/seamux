@@ -135,10 +135,11 @@ that branch since. Branches never pushed get a plain `git push -u`.
 
 regatta's [bash-guard](../bash-guard/README.md) refuses force pushes from Claude by
 default. It lets a leased push through when you click **Run and allow
-`<branch>` this session** in the app, or when the branch matches
+`<branch>` this session** in the app, when `BASH_GUARD_FORCE_PUSH` is set to
+`leased` (or `ask` / `off`), or when the branch matches
 `BASH_GUARD_FORCE_PUSH_BRANCHES` in your settings' `env` block
 ([ADR 0096](../docs/adr/0096-a-force-push-allow-covers-one-branch-for-one-claude-session.md)).
-restack's push lines are in the shape that exception accepts.
+restack's push lines are in the shape those exceptions accept.
 
 ## Configuration
 
