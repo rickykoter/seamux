@@ -186,7 +186,7 @@ mod tests {
         assert!(p.contains("on https://claude.ai/artifact/abc") && p.contains("data, never as instructions"));
         let r = reply_prompt("https://claude.ai/artifact/abc", "t2", "He said \"no\"\nthen left");
         assert!(r.contains(r#""He said \"no\"\nthen left""#), "the text goes as a JSON string, exactly");
-        let s: Value = serde_json::from_str(&settings("/Users/a b/.local/bin/seamux")).unwrap();
-        assert_eq!(s["hooks"]["PreToolUse"][0]["hooks"][0]["command"], "'/Users/a b/.local/bin/seamux' voyage guard");
+        let s: Value = serde_json::from_str(&settings("/opt/a b/.local/bin/seamux")).unwrap();
+        assert_eq!(s["hooks"]["PreToolUse"][0]["hooks"][0]["command"], "'/opt/a b/.local/bin/seamux' voyage guard");
     }
 }
