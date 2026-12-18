@@ -99,6 +99,37 @@ export const WORKSPACES = [
 export const byKey = Object.fromEntries(WORKSPACES.map((w) => [w.key, w]));
 export const treeOf = (w) => `${TREES}/${w.title}`;
 
+/** The demo's voyages (plan voyages), as the Voyages tab reads them. Items
+ *  name the Wake rows mock.js numbers; a feed names a workspace by key, and
+ *  brings that workspace's plans, reviews, charts and artifacts. `removed`
+ *  rows a feed brought and the person took out stay out. `kept` is an item
+ *  whose row is gone: it shows from its snapshot. */
+export const VOYAGES = [
+  {
+    slug: "coupon-codes",
+    title: "Coupon codes at checkout",
+    about: "Taking coupon codes at checkout, from the API to the error copy.",
+    createdMin: 120,
+    feeds: [{ kind: "session", key: "api", min: 118 }],
+    hand: [{ row: 8, source: "wake", min: 50 }],
+    removed: [24],
+    kept: [{
+      kind: "artifact", key: "api", min: 100, source: "chat",
+      title: "How checkout takes a coupon code", locator: "https://claude.ai/public/artifacts/demo-coupon-explainer",
+    }],
+  },
+  {
+    slug: "search-reindex",
+    title: "Search reindex",
+    about: "",
+    createdMin: 60 * 21,
+    feeds: [{ kind: "workspace", key: "search", min: 60 * 21 }],
+    hand: [],
+    removed: [],
+    kept: [],
+  },
+];
+
 /** The question checkout-flow's agent is waiting on. */
 export const QUESTION = {
   question: "Should expired codes return 422 or 400?",

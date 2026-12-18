@@ -11,7 +11,7 @@ import {
 } from "./bosun_model";
 
 // The Bosun (crates/crew-core/src/bosun): one long-running, read-only
-// Claude over the code root. Its ⌘4 tab is a rail of past answers beside
+// Claude over the code root. Its ⌘5 tab is a rail of past answers beside
 // its terminal; a card opens in a reading pane over the terminal. ⌘B drops
 // the same terminal down over any view. There is one TermSlot, moved
 // between the two, so only one tmux client ever types into the Bosun. The
@@ -115,7 +115,7 @@ const SEND_MS = 15000;
 /** After an answer lands and the rail moves, how long a click on it is held back (it may have been aimed at the card that moved). */
 const SETTLE_MS = 600;
 
-/** The ⌘4 tab and the ⌘B drop-down: one Bosun, two places to see it. */
+/** The ⌘5 tab and the ⌘B drop-down: one Bosun, two places to see it. */
 export class BosunView {
   /** Told when the drop-down opens or closes (main.ts keeps no state of its own). */
   onDrop: (open: boolean) => void = () => {};
@@ -273,9 +273,9 @@ export class BosunView {
     this.drop.setAttribute("aria-label", "The Bosun");
     this.drop.hidden = true;
     this.dim.hidden = true;
-    const answers = button("bosun-drop-btn", "", "Show the Bosun's answers (⌘4)");
+    const answers = button("bosun-drop-btn", "", "Show the Bosun's answers (⌘5)");
     this.dropNew.hidden = true;
-    answers.append(document.createTextNode("Answers"), this.dropNew, el("kbd", "", "⌘4"));
+    answers.append(document.createTextNode("Answers"), this.dropNew, el("kbd", "", "⌘5"));
     answers.addEventListener("click", () => this.onAnswers());
     const close = button("bosun-drop-btn bosun-drop-x", "", "Put the Bosun away (Esc or ⌘B). ⇧Esc sends Esc to the Bosun");
     close.append(el("kbd", "", "Esc"), icon("x"));
@@ -283,7 +283,7 @@ export class BosunView {
     this.dropHead.append(this.mark(), el("span", "bosun-name", "Bosun"), this.stateEl(), el("span", "bosun-root"), this.viewBtn(), answers, close);
     this.drop.append(this.dropHead, this.dropHost);
     // Esc puts the drop-down away before the terminal sees it: a glance
-    // should never cancel the Bosun's turn. On the ⌘4 tab Esc stays the Bosun's.
+    // should never cancel the Bosun's turn. On the ⌘5 tab Esc stays the Bosun's.
     this.drop.addEventListener(
       "keydown",
       (e) => {
@@ -476,7 +476,7 @@ export class BosunView {
         state === "working" ? "Bosun: working" : state === "needs_input" ? "Bosun: needs you" : fresh ? `Bosun: ${n} new answer${n === 1 ? "" : "s"}` : "";
       if (said) tab.setAttribute("aria-label", said);
       else tab.removeAttribute("aria-label");
-      tab.title = `${said || "Bosun (⌘4)"} · ⌘B drops it over any tab`;
+      tab.title = `${said || "Bosun (⌘5)"} · ⌘B drops it over any tab`;
     }
     // The drop-down's Answers button counts them too.
     this.dropNew.textContent = this.fresh.size ? `${this.fresh.size} new` : "";
@@ -637,7 +637,7 @@ export class BosunView {
     if (!s.tmux) {
       this.note.append(
         el("p", "bosun-note-t", "The Bosun needs the tmux backend."),
-        el("p", "", `It runs on the app's own tmux sessions, and this app is on ${s.backend || "another backend"}. ${this.dropOpen ? "Its past answers are on the Bosun tab (⌘4)." : "Its past answers still show on the left."}`),
+        el("p", "", `It runs on the app's own tmux sessions, and this app is on ${s.backend || "another backend"}. ${this.dropOpen ? "Its past answers are on the Bosun tab (⌘5)." : "Its past answers still show on the left."}`),
       );
       const how = el("p", "bosun-note-how");
       how.append("To run it, start the app on the tmux backend: ", el("code", "", "SEAMUX_BACKEND=tmux"), ".");

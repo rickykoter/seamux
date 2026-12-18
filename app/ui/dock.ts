@@ -329,6 +329,19 @@ export class DockView {
     if (ws) this.select(ws, true, "any", pane);
   }
 
+  /** Another view (Voyages) opens an intent-server page in the side
+   *  column, beside the terminal working in `dir`. */
+  openPage(p: { path: string; title: string; dir: string }): void {
+    this.sheet.leaveFull();
+    void this.sheet.open({ path: p.path, title: p.title, dir: p.dir });
+  }
+
+  /** Another view opens a local web page (a chart's studio) in the side column. */
+  openWeb(url: string, dir: string): void {
+    this.sheet.leaveFull();
+    this.sheet.openWeb(url, { dir });
+  }
+
   /** ⌘[ and ⌘]: back and forward in the side column. */
   travel(by: 1 | -1): void {
     this.sheet.travel(by);

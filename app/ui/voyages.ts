@@ -1,0 +1,320 @@
+import { invoke } from "@tauri-apps/api/core";
+import { say } from "./tuck";
+import {
+  addsLine, descLine, failingLine, fedCounts, feedLabel, itemMeta, KIND_WORD, mediaLine, pick, pills,
+  sections, verdictLine, type Item, type Listed, type SectionId, type Shown,
+} from "./voyages_model";
+
+// The Voyages tab (⌘2): named groups of what sessions made, across sessions
+// and workspaces, kept on this machine (crew-store's voyages; plan voyages).
+// A rail of voyages on the left, the picked one in the middle by section
+// (Charts and artifacts, Plans and reviews, Scenarios with each plan's
+// verdicts), and a side rail with its feeds and adds and its export.
+// An item opens the way its Wake row does (wake_open), in the Dock.
+
+const SVG = "http://www.w3.org/2000/svg";
+/** How often the open voyage is read while the tab shows: its feeds bring new rows in. */
+const EVERY = 15_000;
+
+function h<K extends keyof HTMLElementTagNameMap>(tag: K, cls = "", text = ""): HTMLElementTagNameMap[K] {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text) e.textContent = text;
+  return e;
+}
+
+function btn(cls: string, text: string, fn: () => void, title = ""): HTMLButtonElement {
+  const b = h("button", cls, text);
+  b.type = "button";
+  if (title) b.title = title;
+  b.addEventListener("click", fn);
+  return b;
+}
+
+/** A small drawn mark, 16 by 16: a sail for a voyage, and one per kind. */
+function icon(kind: "voyage" | Item["kind"] | "pass" | "fail"): SVGSVGElement {
+  const svg = document.createElementNS(SVG, "svg");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("aria-hidden", "true");
+  svg.classList.add("vy-ic", `vy-ic-${kind}`);
+  const d: Record<string, string> = {
+    voyage: "M8 2v9M8 2 3.5 10H8M8 3.5 12 10H8M2.5 12.5h11l-1.5 1.5h-8z",
+    chart: "M2.5 2.5h11v11h-11zM2.5 6h11M6 6v7.5",
+    artifact: "M4 1.5h5.5L12.5 4.5v10h-8.5zM9.5 1.5v3h3",
+    plan: "M3 3.5h10M3 8h10M3 12.5h6M1.2 3.5h.1M1.2 8h.1M1.2 12.5h.1",
+    review: "M2 3h12v8H6l-3 2.5V11H2z",
+    pass: "M3.5 8.5 6.5 11.5 12.5 5",
+    fail: "M4 4l8 8M12 4l-8 8",
+  };
+  const p = document.createElementNS(SVG, "path");
+  p.setAttribute("d", d[kind]);
+  svg.append(p);
+  return svg;
+}
+
+export class VoyagesView {
+  private rail = h("nav", "vy-rail");
+  private main = h("main", "vy-main");
+  private side = h("aside", "vy-side");
+  private list: Listed[] = [];
+  private shownV: Shown | null = null;
+  private slug: string | null = (() => {
+    try { return localStorage.getItem("voyages.open"); } catch { return null; }
+  })();
+  private filter: "all" | SectionId = "all";
+  private shown = false;
+  private timer: number | undefined;
+  private reading = false;
+  private failed = "";
+  /** The list has been read once (or failed): an empty rail is then the answer, not a wait. */
+  private loaded = false;
+
+  /** main.ts: open a page of the intent server (a plan, a review, a chart's
+   *  scenarios) in the Dock, beside the terminal working in `dir`. */
+  onOpenPage: (p: { path: string; title: string; dir: string }) => void = () => {};
+  /** main.ts: open a local web page (a chart's studio) in the Dock. */
+  onOpenWeb: (url: string, dir: string) => void = () => {};
+
+  constructor(private root: HTMLElement) {
+    this.rail.setAttribute("aria-label", "Voyages");
+    this.main.tabIndex = -1;
+    root.append(this.rail, this.main, this.side);
+  }
+
+  /** main.ts: the tab was selected. Keys go to the picked voyage in the rail. */
+  focusMain(): boolean {
+    // Until the first read draws the rail, say no: main.ts asks again.
+    const b = this.rail.querySelector<HTMLElement>(".vy-v.on") ?? (this.loaded ? this.main : null);
+    if (!b) return false;
+    b.focus();
+    return document.activeElement === b;
+  }
+
+  setShown(on: boolean): void {
+    window.clearInterval(this.timer);
+    this.timer = undefined;
+    this.shown = on;
+    if (!on) return;
+    if (!this.list.length && !this.failed) this.drawLoading();
+    void this.read();
+    this.timer = window.setInterval(() => void this.read(), EVERY);
+  }
+
+  /** Read the list and the open voyage, then draw. */
+  async read(): Promise<void> {
+    if (this.reading) return;
+    this.reading = true;
+    try {
+      this.list = await invoke<Listed[]>("voyage_list");
+      this.slug = pick(this.list, this.slug);
+      this.shownV = this.slug ? await invoke<Shown>("voyage_show", { slug: this.slug }) : null;
+      this.failed = "";
+    } catch (e) {
+      this.failed = String(e);
+    } finally {
+      this.reading = false;
+      this.loaded = true;
+    }
+    if (this.shown) this.draw();
+  }
+
+  private open(slug: string): void {
+    if (slug === this.slug) return;
+    this.slug = slug;
+    this.filter = "all";
+    try { localStorage.setItem("voyages.open", slug); } catch { /* private mode */ }
+    this.shownV = null;
+    void this.read();
+  }
+
+  private drawLoading(): void {
+    this.main.replaceChildren(h("p", "vy-quiet", "Reading voyages…"));
+  }
+
+  private draw(): void {
+    // Keep the focused rail button focused across a redraw.
+    const had = (document.activeElement as HTMLElement | null)?.dataset?.slug;
+    this.drawRail();
+    if (had) this.rail.querySelector<HTMLElement>(`[data-slug="${CSS.escape(had)}"]`)?.focus();
+    if (this.failed) {
+      this.main.replaceChildren(h("p", "vy-quiet vy-bad", `Voyages can't be read: ${this.failed}`));
+      this.side.replaceChildren();
+      return;
+    }
+    if (!this.shownV) {
+      this.drawEmpty();
+      return;
+    }
+    this.drawMain(this.shownV);
+    this.drawSide(this.shownV);
+  }
+
+  private drawRail(): void {
+    const head = h("div", "vy-rail-h", "Voyages");
+    const ul = h("ul", "vy-list");
+    for (const v of this.list) {
+      const li = h("li");
+      const b = btn(`vy-v${v.slug === this.slug ? " on" : ""}`, "", () => this.open(v.slug));
+      b.dataset.slug = v.slug;
+      if (v.slug === this.slug) b.setAttribute("aria-current", "true");
+      const name = h("span", "vy-v-name", v.title);
+      const n = h("small", "vy-v-n", String(v.items));
+      n.title = `${v.items} item${v.items === 1 ? "" : "s"}${v.feeds ? `, ${v.feeds} feed${v.feeds === 1 ? "" : "s"}` : ""}`;
+      b.append(icon("voyage"), name, n);
+      li.append(b);
+      ul.append(li);
+    }
+    // Up and Down move between voyages, as a list does.
+    ul.addEventListener("keydown", (e) => {
+      if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+      const bs = [...ul.querySelectorAll<HTMLButtonElement>(".vy-v")];
+      const i = bs.indexOf(document.activeElement as HTMLButtonElement);
+      const j = Math.max(0, Math.min(bs.length - 1, i + (e.key === "ArrowDown" ? 1 : -1)));
+      if (bs[j]) {
+        e.preventDefault();
+        bs[j].focus();
+        bs[j].click();
+      }
+    });
+    this.rail.replaceChildren(head, ul);
+  }
+
+  private drawEmpty(): void {
+    const box = h("div", "vy-empty");
+    box.append(
+      icon("voyage"),
+      h("h1", "", "No voyages yet"),
+      h("p", "", "A voyage gathers what sessions made (charts, claude.ai pages, plans with their scenario verdicts, and reviews) across sessions and workspaces, on this machine."),
+      h("p", "vy-quiet", "Start one from a terminal:"),
+      h("code", "vy-code", "seamux voyage new \"Chat search\" --workspace ."),
+    );
+    this.main.replaceChildren(box);
+    this.side.replaceChildren();
+  }
+
+  private drawMain(v: Shown): void {
+    const now = Date.now();
+    const top = h("header", "vy-head");
+    top.append(h("h1", "vy-title", v.title));
+    const desc = descLine(v);
+    if (desc) top.append(h("p", "vy-desc", desc));
+    const bar = h("div", "vy-pills");
+    bar.setAttribute("role", "toolbar");
+    bar.setAttribute("aria-label", "Show");
+    for (const p of pills(v.items)) {
+      const b = btn(`vy-pill${this.filter === p.id ? " on" : ""}`, p.label, () => {
+        this.filter = p.id;
+        this.drawMain(v);
+      });
+      b.setAttribute("aria-pressed", String(this.filter === p.id));
+      bar.append(b);
+    }
+    if (v.items.length) top.append(bar);
+    const body: HTMLElement[] = [top];
+    const secs = sections(v.items).filter((s) => this.filter === "all" || s.id === this.filter);
+    if (!v.items.length) {
+      body.push(h("p", "vy-quiet", v.feeds.length
+        ? "Nothing here yet. Its feeds bring charts, claude.ai pages, plans and reviews in as their sessions make them."
+        : "Nothing here yet. Add items from the CLI with seamux voyage add, or feed it a session or workspace."));
+    }
+    for (const s of secs) {
+      const sec = h("section", `vy-sec vy-sec-${s.id}`);
+      sec.setAttribute("aria-label", s.title);
+      sec.append(h("h2", "vy-sh", s.title));
+      if (s.id === "scenarios") {
+        for (const p of s.items) sec.append(this.scenarioBlock(p));
+      } else {
+        const ul = h("ul", s.id === "made" ? "vy-grid" : "vy-rows");
+        for (const it of s.items) ul.append(this.itemRow(it, now, s.id === "made"));
+        sec.append(ul);
+      }
+      body.push(sec);
+    }
+    this.main.replaceChildren(...body);
+  }
+
+  /** One item: its kind, its title (which opens it), and its line. */
+  private itemRow(it: Item, now: number, tile: boolean): HTMLLIElement {
+    const li = h("li", `vy-item${tile ? " vy-tile" : ""}${it.gone ? " gone" : ""}`);
+    li.dataset.kind = it.kind;
+    const kind = h("span", "vy-kind");
+    kind.append(icon(it.kind), document.createTextNode(KIND_WORD[it.kind]));
+    const title = btn("vy-open", it.title || it.locator, () => void this.openItem(it), it.gone && !it.url ? "Its row is gone: this shows what was kept" : "Open");
+    const meta = h("span", "vy-meta", itemMeta(it, now));
+    const line = h("div", "vy-item-h");
+    line.append(kind, title);
+    if (it.kind === "plan" && it.scenarios?.items.length) {
+      const bad = it.scenarios.items.filter((s) => !s.pass).length;
+      line.append(h("span", `vy-badge ${bad ? "bad" : "good"}`, bad ? `${bad} failing` : "scenarios pass"));
+    }
+    li.append(line, meta);
+    return li;
+  }
+
+  /** A plan's scenarios: one tile each, with its verdict, its failing
+   *  checks and the media its run kept. */
+  private scenarioBlock(p: Item): HTMLElement {
+    const box = h("div", "vy-scen");
+    const head = h("div", "vy-scen-h");
+    head.append(icon("plan"), btn("vy-open", p.title || p.locator, () => void this.openItem(p)));
+    const all = btn("vy-btn", "Open the verdicts", () => void this.openItem(p, "scenarios"), "This plan's scenarios page, with each recording and shot");
+    head.append(all);
+    box.append(head);
+    const grid = h("ul", "vy-grid");
+    for (const s of p.scenarios?.items ?? []) {
+      const li = h("li", `vy-tile vy-sc ${s.pass ? "pass" : "fail"}`);
+      const t = h("div", "vy-item-h");
+      const pill = h("span", `vy-verdict ${s.pass ? "good" : "bad"}`);
+      pill.append(icon(s.pass ? "pass" : "fail"), document.createTextNode(verdictLine(s)));
+      t.append(h("span", "vy-sc-t", s.title), pill);
+      li.append(t);
+      for (const f of s.failing) li.append(h("p", "vy-fail", failingLine(f)));
+      // The judge's own words on a failure: what it saw.
+      if (!s.pass && s.reason) li.append(h("p", "vy-why", s.reason));
+      const m = mediaLine(s);
+      if (m) li.append(h("span", "vy-meta", m));
+      grid.append(li);
+    }
+    box.append(grid);
+    return box;
+  }
+
+  private drawSide(v: Shown): void {
+    const feeds = h("section", "vy-box");
+    feeds.setAttribute("aria-label", "Feeds and adds");
+    feeds.append(h("h3", "", "Feeds and adds"));
+    const counts = fedCounts(v.feeds, v.items);
+    if (!v.feeds.length) feeds.append(h("p", "vy-quiet", "No feeds: items join by hand."));
+    for (const f of v.feeds) {
+      const l = feedLabel(f);
+      const row = h("div", `vy-feed${l.on ? "" : " off"}`);
+      row.append(h("span", "vy-mono", l.what), h("span", "vy-quiet", `${l.kind} · ${l.on ? "feeds" : "stopped"} · ${counts.get(f.id) ?? 0}`));
+      row.title = f.value;
+      feeds.append(row);
+    }
+    const adds = addsLine(v.items);
+    if (adds) feeds.append(h("p", "vy-quiet", adds));
+    const ex = h("section", "vy-box");
+    ex.setAttribute("aria-label", "Export");
+    ex.append(h("h3", "", "Export"));
+    ex.append(h("p", "vy-quiet", v.hub_url ? `Exported to ${v.hub_url}` : "Not exported. It stays on this machine."));
+    this.side.replaceChildren(feeds, ex);
+  }
+
+  /** Open an item the way its Wake row opens: a page in the Dock, a chart's
+   *  studio, or the browser. A gone row opens its link if it had one. */
+  private async openItem(it: Item, sub = ""): Promise<void> {
+    try {
+      if (it.row_id == null) {
+        if (it.url) return void (await invoke("open_url", { url: it.url }));
+        return say(`${it.title || it.locator}: its row is gone, and it had no link`);
+      }
+      const o = await invoke<{ sheet: string | null; web?: string | null; detail: string }>("wake_open", { id: it.row_id, sub, here: true });
+      if (o.sheet) this.onOpenPage({ path: o.sheet, title: it.title || it.locator, dir: it.ws });
+      else if (o.web) this.onOpenWeb(o.web, it.ws);
+      else if (o.detail) say(o.detail);
+    } catch (e) {
+      say(String(e), undefined, true);
+    }
+  }
+}

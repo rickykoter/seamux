@@ -13,12 +13,13 @@ export type Tab = {
   missing?: string;
 };
 
-/** The views, in the strip, Command-1 to Command-4. The Wake is no view
+/** The views, in the strip, Command-1 to Command-5. The Wake is no view
  *  of its own: each workspace's is beside its terminal in the Dock (⌘E),
  *  with a picker for any other's, so one word means one place. The Bosun
  *  (bosun.ts) also drops down over any view with ⌘B. */
 export const TABS: Tab[] = [
   { id: "dock", label: "Dock" },
+  { id: "voyages", label: "Voyages" },
   { id: "review", label: "Lookout" },
   { id: "radar", label: "Radar" },
   { id: "bosun", label: "Bosun" },

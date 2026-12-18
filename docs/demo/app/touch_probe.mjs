@@ -519,7 +519,7 @@ export async function touchChecks(url) {
     for (const key of Object.keys(KNOWN)) if (!small.has(key)) fail.push(`targets: ${key} takes 44px now: delete it from KNOWN in touch_probe.mjs`);
     await page.setViewportSize({ width: 1100, height: 800 });
     await load(page, url);
-    for (const tab of ["Dock", "Lookout", "Radar", "Bosun"]) {
+    for (const tab of ["Dock", "Voyages", "Lookout", "Radar", "Bosun"]) {
       const view = tab.toLowerCase();
       await page.locator("#strip .tab", { hasText: tab }).first().click();
       await page.waitForTimeout(800);

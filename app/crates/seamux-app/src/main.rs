@@ -133,6 +133,8 @@ macro_rules! handlers {
             crate::wake_app::wake_plans,
             crate::wake_app::wake_charts,
             crate::wake_app::wake_open,
+            crate::voyage_app::voyage_list,
+            crate::voyage_app::voyage_show,
             crate::wake_app::wake_keep,
             crate::wake_app::wake_publish,
             crate::wake_app::home_dir,
@@ -218,6 +220,7 @@ mod stop_app;
 mod sync_watch;
 mod tuck_app;
 mod views_app;
+mod voyage_app;
 mod wake_app;
 mod wall_app;
 

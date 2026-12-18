@@ -1,0 +1,227 @@
+// The Voyages tab's logic, with no DOM: the shapes voyage_list and
+// voyage_show answer (crates/seamux-app/src/voyage_app.rs over
+// crew_store::voyage), the sections a voyage's items fall into, a plan's
+// scenario verdict line, and where each item came from. voyages_probe.ts
+// runs it in Node.
+
+/** One voyage in the rail (voyage_list). */
+export type Listed = {
+  slug: string;
+  title: string;
+  about: string;
+  created_at: string;
+  updated_at: string;
+  hub_url: string;
+  exported_at: string | null;
+  items: number;
+  feeds: number;
+};
+
+/** One scenario of a plan's last verdict (voyage_app.rs scenarios_in). */
+export type Scenario = {
+  id: string;
+  title: string;
+  score: number | null;
+  pass: boolean;
+  met: number | null;
+  of: number | null;
+  failing: { label: string; cause: string }[];
+  reason: string;
+  video: boolean;
+  shots: number;
+};
+
+export type Scenarios = { at: string; pass: boolean; full: boolean; threshold: number; items: Scenario[] };
+
+export type Kind = "artifact" | "chart" | "plan" | "review";
+
+/** One item (crew_store::voyage::Item::to_json, with what voyage_app adds). */
+export type Item = {
+  id: number;
+  /** The store row's id while it is still there; null once it is gone. */
+  row_id: number | null;
+  ws: string;
+  kind: Kind;
+  locator: string;
+  title: string;
+  path: string;
+  url: string;
+  branch: string;
+  session_id: string;
+  created_at: string;
+  updated_at: string;
+  source: string;
+  added_at: string;
+  removed_at: string | null;
+  /** The row is gone: the item shows from its snapshot. */
+  gone: boolean;
+  scenarios?: Scenarios;
+  chart?: { status: string; decision: string; chosen: string | null; versions: number };
+};
+
+export type Feed = { id: number; kind: "session" | "workspace"; value: string; started_at: string; stopped_at: string | null };
+
+export type Shown = Omit<Listed, "items" | "feeds"> & { feeds: Feed[]; items: Item[] };
+
+export type SectionId = "made" | "plans" | "scenarios";
+export type Section = { id: SectionId; title: string; items: Item[] };
+
+/** The page's sections, in order: Charts and artifacts, Plans and reviews,
+ *  and Scenarios (each plan whose last verdict has scores). An empty
+ *  section is left out. A plan with scenarios shows in both: its row under
+ *  Plans and reviews, its verdicts under Scenarios. */
+export function sections(items: Item[]): Section[] {
+  const made = items.filter((i) => i.kind === "chart" || i.kind === "artifact");
+  const plans = items.filter((i) => i.kind === "plan" || i.kind === "review");
+  const scen = items.filter((i) => i.kind === "plan" && (i.scenarios?.items.length ?? 0) > 0);
+  const out: Section[] = [
+    { id: "made", title: "Charts and artifacts", items: made },
+    { id: "plans", title: "Plans and reviews", items: plans },
+    { id: "scenarios", title: "Scenarios", items: scen },
+  ];
+  return out.filter((s) => s.items.length > 0);
+}
+
+/** How many scenarios across a voyage's plans, and how many fail. */
+export function scenarioCounts(items: Item[]): { total: number; failing: number } {
+  let total = 0, failing = 0;
+  for (const i of items) {
+    for (const s of i.scenarios?.items ?? []) {
+      total++;
+      if (!s.pass) failing++;
+    }
+  }
+  return { total, failing };
+}
+
+/** The filter pills' words: "All 12", "Charts and artifacts 5", ..., "Scenarios 4 · 1 failing". */
+export function pills(items: Item[]): { id: "all" | SectionId; label: string }[] {
+  const out: { id: "all" | SectionId; label: string }[] = [{ id: "all", label: `All ${items.length}` }];
+  for (const s of sections(items)) {
+    if (s.id === "scenarios") {
+      const c = scenarioCounts(items);
+      out.push({ id: s.id, label: `Scenarios ${c.total}${c.failing ? ` · ${c.failing} failing` : ""}` });
+    } else out.push({ id: s.id, label: `${s.title} ${s.items.length}` });
+  }
+  return out;
+}
+
+/** "pass · 7 of 7 checks", "fail · 6 of 7 checks", or a free scenario's
+ *  score: "pass · 0.92". */
+export function verdictLine(s: Scenario): string {
+  const word = s.pass ? "pass" : "fail";
+  if (s.of != null && s.of > 0 && s.met != null) return `${word} · ${s.met} of ${s.of} checks`;
+  if (s.score != null) return `${word} · ${s.score.toFixed(2)}`;
+  return word;
+}
+
+const CAUSES: Record<string, string> = {
+  unscored: "the judge did not score it",
+  unbacked: "claimed with no evidence kept",
+};
+
+/** A failing check as one line: its label, then why, when the judge said. */
+export function failingLine(f: { label: string; cause: string }): string {
+  const why = CAUSES[f.cause] ?? f.cause;
+  return why ? `${f.label} — ${why}` : f.label;
+}
+
+/** The media a scenario's run kept, in words: "recording · 3 shots". */
+export function mediaLine(s: Scenario): string {
+  const parts: string[] = [];
+  if (s.video) parts.push("recording");
+  if (s.shots > 0) parts.push(`${s.shots} shot${s.shots === 1 ? "" : "s"}`);
+  return parts.join(" · ");
+}
+
+/** A path's last part: a workspace's name. */
+export function base(p: string): string {
+  const t = p.replace(/\/+$/, "");
+  return t.slice(t.lastIndexOf("/") + 1) || t;
+}
+
+/** A session id short enough to read: its first 8 characters. */
+export const shortSession = (id: string) => (id.length > 8 ? id.slice(0, 8) : id);
+
+/** Where an item came from, in words. A feed's source is
+ *  "feed:<kind>:<value>"; a hand add's is where it was made. */
+export function sourceLabel(source: string): string {
+  const m = /^feed:(session|workspace):(.*)$/.exec(source);
+  if (m) return m[1] === "session" ? `session ${shortSession(m[2])}` : `workspace ${base(m[2])}`;
+  switch (source) {
+    case "wake": return "the Wake";
+    case "chat": return "a chat";
+    case "tab": return "this tab";
+    case "cli": return "the CLI";
+    case "": return "unknown";
+    default: return source;
+  }
+}
+
+/** The side rail's adds line: hand adds counted by where they were made,
+ *  "2 from the Wake · 1 from the CLI". Feeds are listed apart. */
+export function addsLine(items: Item[]): string {
+  const n = new Map<string, number>();
+  for (const i of items) {
+    if (i.source.startsWith("feed:")) continue;
+    const k = sourceLabel(i.source);
+    n.set(k, (n.get(k) ?? 0) + 1);
+  }
+  return [...n.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([k, c]) => `${c} from ${k}`).join(" · ");
+}
+
+/** A feed in words: "session 4f2a91c0" or "workspace chat-search", and whether it still runs. */
+export function feedLabel(f: Feed): { what: string; kind: string; on: boolean } {
+  return { what: f.kind === "session" ? shortSession(f.value) : base(f.value), kind: f.kind, on: !f.stopped_at };
+}
+
+/** How many items each feed brought, keyed by feed id. */
+export function fedCounts(feeds: Feed[], items: Item[]): Map<number, number> {
+  const out = new Map<number, number>();
+  for (const f of feeds) out.set(f.id, items.filter((i) => i.source === `feed:${f.kind}:${f.value}`).length);
+  return out;
+}
+
+/** The voyage's description line under its title: its about text, then
+ *  where it is fed from. */
+export function descLine(v: Shown): string {
+  const on = v.feeds.filter((f) => !f.stopped_at).map((f) => (f.kind === "session" ? `session ${shortSession(f.value)}` : `workspace ${base(f.value)}`));
+  const fed = on.length ? `Fed from ${on.join(" and ")}.` : "";
+  return [v.about.trim(), fed].filter(Boolean).join(" ");
+}
+
+/** An item's second line: where it came from, how old it is, and what
+ *  says it is gone. */
+export function itemMeta(i: Item, now: number): string {
+  const parts: string[] = [];
+  if (i.kind === "chart" && i.chart?.chosen) parts.push(`picked ${i.chart.chosen}`);
+  else if (i.kind === "chart" && i.chart?.status) parts.push(i.chart.status);
+  if (i.kind === "artifact") parts.push("claude.ai");
+  if (i.branch) parts.push(i.branch);
+  const t = ago(i.updated_at || i.created_at, now);
+  if (t) parts.push(t);
+  parts.push(`from ${sourceLabel(i.source)}`);
+  if (i.gone) parts.push("kept from its snapshot");
+  return parts.join(" · ");
+}
+
+/** "just now", "5m ago", "3h ago", "2d ago", or "" for no time. */
+export function ago(iso: string, now: number): string {
+  const t = Date.parse(iso);
+  if (!iso || Number.isNaN(t)) return "";
+  const s = Math.max(0, Math.round((now - t) / 1000));
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
+  return `${Math.floor(s / 86400)}d ago`;
+}
+
+/** The kind's word on an item's tag. */
+export const KIND_WORD: Record<Kind, string> = { artifact: "artifact", chart: "chart", plan: "plan", review: "review" };
+
+/** Which voyage the tab shows: the one asked for while it exists, else the
+ *  first in the list (the most recently changed), else none. */
+export function pick(list: Listed[], want: string | null): string | null {
+  if (want && list.some((v) => v.slug === want)) return want;
+  return list[0]?.slug ?? null;
+}

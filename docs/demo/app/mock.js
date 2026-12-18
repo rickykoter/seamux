@@ -33,7 +33,7 @@
 // window.__seamuxDemo.opened lists what the app asked to open elsewhere
 // (open_url, open_in_editor, open_away).
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
-import { QUESTION, HOME, REPO, TREES, GH, WORKSPACES, byKey, treeOf, HELD_UI, HELD_DOCS, boardCast } from "./world.mjs";
+import { QUESTION, HOME, REPO, TREES, GH, WORKSPACES, byKey, treeOf, HELD_UI, HELD_DOCS, VOYAGES, boardCast } from "./world.mjs";
 import { FakeClaude } from "./scrollclaude.mjs";
 // A chat pane's events, as crew-core's chat::model made them from recorded
 // claude sessions (app/crates/crew-core/tests/fixtures/chat): the chat
@@ -583,6 +583,78 @@ function wakeRows() {
     .sort((a, b) => b._at - a._at);
 }
 const strip = ({ _ws, _at, ...r }) => r;
+
+// The Voyages tab (voyage_app.rs over crew_store::voyage), from the world's
+// VOYAGES: a feed brings its workspace's (or session's) rows of the four
+// kinds, a removed row stays out, and a kept item shows from its snapshot.
+const VOYAGE_KINDS = ["artifact", "chart", "plan", "review"];
+// demo-coupons' last full verdict, as voyage_app.rs scenarios_in reads it
+// (the titles and scores wake_plans gives, with each check's label).
+const VOYAGE_SCENARIOS = {
+  "demo-coupons": {
+    at: iso(ago(25)), pass: false, full: true, threshold: 0.8,
+    items: [
+      { id: "s1", title: "A valid code takes money off the total", score: 1, pass: true, met: 4, of: 4, failing: [], reason: "", video: true, shots: 3 },
+      { id: "s2", title: "An expired code says it expired", score: 1, pass: true, met: 3, of: 3, failing: [], reason: "", video: true, shots: 2 },
+      { id: "s3", title: "Codes match whatever their case", score: 1, pass: true, met: 3, of: 3, failing: [], reason: "", video: false, shots: 2 },
+      { id: "s4", title: "A percent-off code rounds the total down", score: 0.4, pass: false, met: 3, of: 4,
+        failing: [{ label: "The total rounds down to the cent", cause: "" }],
+        reason: "SPRING25 on $19.99 shows $14.9925, not $14.99", video: true, shots: 4 },
+      { id: "s5", title: "A second code replaces the first", score: 1, pass: true, met: 3, of: 3, failing: [], reason: "", video: true, shots: 1 },
+      { id: "s6", title: "Removing the code restores the total", score: 1, pass: true, met: 3, of: 3, failing: [], reason: "", video: false, shots: 1 },
+    ],
+  },
+};
+function voyageItems(v) {
+  const rows = wakeRows();
+  const items = [];
+  const seen = new Set();
+  const push = (r, source, min, more = {}) => {
+    const key = `${r.ws}|${r.kind}|${r.locator || r.url || r.id}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    const it = {
+      id: items.length + 1, row_id: r.id ?? null, ws: r.ws, kind: r.kind, locator: r.locator || r.url, title: r.title,
+      path: r.path ?? "", url: r.url ?? "", sha: "", was_path: "", repo: "", branch: r.branch ?? "", session_id: r.session_id ?? "",
+      prompt: r.prompt ?? "", created_at: r.created_at, updated_at: r.created_at, source, added_at: iso(ago(min)),
+      removed_at: null, gone: false, kept_at: null, ...more,
+    };
+    if (it.kind === "plan" && VOYAGE_SCENARIOS[it.locator]) it.scenarios = VOYAGE_SCENARIOS[it.locator];
+    if (it.kind === "chart") {
+      const c = CHARTS[(it.path || "").split("/").pop()];
+      if (c) it.chart = { status: c.status, decision: c.decision, chosen: c.chosen?.label ?? null, versions: c.versions };
+    }
+    items.push(it);
+  };
+  for (const f of v.feeds) {
+    const w = byKey[f.key];
+    if (!w) continue;
+    for (const r of rows.filter((x) => VOYAGE_KINDS.includes(x.kind) && x.ws === treeOf(w)).reverse()) {
+      if (v.removed.includes(r.id)) continue;
+      push(r, `feed:${f.kind}:${f.kind === "session" ? SESS[f.key] : treeOf(w)}`, f.min);
+    }
+  }
+  for (const h of v.hand) {
+    const r = rows.find((x) => x.id === h.row);
+    if (r) push(r, h.source, h.min);
+  }
+  for (const k of v.kept) {
+    const w = byKey[k.key];
+    push({ id: null, ws: w ? treeOf(w) : "", kind: k.kind, locator: k.locator, title: k.title, url: k.locator, created_at: iso(ago(k.min)), branch: w?.branch ?? "", session_id: SESS[k.key] ?? "" },
+      k.source, k.min, { row_id: null, gone: true });
+  }
+  return items;
+}
+function voyageOf(v) {
+  const items = voyageItems(v);
+  const last = Math.min(v.createdMin, ...items.map((i) => (T0 - Date.parse(i.added_at)) / MIN));
+  return {
+    slug: v.slug, title: v.title, about: v.about, created_at: iso(ago(v.createdMin)), updated_at: iso(ago(last)),
+    hub_url: "", exported_at: null,
+    feeds: v.feeds.map((f, i) => ({ id: i + 1, kind: f.kind, value: f.kind === "session" ? SESS[f.key] : treeOf(byKey[f.key]), started_at: iso(ago(f.min)), stopped_at: null })),
+    items,
+  };
+}
 
 // How far ?chat=plan's story has played, as views.rs would see it: 0 none,
 // 1 deep-plan started, 2 rendered (the plan at its alignment check), 3 its
@@ -3051,6 +3123,17 @@ const handlers = {
     const id = p.split("/").pop();
     return CHARTS[id] ? { path: p, room: "r1", id, ...CHARTS[id] } : null;
   }).filter(Boolean),
+  // A file dropped or pasted on the chat (chat_app.rs chat_read_images): the
+  // demo reads no disk, so each path says so as the app says an unreadable one.
+  chat_read_images: ({ paths }) => (paths ?? []).map((p) => ({ kind: "error", name: String(p).split("/").pop() ?? "", error: "the demo reads no files from disk" })),
+  voyage_list: () => VOYAGES.map(voyageOf)
+    .map(({ feeds, items, ...v }) => ({ ...v, items: items.length, feeds: feeds.filter((f) => !f.stopped_at).length }))
+    .sort((a, b) => (a.updated_at < b.updated_at ? 1 : -1)),
+  voyage_show: ({ slug }) => {
+    const v = VOYAGES.find((x) => x.slug === slug);
+    if (!v) throw `no voyage '${slug}'`;
+    return voyageOf(v);
+  },
   wake_plans: ({ dir }) => {
     const w = wakeOf(dir);
     return w ? plansOf(w) : [];

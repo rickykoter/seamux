@@ -1,0 +1,93 @@
+/* The Voyages tab (voyages.ts): a rail of voyages, the open one by section,
+   and a side rail with its feeds and export. Every control is at least
+   --tap tall, so Touch makes rows and buttons a finger's size (L32) and
+   Compact keeps them as tight as the Wake's. */
+#voyages {
+  height: 100%; min-height: 0; display: grid; grid-template-columns: 220px minmax(0, 1fr) 260px;
+  background: var(--bg); color: var(--fg);
+}
+#voyages[hidden] { display: none; }
+@media (max-width: 1000px) { #voyages { grid-template-columns: 190px minmax(0, 1fr); } #voyages .vy-side { display: none; } }
+
+.vy-rail { border-right: 1px solid var(--line); padding: 12px 8px; overflow: auto; min-height: 0; }
+.vy-rail-h { font-size: var(--fs-1); color: var(--section); text-transform: uppercase; letter-spacing: 0.06em; padding: 0 8px 8px; }
+.vy-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.vy-v {
+  width: 100%; min-height: var(--tap); display: flex; align-items: center; gap: 8px; padding: var(--row-pad) 8px;
+  border: 0; border-radius: var(--r-ctl); background: transparent; color: var(--muted); font: inherit; text-align: left; cursor: pointer;
+}
+.vy-v:hover { background: var(--card); color: var(--fg); }
+.vy-v.on { background: var(--card); color: var(--fg); box-shadow: inset 2px 0 0 var(--accent); }
+.vy-v-name { flex: 1 1 auto; min-width: 0; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
+.vy-v-n { font-size: var(--fs-1); color: var(--muted); font-variant-numeric: tabular-nums; }
+
+.vy-ic { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+
+.vy-main { overflow: auto; min-height: 0; padding: 18px 24px 40px; outline: none; }
+.vy-head { margin-bottom: 8px; }
+.vy-title { font-size: 20px; margin: 0 0 4px; font-weight: 650; }
+.vy-desc { margin: 0 0 10px; color: var(--muted); max-width: 72ch; }
+.vy-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+.vy-pill {
+  min-height: var(--tap); padding: 2px 10px; border-radius: 999px; border: 1px solid var(--line);
+  background: transparent; color: var(--muted); font: inherit; font-size: var(--fs-2); cursor: pointer;
+}
+.vy-pill:hover { color: var(--fg); }
+.vy-pill.on { color: var(--fg); background: var(--card); border-color: var(--line2, var(--line)); }
+
+.vy-sec { margin-top: 20px; }
+.vy-sh { font-size: var(--fs-1); color: var(--section); text-transform: uppercase; letter-spacing: 0.06em; font-weight: 600; margin: 0 0 8px; }
+.vy-rows, .vy-grid { list-style: none; margin: 0; padding: 0; }
+.vy-rows { border: 1px solid var(--line); border-radius: var(--r-surf); overflow: hidden; }
+.vy-rows > .vy-item { padding: var(--row-pad) 12px; border-top: 1px solid var(--line); min-height: var(--tap); display: flex; flex-direction: column; justify-content: center; }
+.vy-rows > .vy-item:first-child { border-top: 0; }
+.vy-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; }
+.vy-tile { border: 1px solid var(--line); border-radius: var(--r-surf); padding: 10px 12px; background: var(--card); display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.vy-item.gone { opacity: 0.8; }
+.vy-item.gone .vy-open { font-style: italic; }
+
+.vy-item-h { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.vy-kind { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-1); color: var(--muted); flex: none; min-width: 64px; }
+.vy-open {
+  min-height: var(--tap); flex: 0 1 auto; min-width: 0; padding: 0; border: 0; background: none; color: var(--fg); font: inherit; font-weight: 600;
+  text-align: left; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.vy-open:hover { color: var(--accent-t, var(--accent)); text-decoration: underline; }
+.vy-meta { font-size: var(--fs-1); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vy-badge { margin-left: auto; flex: none; font-size: var(--fs-1); padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); }
+.vy-badge.bad, .vy-verdict.bad { color: var(--bad-t); border-color: color-mix(in srgb, var(--bad-t) 45%, transparent); }
+.vy-badge.good, .vy-verdict.good { color: var(--good-t); border-color: color-mix(in srgb, var(--good-t) 45%, transparent); }
+
+.vy-scen { margin-bottom: 14px; }
+.vy-scen-h { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.vy-scen-h .vy-btn { margin-left: auto; }
+/* A scenario's title wraps; its verdict sits under it. */
+.vy-sc > .vy-item-h { flex-direction: column; align-items: flex-start; gap: 4px; }
+.vy-sc-t { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+.vy-sc.fail { border-color: color-mix(in srgb, var(--bad-t) 40%, var(--line)); }
+.vy-verdict { flex: none; display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-1); padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); }
+.vy-verdict .vy-ic { width: 12px; height: 12px; stroke-width: 2; }
+.vy-fail { margin: 0; font-size: var(--fs-2); color: var(--bad-t); }
+.vy-why { margin: 0; font-size: var(--fs-2); color: var(--muted); }
+
+.vy-btn {
+  min-height: var(--tap); padding: 2px 12px; border-radius: var(--r-ctl); border: 1px solid var(--line);
+  background: transparent; color: var(--fg); font: inherit; font-size: var(--fs-2); cursor: pointer;
+}
+.vy-btn:hover { background: var(--card); }
+
+.vy-side { border-left: 1px solid var(--line); padding: 18px 14px; overflow: auto; min-height: 0; display: flex; flex-direction: column; gap: 12px; }
+.vy-box { border: 1px solid var(--line); border-radius: var(--r-surf); padding: 10px 12px; }
+.vy-box h3 { margin: 0 0 6px; font-size: var(--fs-2); }
+.vy-feed { display: flex; flex-direction: column; padding: 4px 0; }
+.vy-feed.off { opacity: 0.7; }
+.vy-mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: var(--fs-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vy-quiet { color: var(--muted); font-size: var(--fs-2); margin: 4px 0; }
+.vy-bad { color: var(--bad-t); }
+
+.vy-empty { max-width: 56ch; margin: 48px auto; text-align: center; color: var(--muted); }
+.vy-empty .vy-ic { width: 40px; height: 40px; stroke-width: 1; color: var(--accent); }
+.vy-empty h1 { color: var(--fg); font-size: 20px; margin: 8px 0; }
+.vy-code { display: inline-block; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: var(--fs-2); padding: 6px 10px; border-radius: var(--r-ctl); background: var(--card); color: var(--fg); user-select: all; }
+
+#voyages :is(.vy-v, .vy-pill, .vy-open, .vy-btn):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }

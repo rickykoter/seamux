@@ -1,0 +1,114 @@
+// node app/ui/voyages_probe.ts — the Voyages tab's model (voyages_model.ts)
+// with no DOM: sections by kind, a plan's scenario verdict line and failing
+// check, where each item came from, and the voyage's lines. Node runs this
+// file as TypeScript.
+import {
+  addsLine, ago, descLine, failingLine, fedCounts, feedLabel, itemMeta, mediaLine, pick, pills,
+  scenarioCounts, sections, sourceLabel, verdictLine, type Feed, type Item, type Scenario, type Shown,
+} from "./voyages_model.ts";
+
+const checks: [string, boolean, string?][] = [];
+const ok = (name: string, cond: boolean, detail = "") => checks.push([name, cond, detail]);
+
+const NOW = Date.parse("2026-12-18T12:00:00Z");
+let next = 1;
+function item(kind: Item["kind"], title: string, more: Partial<Item> = {}): Item {
+  return {
+    id: next++, row_id: next, ws: "/code/shop", kind, locator: title.toLowerCase(), title, path: "", url: "", branch: "",
+    session_id: "", created_at: "2026-12-18T09:00:00.000Z", updated_at: "", source: "wake", added_at: "", removed_at: null,
+    gone: false, ...more,
+  };
+}
+function sc(id: string, pass: boolean, more: Partial<Scenario> = {}): Scenario {
+  return { id, title: id, score: pass ? 0.95 : 0.6, pass, met: null, of: null, failing: [], reason: "", video: false, shots: 0, ...more };
+}
+
+const failing = sc("find-in-long-chat", false, {
+  met: 6, of: 7, video: true, shots: 3,
+  failing: [{ label: "Waypoint tick lands on the matched turn", cause: "unbacked" }],
+});
+const passing = sc("waypoint-jump", true, { met: 7, of: 7, video: true, shots: 1 });
+const plan = item("plan", "Chat search", { scenarios: { at: "2026-12-18T11:00:00Z", pass: false, full: true, threshold: 0.8, items: [failing, passing] } });
+const items: Item[] = [
+  item("chart", "Search layout", { chart: { status: "chosen", decision: "", chosen: "Docked bar", versions: 3 }, source: "feed:session:4f2a91c0-77" }),
+  item("artifact", "Design notes", { url: "https://claude.ai/public/artifacts/x", source: "feed:session:4f2a91c0-77" }),
+  plan,
+  item("review", "chat-search inc 3", { source: "cli" }),
+  item("plan", "Bare plan", { source: "wake" }),
+];
+
+// ---- sections ---------------------------------------------------------------
+{
+  const s = sections(items);
+  ok("sections: in order, each with its kinds", s.map((x) => `${x.id}:${x.items.length}`).join() === "made:2,plans:3,scenarios:1", s.map((x) => `${x.id}:${x.items.length}`).join());
+  ok("sections: a plan with no verdict is not under Scenarios", !s[2].items.some((i) => i.title === "Bare plan"));
+  ok("sections: an empty one is left out", sections([items[0]]).map((x) => x.id).join() === "made");
+  ok("sections: none for no items", sections([]).length === 0);
+}
+{
+  const c = scenarioCounts(items);
+  ok("scenario counts: total and failing", c.total === 2 && c.failing === 1, JSON.stringify(c));
+  const p = pills(items).map((x) => x.label);
+  ok("pills: All first, then each section", p.join("|") === "All 5|Charts and artifacts 2|Plans and reviews 3|Scenarios 2 · 1 failing", p.join("|"));
+  const allPass = pills([item("plan", "P", { scenarios: { at: "", pass: true, full: true, threshold: 0.8, items: [passing] } })]);
+  ok("pills: no failing count when all pass", allPass[allPass.length - 1].label === "Scenarios 1", allPass.map((x) => x.label).join("|"));
+}
+
+// ---- a plan's scenario verdicts ----------------------------------------------
+ok("verdict: checks met of total", verdictLine(failing) === "fail · 6 of 7 checks", verdictLine(failing));
+ok("verdict: a pass", verdictLine(passing) === "pass · 7 of 7 checks", verdictLine(passing));
+ok("verdict: a free scenario shows its score", verdictLine(sc("free", true, { score: 0.9 })) === "pass · 0.90");
+ok("verdict: no score, no checks", verdictLine(sc("x", false, { score: null })) === "fail");
+ok("failing: label and the cause in words", failingLine(failing.failing[0]) === "Waypoint tick lands on the matched turn — claimed with no evidence kept", failingLine(failing.failing[0]));
+ok("failing: no cause, the label alone", failingLine({ label: "The bar docks", cause: "" }) === "The bar docks");
+ok("failing: an unknown cause is shown as given", failingLine({ label: "L", cause: "timed out" }) === "L — timed out");
+ok("media: recording and shots", mediaLine(failing) === "recording · 3 shots", mediaLine(failing));
+ok("media: one shot", mediaLine(sc("x", true, { shots: 1 })) === "1 shot");
+ok("media: none", mediaLine(sc("x", true)) === "");
+
+// ---- where items came from ---------------------------------------------------
+ok("source: a session feed, shortened", sourceLabel("feed:session:4f2a91c0-77aa") === "session 4f2a91c0", sourceLabel("feed:session:4f2a91c0-77aa"));
+ok("source: a workspace feed, by its name", sourceLabel("feed:workspace:/code/chat-search/") === "workspace chat-search", sourceLabel("feed:workspace:/code/chat-search/"));
+ok("source: hand adds", ["wake", "chat", "tab", "cli"].map(sourceLabel).join("|") === "the Wake|a chat|this tab|the CLI");
+ok("source: anything else as given", sourceLabel("bosun") === "bosun");
+ok("adds: hand adds counted, feeds left out", addsLine(items) === "2 from the Wake · 1 from the CLI", addsLine(items));
+ok("adds: none", addsLine(items.slice(0, 2)) === "");
+
+const feeds: Feed[] = [
+  { id: 1, kind: "session", value: "4f2a91c0-77", started_at: "", stopped_at: null },
+  { id: 2, kind: "workspace", value: "/code/chat-search", started_at: "", stopped_at: "2026-12-18T10:00:00Z" },
+];
+{
+  const n = fedCounts(feeds, items);
+  ok("fed counts: by feed", n.get(1) === 2 && n.get(2) === 0, JSON.stringify([...n]));
+  const f = feedLabel(feeds[1]);
+  ok("feed label: a stopped workspace", f.what === "chat-search" && f.kind === "workspace" && !f.on, JSON.stringify(f));
+  ok("feed label: a running session", feedLabel(feeds[0]).what === "4f2a91c0" && feedLabel(feeds[0]).on);
+}
+{
+  const v: Shown = { slug: "s", title: "Chat search", about: "The Cmd-F bar.", created_at: "", updated_at: "", hub_url: "", exported_at: null, feeds, items };
+  ok("desc: about, then the running feeds", descLine(v) === "The Cmd-F bar. Fed from session 4f2a91c0.", descLine(v));
+  ok("desc: no about, no feeds", descLine({ ...v, about: "", feeds: [] }) === "");
+}
+
+// ---- an item's line -----------------------------------------------------------
+ok("meta: a chart's pick, its age, its source", itemMeta(items[0], NOW) === "picked Docked bar · 3h ago · from session 4f2a91c0", itemMeta(items[0], NOW));
+ok("meta: an artifact says claude.ai", itemMeta(items[1], NOW).startsWith("claude.ai · "), itemMeta(items[1], NOW));
+ok("meta: a gone row says it shows from its snapshot", itemMeta({ ...items[3], gone: true }, NOW).endsWith("kept from its snapshot"), itemMeta({ ...items[3], gone: true }, NOW));
+ok("ago: steps", [ago("2026-12-18T11:59:30Z", NOW), ago("2026-12-18T11:55:00Z", NOW), ago("2026-12-16T12:00:00Z", NOW), ago("", NOW), ago("junk", NOW)].join("|") === "just now|5m ago|2d ago||");
+
+// ---- which voyage shows -------------------------------------------------------
+{
+  const list = [{ slug: "a" }, { slug: "b" }] as { slug: string }[] as never[];
+  ok("pick: the one asked for", pick(list, "b") === "b");
+  ok("pick: a gone one falls back to the first", pick(list, "zz") === "a");
+  ok("pick: none", pick([], "a") === null);
+}
+
+let bad = 0;
+for (const [name, pass, detail] of checks) {
+  if (!pass) bad++;
+  console.log(`${pass ? "ok  " : "FAIL"} ${name}${pass || !detail ? "" : ` — ${detail}`}`);
+}
+console.log(`\n${checks.length - bad}/${checks.length} passed`);
+process.exit(bad ? 1 : 0);

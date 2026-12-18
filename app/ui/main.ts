@@ -19,6 +19,8 @@ import "./radar.css";
 import { DoctorView } from "./doctor";
 import "./doctor.css";
 import { BosunView } from "./bosun";
+import { VoyagesView } from "./voyages";
+import "./voyages.css";
 import "./bosun.css";
 import { Palette } from "./palette";
 import { appearanceButton } from "./appearance";
@@ -63,7 +65,9 @@ const radarEl = document.getElementById("radar")!;
 const radarView = new RadarView(radarEl);
 const doctorEl = document.getElementById("doctor")!;
 const doctorView = new DoctorView(doctorEl);
-// The Bosun: its ⌘4 tab, and the ⌘B drop-down it lays over the stage.
+const voyagesEl = document.getElementById("voyages")!;
+const voyagesView = new VoyagesView(voyagesEl);
+// The Bosun: its ⌘5 tab, and the ⌘B drop-down it lays over the stage.
 const bosunEl = document.getElementById("bosun")!;
 const bosunView = new BosunView(bosunEl, document.getElementById("stage")!);
 // One deck: each page's own header (its title, state and tools) sits in the
@@ -75,6 +79,7 @@ const tabs = new Tabs(
   document.getElementById("stage")!,
   new Map([
     ["dock", dockEl],
+    ["voyages", voyagesEl],
     ["review", reviewEl],
     ["radar", radarEl],
     ["doctor", doctorEl],
@@ -83,6 +88,7 @@ const tabs = new Tabs(
 );
 tabs.onSelect = (id) => {
   if (id === "dock") dockView.shown();
+  voyagesView.setShown(id === "voyages");
   reviewView.setShown(id === "review");
   radarView.setShown(id === "radar");
   if (id === "doctor") doctorView.shown();
@@ -94,7 +100,7 @@ tabs.onSelect = (id) => {
 };
 
 /** Each view's main area, which takes the keys when its tab is selected. */
-const mains: Record<string, { focusMain(): boolean }> = { dock: dockView, review: reviewView, radar: radarView, doctor: doctorView };
+const mains: Record<string, { focusMain(): boolean }> = { dock: dockView, voyages: voyagesView, review: reviewView, radar: radarView, doctor: doctorView };
 let focusGen = 0;
 /** Keys to the selected tab's main area: now, or once the view has drawn it
  *  (Doctor and Lookout draw after a scan, the Dock's terminal after it
@@ -106,7 +112,7 @@ function focusMain(id: string): void {
   const gen = ++focusGen;
   const until = performance.now() + 3000;
   // Free: nowhere, on the strip, or on something the switch just hid (the
-  // last tab's button, under ⌘1…⌘3).
+  // last tab's button, under ⌘1…⌘4).
   const free = () => {
     const a = document.activeElement;
     return !a || a === document.body || !!a.closest("#strip, .tuck-chip") || a.getClientRects().length === 0;
@@ -125,6 +131,15 @@ document.getElementById("density")!.before(palette.chip);
 palette.onJump = (ws, pane) => {
   tabs.select("dock");
   dockView.jump(ws, pane);
+};
+// A voyage's item opens where its Wake row would: the Dock's side column.
+voyagesView.onOpenPage = (p) => {
+  tabs.select("dock");
+  dockView.openPage(p);
+};
+voyagesView.onOpenWeb = (url, dir) => {
+  tabs.select("dock");
+  dockView.openWeb(url, dir);
 };
 radarView.onJump = (ws, pane) => {
   tabs.select("dock");
@@ -254,7 +269,8 @@ document.addEventListener("keydown", (e) => {
       if (!e.shiftKey) bosunView.setDrop(false);
     } else hide();
   }
-  // ⌘1…⌘4 pick the views, while focus is in the shell rather than a framed page.
+  // ⌘1…⌘5 pick the views (Dock, Voyages, Lookout, Radar, Bosun), then More's,
+  // while focus is in the shell rather than a framed page.
   if (e.metaKey && e.key >= "1" && e.key <= "9") {
     tabs.selectIndex(Number(e.key) - 1);
     e.preventDefault();
