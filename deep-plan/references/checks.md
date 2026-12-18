@@ -420,7 +420,9 @@ check and what it runs.
   chose in `review.increments` carries one (a deliverable may also
   declare `{ "kind": "review" }`). Its command is synthesized — `lookout
   gate --plan <slug> --inc <n>` — and it passes when no blocker or major
-  finding is open on the increment's review. With no reviewer yet,
+  finding is open on the increment's review and every other finding has
+  been addressed, raised or closed. An untouched minor or nit holds it,
+  and the check's note names each one. With no reviewer yet,
   `check run` opens the review itself (with the plan's
   `review.agentMayClose` and `review.quiz`) and ends with `review: spawn a reviewer —
   lookout prompt <slug>-inc<n>`: then spawn one fresh reviewer subagent
@@ -433,8 +435,14 @@ check and what it runs.
   none, and `review`, `diff` and `deliver` then take `--base <sha>`, which
   is recorded as that start sha, so the check run after it needs no flag
   (refused beside a recorded sha). Fix what it finds and `lookout
-  address` each finding; the human resolves or dismisses on the page, and
-  only then does the check pass. Never pass it by hand, and never close
+  address` each finding. When you are unsure whether a minor or nit is
+  real, or how to fix it, `lookout raise <id> <f#> "<why unsure>"` puts it
+  to the person instead: it no longer holds the gate, and `deep-plan
+  raised <slug>` lists it at the next human stop (a done that stops or
+  ends the chain, any go, plain status and deliver), on the working page's
+  Raised section and as a chip on the plan's Dock card, until the person
+  closes it. A blocker or major waits for the human to resolve or dismiss
+  it on the page, raised or not, and only then does the check pass. Never pass it by hand, and never close
   findings yourself unless the plan set `review.agentMayClose`. Like any
   check it goes stale after an edit: re-run it (it reads statuses).
   Addressed findings wait on a re-review: once the fixes are in, re-open

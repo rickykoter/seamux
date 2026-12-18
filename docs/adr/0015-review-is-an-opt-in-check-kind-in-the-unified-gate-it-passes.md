@@ -4,7 +4,7 @@ Date: 2026-10-09
 
 ## Status
 
-Accepted
+Accepted. Superseded in part by [0144](0144-on-a-plan-review-a-finding-of-any-severity-that-the-agent-ne.md): on a plan's review a minor or nit nobody addressed, raised or closed holds the gate too. It still passes on the agent's own disposition, so a nit never waits on a person's click; standalone reviews keep this rule.
 
 ## Context
 

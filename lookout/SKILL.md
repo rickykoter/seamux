@@ -127,7 +127,12 @@ change in the context that wrote it reads your intent instead of the code.
    page beside the terminal already shows every finding under its line,
    and opens on the Overview of the notes.
 5. Discuss. Fix what is real, then `lookout address <id> <f#> "<what changed>"`;
-   answer anything with `lookout reply <id> <f#|t#> "<text>"`. A re-review
+   answer anything with `lookout reply <id> <f#|t#> "<text>"`. On a plan's
+   review, work every finding, minors and nits included: fix it and address
+   it, close it when the plan lets you (`review.agentMayClose`), or, when you
+   are unsure, `lookout raise <id> <f#> "<why you are unsure>"`. A raised
+   finding shows the person at their next check-in until they close it. A
+   reply alone decides nothing, so it leaves the finding untouched. A re-review
    round is always one subagent: re-open the review once the fixes are in,
    then brief it with `lookout prompt <id> --round` (a brief of a tree that
    has moved on is refused). Your replies,
@@ -141,10 +146,12 @@ change in the context that wrote it reads your intent instead of the code.
    for the flag yourself; it is the human's call at planning time.
 
 `lookout gate <id>` is the verdict: exit 0 when no blocker or major finding
-is open (minor and nit never hold it), 1 when one is open or only addressed,
-3 when there is no review or no reviewer has reported, 4 while an assumption
-waits on the claims check (step 3). A finding the agent
-marked addressed still holds the gate until the human closes it.
+is open, 1 when one is open or only addressed, 3 when there is no review or
+no reviewer has reported, 4 while an assumption waits on the claims check
+(step 3). A blocker or major the agent marked addressed or raised still
+holds the gate until the human closes it. On a standalone review minor and
+nit never hold it. On a plan's review any finding nobody addressed, raised
+or closed holds it too, and the gate's message names each one.
 
 **The quiz** (`lookout open --quiz`, a repo's `.seamux/lookout.json`
 `{"quiz": true}`, or a plan's `review.quiz`) is fixed when the review is

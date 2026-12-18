@@ -47,7 +47,8 @@ These survive a compaction; everything below them is how.
   time, even after an earlier "share". So does `deep-plan proof --attach`,
   which uploads a run's frames to the PR: pass `--yes` only on a person's ok.
 - **Only the human closes lookout findings**, unless the plan set
-  `review.agentMayClose`.
+  `review.agentMayClose`. Leave none untouched: address, close or
+  `lookout raise` it.
 
 ## The discipline, in order
 
@@ -86,9 +87,7 @@ These survive a compaction; everything below them is how.
    feature's own vocabulary and read every file a deliverable will touch —
    the renderer refuses a spec naming an existing file no verifiedFact
    cites. "Nothing like this exists yet" is itself a claim: cite the search
-   that came up empty. (Retro origin: a plan to "deepen the Jira badges" was
-   drafted without opening crew-sync, which already had the polling, parsing
-   and cache.) Read the repo's `.seamux/lessons.md` too (a session hears it
+   that came up empty. Read the repo's `.seamux/lessons.md` too (a session hears it
    at start): a lesson whose paths the plan touches is cited by id in a
    decision or risk that says how the plan heeds it, or render warns.
 3. **Scout the uncertainty.** Fan out cheap sub-agents (Explore, or
