@@ -289,8 +289,11 @@ export class VoyagesView {
   private scenarioBlock(p: Item): HTMLElement {
     const box = h("div", "vy-scen");
     const head = h("div", "vy-scen-h");
-    head.append(icon("plan"), btn("vy-open", p.title || p.locator, () => void this.openItem(p)));
+    const open = btn("vy-open", p.title || p.locator, () => void this.openItem(p));
+    open.dataset.fk = `i:s:${p.id}`;
+    head.append(icon("plan"), open);
     const all = btn("vy-btn", "Open the verdicts", () => void this.openItem(p, "scenarios"), "This plan's scenarios page, with each recording and shot");
+    all.dataset.fk = `v:s:${p.id}`;
     head.append(all);
     box.append(head);
     const grid = h("ul", "vy-grid");
