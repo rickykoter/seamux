@@ -441,10 +441,55 @@ pub fn show(slug: &str, with_removed: bool) -> Res<Shown> {
     tx(&db, || {
         let v = need(&db, slug)?;
         sync_feeds(&db, &v)?;
+        sync_hub(&db, &v)?;
         let voyage = need(&db, slug)?;
         let feeds = feeds_in(&db, voyage.id)?;
         let items = items_in(&db, voyage.id, with_removed)?;
         Ok(Shown { voyage, feeds, items })
+    })
+}
+
+/// The folder a voyage's hub page is written to before an export:
+/// <crew home>/voyages/<slug>. A fixed place, so the index's row for the
+/// published index.html names this voyage.
+pub fn hub_dir(slug: &str) -> std::path::PathBuf {
+    std::path::Path::new(&crate::Paths::from_env().crew_home).join("voyages").join(slug)
+}
+
+/// The hub page's URL from the index, once an export's publish lands: the
+/// Artifact row whose file is this voyage's index.html. The newest wins,
+/// so a republish that made a new page moves the voyage to it. Once a
+/// publish made after the last export lands, the local index.html goes:
+/// it holds scenario titles and check labels, which a building session
+/// must not read; the next export writes it again.
+fn sync_hub(db: &Connection, v: &Voyage) -> Res<()> {
+    let index = hub_dir(&v.slug).join("index.html");
+    let found: Option<(String, String)> = db
+        .query_row(
+            "SELECT url, created_at FROM artifacts WHERE kind = 'artifact' AND path = ? AND url LIKE 'https://claude.ai/%' \
+             ORDER BY created_at DESC LIMIT 1",
+            [index.to_string_lossy().as_ref()],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let Some((url, at)) = found else { return Ok(()) };
+    if url != v.hub_url {
+        db.execute("UPDATE voyages SET hub_url = ? WHERE id = ?", (&url, v.id))?;
+    }
+    if v.exported_at.as_deref().is_some_and(|e| at.as_str() >= e) {
+        let _ = std::fs::remove_file(&index);
+    }
+    Ok(())
+}
+
+/// Mark an export sent: the time, for the tab's "exported" line. The URL
+/// comes later, from the index (sync_hub).
+pub fn exported(slug: &str) -> Res<Voyage> {
+    let db = connect()?;
+    tx(&db, || {
+        let v = need(&db, slug)?;
+        db.execute("UPDATE voyages SET exported_at = ? WHERE id = ?", (now(), v.id))?;
+        need(&db, slug)
     })
 }
 

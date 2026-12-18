@@ -3,7 +3,7 @@
 // check, where each item came from, and the voyage's lines. Node runs this
 // file as TypeScript.
 import {
-  ADDABLE, addSaid, feedSaid, findVoyage, listNote, recent, slugify,
+  ADDABLE, addSaid, feedSaid, findVoyage, listNote, recent, slugify, exportAsk, exportLine, mediaGroups, sizeOf, type ExportPreview,
   addsLine, ago, descLine, failingLine, fedCounts, feedLabel, itemMeta, mediaLine, pick, pills,
   scenarioCounts, sections, sourceLabel, verdictLine, type Feed, type Item, type Scenario, type Shown,
 } from "./voyages_model.ts";
@@ -124,6 +124,28 @@ ok("ago: steps", [ago("2026-12-18T11:59:30Z", NOW), ago("2026-12-18T11:55:00Z", 
   ok("added: already there has none", !addSaid("X", { new: false, restored: false }).undo && addSaid("X", { new: false, restored: false }).text === "Already in X");
   ok("fed: made, fresh, already", [feedSaid("X", true, true).startsWith("Made voyage X."), feedSaid("X", false, true) === "This chat's session now feeds X.", feedSaid("X", false, false) === "This chat's session already feeds X."].every(Boolean));
   ok("addable kinds", ["artifact", "chart", "plan", "review"].every((k) => ADDABLE.has(k)) && !ADDABLE.has("doc") && !ADDABLE.has("pr"));
+}
+
+// ---- export: the ask before anything leaves -------------------------------
+{
+  const P = (more: Partial<ExportPreview> = {}): ExportPreview => ({ title: "X", url: "", items: 6, media: [], kept: [], bytes: 3000, ...more });
+  const a = exportAsk(P());
+  ok("ask: new page, counts items", a.lead === "This sends 6 items to claude.ai as a new page.", a.lead);
+  ok("ask: page alone, its size", a.going === "Going with it: the page (3 KB in all).", a.going);
+  ok("ask: nothing kept says nothing", a.kept === "");
+  ok("ask: private until shared", a.after.startsWith("Only you can see it on claude.ai until you share it there."));
+  const m = exportAsk(P({ url: "https://claude.ai/artifact/abc", items: 1, bytes: 5 * 1024 * 1024,
+    media: [{ name: "p/s1/1.png", bytes: 1, video: false }, { name: "p/s1/2.png", bytes: 1, video: false }, { name: "p/s1/c.mp4", bytes: 1, video: true }],
+    kept: ["p s2: long.webm (22.0 MB), kept on the owner's machine"] }));
+  ok("ask: update names the page", m.lead === "This sends 1 item to claude.ai and updates the page at https://claude.ai/artifact/abc.", m.lead);
+  ok("ask: media counted by kind", m.going === "Going with it: the page, 2 screenshots and 1 recording (5.0 MB in all).", m.going);
+  ok("ask: kept files named", m.kept === "Staying here, too large to send: 1 file.", m.kept);
+  const now = Date.parse("2026-12-18T12:00:00Z");
+  ok("line: never sent", exportLine({ hub_url: "", exported_at: null }, now) === "Not exported. It stays on this machine.");
+  ok("line: sent, link pending", exportLine({ hub_url: "", exported_at: "2026-12-18T11:58:00Z" }, now) === "Sent 2m ago; its link shows here once the publish finishes.");
+  ok("line: on claude.ai", exportLine({ hub_url: "https://claude.ai/artifact/abc", exported_at: "2026-12-18T09:00:00Z" }, now) === "On claude.ai, last sent 3h ago.");
+  ok("media: grouped by scenario", mediaGroups([{ name: "p/s1/shots/1.png", bytes: 1, video: false }, { name: "p/s1/shots/2.png", bytes: 1, video: false }, { name: "p/s1/c.webm", bytes: 1, video: true }, { name: "p/s2/1.png", bytes: 1, video: false }]).join(" | ") === "p s1: 2 screenshots and 1 recording | p s2: 1 screenshot");
+  ok("size: KB and MB", sizeOf(1) === "1 KB" && sizeOf(1536 * 1024) === "1.5 MB");
 }
 
 let bad = 0;

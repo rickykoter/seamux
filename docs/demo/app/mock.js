@@ -3265,6 +3265,31 @@ const handlers = {
     voyages.delete(slug);
     return null;
   },
+  // voyage_app.rs voyage_export_preview: what an export would send, from
+  // each plan's kept shots and recordings (a demo size for each).
+  voyage_export_preview: ({ slug }) => {
+    const v = voyShow(voyNeed(slug));
+    const media = [];
+    for (const it of v.items.filter((i) => i.kind === "plan")) {
+      for (const sc of it.scenarios?.items ?? []) {
+        for (let n = 1; n <= sc.shots; n++) media.push({ name: `${it.locator}/${sc.id}/shots/${n}.png`, bytes: 180_000 + n * 9_000, video: false });
+        if (sc.video) media.push({ name: `${it.locator}/${sc.id}/walkthrough.webm`, bytes: 2_400_000, video: true });
+      }
+    }
+    // One recording past the Artifact tool's 15 MB cap stays behind.
+    const big = media.findIndex((m) => m.video);
+    const kept = big >= 0 ? [`${media[big].name.split("/")[0]} ${media[big].name.split("/")[1]}: walkthrough.webm (22.4 MB), kept on the owner's machine`] : [];
+    if (big >= 0) media.splice(big, 1);
+    return { title: v.title, url: v.hub_url, items: v.items.length, media, kept, bytes: media.reduce((n, m) => n + m.bytes, 46_000) };
+  },
+  // voyage_export: the page written and a terminal publishing it; the URL
+  // lands a moment later, as the index would find it.
+  voyage_export: ({ slug }) => {
+    const v = voyNeed(slug);
+    v.exported_at = iso(Date.now());
+    setTimeout(() => { v.hub_url ||= `https://claude.ai/artifact/demo-${slug}`; }, 2500);
+    return { said: `publishing ${v.title} in a terminal; the URL lands here when it finishes`, media: 0, kept: 0 };
+  },
   voyage_workspaces: () => ws.map((w) => ({ ws: treeOf(w), name: w.title, last: iso(ago(w.sinceMin ?? 0)) })),
   wake_plans: ({ dir }) => {
     const w = wakeOf(dir);

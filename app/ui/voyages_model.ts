@@ -276,3 +276,56 @@ export function feedSaid(title: string, made: boolean, fresh: boolean): string {
   if (made) return `Made voyage ${title}. This chat's session feeds it: what it makes joins the voyage.`;
   return fresh ? `This chat's session now feeds ${title}.` : `This chat's session already feeds ${title}.`;
 }
+
+/** What an export would send (voyage_app.rs voyage_export_preview). */
+export type ExportPreview = {
+  title: string;
+  url: string;
+  items: number;
+  media: { name: string; bytes: number; video: boolean }[];
+  kept: string[];
+  bytes: number;
+};
+
+/** A size as the hub page writes it: KB under a megabyte, else MB. */
+export function sizeOf(b: number): string {
+  return b >= 1024 * 1024 ? `${(b / (1024 * 1024)).toFixed(1)} MB` : `${Math.ceil(b / 1024)} KB`;
+}
+
+/** The ask before an export: where it goes, what leaves, what stays. */
+export function exportAsk(p: ExportPreview): { lead: string; going: string; kept: string; after: string } {
+  const n = (k: number, one: string, many = `${one}s`) => `${k} ${k === 1 ? one : many}`;
+  const shots = p.media.filter((m) => !m.video).length;
+  const clips = p.media.length - shots;
+  const lead = p.url
+    ? `This sends ${n(p.items, "item")} to claude.ai and updates the page at ${p.url}.`
+    : `This sends ${n(p.items, "item")} to claude.ai as a new page.`;
+  const parts = [shots ? n(shots, "screenshot") : "", clips ? n(clips, "recording") : ""].filter(Boolean);
+  const going = `Going with it: the page${parts.length ? `, ${parts.join(" and ")}` : ""} (${sizeOf(p.bytes)} in all).`;
+  const kept = p.kept.length ? `Staying here, too large to send: ${p.kept.length === 1 ? "1 file" : `${p.kept.length} files`}.` : "";
+  const after = "Only you can see it on claude.ai until you share it there. A terminal runs the publish where you can watch it.";
+  return { lead, going, kept, after };
+}
+
+/** The Export box's line: never sent, sent and waiting for its link, or its page. */
+export function exportLine(v: { hub_url: string; exported_at: string | null }, now: number): string {
+  if (v.hub_url) return `On claude.ai${v.exported_at ? `, last sent ${ago(v.exported_at, now)}` : ""}.`;
+  if (v.exported_at) return `Sent ${ago(v.exported_at, now)}; its link shows here once the publish finishes.`;
+  return "Not exported. It stays on this machine.";
+}
+
+/** The ask's media, a line a scenario: "demo-coupons s1: 3 screenshots and
+ *  1 recording", in the order they come. A name is <plan>/<scenario>/<file>. */
+export function mediaGroups(media: ExportPreview["media"]): string[] {
+  const groups = new Map<string, { shots: number; clips: number }>();
+  for (const m of media) {
+    const [plan = "", sc = ""] = m.name.split("/");
+    const k = sc ? `${plan} ${sc}` : plan;
+    const g = groups.get(k) ?? { shots: 0, clips: 0 };
+    if (m.video) g.clips++;
+    else g.shots++;
+    groups.set(k, g);
+  }
+  const n = (k: number, one: string) => `${k} ${one}${k === 1 ? "" : "s"}`;
+  return [...groups].map(([k, g]) => `${k}: ${[g.shots ? n(g.shots, "screenshot") : "", g.clips ? n(g.clips, "recording") : ""].filter(Boolean).join(" and ")}`);
+}

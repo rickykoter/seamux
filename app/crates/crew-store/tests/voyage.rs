@@ -348,3 +348,37 @@ fn a_v3_store_migrates_and_keeps_its_rows() {
     let c: i64 = db.query_row("SELECT COUNT(*) FROM cursors", [], |r| r.get(0)).unwrap();
     assert_eq!(c, 1, "the cursors stay, so nothing is re-indexed");
 }
+
+#[test]
+fn an_export_finds_its_url_through_the_index_and_drops_its_local_page() {
+    let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let f = Fixture::new("hub");
+    let ws = f.ws("shop");
+    voyage::create("Hub", None, "").unwrap();
+    let dir = voyage::hub_dir("hub");
+    assert_eq!(dir, f.root.join("crew/voyages/hub"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let index = dir.join("index.html");
+    std::fs::write(&index, "<p>proof</p>").unwrap();
+    // Exported, nothing published yet: no URL, the page stays.
+    let v = voyage::exported("hub").unwrap();
+    let at = v.exported_at.clone().unwrap();
+    let s = voyage::show("hub", false).unwrap();
+    assert_eq!(s.voyage.hub_url, "");
+    assert!(index.is_file());
+    // A publish of some other file does not count.
+    let row = |path: &str, url: &str, created: &str| json!({"ws": ws, "kind": "artifact", "locator": url, "url": url,
+        "title": "Hub", "path": path, "created_at": created});
+    f.write(vec![row(&format!("{ws}/other.html"), "https://claude.ai/artifact/other", "2099-01-01T00:00:00.000Z")]);
+    assert_eq!(voyage::show("hub", false).unwrap().voyage.hub_url, "");
+    // An old publish of the page (before this export) gives the URL and keeps the page.
+    let p = index.to_string_lossy().into_owned();
+    f.write(vec![row(&p, "https://claude.ai/artifact/old", "2000-01-01T00:00:00.000Z")]);
+    assert_eq!(voyage::show("hub", false).unwrap().voyage.hub_url, "https://claude.ai/artifact/old");
+    assert!(index.is_file(), "a publish from before this export leaves the page");
+    // This export's publish lands: its URL, and the local page goes.
+    f.write(vec![row(&p, "https://claude.ai/artifact/new", &at)]);
+    assert_eq!(voyage::show("hub", false).unwrap().voyage.hub_url, "https://claude.ai/artifact/new");
+    assert!(!index.exists(), "the page with scenario text is not kept once published");
+    assert!(matches!(voyage::exported("nope"), Err(voyage::Refused::NoVoyage(_))));
+}

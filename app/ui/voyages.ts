@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { say } from "./tuck";
 import {
   addSaid, recent, addsLine, descLine, failingLine, fedCounts, feedLabel, itemMeta, KIND_WORD, mediaLine, pick, pills,
-  sections, verdictLine, type Item, type Listed, type SectionId, type Shown,
+  sections, verdictLine, exportAsk, exportLine, mediaGroups, type ExportPreview, type Item, type Listed, type SectionId, type Shown,
 } from "./voyages_model";
 
 // The Voyages tab (⌘2): named groups of what sessions made, across sessions
@@ -207,6 +207,10 @@ export class VoyagesView {
   private failed = "";
   /** The list has been read once (or failed): an empty rail is then the answer, not a wait. */
   private loaded = false;
+  /** An export asked about and not yet answered: what it would send. */
+  private ask: { slug: string; p: ExportPreview } | null = null;
+  /** An export on its way to the terminal. */
+  private sending = false;
 
   /** main.ts: open a page of the intent server (a plan, a review, a chart's
    *  scenarios) in the Dock, beside the terminal working in `dir`. */
@@ -562,11 +566,98 @@ export class VoyagesView {
     }
     const adds = addsLine(v.items);
     if (adds) feeds.append(h("p", "vy-quiet", adds));
-    const ex = h("section", "vy-box");
+    this.side.replaceChildren(feeds, this.exportBox(v));
+  }
+
+  /** The Export box: where the voyage stands, and the ask before anything
+   *  leaves. Nothing is sent until the person presses Send in the ask. */
+  private exportBox(v: Shown): HTMLElement {
+    const ex = h("section", "vy-box vy-export");
     ex.setAttribute("aria-label", "Export");
-    ex.append(h("h3", "", "Export"));
-    ex.append(h("p", "vy-quiet", v.hub_url ? `Exported to ${v.hub_url}` : "Not exported. It stays on this machine."));
-    this.side.replaceChildren(feeds, ex);
+    ex.append(h("h3", "", "Export"), h("p", "vy-quiet", exportLine(v, Date.now())));
+    if (v.hub_url) {
+      const o = btn("vy-btn", "Open the page", () => void invoke("open_url", { url: v.hub_url }).catch((e) => say(String(e), undefined, true)), v.hub_url);
+      o.dataset.fk = "x:open";
+      ex.append(o);
+    }
+    const ask = this.ask?.slug === v.slug ? this.ask.p : null;
+    if (!ask) {
+      const b = btn("vy-btn", this.sending ? "Sending…" : v.hub_url ? "Export again…" : "Export to claude.ai…", () => void this.askExport(v.slug), "see what would be sent before anything leaves");
+      b.dataset.fk = "x:ask";
+      b.disabled = this.sending;
+      ex.append(b);
+      return ex;
+    }
+    const a = exportAsk(ask);
+    const box = h("div", "vy-ask");
+    box.setAttribute("role", "group");
+    box.setAttribute("aria-label", "Send this voyage to claude.ai?");
+    box.append(h("h4", "", "Send to claude.ai?"), h("p", "", a.lead), h("p", "", a.going));
+    if (ask.media.length) {
+      const ul = h("ul", "vy-ask-list");
+      const groups = mediaGroups(ask.media);
+      for (const g of groups.slice(0, 8)) ul.append(h("li", "", g));
+      if (groups.length > 8) ul.append(h("li", "vy-quiet", `and ${groups.length - 8} more scenarios`));
+      box.append(ul);
+    }
+    if (a.kept) {
+      box.append(h("p", "", a.kept));
+      const ul = h("ul", "vy-ask-list");
+      for (const k of ask.kept) ul.append(h("li", "vy-quiet", k));
+      box.append(ul);
+    }
+    box.append(h("p", "vy-quiet", a.after));
+    const bar = h("div", "vy-form-bar");
+    const send = btn("vy-btn vy-pri", "Send to claude.ai", () => void this.sendExport(v.slug));
+    send.dataset.fk = "x:send";
+    const cancel = btn("vy-btn", "Cancel", () => this.cancelExport());
+    cancel.dataset.fk = "x:cancel";
+    bar.append(send, cancel);
+    box.append(bar);
+    box.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      this.cancelExport();
+    });
+    ex.append(box);
+    return ex;
+  }
+
+  /** Read what an export would send and ask about it; Cancel takes focus. */
+  private async askExport(slug: string): Promise<void> {
+    try {
+      const p = await invoke<ExportPreview>("voyage_export_preview", { slug });
+      if (this.slug !== slug || !this.shownV) return;
+      this.ask = { slug, p };
+      this.drawSide(this.shownV);
+      this.refocus("x:cancel");
+    } catch (e) {
+      say(`Can't build the page: ${String(e)}`, undefined, true);
+    }
+  }
+
+  private cancelExport(): void {
+    this.ask = null;
+    if (this.shownV) this.drawSide(this.shownV);
+    this.refocus("x:ask");
+  }
+
+  /** The person said Send: the page is written and a terminal publishes it. */
+  private async sendExport(slug: string): Promise<void> {
+    this.ask = null;
+    this.sending = true;
+    if (this.shownV) this.drawSide(this.shownV);
+    this.refocus("x:ask");
+    try {
+      const r = await invoke<{ said: string }>("voyage_export", { slug });
+      say(r.said);
+    } catch (e) {
+      say(`Not exported: ${String(e)}`, undefined, true);
+    } finally {
+      this.sending = false;
+      await this.read();
+    }
   }
 
   /** Open an item the way its Wake row opens: a page in the Dock, a chart's

@@ -30,16 +30,68 @@ pub async fn voyage_list() -> Result<Value, String> {
 /// with its scenarios and each chart with its card.
 #[tauri::command]
 pub async fn voyage_show(slug: String) -> Result<Value, String> {
-    blocking(move || {
-        let s = crew_store::voyage::show(&slug, false).map_err(|e| e.to_string())?;
-        let mut v = s.to_json();
-        let sealed = crew_board::scenarios::sealed_dir();
-        if let Some(items) = v["items"].as_array_mut() {
-            for it in items.iter_mut() {
-                enrich(it, &sealed);
-            }
+    blocking(move || shown(&slug)).await
+}
+
+/// A voyage as the tab reads it: the store's, each item enriched.
+fn shown(slug: &str) -> Result<Value, String> {
+    let s = crew_store::voyage::show(slug, false).map_err(|e| e.to_string())?;
+    let mut v = s.to_json();
+    let sealed = crew_board::scenarios::sealed_dir();
+    if let Some(items) = v["items"].as_array_mut() {
+        for it in items.iter_mut() {
+            enrich(it, &sealed);
         }
-        Ok(v)
+    }
+    Ok(v)
+}
+
+/// The voyage's hub page, built as an export would send it.
+fn hub_of(slug: &str) -> Result<(Value, seamux_app::voyage_hub::Hub), String> {
+    let v = shown(slug)?;
+    let home = crew_core::py::home().to_string_lossy().trim_end_matches('/').to_string();
+    let real = std::fs::canonicalize(&home).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+    let hub = seamux_app::voyage_hub::build(&v, &crew_board::scenarios::sealed_dir(), &[&real, &home]);
+    Ok((v, hub))
+}
+
+/// What an export would send, for the ask before it: the item count, each
+/// picture and recording with its size, what stays behind past the caps,
+/// the total, and the page it would update (hub_url) if any. Sends nothing.
+#[tauri::command]
+pub async fn voyage_export_preview(slug: String) -> Result<Value, String> {
+    blocking(move || {
+        let (v, hub) = hub_of(&slug)?;
+        Ok(json!({
+            "title": v["title"], "url": v["hub_url"], "items": hub.items,
+            "media": hub.media.iter().map(|m| json!({
+                "name": m.published.trim_start_matches("media/"), "bytes": m.bytes, "video": m.video,
+            })).collect::<Vec<_>>(),
+            "kept": hub.kept, "bytes": hub.bytes(),
+        }))
+    })
+    .await
+}
+
+/// Export after the person said yes: write the hub page to the voyage's
+/// hub folder, then publish it in a terminal they see, through a claude
+/// limited to Artifact and Read (in place when the voyage has a URL). The
+/// URL comes back through the index (crew_store::voyage sync_hub).
+#[tauri::command]
+pub async fn voyage_export(slug: String) -> Result<Value, String> {
+    blocking(move || {
+        let (v, hub) = hub_of(&slug)?;
+        let dir = crew_store::voyage::hub_dir(&slug);
+        let index = seamux_app::voyage_hub::write(&hub, &dir).map_err(|e| format!("the hub page could not be written: {e}"))?;
+        let prompt = seamux_app::voyage_hub::publish_prompt(&index, &hub.media, v["hub_url"].as_str().unwrap_or(""));
+        let title = v["title"].as_str().unwrap_or(&slug).to_string();
+        let (ok, said) = crew_board::wake::publish_in_terminal(&dir.to_string_lossy(), &prompt, &title);
+        if !ok {
+            let _ = std::fs::remove_file(&index);
+            return Err(said);
+        }
+        crew_store::voyage::exported(&slug).map_err(err)?;
+        Ok(json!({"said": said, "media": hub.media.len(), "kept": hub.kept.len()}))
     })
     .await
 }
@@ -251,6 +303,13 @@ pub fn scenarios_in(sealed: &Path, slug: &str) -> Option<Value> {
                 "reason": crew_store::py_prefix(sc["reason"].as_str().unwrap_or(""), 400),
                 "video": paths.iter().any(|p| ends_any(p, &VIDEO)),
                 "shots": paths.iter().filter(|p| ends_any(p, &IMAGE)).count(),
+                // For the hub page: every check, and the kept pictures and
+                // recordings as paths under the plan's sealed folder.
+                "checks": checks.into_iter().flatten().map(|c| json!({
+                    "label": c["label"].as_str().unwrap_or(""), "met": c["met"] == Value::Bool(true), "cause": c["cause"].as_str().unwrap_or(""),
+                })).collect::<Vec<_>>(),
+                "media": paths.iter().filter(|p| ends_any(p, &VIDEO) || ends_any(p, &IMAGE))
+                    .map(|p| format!("evidence-{}/{p}", run.unwrap_or_default())).collect::<Vec<_>>(),
             }))
         })
         .collect();
@@ -292,6 +351,8 @@ mod tests {
         assert_eq!((a["met"].as_i64(), a["of"].as_i64()), (Some(6), Some(7)));
         assert_eq!(a["failing"], json!([{"label": "The tick lands on the matched turn", "cause": "unbacked"}]));
         assert_eq!((a["video"].as_bool(), a["shots"].as_u64()), (Some(true), Some(2)));
+        assert_eq!(a["checks"][1], json!({"label": "The tick lands on the matched turn", "met": false, "cause": "unbacked"}));
+        assert_eq!(a["media"], json!(["evidence-20261201101010/s1/clip.mp4", "evidence-20261201101010/s1/shots/1.png", "evidence-20261201101010/s1/shots/2.png"]));
         let b = &s["items"][1];
         assert_eq!(b["pass"], json!(true), "a score at or over the threshold passes");
         assert_eq!((b["video"].as_bool(), b["shots"].as_u64()), (Some(false), Some(0)));

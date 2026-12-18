@@ -22,4 +22,6 @@ pub mod share;
 pub mod tmux_feed;
 pub mod tuck;
 pub mod views;
+// A voyage's hub page for claude.ai (plan voyages).
+pub mod voyage_hub;
 pub mod wall;

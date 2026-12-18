@@ -131,3 +131,14 @@
 .vy-pick-new { display: flex; gap: 6px; border-top: 1px solid var(--line); padding-top: 8px; }
 .vy-pick-new .vy-input { flex: 1 1 auto; min-width: 0; }
 #voyages :is(.vy-rm, .vy-new):focus-visible, .vy-pick :is(.vy-btn):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* Export: the box's buttons, and the ask before anything leaves. */
+.vy-export { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.vy-export > p { margin: 0; }
+.vy-ask { align-self: stretch; border: 1px solid var(--line); border-radius: var(--r-surf); padding: 10px 12px; background: var(--card); }
+.vy-ask h4 { margin: 0 0 6px; font-size: var(--fs-2); }
+.vy-ask p { margin: 0 0 6px; }
+.vy-ask-list { margin: 0 0 8px; padding-left: 16px; max-width: 100%; }
+.vy-ask-list li { overflow: hidden; text-overflow: ellipsis; }
+.vy-ask .vy-form-bar { flex-wrap: wrap; }
+.vy-ask .vy-btn { white-space: nowrap; }
