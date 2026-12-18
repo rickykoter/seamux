@@ -956,6 +956,18 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("board-raised-build-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
+        // Put back however the test ends: other build() tests in this binary
+        // must not read this folder after it is gone.
+        struct Restore(Option<std::ffi::OsString>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                match self.0.take() {
+                    Some(v) => std::env::set_var("LOOKOUT_REVIEWS_DIR", v),
+                    None => std::env::remove_var("LOOKOUT_REVIEWS_DIR"),
+                }
+            }
+        }
+        let _restore = Restore(std::env::var_os("LOOKOUT_REVIEWS_DIR"));
         std::env::set_var("LOOKOUT_REVIEWS_DIR", &dir);
         let mut plans = Map::new();
         plans.insert("/w/raised-chip".into(), json!({"slug": "raised-chip", "phase": "implementing", "gate": {"allow": true},

@@ -879,6 +879,12 @@ if (want("raise and the plan-review gate")) {
   const OP = await import("./lib/ops.mjs");
   await new Promise(r => setTimeout(r, 5));
   S.update(id, cur => { OP.applyOp(cur, { op: "reopen", item: "f3" }); return cur; });
+  {
+    // A pulled page row's time, in any form Date.parse reads, is stored as ISO.
+    const t = { findings: [{ id: "f1", status: "resolved", thread: [] }], threads: [] };
+    OP.applyOp(t, { op: "reopen", item: "f1" }, "Fri, 18 Dec 2026 13:00:00 GMT");
+    ok("ops: a status time is always stored as ISO", t.findings[0].statusAt === "2026-12-18T13:00:00.000Z", t.findings[0].statusAt);
+  }
   ok("reopen: an old raise does not pass the reopened finding", !FD.isRaised(S.read(id).findings[2]) &&
     gate().status === 1 && !SM.summarize(S.read(id)).raised.some(x => x.id === "f3"), gate().stdout);
   S.update(id, cur => { FD.setStatus(cur, "f3", "resolved", "human", "fine"); return cur; });

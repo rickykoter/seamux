@@ -981,7 +981,9 @@ function lookoutSummaries(root) {
   const lr = lookoutRoot();
   if (!lr) return null;
   const r = spawnSync(process.execPath, [path.join(lr, "lookout.mjs"), "list", "--json", ...(root ? ["--root", root] : [])],
-    { encoding: "utf8", cwd: root && fs.existsSync(root) ? root : process.cwd(), timeout: 60000 });
+    // Every review's summary: about 450 bytes each, well past Node's 1 MB
+    // default once a machine keeps a few thousand reviews.
+    { encoding: "utf8", cwd: root && fs.existsSync(root) ? root : process.cwd(), timeout: 60000, maxBuffer: 256 * 1024 * 1024 });
   if (r.status !== 0) return null;
   try { const v = JSON.parse(r.stdout); return Array.isArray(v) ? v : null; } catch { return null; }
 }
