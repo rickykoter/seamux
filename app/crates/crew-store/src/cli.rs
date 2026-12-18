@@ -10,6 +10,8 @@
 //!   keep-all <ws> [--json]      keep_all(ws)
 //!   row <id>                    row(id) as JSON, or null
 //!   workspaces                  workspaces() as JSON
+//!
+//! and `seamux voyage`, voyage_main below: voyages over the same store.
 
 use crate::paths::{expanduser, realpath};
 use crate::{keep, read, KeepResult};
@@ -227,6 +229,208 @@ pub fn main(argv: &[String]) -> i32 {
             println!("{USAGE}");
             if matches!(cmd.as_str(), "-h" | "--help" | "help") { 0 } else { 2 }
         }
+    }
+}
+
+const VOYAGE_USAGE: &str = "    seamux voyage new <title> [--slug S] [--about TEXT] [--session ID] [--workspace DIR]\n    seamux voyage list\n    seamux voyage show <slug> [--all]          its items (feeds read first); --all adds removed ones\n    seamux voyage add <slug> <row-id> [--source S]\n    seamux voyage add <slug> --kind K --locator L [--ws DIR] [--source S]   DIR: the row's workspace (default: here)\n    seamux voyage rm <slug> <item-id>          remove an item; a feed will not bring it back\n    seamux voyage restore <slug> <item-id>     put a removed item back\n    seamux voyage feed <slug> [--session ID | --workspace DIR] [--stop]\n  Every verb takes --json. Kinds: artifact, chart, plan, review.";
+
+fn voyage_fail(e: impl std::fmt::Display) -> i32 {
+    eprintln!("voyage: {e}");
+    1
+}
+
+fn voyage_usage(bad: bool) -> i32 {
+    if bad {
+        eprintln!("{VOYAGE_USAGE}");
+        2
+    } else {
+        println!("{VOYAGE_USAGE}");
+        0
+    }
+}
+
+/// One item as `seamux voyage show` prints it.
+fn voyage_item_line(j: &Value) -> String {
+    let g = |k: &str| j.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    let title = Some(g("title")).filter(|t| !t.is_empty()).unwrap_or_else(|| g("locator"));
+    let place = [g("url"), g("path")].into_iter().find(|x| !x.is_empty()).unwrap_or_default();
+    let mut out = format!("{} {} {}", ljust(&j["id"].to_string(), 5), ljust(&g("kind"), 8), title);
+    if j["gone"] == Value::Bool(true) {
+        out += "  (row gone; from its snapshot)";
+    }
+    if j["removed_at"].is_string() {
+        out += "  (removed)";
+    }
+    out += &format!("\n      from {}", g("source"));
+    if !place.is_empty() {
+        out += &format!("  {place}");
+    }
+    out
+}
+
+fn voyage_print(as_json: bool, v: Value, text: impl FnOnce(&Value) -> String) -> i32 {
+    if as_json {
+        print_json(&v);
+    } else {
+        println!("{}", text(&v));
+    }
+    0
+}
+
+/// `seamux voyage <verb>`: voyages, kept in the store's v4 tables (voyage.rs).
+pub fn voyage_main(argv: &[String]) -> i32 {
+    use crate::voyage;
+    let mut args: Vec<String> = argv.to_vec();
+    let cmd = if args.is_empty() { String::new() } else { args.remove(0) };
+    let as_json = take_flag(&mut args, "--json");
+    match cmd.as_str() {
+        "new" => {
+            let slug = take(&mut args, "--slug");
+            let about = take(&mut args, "--about").unwrap_or_default();
+            let session = take(&mut args, "--session");
+            let workspace = take(&mut args, "--workspace");
+            let title = args.join(" ");
+            if title.trim().is_empty() {
+                return voyage_usage(true);
+            }
+            let v = match voyage::create(&title, slug.as_deref(), &about) {
+                Ok(v) => v,
+                Err(e) => return voyage_fail(e),
+            };
+            for (k, val) in [("session", session), ("workspace", workspace)] {
+                if let Some(val) = val.filter(|x| !x.trim().is_empty()) {
+                    if let Err(e) = voyage::feed(&v.slug, k, &val) {
+                        return voyage_fail(e);
+                    }
+                }
+            }
+            match voyage::show(&v.slug, false) {
+                Ok(s) => voyage_print(as_json, s.to_json(), |j| {
+                    format!("made voyage {} ({} items)", j["slug"].as_str().unwrap_or(""), s.items.len())
+                }),
+                Err(e) => voyage_fail(e),
+            }
+        }
+        "list" => match voyage::list() {
+            Ok(v) => {
+                if as_json {
+                    print_json(&Value::Array(v.iter().map(|l| l.to_json()).collect()));
+                } else if v.is_empty() {
+                    println!("no voyages");
+                } else {
+                    for l in &v {
+                        println!(
+                            "{} {}  {} items, {} feeds",
+                            ljust(&l.voyage.slug, 24),
+                            l.voyage.title,
+                            l.items,
+                            l.feeds
+                        );
+                    }
+                }
+                0
+            }
+            Err(e) => voyage_fail(e),
+        },
+        "show" => {
+            let all = take_flag(&mut args, "--all");
+            let Some(slug) = args.first() else { return voyage_usage(true) };
+            match voyage::show(slug, all) {
+                Ok(s) => voyage_print(as_json, s.to_json(), |j| {
+                    let mut out = format!("{}  ({})", j["title"].as_str().unwrap_or(""), j["slug"].as_str().unwrap_or(""));
+                    for f in j["feeds"].as_array().into_iter().flatten() {
+                        let stopped = if f["stopped_at"].is_string() { " (stopped)" } else { "" };
+                        out += &format!("\n  feed: {} {}{stopped}", f["kind"].as_str().unwrap_or(""), f["value"].as_str().unwrap_or(""));
+                    }
+                    let items = j["items"].as_array().cloned().unwrap_or_default();
+                    if items.is_empty() {
+                        out += "\n  no items";
+                    }
+                    for it in &items {
+                        out += "\n";
+                        out += &voyage_item_line(it);
+                    }
+                    out
+                }),
+                Err(e) => voyage_fail(e),
+            }
+        }
+        "add" => {
+            let source = take(&mut args, "--source").filter(|s| !s.is_empty()).unwrap_or_else(|| "cli".into());
+            let kind = take(&mut args, "--kind");
+            let locator = take(&mut args, "--locator");
+            let ws = take(&mut args, "--ws");
+            let Some(slug) = args.first().cloned() else { return voyage_usage(true) };
+            let res = match (kind, locator, args.get(1)) {
+                (Some(k), Some(l), None) => {
+                    let ws = ws.unwrap_or_else(|| std::env::current_dir().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default());
+                    voyage::add_key(&slug, &ws, &k, &l, &source)
+                }
+                (None, None, Some(id)) if is_digits(id) => match id.parse::<i64>() {
+                    Ok(n) => voyage::add_row(&slug, n, &source),
+                    Err(_) => return voyage_fail("id out of range"),
+                },
+                _ => return voyage_usage(true),
+            };
+            match res {
+                Ok(a) => voyage_print(as_json, a.to_json(), |j| {
+                    let what = if a.new { "added" } else if a.restored { "put back" } else { "already there" };
+                    format!("{what}\n{}", voyage_item_line(&j["item"]))
+                }),
+                Err(e) => voyage_fail(e),
+            }
+        }
+        "rm" | "restore" => {
+            let (Some(slug), Some(id)) = (args.first(), args.get(1).filter(|a| is_digits(a))) else {
+                return voyage_usage(true);
+            };
+            let Ok(id) = id.parse::<i64>() else { return voyage_fail("id out of range") };
+            let res = if cmd == "rm" { voyage::remove(slug, id) } else { voyage::restore(slug, id) };
+            match res {
+                Ok(it) => voyage_print(as_json, it.to_json(), |j| {
+                    format!("{}\n{}", if cmd == "rm" { "removed" } else { "put back" }, voyage_item_line(j))
+                }),
+                Err(e) => voyage_fail(e),
+            }
+        }
+        "feed" => {
+            let stop = take_flag(&mut args, "--stop");
+            let session = take(&mut args, "--session");
+            let workspace = take(&mut args, "--workspace");
+            let Some(slug) = args.first().cloned() else { return voyage_usage(true) };
+            let which = match (session, workspace) {
+                (Some(s), None) => Some(("session", s)),
+                (None, Some(w)) => Some(("workspace", w)),
+                (None, None) if !stop => None,
+                _ => return voyage_usage(true),
+            };
+            let Some((kind, val)) = which else {
+                return match voyage::show(&slug, false) {
+                    Ok(s) => voyage_print(as_json, Value::Array(s.feeds.iter().map(|f| f.to_json()).collect()), |j| {
+                        let lines: Vec<String> = j.as_array().into_iter().flatten().map(|f| {
+                            let stopped = if f["stopped_at"].is_string() { " (stopped)" } else { "" };
+                            format!("{} {}{stopped}", f["kind"].as_str().unwrap_or(""), f["value"].as_str().unwrap_or(""))
+                        }).collect();
+                        if lines.is_empty() { "no feeds".into() } else { lines.join("\n") }
+                    }),
+                    Err(e) => voyage_fail(e),
+                };
+            };
+            if stop {
+                match voyage::stop_feed(&slug, kind, &val) {
+                    Ok(Some(f)) => voyage_print(as_json, f.to_json(), |_| format!("stopped feed {kind} {}", f.value)),
+                    Ok(None) => voyage_fail(format!("no {kind} feed {val} on {slug}")),
+                    Err(e) => voyage_fail(e),
+                }
+            } else {
+                match voyage::feed(&slug, kind, &val) {
+                    Ok(f) => voyage_print(as_json, f.to_json(), |_| format!("feeding {slug} from {kind} {}", f.value)),
+                    Err(e) => voyage_fail(e),
+                }
+            }
+        }
+        "-h" | "--help" | "help" => voyage_usage(false),
+        _ => voyage_usage(true),
     }
 }
 

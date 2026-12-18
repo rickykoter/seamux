@@ -8,7 +8,7 @@ use rusqlite::{Connection, OptionalExtension};
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::time::Duration;
 
-pub const VERSION: i64 = 3;
+pub const VERSION: i64 = 4;
 
 pub const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS artifacts(
@@ -44,6 +44,36 @@ CREATE TABLE IF NOT EXISTS cursors(
   transcript TEXT PRIMARY KEY, offset INTEGER NOT NULL DEFAULT 0,
   size INTEGER NOT NULL DEFAULT 0, mtime REAL NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS meta(version INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS voyages(
+  id INTEGER PRIMARY KEY,
+  slug TEXT NOT NULL UNIQUE, title TEXT NOT NULL,
+  about TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL DEFAULT '',
+  hub_url TEXT NOT NULL DEFAULT '', exported_at TEXT);
+CREATE TABLE IF NOT EXISTS voyage_feeds(
+  id INTEGER PRIMARY KEY,
+  voyage_id INTEGER NOT NULL REFERENCES voyages(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL, value TEXT NOT NULL,
+  started_at TEXT NOT NULL DEFAULT '', stopped_at TEXT,
+  UNIQUE(voyage_id, kind, value));
+CREATE TABLE IF NOT EXISTS voyage_items(
+  id INTEGER PRIMARY KEY,
+  voyage_id INTEGER NOT NULL REFERENCES voyages(id) ON DELETE CASCADE,
+  ws TEXT NOT NULL, kind TEXT NOT NULL, locator TEXT NOT NULL,
+  source TEXT NOT NULL DEFAULT '',
+  added_at TEXT NOT NULL DEFAULT '', removed_at TEXT,
+  snapshot TEXT NOT NULL DEFAULT '{}',
+  UNIQUE(voyage_id, ws, kind, locator));
+CREATE INDEX IF NOT EXISTS voyage_items_voyage ON voyage_items(voyage_id, added_at);
+CREATE TABLE IF NOT EXISTS voyage_threads(
+  id INTEGER PRIMARY KEY,
+  voyage_id INTEGER NOT NULL REFERENCES voyages(id) ON DELETE CASCADE,
+  comment_id TEXT NOT NULL, parent_id TEXT NOT NULL DEFAULT '',
+  author TEXT NOT NULL DEFAULT '', body TEXT NOT NULL DEFAULT '',
+  anchor TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT '', pulled_at TEXT NOT NULL DEFAULT '',
+  reply TEXT NOT NULL DEFAULT '', reply_sent_at TEXT,
+  UNIQUE(voyage_id, comment_id));
 ";
 
 /// The row columns an upsert writes, in the Python's FIELDS order, then
@@ -146,6 +176,10 @@ fn version(db: &Connection) -> i64 {
 ///    only the cursors are dropped: the next index re-reads every transcript
 ///    still there and the upsert sets `made` on the rows it finds. No row is
 ///    deleted, so history whose transcript is gone stays.
+/// 4  voyages: the voyages, voyage_feeds, voyage_items and voyage_threads
+///    tables (voyage.rs). Only new tables, which SCHEMA creates; no artifacts
+///    row or cursor changes. A binary from before reads a v4 store as its
+///    own, since it returns early on any version at or above its own.
 pub fn migrate(db: &Connection) -> Result<()> {
     if version(db) >= VERSION {
         return Ok(());

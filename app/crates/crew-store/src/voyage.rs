@@ -1,0 +1,619 @@
+//! Voyages: named groups of what sessions made, kept on this machine in the
+//! store's v4 tables (schema.rs).
+//!
+//! An item points at an artifacts row by (ws, kind, locator), the row's own
+//! unique key, and keeps a snapshot of it taken when it joined, so the item
+//! stays readable after its worktree and row are gone. Only four kinds can
+//! join: claude.ai artifacts, chartroom charts, deep-plan plans and lookout
+//! reviews.
+//!
+//! A feed is a session id or a workspace. Reading a voyage first brings in
+//! the feed's rows it has not seen (an INSERT OR IGNORE on the item's key),
+//! so a removed item, which keeps its row with `removed_at` set, never comes
+//! back through a feed. A hand add of a removed item does bring it back.
+
+use crate::paths::{expanduser, realpath, wskey};
+use crate::read::Row;
+use crate::schema::connect;
+use crate::Result;
+use rusqlite::{Connection, OptionalExtension};
+use serde_json::{json, Map, Value};
+
+/// The artifacts kinds a voyage holds.
+pub const KINDS: [&str; 4] = ["artifact", "chart", "plan", "review"];
+
+/// The feed kinds: a Claude session's id, or a workspace's directory.
+pub const FEED_KINDS: [&str; 2] = ["session", "workspace"];
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Voyage {
+    pub id: i64,
+    pub slug: String,
+    pub title: String,
+    pub about: String,
+    pub created_at: String,
+    pub updated_at: String,
+    pub hub_url: String,
+    pub exported_at: Option<String>,
+}
+
+impl Voyage {
+    fn from_sql(r: &rusqlite::Row) -> rusqlite::Result<Voyage> {
+        Ok(Voyage {
+            id: r.get(0)?,
+            slug: r.get(1)?,
+            title: r.get(2)?,
+            about: r.get(3)?,
+            created_at: r.get(4)?,
+            updated_at: r.get(5)?,
+            hub_url: r.get(6)?,
+            exported_at: r.get(7)?,
+        })
+    }
+
+    pub fn to_json(&self) -> Value {
+        json!({
+            "slug": self.slug, "title": self.title, "about": self.about,
+            "created_at": self.created_at, "updated_at": self.updated_at,
+            "hub_url": self.hub_url, "exported_at": self.exported_at,
+        })
+    }
+}
+
+const VOYAGE_COLS: &str = "id, slug, title, about, created_at, updated_at, hub_url, exported_at";
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Feed {
+    pub id: i64,
+    pub kind: String,
+    pub value: String,
+    pub started_at: String,
+    pub stopped_at: Option<String>,
+}
+
+impl Feed {
+    pub fn to_json(&self) -> Value {
+        json!({
+            "id": self.id, "kind": self.kind, "value": self.value,
+            "started_at": self.started_at, "stopped_at": self.stopped_at,
+        })
+    }
+}
+
+/// One item: its key, where it came from, and what it shows. `live` is the
+/// artifacts row when it is still there; `snapshot` is the row as it was
+/// when the item joined.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Item {
+    pub id: i64,
+    pub ws: String,
+    pub kind: String,
+    pub locator: String,
+    pub source: String,
+    pub added_at: String,
+    pub removed_at: Option<String>,
+    pub snapshot: Value,
+    pub live: Option<Row>,
+}
+
+impl Item {
+    /// The item as the tab and the CLI read it: the live row's fields, or the
+    /// snapshot's when the row is gone (`gone: true`).
+    pub fn to_json(&self) -> Value {
+        let mut m = Map::new();
+        let shown = match &self.live {
+            Some(r) => snapshot_of(r),
+            None => self.snapshot.clone(),
+        };
+        if let Value::Object(o) = shown {
+            for (k, v) in o {
+                m.insert(k, v);
+            }
+        }
+        m.insert("id".into(), self.id.into());
+        m.insert("row_id".into(), self.live.as_ref().map(|r| Value::from(r.id)).unwrap_or(Value::Null));
+        m.insert("ws".into(), self.ws.clone().into());
+        m.insert("kind".into(), self.kind.clone().into());
+        m.insert("locator".into(), self.locator.clone().into());
+        m.insert("source".into(), self.source.clone().into());
+        m.insert("added_at".into(), self.added_at.clone().into());
+        m.insert("removed_at".into(), self.removed_at.clone().map(Value::String).unwrap_or(Value::Null));
+        m.insert("gone".into(), self.live.is_none().into());
+        Value::Object(m)
+    }
+}
+
+/// A voyage as read: the voyage, its feeds, and its items, oldest first.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Shown {
+    pub voyage: Voyage,
+    pub feeds: Vec<Feed>,
+    pub items: Vec<Item>,
+}
+
+impl Shown {
+    pub fn to_json(&self) -> Value {
+        let mut v = self.voyage.to_json();
+        v["feeds"] = Value::Array(self.feeds.iter().map(Feed::to_json).collect());
+        v["items"] = Value::Array(self.items.iter().map(Item::to_json).collect());
+        v
+    }
+}
+
+/// One line of `list`: a voyage and how much is in it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Listed {
+    pub voyage: Voyage,
+    pub items: i64,
+    pub feeds: i64,
+}
+
+impl Listed {
+    pub fn to_json(&self) -> Value {
+        let mut v = self.voyage.to_json();
+        v["items"] = self.items.into();
+        v["feeds"] = self.feeds.into();
+        v
+    }
+}
+
+/// What `add` did: the item, and whether it was new or came back from removed.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Added {
+    pub item: Item,
+    pub new: bool,
+    pub restored: bool,
+}
+
+impl Added {
+    pub fn to_json(&self) -> Value {
+        json!({"item": self.item.to_json(), "new": self.new, "restored": self.restored})
+    }
+}
+
+/// Why a voyage call was refused, in words the CLI and the app can show.
+#[derive(Debug)]
+pub enum Refused {
+    NoVoyage(String),
+    NoRow(String),
+    Kind(String),
+    FeedKind(String),
+    FeedValue,
+    NoItem(i64),
+    Title,
+    Store(crate::Error),
+}
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Refused::NoVoyage(s) => write!(f, "no voyage '{s}'"),
+            Refused::NoRow(s) => write!(f, "no row {s} in the store"),
+            Refused::Kind(k) => write!(f, "a voyage holds artifacts, charts, plans and reviews, not '{k}'"),
+            Refused::FeedKind(k) => write!(f, "a feed is a session or a workspace, not '{k}'"),
+            Refused::FeedValue => write!(f, "a feed needs a session id or a workspace directory"),
+            Refused::NoItem(n) => write!(f, "no item {n} in this voyage"),
+            Refused::Title => write!(f, "a voyage needs a title"),
+            Refused::Store(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+impl From<crate::Error> for Refused {
+    fn from(e: crate::Error) -> Self {
+        Refused::Store(e)
+    }
+}
+
+impl From<rusqlite::Error> for Refused {
+    fn from(e: rusqlite::Error) -> Self {
+        Refused::Store(crate::Error::Db(e))
+    }
+}
+
+pub type Res<T> = std::result::Result<T, Refused>;
+
+fn now() -> String {
+    crate::iso(crew_core::py::now())
+}
+
+/// The fields an item's snapshot keeps: the row without its id and with a
+/// short prompt, so a voyage stays small.
+pub fn snapshot_of(r: &Row) -> Value {
+    let mut v = r.to_json();
+    if let Value::Object(o) = &mut v {
+        o.remove("id");
+        o.insert("prompt".into(), Value::String(crate::py_prefix(&r.prompt, 300).to_string()));
+    }
+    v
+}
+
+/// A title to a slug: lowercase letters and digits joined by single dashes,
+/// at most 48 characters. A title with none of those gives "voyage".
+pub fn slugify(title: &str) -> String {
+    let mut s = String::new();
+    for c in title.chars().flat_map(char::to_lowercase) {
+        if c.is_ascii_alphanumeric() {
+            s.push(c);
+        } else if !s.is_empty() && !s.ends_with('-') {
+            s.push('-');
+        }
+    }
+    let mut s: String = s.trim_end_matches('-').chars().take(48).collect();
+    while s.ends_with('-') {
+        s.pop();
+    }
+    if s.is_empty() { "voyage".into() } else { s }
+}
+
+fn get_in(db: &Connection, slug: &str) -> Result<Option<Voyage>> {
+    Ok(db
+        .query_row(&format!("SELECT {VOYAGE_COLS} FROM voyages WHERE slug = ?"), [slug], Voyage::from_sql)
+        .optional()?)
+}
+
+fn need(db: &Connection, slug: &str) -> Res<Voyage> {
+    get_in(db, slug)?.ok_or_else(|| Refused::NoVoyage(slug.to_string()))
+}
+
+fn tx<T>(db: &Connection, f: impl FnOnce() -> Res<T>) -> Res<T> {
+    db.execute_batch("BEGIN IMMEDIATE")?;
+    match f() {
+        Ok(v) => {
+            db.execute_batch("COMMIT")?;
+            Ok(v)
+        }
+        Err(e) => {
+            let _ = db.execute_batch("ROLLBACK");
+            Err(e)
+        }
+    }
+}
+
+fn touch(db: &Connection, id: i64) -> Res<()> {
+    db.execute("UPDATE voyages SET updated_at = ? WHERE id = ?", (now(), id))?;
+    Ok(())
+}
+
+/// A feed's value as stored: a workspace resolved and keyed the way rows'
+/// `ws` is; a session id as given.
+pub fn feed_value(kind: &str, value: &str) -> String {
+    if kind == "workspace" {
+        wskey(&realpath(&expanduser(value)))
+    } else {
+        value.trim().to_string()
+    }
+}
+
+/// Make a voyage. The slug is the given one, or the title's, with -2, -3...
+/// added until it is free.
+pub fn create(title: &str, slug: Option<&str>, about: &str) -> Res<Voyage> {
+    let title = title.trim();
+    if title.is_empty() {
+        return Err(Refused::Title);
+    }
+    let db = connect()?;
+    tx(&db, || {
+        let base = slugify(slug.filter(|s| !s.trim().is_empty()).unwrap_or(title));
+        let mut s = base.clone();
+        let mut n = 2;
+        while get_in(&db, &s)?.is_some() {
+            s = format!("{base}-{n}");
+            n += 1;
+        }
+        let t = now();
+        db.execute(
+            "INSERT INTO voyages(slug, title, about, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+            (&s, title, about.trim(), &t, &t),
+        )?;
+        Ok(get_in(&db, &s)?.expect("the voyage just written"))
+    })
+}
+
+pub fn get(slug: &str) -> Result<Option<Voyage>> {
+    get_in(&connect()?, slug)
+}
+
+/// Every voyage, the most recently changed first, with its live item count
+/// (items not removed; a feed's rows not yet read are not counted) and its
+/// running feeds.
+pub fn list() -> Result<Vec<Listed>> {
+    let db = connect()?;
+    let mut st = db.prepare(&format!(
+        "SELECT {VOYAGE_COLS},
+           (SELECT COUNT(*) FROM voyage_items i WHERE i.voyage_id = v.id AND i.removed_at IS NULL),
+           (SELECT COUNT(*) FROM voyage_feeds f WHERE f.voyage_id = v.id AND f.stopped_at IS NULL)
+         FROM voyages v ORDER BY updated_at DESC, id DESC"
+    ))?;
+    let v = st
+        .query_map([], |r| Ok(Listed { voyage: Voyage::from_sql(r)?, items: r.get(8)?, feeds: r.get(9)? }))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(v)
+}
+
+fn feeds_in(db: &Connection, vid: i64) -> Result<Vec<Feed>> {
+    let mut st = db.prepare(
+        "SELECT id, kind, value, started_at, stopped_at FROM voyage_feeds WHERE voyage_id = ? ORDER BY id",
+    )?;
+    let v = st
+        .query_map([vid], |r| {
+            Ok(Feed { id: r.get(0)?, kind: r.get(1)?, value: r.get(2)?, started_at: r.get(3)?, stopped_at: r.get(4)? })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(v)
+}
+
+fn kinds_sql() -> String {
+    KINDS.iter().map(|k| format!("'{k}'")).collect::<Vec<_>>().join(", ")
+}
+
+/// The rows a feed brings: its session's or workspace's rows of the four
+/// kinds, up to when it stopped.
+fn fed_rows(db: &Connection, f: &Feed) -> Result<Vec<Row>> {
+    let col = if f.kind == "session" { "session_id" } else { "ws" };
+    let mut sql = format!("SELECT * FROM artifacts WHERE {col} = ?1 AND kind IN ({})", kinds_sql());
+    if f.stopped_at.is_some() {
+        sql += " AND created_at <= ?2";
+    }
+    sql += " ORDER BY created_at, id";
+    let mut st = db.prepare(&sql)?;
+    let rows = match &f.stopped_at {
+        Some(t) => st.query_map((&f.value, t), Row::from_sql)?.collect::<rusqlite::Result<Vec<_>>>()?,
+        None => st.query_map([&f.value], Row::from_sql)?.collect::<rusqlite::Result<Vec<_>>>()?,
+    };
+    Ok(rows)
+}
+
+/// Bring in every feed's rows the voyage has not seen. An item already
+/// there, removed or not, is left as it is.
+fn sync_feeds(db: &Connection, v: &Voyage) -> Res<usize> {
+    let mut n = 0;
+    let t = now();
+    for f in feeds_in(db, v.id)? {
+        let source = format!("feed:{}:{}", f.kind, f.value);
+        for r in fed_rows(db, &f)? {
+            n += db.execute(
+                "INSERT OR IGNORE INTO voyage_items(voyage_id, ws, kind, locator, source, added_at, snapshot)
+                 VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (v.id, &r.ws, &r.kind, &r.locator, &source, &t, snapshot_of(&r).to_string()),
+            )?;
+        }
+    }
+    if n > 0 {
+        touch(db, v.id)?;
+    }
+    Ok(n)
+}
+
+fn live_row(db: &Connection, ws: &str, kind: &str, locator: &str) -> Result<Option<Row>> {
+    Ok(db
+        .query_row(
+            "SELECT * FROM artifacts WHERE ws = ? AND kind = ? AND locator = ?",
+            (ws, kind, locator),
+            Row::from_sql,
+        )
+        .optional()?)
+}
+
+fn items_in(db: &Connection, vid: i64, with_removed: bool) -> Result<Vec<Item>> {
+    items_where(db, vid, if with_removed { "1" } else { "removed_at IS NULL" }, None)
+}
+
+/// A voyage's items matching `cond` (SQL over voyage_items; `?2` is `arg`).
+fn items_where(db: &Connection, vid: i64, cond: &str, arg: Option<i64>) -> Result<Vec<Item>> {
+    let sql = format!(
+        "SELECT id, ws, kind, locator, source, added_at, removed_at, snapshot
+         FROM voyage_items WHERE voyage_id = ?1 AND {cond} ORDER BY added_at, id"
+    );
+    let mut st = db.prepare(&sql)?;
+    let params: Vec<i64> = std::iter::once(vid).chain(arg).collect();
+    let raw = st
+        .query_map(rusqlite::params_from_iter(params), |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?,
+                r.get::<_, String>(5)?,
+                r.get::<_, Option<String>>(6)?,
+                r.get::<_, String>(7)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut out = Vec::with_capacity(raw.len());
+    for (id, ws, kind, locator, source, added_at, removed_at, snap) in raw {
+        let live = live_row(db, &ws, &kind, &locator)?;
+        let snapshot = serde_json::from_str(&snap).unwrap_or_else(|_| json!({}));
+        out.push(Item { id, ws, kind, locator, source, added_at, removed_at, snapshot, live });
+    }
+    Ok(out)
+}
+
+/// Read a voyage: its feeds' new rows brought in first, then every item not
+/// removed (or every item, with `with_removed`).
+pub fn show(slug: &str, with_removed: bool) -> Res<Shown> {
+    let db = connect()?;
+    // One transaction, so the voyage, its feeds and its items agree.
+    tx(&db, || {
+        let v = need(&db, slug)?;
+        sync_feeds(&db, &v)?;
+        let voyage = need(&db, slug)?;
+        let feeds = feeds_in(&db, voyage.id)?;
+        let items = items_in(&db, voyage.id, with_removed)?;
+        Ok(Shown { voyage, feeds, items })
+    })
+}
+
+fn item_by_key(db: &Connection, vid: i64, ws: &str, kind: &str, locator: &str) -> Res<Item> {
+    let id: i64 = db.query_row(
+        "SELECT id FROM voyage_items WHERE voyage_id = ? AND ws = ? AND kind = ? AND locator = ?",
+        (vid, ws, kind, locator),
+        |r| r.get(0),
+    )?;
+    item_by_id(db, vid, id)
+}
+
+fn item_by_id(db: &Connection, vid: i64, id: i64) -> Res<Item> {
+    items_where(db, vid, "id = ?2", Some(id))?.into_iter().next().ok_or(Refused::NoItem(id))
+}
+
+fn add_in(db: &Connection, v: &Voyage, r: &Row, source: &str) -> Res<Added> {
+    if !KINDS.contains(&r.kind.as_str()) {
+        return Err(Refused::Kind(r.kind.clone()));
+    }
+    let t = now();
+    let had: Option<Option<String>> = db
+        .query_row(
+            "SELECT removed_at FROM voyage_items WHERE voyage_id = ? AND ws = ? AND kind = ? AND locator = ?",
+            (v.id, &r.ws, &r.kind, &r.locator),
+            |x| x.get(0),
+        )
+        .optional()?;
+    let snap = snapshot_of(r).to_string();
+    let (new, restored) = match had {
+        None => {
+            db.execute(
+                "INSERT INTO voyage_items(voyage_id, ws, kind, locator, source, added_at, snapshot)
+                 VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (v.id, &r.ws, &r.kind, &r.locator, source, &t, &snap),
+            )?;
+            (true, false)
+        }
+        Some(Some(_)) => {
+            db.execute(
+                "UPDATE voyage_items SET removed_at = NULL, source = ?, added_at = ?, snapshot = ?
+                 WHERE voyage_id = ? AND ws = ? AND kind = ? AND locator = ?",
+                (source, &t, &snap, v.id, &r.ws, &r.kind, &r.locator),
+            )?;
+            (false, true)
+        }
+        Some(None) => (false, false),
+    };
+    if new || restored {
+        touch(db, v.id)?;
+    }
+    Ok(Added { item: item_by_key(db, v.id, &r.ws, &r.kind, &r.locator)?, new, restored })
+}
+
+/// Add a store row by its id. `source` says where the add came from (cli,
+/// wake, chat, tab), so an undo and the tab can name it.
+pub fn add_row(slug: &str, row_id: i64, source: &str) -> Res<Added> {
+    let db = connect()?;
+    tx(&db, || {
+        let v = need(&db, slug)?;
+        let r = crate::read::row_in(&db, row_id)?.ok_or_else(|| Refused::NoRow(row_id.to_string()))?;
+        add_in(&db, &v, &r, source)
+    })
+}
+
+/// Add a store row by its key. `ws` is the directory the row is filed under
+/// (the session's starting directory, as the index keys it), not any
+/// directory inside it; it is resolved and keyed the way rows are.
+pub fn add_key(slug: &str, ws: &str, kind: &str, locator: &str, source: &str) -> Res<Added> {
+    if !KINDS.contains(&kind) {
+        return Err(Refused::Kind(kind.to_string()));
+    }
+    let db = connect()?;
+    let ws = wskey(&realpath(&expanduser(ws)));
+    tx(&db, || {
+        let v = need(&db, slug)?;
+        let r = live_row(&db, &ws, kind, locator)?
+            .ok_or_else(|| Refused::NoRow(format!("{kind} {locator} in {ws}")))?;
+        add_in(&db, &v, &r, source)
+    })
+}
+
+/// Take an item out. It keeps its row, marked removed, so a feed does not
+/// bring it back. Removing a removed item changes nothing.
+pub fn remove(slug: &str, item_id: i64) -> Res<Item> {
+    let db = connect()?;
+    tx(&db, || {
+        let v = need(&db, slug)?;
+        let n = db.execute(
+            "UPDATE voyage_items SET removed_at = ? WHERE voyage_id = ? AND id = ? AND removed_at IS NULL",
+            (now(), v.id, item_id),
+        )?;
+        let it = item_by_id(&db, v.id, item_id)?;
+        if n > 0 {
+            touch(&db, v.id)?;
+        }
+        Ok(it)
+    })
+}
+
+/// Put a removed item back, as it was (its source and snapshot kept).
+pub fn restore(slug: &str, item_id: i64) -> Res<Item> {
+    let db = connect()?;
+    tx(&db, || {
+        let v = need(&db, slug)?;
+        let n = db.execute(
+            "UPDATE voyage_items SET removed_at = NULL WHERE voyage_id = ? AND id = ? AND removed_at IS NOT NULL",
+            (v.id, item_id),
+        )?;
+        let it = item_by_id(&db, v.id, item_id)?;
+        if n > 0 {
+            touch(&db, v.id)?;
+        }
+        Ok(it)
+    })
+}
+
+/// Start a feed (or start a stopped one again). Its rows come in at the
+/// next read.
+pub fn feed(slug: &str, kind: &str, value: &str) -> Res<Feed> {
+    if !FEED_KINDS.contains(&kind) {
+        return Err(Refused::FeedKind(kind.to_string()));
+    }
+    // An empty session id would match every row with no session (reviews
+    // among them), and an empty directory would quietly mean this one.
+    if value.trim().is_empty() {
+        return Err(Refused::FeedValue);
+    }
+    let value = feed_value(kind, value);
+    let db = connect()?;
+    tx(&db, || {
+        let v = need(&db, slug)?;
+        db.execute(
+            "INSERT INTO voyage_feeds(voyage_id, kind, value, started_at) VALUES (?, ?, ?, ?)
+             ON CONFLICT(voyage_id, kind, value) DO UPDATE SET stopped_at = NULL",
+            (v.id, kind, &value, now()),
+        )?;
+        touch(&db, v.id)?;
+        Ok(feeds_in(&db, v.id)?.into_iter().find(|f| f.kind == kind && f.value == value).expect("the feed just written"))
+    })
+}
+
+/// Stop a feed: rows made after now no longer come in. What it brought stays.
+pub fn stop_feed(slug: &str, kind: &str, value: &str) -> Res<Option<Feed>> {
+    if !FEED_KINDS.contains(&kind) {
+        return Err(Refused::FeedKind(kind.to_string()));
+    }
+    let value = feed_value(kind, value);
+    let db = connect()?;
+    tx(&db, || {
+        let v = need(&db, slug)?;
+        // Bring in what it has made so far before it stops.
+        sync_feeds(&db, &v)?;
+        db.execute(
+            "UPDATE voyage_feeds SET stopped_at = ? WHERE voyage_id = ? AND kind = ? AND value = ? AND stopped_at IS NULL",
+            (now(), v.id, kind, &value),
+        )?;
+        touch(&db, v.id)?;
+        Ok(feeds_in(&db, v.id)?.into_iter().find(|f| f.kind == kind && f.value == value))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn slugs() {
+        assert_eq!(slugify("Chat search, round 2!"), "chat-search-round-2");
+        assert_eq!(slugify("  --  "), "voyage");
+        assert_eq!(slugify("Ünïcode Ünder"), "n-code-nder");
+        assert_eq!(slugify(&"a ".repeat(40)).len(), 47);
+        assert!(!slugify(&"ab-".repeat(30)).ends_with('-'));
+    }
+}

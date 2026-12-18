@@ -22,6 +22,7 @@ pub mod read;
 pub mod scan;
 pub mod schema;
 pub mod stores;
+pub mod voyage;
 
 pub use index::{backfill, index};
 pub use keep::{keep, keep_all, kept_dir, KeepResult};
@@ -29,8 +30,8 @@ pub use paths::{is_temp, norm, realpath, wskey, Paths};
 pub use read::{count, fts_query, made_prs, row, search, search_in, workspaces, Row, WsCount};
 pub use schema::{connect, write_rows, FIELDS, VERSION};
 
-/// What `seamux` runs: `seamux crew-artifacts ...`.
-pub const TOOLS: &[(&str, fn(&[String]) -> i32)] = &[("crew-artifacts", cli::main)];
+/// What `seamux` runs: `seamux crew-artifacts ...` and `seamux voyage ...`.
+pub const TOOLS: &[(&str, fn(&[String]) -> i32)] = &[("crew-artifacts", cli::main), ("voyage", cli::voyage_main)];
 
 /// Every error the store can raise. `Busy` is the Python's `Busy`: another
 /// index run holds the lock.

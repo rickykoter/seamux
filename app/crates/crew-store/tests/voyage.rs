@@ -1,0 +1,297 @@
+//! Voyages on a throwaway store (L10: HOME, CREW_DURABLE_DIR and
+//! XDG_CACHE_HOME point into a temp dir, never the person's store): hand
+//! adds and removes, feeds that never bring a removed item back, snapshots
+//! that outlive their row, the kinds a voyage refuses, the CLI's verbs, and
+//! the v3 to v4 migration.
+//!
+//! The store reads its paths from the environment, which is process-wide,
+//! so every test holds ENV for its whole run.
+
+use crew_store::voyage;
+use serde_json::{json, Map, Value};
+use std::path::PathBuf;
+use std::sync::Mutex;
+
+static ENV: Mutex<()> = Mutex::new(());
+
+struct Fixture {
+    root: PathBuf,
+}
+
+impl Fixture {
+    fn new(name: &str) -> Fixture {
+        let base = std::env::temp_dir().canonicalize().unwrap();
+        let root = base.join(format!("crew-voyage-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("home")).unwrap();
+        std::fs::create_dir_all(root.join("faketmp")).unwrap();
+        std::env::set_var("HOME", root.join("home"));
+        std::env::set_var("XDG_CACHE_HOME", root.join("cache"));
+        std::env::set_var("CREW_DURABLE_DIR", root.join("crew"));
+        std::env::set_var("CREW_TEMP_ROOTS", format!("{}/", root.join("faketmp").display()));
+        std::env::remove_var("CREW_HOME");
+        Fixture { root }
+    }
+
+    /// A workspace directory under the fixture, made, as the store keys it.
+    fn ws(&self, name: &str) -> String {
+        let p = self.root.join("home/code").join(name);
+        std::fs::create_dir_all(&p).unwrap();
+        p.to_string_lossy().into_owned()
+    }
+
+    fn write(&self, rows: Vec<Value>) {
+        let db = crew_store::connect().unwrap();
+        db.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let rows: Vec<Map<String, Value>> = rows.into_iter().map(|v| v.as_object().unwrap().clone()).collect();
+        crew_store::schema::write_rows(&db, &rows).unwrap();
+        db.execute_batch("COMMIT").unwrap();
+    }
+
+    fn row_id(&self, kind: &str, locator: &str) -> i64 {
+        crew_store::search("", None, Some(kind), 1000)
+            .unwrap()
+            .into_iter()
+            .find(|r| r.locator == locator)
+            .unwrap_or_else(|| panic!("no {kind} row {locator}"))
+            .id
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+fn titles(s: &voyage::Shown) -> Vec<String> {
+    s.items.iter().map(|i| i.to_json()["title"].as_str().unwrap_or("").to_string()).collect()
+}
+
+fn cli(args: &[&str]) -> i32 {
+    crew_store::cli::voyage_main(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+}
+
+/// The four kinds of rows a voyage holds, and two it does not, in one workspace.
+fn seed(f: &Fixture, ws: &str, session: &str) {
+    f.write(vec![
+        json!({"ws": ws, "kind": "plan", "locator": "chat-search", "title": "Chat search", "session_id": session,
+               "path": format!("{ws}/plan.md"), "created_at": "2026-12-01T10:00:00.000Z"}),
+        json!({"ws": ws, "kind": "chart", "locator": "room/search-layout", "title": "Search layout",
+               "session_id": session, "created_at": "2026-12-01T11:00:00.000Z"}),
+        json!({"ws": ws, "kind": "artifact", "locator": "https://claude.ai/public/artifacts/abc",
+               "url": "https://claude.ai/public/artifacts/abc", "title": "Search explainer",
+               "session_id": session, "created_at": "2026-12-01T12:00:00.000Z"}),
+        json!({"ws": ws, "kind": "review", "locator": "rv-1", "title": "Search review",
+               "created_at": "2026-12-01T13:00:00.000Z"}),
+        json!({"ws": ws, "kind": "doc", "locator": format!("{ws}/notes.md"), "title": "notes.md",
+               "session_id": session, "created_at": "2026-12-01T14:00:00.000Z"}),
+        json!({"ws": ws, "kind": "commit", "locator": "abc1234", "title": "Add search",
+               "session_id": session, "created_at": "2026-12-01T15:00:00.000Z"}),
+    ]);
+}
+
+#[test]
+fn hand_added_items_stay_and_removed_ones_drop() {
+    let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let f = Fixture::new("hand");
+    let ws = f.ws("shop");
+    seed(&f, &ws, "s-1");
+    let v = voyage::create("Chat search", None, "the search work").unwrap();
+    assert_eq!(v.slug, "chat-search");
+    assert_eq!(voyage::create("Chat search", None, "").unwrap().slug, "chat-search-2");
+
+    let a = voyage::add_row("chat-search", f.row_id("plan", "chat-search"), "cli").unwrap();
+    assert!(a.new && !a.restored);
+    let b = voyage::add_key("chat-search", &ws, "chart", "room/search-layout", "wake").unwrap();
+    assert!(b.new);
+    // Adding again changes nothing.
+    let again = voyage::add_row("chat-search", f.row_id("plan", "chat-search"), "chat").unwrap();
+    assert!(!again.new && !again.restored);
+    assert_eq!(again.item.source, "cli");
+
+    let s = voyage::show("chat-search", false).unwrap();
+    assert_eq!(titles(&s), vec!["Chat search", "Search layout"]);
+    assert_eq!(s.items[1].source, "wake");
+
+    voyage::remove("chat-search", a.item.id).unwrap();
+    assert_eq!(titles(&voyage::show("chat-search", false).unwrap()), vec!["Search layout"]);
+    let all = voyage::show("chat-search", true).unwrap();
+    assert_eq!(all.items.len(), 2);
+    assert!(all.items.iter().any(|i| i.removed_at.is_some()));
+
+    // Restore puts it back; a hand add of a removed item does too.
+    voyage::restore("chat-search", a.item.id).unwrap();
+    assert_eq!(voyage::show("chat-search", false).unwrap().items.len(), 2);
+    voyage::remove("chat-search", a.item.id).unwrap();
+    let back = voyage::add_row("chat-search", f.row_id("plan", "chat-search"), "tab").unwrap();
+    assert!(back.restored);
+    assert_eq!(back.item.source, "tab");
+
+    // The list counts live items.
+    let l = voyage::list().unwrap();
+    let mine = l.iter().find(|x| x.voyage.slug == "chat-search").unwrap();
+    assert_eq!((mine.items, mine.feeds), (2, 0));
+}
+
+#[test]
+fn a_voyage_refuses_other_kinds_and_unknown_names() {
+    let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let f = Fixture::new("kinds");
+    let ws = f.ws("shop");
+    seed(&f, &ws, "s-1");
+    voyage::create("Kinds", None, "").unwrap();
+    let doc = f.row_id("doc", &format!("{ws}/notes.md"));
+    assert!(matches!(voyage::add_row("kinds", doc, "cli"), Err(voyage::Refused::Kind(k)) if k == "doc"));
+    assert!(matches!(voyage::add_key("kinds", &ws, "commit", "abc1234", "cli"), Err(voyage::Refused::Kind(_))));
+    assert!(matches!(voyage::add_row("nope", doc, "cli"), Err(voyage::Refused::NoVoyage(_))));
+    assert!(matches!(voyage::add_row("kinds", 99999, "cli"), Err(voyage::Refused::NoRow(_))));
+    assert!(matches!(voyage::remove("kinds", 42), Err(voyage::Refused::NoItem(42))));
+    assert!(matches!(voyage::feed("kinds", "branch", "main"), Err(voyage::Refused::FeedKind(_))));
+    assert!(matches!(voyage::feed("kinds", "session", " "), Err(voyage::Refused::FeedValue)));
+    assert!(matches!(voyage::feed("kinds", "workspace", ""), Err(voyage::Refused::FeedValue)));
+    assert!(matches!(voyage::create("   ", None, ""), Err(voyage::Refused::Title)));
+}
+
+#[test]
+fn a_workspace_feed_brings_new_rows_and_never_a_removed_one() {
+    let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let f = Fixture::new("wsfeed");
+    let ws = f.ws("shop");
+    let other = f.ws("other");
+    seed(&f, &ws, "s-1");
+    f.write(vec![json!({"ws": other, "kind": "plan", "locator": "elsewhere", "title": "Elsewhere",
+                        "created_at": "2026-12-01T10:00:00.000Z"})]);
+    voyage::create("Shop work", None, "").unwrap();
+    // The value is keyed the way rows' ws is, so a trailing slash is the same workspace.
+    voyage::feed("shop-work", "workspace", &format!("{ws}/")).unwrap();
+
+    let s = voyage::show("shop-work", false).unwrap();
+    // Reviews come in through a workspace feed; docs and commits do not.
+    assert_eq!(titles(&s), vec!["Chat search", "Search layout", "Search explainer", "Search review"]);
+    assert!(s.items.iter().all(|i| i.source == format!("feed:workspace:{ws}")));
+
+    let review = s.items.iter().find(|i| i.kind == "review").unwrap().id;
+    voyage::remove("shop-work", review).unwrap();
+    // A new row in the workspace comes in; the removed review stays out,
+    // even when its row is written again.
+    f.write(vec![
+        json!({"ws": ws, "kind": "chart", "locator": "room/results", "title": "Results card",
+               "created_at": "2026-12-02T10:00:00.000Z"}),
+        json!({"ws": ws, "kind": "review", "locator": "rv-1", "title": "Search review, round 2",
+               "updated_at": "2026-12-02T11:00:00.000Z"}),
+    ]);
+    let s = voyage::show("shop-work", false).unwrap();
+    assert_eq!(titles(&s), vec!["Chat search", "Search layout", "Search explainer", "Results card"]);
+    // Read again: nothing doubles.
+    assert_eq!(voyage::show("shop-work", false).unwrap().items.len(), 4);
+
+    // A stopped feed keeps what it brought and takes nothing made later.
+    voyage::stop_feed("shop-work", "workspace", &ws).unwrap();
+    f.write(vec![json!({"ws": ws, "kind": "plan", "locator": "later", "title": "Later plan",
+                        "created_at": "2099-01-01T00:00:00.000Z"})]);
+    let s = voyage::show("shop-work", false).unwrap();
+    assert_eq!(s.items.len(), 4);
+    assert!(s.feeds[0].stopped_at.is_some());
+    assert_eq!(voyage::list().unwrap()[0].feeds, 0);
+}
+
+#[test]
+fn a_session_feed_brings_that_sessions_rows_only() {
+    let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let f = Fixture::new("sessfeed");
+    let ws = f.ws("shop");
+    seed(&f, &ws, "s-1");
+    f.write(vec![json!({"ws": ws, "kind": "chart", "locator": "room/other", "title": "Other session chart",
+                        "session_id": "s-2", "created_at": "2026-12-01T10:30:00.000Z"})]);
+    voyage::create("From chat", None, "").unwrap();
+    voyage::feed("from-chat", "session", "s-1").unwrap();
+    let s = voyage::show("from-chat", false).unwrap();
+    // The review has no session id, so a session feed misses it (accepted).
+    assert_eq!(titles(&s), vec!["Chat search", "Search layout", "Search explainer"]);
+}
+
+#[test]
+fn an_item_stays_readable_from_its_snapshot() {
+    let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let f = Fixture::new("snap");
+    let ws = f.ws("gone");
+    seed(&f, &ws, "s-1");
+    voyage::create("Snap", None, "").unwrap();
+    voyage::add_key("snap", &ws, "artifact", "https://claude.ai/public/artifacts/abc", "cli").unwrap();
+    let db = crew_store::connect().unwrap();
+    db.execute("DELETE FROM artifacts WHERE kind = 'artifact'", []).unwrap();
+    std::fs::remove_dir_all(&ws).unwrap();
+
+    let s = voyage::show("snap", false).unwrap();
+    assert_eq!(s.items.len(), 1);
+    let j = s.items[0].to_json();
+    assert_eq!(j["gone"], json!(true));
+    assert_eq!(j["row_id"], Value::Null);
+    assert_eq!(j["title"], json!("Search explainer"));
+    assert_eq!(j["url"], json!("https://claude.ai/public/artifacts/abc"));
+}
+
+#[test]
+fn the_cli_verbs_drive_the_same_store() {
+    let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let f = Fixture::new("cli");
+    let ws = f.ws("shop");
+    seed(&f, &ws, "s-1");
+    assert_eq!(cli(&["new", "Release", "notes", "--about", "what shipped", "--workspace", &ws, "--json"]), 0);
+    let s = voyage::show("release-notes", false).unwrap();
+    assert_eq!(s.voyage.about, "what shipped");
+    assert_eq!(s.items.len(), 4);
+    let plan = s.items.iter().find(|i| i.kind == "plan").unwrap().id;
+    assert_eq!(cli(&["rm", "release-notes", &plan.to_string()]), 0);
+    assert_eq!(voyage::show("release-notes", false).unwrap().items.len(), 3);
+    assert_eq!(cli(&["restore", "release-notes", &plan.to_string(), "--json"]), 0);
+    assert_eq!(cli(&["feed", "release-notes", "--workspace", &ws, "--stop"]), 0);
+    assert_eq!(cli(&["feed", "release-notes", "--session", "s-9", "--json"]), 0);
+    assert_eq!(voyage::show("release-notes", false).unwrap().feeds.len(), 2);
+
+    assert_eq!(cli(&["new", "Hand", "--slug", "hand"]), 0);
+    let id = f.row_id("chart", "room/search-layout");
+    assert_eq!(cli(&["add", "hand", &id.to_string(), "--source", "wake"]), 0);
+    assert_eq!(cli(&["add", "hand", "--kind", "plan", "--locator", "chat-search", "--ws", &ws]), 0);
+    let s = voyage::show("hand", false).unwrap();
+    assert_eq!(s.items.iter().map(|i| i.source.as_str()).collect::<Vec<_>>(), vec!["wake", "cli"]);
+    assert_eq!(cli(&["list", "--json"]), 0);
+    assert_eq!(cli(&["show", "hand", "--all"]), 0);
+    assert_eq!(cli(&["feed", "hand"]), 0);
+
+    // Refusals exit 1, usage mistakes 2.
+    assert_eq!(cli(&["add", "hand", "--kind", "doc", "--locator", "x"]), 1);
+    assert_eq!(cli(&["show", "nope"]), 1);
+    assert_eq!(cli(&["add", "hand"]), 2);
+    assert_eq!(cli(&["rm", "hand", "x"]), 2);
+    assert_eq!(cli(&["feed", "hand", "--session", "a", "--workspace", "b"]), 2);
+    assert_eq!(cli(&["new"]), 2);
+    assert_eq!(cli(&["bogus"]), 2);
+    assert_eq!(cli(&["--help"]), 0);
+}
+
+#[test]
+fn a_v3_store_migrates_and_keeps_its_rows() {
+    let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let f = Fixture::new("v3");
+    let ws = f.ws("shop");
+    seed(&f, &ws, "s-1");
+    {
+        let db = crew_store::connect().unwrap();
+        db.execute_batch(
+            "DROP TABLE voyage_threads; DROP TABLE voyage_items; DROP TABLE voyage_feeds; DROP TABLE voyages;
+             UPDATE meta SET version = 3;
+             INSERT INTO cursors(transcript, offset) VALUES ('/t/a.jsonl', 10);",
+        )
+        .unwrap();
+    }
+    voyage::create("After", None, "").unwrap();
+    let db = crew_store::connect().unwrap();
+    let v: i64 = db.query_row("SELECT version FROM meta", [], |r| r.get(0)).unwrap();
+    assert_eq!(v, 4);
+    let n: i64 = db.query_row("SELECT COUNT(*) FROM artifacts", [], |r| r.get(0)).unwrap();
+    assert_eq!(n, 6, "no artifacts row is dropped");
+    let c: i64 = db.query_row("SELECT COUNT(*) FROM cursors", [], |r| r.get(0)).unwrap();
+    assert_eq!(c, 1, "the cursors stay, so nothing is re-indexed");
+}
