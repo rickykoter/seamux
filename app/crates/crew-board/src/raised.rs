@@ -93,14 +93,14 @@ pub fn counts() -> HashMap<String, usize> {
 /// The mark: "⚑ N raised", amber, a status signal with no action. In the
 /// app the board draws cards bare and drops every actionable signal
 /// (crew/board/render.js, env.app), but it still draws status signals in the
-/// card's footer; the card's click opens the workspace and its Wake, which
-/// lists each raised finding.
+/// card's footer. The plan's working page lists each raised finding with
+/// why (its Raised section), on every board; in the app the Wake does too.
 pub fn chip(n: usize) -> Value {
     let mut e = Map::new();
     e.insert("t".into(), json!(format!("⚑ {n} raised")));
     e.insert("c".into(), json!(AMBER));
     e.insert("h".into(), json!(format!(
-        "{n} finding{} the agent was unsure of and raised for you: the Wake lists {}, and the plan's page says why",
+        "{n} finding{} the agent was unsure of and raised for you: the plan's page lists {} with why",
         if n == 1 { "" } else { "s" }, if n == 1 { "it" } else { "them" })));
     Value::Object(e)
 }
