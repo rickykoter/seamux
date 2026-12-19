@@ -344,9 +344,9 @@ fn a_v3_store_migrates_and_keeps_its_rows() {
     let v: i64 = db.query_row("SELECT version FROM meta", [], |r| r.get(0)).unwrap();
     assert_eq!(v, crew_store::VERSION);
     let n: i64 = db.query_row("SELECT COUNT(*) FROM artifacts", [], |r| r.get(0)).unwrap();
-    assert_eq!(n, 6, "no artifacts row is dropped");
+    assert_eq!(n, 5, "non-chart rows stay; v6 clears stale chart rows to rebuild them");
     let c: i64 = db.query_row("SELECT COUNT(*) FROM cursors", [], |r| r.get(0)).unwrap();
-    assert_eq!(c, 1, "the cursors stay, so nothing is re-indexed");
+    assert_eq!(c, 0, "v6 drops cursors so the next index rebuilds chart references");
 }
 
 #[test]

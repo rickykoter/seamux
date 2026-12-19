@@ -3,20 +3,16 @@
 //! ~/.claude/plans/turns, and the chart folders chartroom's rooms.json names),
 //! keyed by root or cwd, and the fingerprint that says when to read them again.
 
-use crate::classify::truthy;
+use crate::classify::{is_chart_id, truthy};
 use crate::paths::wskey;
 use crate::scan::Ctx;
 use crate::{iso, py_isspace};
 use regex::Regex;
 use serde_json::{Map, Value};
+use std::collections::{BTreeSet, HashMap};
 use std::sync::OnceLock;
 
 pub const STORE_KEY: &str = "store:plans,reviews,asks";
-/// A chart's id, as chartroom's store makes them (ID_OK).
-fn chart_id() -> &'static Regex {
-    static R: OnceLock<Regex> = OnceLock::new();
-    R.get_or_init(|| Regex::new(r"^[a-z0-9][a-z0-9-]{0,63}$").expect("static regex"))
-}
 
 /// chartroom's rooms: (room id, the folder of charts, the worktree it was
 /// opened from), from rooms.json under `home`. A room whose record is not
@@ -35,6 +31,46 @@ pub fn chart_rooms(home: &str) -> Vec<(String, String, String)> {
         .collect();
     out.sort();
     out
+}
+
+/// Which worktree created each chart, from origins.json under `home`:
+/// `(room_id, chart_id, top)`. Written by `chartroom new`.
+pub fn chart_origins(home: &str) -> Vec<(String, String, String)> {
+    let Some(v) = load(&join(home, "origins.json")) else { return Vec::new() };
+    let mut out: Vec<(String, String, String)> = v
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(k, top)| {
+            let (room, id) = k.split_once('/')?;
+            let top = top.as_str().filter(|s| !s.is_empty())?;
+            if room.is_empty() || !is_chart_id(id) {
+                return None;
+            }
+            Some((room.to_string(), id.to_string(), top.to_string()))
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+/// Every non-empty `session` recorded in chart.json across all known rooms.
+pub fn chart_sessions(home: &str) -> Vec<String> {
+    let mut out = BTreeSet::new();
+    for (_, dir, _) in chart_rooms(home) {
+        for id in listdir(&dir) {
+            if !is_chart_id(&id) {
+                continue;
+            }
+            if let Some(s) = load(&join(&join(&dir, &id), "chart.json"))
+                .and_then(|c| c.get("session").and_then(Value::as_str).map(str::to_string))
+                .filter(|s| !s.is_empty())
+            {
+                out.insert(s);
+            }
+        }
+    }
+    out.into_iter().collect()
 }
 /// A review's or ask's files beside its record; the record is <id>.json.
 pub const SIDECARS: [&str; 3] = [".rows.json", ".seen.json", ".incoming.json"];
@@ -76,6 +112,7 @@ pub fn fingerprint(ctx: &Ctx) -> (i64, f64) {
         (join(&p.plans, "asks"), ".json"),
         (join(&p.plans, "turns"), ".jsonl"),
         (p.chartroom.clone(), "rooms.json"),
+        (p.chartroom.clone(), "origins.json"),
     ] {
         for name in listdir(&d) {
             if !name.ends_with(ext) {
@@ -185,8 +222,18 @@ fn mk(ctx: &mut Ctx, ws: &str, fields: Vec<(&str, Value)>) -> Map<String, Value>
     r
 }
 
-/// Plan, review and ask rows, keyed by root or cwd.
-pub fn store_rows(ctx: &mut Ctx) -> Vec<Map<String, Value>> {
+/// Plan, review, ask, turn and chart rows, keyed by root or cwd.
+///
+/// Chart rows are scoped strictly to workspaces that made or referenced them:
+/// - `origins.json` (`chartroom new` records the creator worktree per chart)
+/// - `chart.json`'s `session` field mapped through `session_ws` (e.g. Keep as chart)
+/// - `existing_charts` (`(ws, locator)` pairs already in `artifacts`, e.g. from
+///   transcripts), refreshed with the latest title, publish URL and timestamps.
+pub fn store_rows(
+    ctx: &mut Ctx,
+    session_ws: &HashMap<String, String>,
+    existing_charts: &[(String, String)],
+) -> Vec<Map<String, Value>> {
     let mut rows = Vec::new();
     let (dp_state, plans) = (ctx.paths.dp_state.clone(), ctx.paths.plans.clone());
 
@@ -349,47 +396,90 @@ pub fn store_rows(ctx: &mut Ctx) -> Vec<Map<String, Value>> {
         }
     }
 
-    rows.extend(chart_rows(ctx));
+    rows.extend(chart_rows(ctx, session_ws, existing_charts));
     rows
 }
 
-/// One row per chart in every room chartroom has served, keyed by the
-/// worktree the room was opened from. `path` is the chart's folder (gone
-/// when the folder is), `url` its latest claude.ai publish, `session_id` the
-/// session that made it (charts made before chartroom kept it have none).
-fn chart_rows(ctx: &mut Ctx) -> Vec<Map<String, Value>> {
-    let mut rows = Vec::new();
-    for (room, dir, top) in chart_rooms(&ctx.paths.chartroom.clone()) {
-        for id in listdir(&dir) {
-            if !chart_id().is_match(&id) {
+/// Chart rows for workspaces that made or referenced each chart, never every
+/// chart in a shared room folder. `path` is the chart's folder, `url` its
+/// latest claude.ai publish, `session_id` the session that made it when it
+/// belongs to that workspace.
+fn chart_rows(
+    ctx: &mut Ctx,
+    session_ws: &HashMap<String, String>,
+    existing_charts: &[(String, String)],
+) -> Vec<Map<String, Value>> {
+    let home = ctx.paths.chartroom.clone();
+    let rooms: HashMap<String, String> = chart_rooms(&home).into_iter().map(|(r, d, _)| (r, d)).collect();
+    if rooms.is_empty() {
+        return Vec::new();
+    }
+    // (ws_key, room_id, chart_id)
+    let mut targets: BTreeSet<(String, String, String)> = BTreeSet::new();
+    for (room, id, top) in chart_origins(&home) {
+        if rooms.contains_key(&room) {
+            let ws = wskey(&top);
+            if !ws.is_empty() {
+                targets.insert((ws, room, id));
+            }
+        }
+    }
+    for (room, dir) in &rooms {
+        for id in listdir(dir) {
+            if !is_chart_id(&id) {
                 continue;
             }
-            let folder = join(&dir, &id);
+            let folder = join(dir, &id);
             let Some(c) = load(&join(&folder, "chart.json")) else { continue };
-            let title = c.get("title").and_then(Value::as_str).filter(|t| !t.is_empty()).unwrap_or(&id).to_string();
-            let url = c
-                .get("published")
-                .and_then(Value::as_array)
-                .and_then(|a| a.iter().rev().find_map(|p| p.get("url").and_then(Value::as_str)))
-                .filter(|u| u.starts_with("https://claude.ai/"))
-                .unwrap_or("");
-            let row = mk(
-                ctx,
-                &top,
-                vec![
-                    ("kind", s("chart")),
-                    ("locator", s(&format!("{room}/{id}"))),
-                    ("title", s(&title)),
-                    ("path", s(&folder)),
-                    ("url", s(url)),
-                    ("created_at", or_blank(&c, "created")),
-                    ("updated_at", or_blank(&c, "updated")),
-                    ("session_id", or_blank(&c, "session")),
-                    ("source", s("chartroom")),
-                ],
-            );
-            rows.push(row);
+            if let Some(sid) = c.get("session").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                if let Some(ws) = session_ws.get(sid) {
+                    if !ws.is_empty() {
+                        targets.insert((ws.clone(), room.clone(), id));
+                    }
+                }
+            }
         }
+    }
+    for (ws, locator) in existing_charts {
+        if let Some((room, id)) = locator.split_once('/') {
+            if !ws.is_empty() && rooms.contains_key(room) && is_chart_id(id) {
+                targets.insert((ws.clone(), room.to_string(), id.to_string()));
+            }
+        }
+    }
+    let mut rows = Vec::new();
+    for (ws, room, id) in targets {
+        let Some(dir) = rooms.get(&room) else { continue };
+        let folder = join(dir, &id);
+        let Some(c) = load(&join(&folder, "chart.json")) else { continue };
+        let title = c.get("title").and_then(Value::as_str).filter(|t| !t.is_empty()).unwrap_or(&id).to_string();
+        let url = c
+            .get("published")
+            .and_then(Value::as_array)
+            .and_then(|a| a.iter().rev().find_map(|p| p.get("url").and_then(Value::as_str)))
+            .filter(|u| u.starts_with("https://claude.ai/"))
+            .unwrap_or("");
+        let session = c
+            .get("session")
+            .and_then(Value::as_str)
+            .filter(|sid| !sid.is_empty() && session_ws.get(*sid).is_none_or(|sw| sw == &ws))
+            .unwrap_or("");
+        let row = mk(
+            ctx,
+            &ws,
+            vec![
+                ("kind", s("chart")),
+                ("locator", s(&format!("{room}/{id}"))),
+                ("title", s(&title)),
+                ("path", s(&folder)),
+                ("url", s(url)),
+                ("created_at", or_blank(&c, "created")),
+                ("updated_at", or_blank(&c, "updated")),
+                ("session_id", s(session)),
+                ("source", s("chartroom")),
+            ],
+        );
+        rows.push(row);
     }
     rows
 }
@@ -405,23 +495,38 @@ mod tests {
         p.to_string_lossy().into_owned()
     }
 
-    /// chartroom's rooms become chart rows: one per chart folder with a
-    /// chart.json, keyed by the room's worktree, with its latest publish.
+    /// Charts in a room folder are never blindly attributed to rooms.json's
+    /// `top`; they land only under workspaces proven by origins.json,
+    /// chart.json's session, or existing (transcript-discovered) rows.
     #[test]
-    fn charts_come_from_chartrooms_rooms() {
+    fn charts_are_scoped_to_their_workspaces() {
         let root = std::env::temp_dir().join(format!("crew-store-charts-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let r = root.to_string_lossy().into_owned();
         let home = format!("{r}/hm");
-        let (cr, top) = (format!("{home}/.claude/chartroom"), format!("{r}/repo"));
-        let dir = format!("{top}/.chartroom");
-        std::fs::create_dir_all(format!("{dir}/checkout")).unwrap();
-        std::fs::create_dir_all(format!("{dir}/Bad_Id")).unwrap();
-        std::fs::create_dir_all(format!("{dir}/empty")).unwrap();
-        std::fs::create_dir_all(&cr).unwrap();
-        std::fs::write(format!("{dir}/checkout/chart.json"), r#"{"id":"checkout","title":"Checkout layout","created":"2026-11-27T10:00:00.000Z","updated":"2026-11-27T11:00:00.000Z","session":"s-1","published":[{"url":"https://claude.ai/artifact/old"},{"url":"https://claude.ai/artifact/new"}]}"#).unwrap();
+        let (cr, main_top, wt_a, wt_b) = (
+            format!("{home}/.claude/chartroom"),
+            format!("{r}/repo"),
+            format!("{r}/wt-a"),
+            format!("{r}/wt-b"),
+        );
+        let dir = format!("{main_top}/.chartroom");
+        for d in [format!("{dir}/checkout"), format!("{dir}/stray"), format!("{dir}/Bad_Id"), format!("{dir}/empty"), wt_a.clone(), wt_b.clone(), cr.clone()] {
+            std::fs::create_dir_all(&d).unwrap();
+        }
+        std::fs::write(
+            format!("{dir}/checkout/chart.json"),
+            r#"{"id":"checkout","title":"Checkout layout","created":"2026-11-27T10:00:00.000Z","updated":"2026-11-27T11:00:00.000Z","session":"s-1","published":[{"url":"https://claude.ai/artifact/old"},{"url":"https://claude.ai/artifact/new"}]}"#,
+        )
+        .unwrap();
+        std::fs::write(format!("{dir}/stray/chart.json"), r#"{"id":"stray","title":"Stray chart"}"#).unwrap();
         std::fs::write(format!("{dir}/Bad_Id/chart.json"), r#"{"title":"x"}"#).unwrap();
-        std::fs::write(format!("{cr}/rooms.json"), format!(r#"{{"abc123":{{"dir":"{dir}","top":"{top}","mode":"hidden"}},"broken":{{"dir":""}}}}"#)).unwrap();
+        // rooms.json's `top` is wt_b, which did NOT make checkout or stray.
+        std::fs::write(
+            format!("{cr}/rooms.json"),
+            format!(r#"{{"abc123":{{"dir":"{dir}","top":"{wt_b}","mode":"hidden"}},"broken":{{"dir":""}}}}"#),
+        )
+        .unwrap();
         let p = Paths {
             crew_home: format!("{home}/.claude/crew"),
             db: format!("{home}/.claude/crew/artifacts.db"),
@@ -436,18 +541,41 @@ mod tests {
             temp_roots: vec![format!("{r}/tmp/")],
             home,
         };
+        let empty_sess = HashMap::new();
+        // With no origins, no session_ws, and no existing rows, nothing leaks into wt_b.
+        assert!(chart_rows(&mut Ctx::new(p.clone()), &empty_sess, &[]).is_empty(), "rooms.json top alone must not claim charts");
+
+        // origins.json attributes checkout to wt_a (not wt_b, and stray is still excluded).
         let (n0, _) = fingerprint(&Ctx::new(p.clone()));
-        let rows = chart_rows(&mut Ctx::new(p.clone()));
-        assert_eq!(rows.len(), 1, "one chart: a bad id and a folder with no chart.json are skipped");
+        std::fs::write(format!("{cr}/origins.json"), format!(r#"{{"abc123/checkout":"{wt_a}"}}"#)).unwrap();
+        assert_ne!(fingerprint(&Ctx::new(p.clone())).0, n0, "origins.json moves the fingerprint");
+        let rows = chart_rows(&mut Ctx::new(p.clone()), &empty_sess, &[]);
+        assert_eq!(rows.len(), 1, "only checkout (stray, bad id, empty skipped)");
         let c = &rows[0];
         let f = |k: &str| c.get(k).and_then(Value::as_str).unwrap_or("").to_string();
         assert_eq!((f("kind"), f("locator"), f("title")), ("chart".into(), "abc123/checkout".into(), "Checkout layout".into()));
         assert_eq!((f("path"), f("url"), f("session_id")), (format!("{dir}/checkout"), "https://claude.ai/artifact/new".into(), "s-1".into()));
         assert_eq!((f("created_at"), f("updated_at")), ("2026-11-27T10:00:00.000Z".into(), "2026-11-27T11:00:00.000Z".into()));
-        assert_eq!(f("ws"), wskey(&top));
+        assert_eq!(f("ws"), wskey(&wt_a));
+
+        // session_ws attributes a chart by its chart.json session even without origins.json.
+        let _ = std::fs::remove_file(format!("{cr}/origins.json"));
+        let sess = HashMap::from([("s-1".to_string(), wskey(&wt_a))]);
+        let rows = chart_rows(&mut Ctx::new(p.clone()), &sess, &[]);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].get("ws").and_then(Value::as_str), Some(wskey(&wt_a).as_str()));
+
+        // An existing row for wt_b (e.g. from a transcript reference) is refreshed without
+        // leaking wt_a's session_id onto wt_b.
+        let rows = chart_rows(&mut Ctx::new(p.clone()), &sess, &[(wskey(&wt_b), "abc123/checkout".to_string())]);
+        let wb = rows.iter().find(|r| r.get("ws").and_then(Value::as_str) == Some(wskey(&wt_b).as_str())).unwrap();
+        assert_eq!(wb.get("url").and_then(Value::as_str), Some("https://claude.ai/artifact/new"));
+        assert_eq!(wb.get("session_id").and_then(Value::as_str), Some(""));
+
+        let n1 = fingerprint(&Ctx::new(p.clone())).0;
         std::fs::create_dir_all(format!("{dir}/second")).unwrap();
         std::fs::write(format!("{dir}/second/chart.json"), r#"{"id":"second","title":"Second"}"#).unwrap();
-        assert_ne!(fingerprint(&Ctx::new(p)).0, n0, "a new chart moves the fingerprint");
+        assert_ne!(fingerprint(&Ctx::new(p)).0, n1, "a new chart moves the fingerprint");
         let _ = std::fs::remove_dir_all(&root);
     }
 
