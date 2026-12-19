@@ -328,22 +328,6 @@ export function exportLine(v: { hub_url: string; exported_at: string | null }, n
   return "Not exported. It stays on this machine.";
 }
 
-/** The ask's media, a line a scenario: "demo-coupons s1: 3 screenshots and
- *  1 recording", in the order they come. A name is <plan>/<scenario>/<file>. */
-export function mediaGroups(media: ExportPreview["media"]): string[] {
-  const groups = new Map<string, { shots: number; clips: number }>();
-  for (const m of media) {
-    const [plan = "", sc = ""] = m.name.split("/");
-    const k = sc ? `${plan} ${sc}` : plan;
-    const g = groups.get(k) ?? { shots: 0, clips: 0 };
-    if (m.video) g.clips++;
-    else g.shots++;
-    groups.set(k, g);
-  }
-  const n = (k: number, one: string) => `${k} ${one}${k === 1 ? "" : "s"}`;
-  return [...groups].map(([k, g]) => `${k}: ${[g.shots ? n(g.shots, "screenshot") : "", g.clips ? n(g.clips, "recording") : ""].filter(Boolean).join(" and ")}`);
-}
-
 /** The ask's media grouped by plan, for a list a person can scan: each
  *  plan once, then a row a scenario with its count. */
 export function mediaByPlan(media: ExportPreview["media"], items: Pick<Item, "kind" | "locator" | "title" | "scenarios">[] = []): { plan: string; rows: { sc: string; count: string }[] }[] {

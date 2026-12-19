@@ -3,7 +3,7 @@
 // check, where each item came from, and the voyage's lines. Node runs this
 // file as TypeScript.
 import {
-  ADDABLE, addSaid, feedSaid, findVoyage, listNote, recent, slugify, exportAsk, exportLine, mediaGroups, mediaByPlan, feedLine, blockedNote, sizeOf, pullLine, wantsPull, pulledSaid, replyBlocked, threadTags, type ExportPreview,
+  ADDABLE, addSaid, feedSaid, findVoyage, listNote, recent, slugify, exportAsk, exportLine, mediaByPlan, feedLine, blockedNote, sizeOf, pullLine, wantsPull, pulledSaid, replyBlocked, threadTags, type ExportPreview,
   addsLine, ago, descLine, failingLine, fedCounts, feedLabel, itemMeta, mediaLine, pick, pills,
   scenarioCounts, sections, sourceLabel, verdictLine, type Feed, type Item, type Scenario, type Shown,
 } from "./voyages_model.ts";
@@ -146,7 +146,6 @@ ok("ago: steps", [ago("2026-12-18T11:59:30Z", NOW), ago("2026-12-18T11:55:00Z", 
   ok("line: never sent", exportLine({ hub_url: "", exported_at: null }, now) === "Not exported. It stays on this machine.");
   ok("line: sent, link pending", exportLine({ hub_url: "", exported_at: "2026-12-18T11:58:00Z" }, now) === "Sent 2m ago; its link shows here once the publish finishes.");
   ok("line: on claude.ai", exportLine({ hub_url: "https://claude.ai/artifact/abc", exported_at: "2026-12-18T09:00:00Z" }, now) === "On claude.ai, last sent 3h ago.");
-  ok("media: grouped by scenario", mediaGroups([{ name: "p/s1/shots/1.png", bytes: 1, video: false }, { name: "p/s1/shots/2.png", bytes: 1, video: false }, { name: "p/s1/c.webm", bytes: 1, video: true }, { name: "p/s2/1.png", bytes: 1, video: false }]).join(" | ") === "p s1: 2 screenshots and 1 recording | p s2: 1 screenshot");
   ok("size: KB and MB", sizeOf(1) === "1 KB" && sizeOf(1536 * 1024) === "1.5 MB");
 }
 

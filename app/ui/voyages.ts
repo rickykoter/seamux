@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { say } from "./tuck";
 import {
   ago, addSaid, recent, addsLine, descLine, failingLine, fedCounts, feedLabel, itemMeta, KIND_WORD, mediaLine, pick, pills,
-  sections, verdictLine, findVoyage, exportAsk, exportLine, mediaGroups, mediaByPlan, feedLine, blockedNote, pullLine, wantsPull, pulledSaid, replyBlocked, threadTags, type ExportPreview, type Thread, type Item, type Listed, type SectionId, type Shown,
+  sections, verdictLine, findVoyage, exportAsk, exportLine, mediaByPlan, feedLine, blockedNote, pullLine, wantsPull, pulledSaid, replyBlocked, threadTags, type ExportPreview, type Thread, type Item, type Listed, type SectionId, type Shown,
 } from "./voyages_model";
 
 // The Voyages tab (⌘2): named groups of what sessions made, across sessions
@@ -273,10 +273,9 @@ export class VoyagesView {
   private loaded = false;
   /** An export asked about and not yet answered: what it would send. */
   private ask: { slug: string; p: ExportPreview } | null = null;
-  /** An export on its way to the terminal. */
   /** The slug a publish runs for, "" when none. */
   private sending = "";
-  // The export preview is being read: the button says so and waits.
+  /** The export preview is being read: the button says so and waits. */
   private previewing = false;
   /** The last pull's failure, kept in Came back until the next pull. */
   private pullErr: { slug: string; text: string } | null = null;
@@ -285,11 +284,11 @@ export class VoyagesView {
   /** A pull running (by its voyage), and the voyages pulled on their own once this run. */
   private pulling: string | null = null;
   private autoPulled = new Set<string>();
-  /** A reply being written: its thread and text, kept across redraws. */
   /** The last export's failure, kept in its box until the next try. */
   private exportErr: { slug: string; text: string } | null = null;
   /** A read other than the timer's asked since the last draw. */
   private full = false;
+  /** A reply being written: its thread and text, kept across redraws. */
   private replying: { slug: string; tid: string; text: string; sending: boolean; err?: string; empty?: boolean } | null = null;
 
   /** main.ts: open a page of the intent server (a plan, a review, a chart's
@@ -985,7 +984,8 @@ export class VoyagesView {
       this.previewing = false;
       if (!this.ask && this.shownV) {
         this.drawSide(this.shownV);
-        this.refocus("x:ask");
+        // Focus goes back only on the voyage that asked: one opened meanwhile keeps its own.
+        if (this.slug === slug) this.refocus("x:ask");
       }
     }
   }
