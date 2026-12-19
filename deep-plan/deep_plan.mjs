@@ -8332,15 +8332,22 @@ function proof(slug, n, id, { attach = false, pr = "", yes = false, json = false
       if (v.retired || !hasBrowserStep(v.exec) || v.status !== "pass" || !v.evidence || !v.evidence.dir) continue;
       if (stale.has(`${inc.n}/${cid}`)) continue;
       const ev = readEvidence(runsDir(slug), v.evidence.dir);
-      if (ev) runs.push({ n: inc.n, id: cid, name: v.name || cid, dir: path.join(runsDir(slug), v.evidence.dir), ev });
+      if (!ev) continue;
+      // A check render inferred from a default recipe goes in the proof's
+      // also-ran fold, with the first of the increment's files its recipe
+      // matched (plan pr-proof-detail; PR #442 led with one).
+      const also = v.inferred ? { inferred: true, recipe: v.recipe || cid, ...(v.source ? { source: v.source } : {}),
+        ...(() => { const d = (planSpec(slug).deliverables || [])[inc.n - 1]; const f = d && planPaths(d).find(p => (v.scope || []).some(g => p === g || matchesGlob(p, g)));
+          return f ? { matched: f } : {}; })() } : {};
+      runs.push({ n: inc.n, id: cid, name: v.name || cid, dir: path.join(runsDir(slug), v.evidence.dir), ev, ...also });
     }
   }
-  // The scenarios' part: the newest full run, when it passed at HEAD. The
-  // building agent runs this, so it says only how many, never what.
+  // The scenarios' part: each scenario's newest judged run at its current
+  // text. The building agent runs this, so it says only how many, never what.
   const hasScenarios = (st.increments || []).some(i => Object.values(checksOf(i)).some(c => c.kind === "scenarios" && !c.retired));
   const scen = hasScenarios ? SCN.proofScenarios(slug, headSha(st.root), scenariosThreshold(st)) : null;
   const videos = scen && scen.items ? scen.items.filter(x => x.video && x.video.bytes <= PROOF_VIDEO_MAX).length : 0;
-  const scenSays = !scen ? "" : scen.items ? `${scen.items.length} scenario(s) from the full run on ${String(scen.v.head || "").slice(0, 8)}, with ${videos} video(s)`
+  const scenSays = !scen ? "" : scen.items ? `${scen.items.length} scenario(s), ${scen.items.filter(x => x.passed).length} passed and shown with their text, ${scen.fullAtHead ? "a full run passed at HEAD" : "no full run passed at HEAD yet"}, with ${videos} video(s)`
     : `scenarios left out: ${scen.why}`;
   if (!runs.length && !(scen && scen.items)) die(`${slug} has no passed browser check${scen ? ` and no scenarios run to show (${scen.why})` : ""} to prove`);
   const out = path.join(PLANS_DIR, slug + ".proof");
@@ -8351,12 +8358,15 @@ function proof(slug, n, id, { attach = false, pr = "", yes = false, json = false
       const what = [runs.length ? runs.map(r => `${r.n} ${r.id}`).join(", ") : "", scen && scen.items ? scenSays : ""].filter(Boolean).join("; ");
       say(`proof for ${what}: ${path.join(built.dir, "proof.md")} (${built.files.length} file(s))`);
       if (scen && scen.why) say(`   ${scenSays}`);
-      if (scen && scen.items) say("   the scenarios part carries their titles, scores, reasons and screenshots: the person reads it before it goes on the PR");
+      if (scen && scen.items) say("   the scenarios part carries their titles, scores, provenance, reasons, screenshots and the text of those that passed: the person reads it before it goes on the PR");
       say(`   put it on the PR (uploads the files; asks first): deep-plan proof ${slug}${n ? ` ${n} ${id}` : ""} --attach [<pr>]`);
     }
     return 0;
   }
-  if (!built.files.length) die(`the proof has no replay or key frames to upload (${built.dir}) — re-run the check so its run records them`);
+  // A proof with nothing to upload still has text to put on the PR (the
+  // also-ran fold, the scenarios' table); only an empty one is refused.
+  if (!built.files.length && !runs.some(r => r.inferred) && !(scen && scen.items))
+    die(`the proof has no replay or key frames to upload (${built.dir}) — re-run the check so its run records them`);
   if (!ghCanAttach()) die("this gh cannot upload files to a PR (gh pr edit --attach arrived in 2.99) — upgrade gh, or drag the files into the PR from " + built.dir);
   const cwd = st.root || process.cwd();
   const num = pr || gh(["pr", "view", "--json", "number", "-q", ".number"], { cwd }).out;

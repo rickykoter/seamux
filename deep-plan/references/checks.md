@@ -247,24 +247,37 @@ uploads the files; running it again replaces its own section. It sends files
 off the machine, so it runs only with `--yes`, which you pass only on a
 person's ok. The plan page's "attach to PR" button asks first.
 
-A plan with a scenarios check adds a Scenarios part from its newest full
-judge run, when that run passed at HEAD: a table of every scenario's title,
-score and harness, then a fold per scenario, titled with its score and a
-mark per kind of evidence the judge kept with its count (🎬 videos,
-🖼️ images, 📜 logs, 📝 other text), that
-holds the judge's reason, the video of its session, and up to six of its
-screenshots in step order (past six, the first five and the last), each
-captioned with its moment in the video. A scenario below the threshold
-starts open. A
-video over 10 MB is left out with a line saying so, and a page scenario
-that kept no video says that instead. The
-steps, acceptance and hint fields stay out, but the judge's reason is
-written from them and may say what they asked: the person chose that
-trade, so read the reasons before you attach.
-A run on another commit, or one that failed, is left out, and `proof` says
-why. A plan with scenarios and no browser check still gets a proof. You
-run `proof`, but don't open the Scenarios part of `proof.md` yourself:
-show the person the folder and let them read it before `--attach`.
+A check render inferred from a default recipe (one the spec did not name,
+added because its match covers the increment's files) is a guard run, not
+the change's proof: it sits in a closed "Also ran" fold, one line each with
+its recipe and the file that matched, and its frames stay out.
+
+A plan with a scenarios check adds a Scenarios part. Each current scenario
+shows the newest score the judge gave it at its current text, from any run
+and any commit. The table names the commit each score came from, flagged
+"not HEAD" when it is older, and the part says whether a full run has
+passed at HEAD (the merge gate's question, which does not change). Each
+judged scenario folds under its score, with a mark per kind of evidence the
+judge kept and its count (🎬 videos, 🖼️ images, 📜 logs, 📝 other text). The
+fold opens with the run's provenance: run id, commit, judge model and
+profile, the engine's commit, the scenario's revision, threshold, time,
+duration, and whether it was a full run. Then the judge's reason, the video
+of its session, and up to six screenshots in step order (past six, the
+first five and the last), each captioned with its moment in the video. A
+scenario below the threshold starts open. A video over 10 MB is left out
+with a line saying so, and a page scenario that kept no video says that
+instead.
+
+A scenario whose score passed at its current wording also shows its steps
+and acceptance (or its checks): it has done its job as a sealed test. One
+that has not passed stays sealed, and an edit seals a passed one again
+until it passes at the new wording. The hint never shows. The judge's
+reason, written from the sealed text, may still say what it asked: read
+the reasons before you attach. A scenario not judged at its current text
+has a row and no fold. A plan with scenarios and no browser check still
+gets a proof. You run `proof`, but don't open the Scenarios part of
+`proof.md` yourself: show the person the folder and let them read it
+before `--attach`.
 
 ## Review checks and the delivery review
 

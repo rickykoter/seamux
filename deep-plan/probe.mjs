@@ -12678,14 +12678,19 @@ console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false
     { encoding: "utf8", env: PENV });
   const before = pc("proof", "pf");
   ok("proof: before any judge run, a plan with only scenarios is refused and says why",
-    before.status !== 0 && /no passed browser check and no scenarios run to show \(no full judge run yet\)/.test(before.stderr), before.stderr);
+    before.status !== 0 && /no passed browser check and no scenarios run to show \(no judge run yet\)/.test(before.stderr), before.stderr);
   const j = spawnSync("node", [path.join(HERE, "lib", "judge.mjs"), "run", "pf"], { encoding: "utf8", env: PENV, cwd: R });
   const r = pc("proof", "pf");
   const dir = path.join(ENV.DEEP_PLAN_PLANS_DIR, "pf.proof");
   const md = (() => { try { return fs.readFileSync(path.join(dir, "proof.md"), "utf8"); } catch { return ""; } })();
-  ok("proof: a full passing run at HEAD gives a Scenarios part, with no browser check needed",
-    j.status === 0 && r.status === 0 && /2 scenario\(s\) from the full run on [0-9a-f]{8}/.test(r.stdout) && /#### Scenarios/.test(md) &&
-    /\| s1 \| Add a bag to the cart \| 1\.00 \| default \|/.test(md) && /\| s2 \| Open the home page \| 0\.90 \| default \|/.test(md), j.stdout + r.stdout + r.stderr + md.slice(0, 300));
+  const H1 = execSync("git rev-parse HEAD", { cwd: R, encoding: "utf8" }).trim().slice(0, 8);
+  ok("proof: a full passing run at HEAD gives a Scenarios part, with no browser check needed, each row naming its run's commit",
+    j.status === 0 && r.status === 0 && /2 scenario\(s\), 2 passed and shown with their text, a full run passed at HEAD/.test(r.stdout) && /#### Scenarios/.test(md) &&
+    md.includes(`A full judge run passed at HEAD ${H1}.`) && md.includes(`| s1 | Add a bag to the cart | 1.00 | ${H1} | default |`) &&
+    md.includes(`| s2 | Open the home page | 0.90 | ${H1} | default |`), j.stdout + r.stdout + r.stderr + md.slice(0, 600));
+  ok("proof: each fold opens with its run's provenance: run id, commit, judge, scenario revision, threshold, time, a full run",
+    new RegExp(`<sub>Run \\d{17} · on ${H1} · judge [^·]+ · (deep-plan [0-9a-f]{8}[^·]* · )?scenario revision [0-9a-f]{12} · threshold 0\\.80 · [0-9T:.Z-]+ · took \\d+s · a full run</sub>`).test(md) &&
+    md.indexOf("<sub>Run") > md.indexOf("<summary>s1:") && md.indexOf("<sub>Run") < md.indexOf("REASON-S1") && !/\/Users\/|\/home\//.test(md), md.slice(md.indexOf("<summary>s1:"), md.indexOf("<summary>s1:") + 400));
   ok("proof: each scenario carries the judge's reason and its screenshots in step order: past six, the first five and the last",
     md.includes("REASON-S1") && md.includes("REASON-S2") &&
     [1, 2, 3, 4, 5, 6].every(i => fs.existsSync(path.join(dir, `scenario-s1-0${i}.png`)) && md.includes(`](./scenario-s1-0${i}.png)`)) &&
@@ -12698,8 +12703,10 @@ console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false
     md.indexOf("![](./scenario-s1.webm)") < md.indexOf("](./scenario-s1-01.png)") && !fs.existsSync(path.join(dir, "scenario-s2.webm")) &&
     /The video of this session \(11\.0 MB\) is left out: a PR takes a video of at most 10\.0 MB\./.test(md) && /1\. home/.test(md) && !/\(0:00\) home/.test(md) &&
     /with 1 video\(s\)/.test(r.stdout), md + r.stdout);
-  ok("proof: the scenarios' steps, acceptance and hint stay out of it, and the command's own output names no reason",
-    !/SECRET-/.test(md + r.stdout + r.stderr) && !/REASON-/.test(r.stdout + r.stderr), r.stdout);
+  ok("proof: a scenario that passed at its wording shows its steps and acceptance in its fold, never its hint; the command's own output names no text or reason",
+    md.includes("**Steps**\n\n<pre>SECRET-STEPS</pre>") && md.includes("**Acceptance**\n\n<pre>SECRET-ACCEPT</pre>") && md.includes("<pre>SECRET-STEPS-2</pre>") &&
+    md.indexOf("SECRET-STEPS") > md.indexOf("<summary>s1:") && !/SECRET-HINT/.test(md) &&
+    !/SECRET-|REASON-/.test(r.stdout + r.stderr), md.slice(md.indexOf("<summary>s1:"), md.indexOf("<summary>s1:") + 700) + r.stdout);
   ok("proof: each scenario folds under its id, title and score, marked with what the judge kept by kind and count (a kind it kept none of is left out), closed when it passed, with its evidence inside the fold",
     (md.match(/<details>\n<summary>/g) || []).length === 2 && !/<details open>/.test(md) &&
     md.includes("<details>\n<summary>s1: Add a bag to the cart (1.00) 🎬 1 🖼️ 8 📜 1 📝 1</summary>") && md.includes("<summary>s2: Open the home page (0.90) 🎬 1 🖼️ 1</summary>") &&
@@ -12708,11 +12715,18 @@ console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false
   const low = JSON.parse(spawnSync("node", ["--input-type=module", "-e", `
     import fs from "node:fs"; import path from "node:path"; import { scenariosPart } from ${JSON.stringify(path.join(HERE, "lib", "proof.mjs"))};
     const out = fs.mkdtempSync(path.join(${JSON.stringify(TMP)}, "pf-low-"));
-    console.log(JSON.stringify(scenariosPart(out, { v: { head: "abcdef12", model: "m", threshold: 0.8 }, threshold: 0.8,
-      items: [{ id: "s1", title: "Ok", score: 1, passed: true, kinds: { video: 0, image: 2, log: 0, text: 3 } }, { id: "s2", title: "A <b> & c", score: 0.4, passed: false }] }, []).join("\\n")));`],
+    const run = { id: "20261219000000000", head: "1111111122", model: "m", threshold: 0.8, sha: "abcabcabcabc", full: false, atHead: false };
+    console.log(JSON.stringify(scenariosPart(out, { head: "abcdef1299", threshold: 0.8, fullAtHead: false,
+      items: [{ id: "s1", title: "Ok", score: 1, passed: true, kinds: { video: 0, image: 2, log: 0, text: 3 }, run, text: { body: "a <b>\\n\\nb", checks: [{ id: "c1", label: "L*", expect: "E" }] } },
+        { id: "s2", title: "A <b> & c", score: 0.4, passed: false, run }, { id: "s3", title: "New", unjudged: true, passed: false }] }, []).join("\\n")));`],
     { encoding: "utf8" }).stdout || '""');
   ok("proof: a scenario below the threshold starts open and says so; its title is html-escaped in the summary",
     low.includes("<details>\n<summary>s1: Ok (1.00) 🖼️ 2 📝 3</summary>") && low.includes("<details open>\n<summary>s2: A &lt;b&gt; &amp; c (0.40, below 0.80)</summary>"), low);
+  ok("proof: a run from another commit is flagged not HEAD, a failing scenario keeps its text sealed, and one not judged at its text has a row and no fold",
+    low.includes("No full judge run has passed at HEAD abcdef12 yet.") && low.includes("| s1 | Ok | 1.00 | 11111111 (not HEAD) | default |") &&
+    low.includes("on 11111111 (not HEAD)") && low.includes("a retry of some scenarios") && low.includes("<pre>a &lt;b&gt;\n\nb</pre>") && low.includes("- L\\*: E") &&
+    (low.match(/<pre>/g) || []).length === 1 && low.includes("| s3 | New | not judged | – | default |") && !low.includes("<summary>s3") &&
+    low.includes("1 of 2 passed") && low.includes("1 not judged at its current text yet"), low);
   const pj = JSON.parse(pc("proof", "pf", "--json").stdout || "{}");
   ok("proof --json: counts the scenarios and videos and lists their files for --attach",
     pj.ok && pj.scenarios === 2 && pj.videos === 1 && pj.files.filter(f => /^scenario-/.test(f)).length === 8 && pj.files.includes("scenario-s1.webm"), JSON.stringify(pj));
@@ -12737,13 +12751,36 @@ console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false
   const rm = pc("proof", "pf");
   const md2 = (() => { try { return fs.readFileSync(path.join(dir, "proof.md"), "utf8"); } catch { return ""; } })();
   ok("proof: a scenario removed since the run is left out of the table and the count",
-    rm.status === 0 && /: 1 of 1 at or above 0\.80\./.test(md2) && !/\| s2 \|/.test(md2) && !md2.includes("REASON-S2"), rm.stdout + rm.stderr + md2.slice(0, 400));
+    rm.status === 0 && / 1 of 1 passed \(a free expectation at or above 0\.80\)\./.test(md2) && !/\| s2 \|/.test(md2) && !md2.includes("REASON-S2"), rm.stdout + rm.stderr + md2.slice(0, 400));
   // A commit since: the run no longer proves HEAD, and the proof says so.
   fs.writeFileSync(path.join(R, "app.txt"), "v2\n");
   execSync(`git add -A && ${G} commit -q -m v2`, { cwd: R });
   const later = pc("proof", "pf");
-  ok("proof: a full run on another commit is left out, with the reason",
-    later.status !== 0 && /no scenarios run to show \(the last full judge run passed on [0-9a-f]{8}, not HEAD [0-9a-f]{8}\)/.test(later.stderr), later.stderr);
+  const md3 = (() => { try { return fs.readFileSync(path.join(dir, "proof.md"), "utf8"); } catch { return ""; } })();
+  ok("proof: a run on another commit still shows, flagged not HEAD, and the part says no full run passed at HEAD",
+    later.status === 0 && /no full run passed at HEAD yet/.test(later.stdout) && md3.includes(`| s1 | Add a bag to the cart | 1.00 | ${H1} (not HEAD) | default |`) &&
+    /No full judge run has passed at HEAD [0-9a-f]{8} yet\./.test(md3) && md3.includes("<pre>SECRET-STEPS</pre>"), later.stdout + later.stderr + md3.slice(0, 500));
+  // An edit since the pass: the new wording has not passed, so it is sealed again.
+  spawnSync("node", ["--input-type=module", "-e", `import * as S from ${JSON.stringify(SC)};
+    const d = S.readScenarios("pf"); d.scenarios[0].body = "SECRET-EDITED"; S.saveScenarios("pf", d, { by: "person" });`], { encoding: "utf8", env: PENV });
+  const ed = pc("proof", "pf");
+  ok("proof: once its steps are edited, a scenario that passed is sealed again and reads as not judged",
+    ed.status !== 0 && /no judge run has scored the scenarios as they read now/.test(ed.stderr), ed.stdout + ed.stderr);
+  {
+    // PR #442: a default recipe render inferred led the proof. It goes in a
+    // closed also-ran fold, a line each, its frames left out.
+    const { buildProof } = await import(path.join(HERE, "lib", "proof.mjs"));
+    const ev = path.join(TMP, "pf-also"); fs.mkdirSync(ev, { recursive: true });
+    fs.writeFileSync(path.join(ev, "k1.png"), "x"); fs.writeFileSync(path.join(ev, "k2.png"), "y");
+    const b = buildProof("x", path.join(TMP, "pf-also-out"), [
+      { n: 3, id: "guest", name: "app-guest-chat-browser", dir: ev, ev: { steps: [{ label: "join", key: "k2.png", status: "pass" }] },
+        inferred: true, recipe: "app-guest-chat-browser", matched: "app/ui/chat.ts", source: ".seamux/verify.json" },
+      { n: 1, id: "flow", name: "the voyage flow", dir: ev, ev: { steps: [{ label: "open", key: "k1.png", status: "pass" }] } }]);
+    ok("proof: a named browser check leads with its frames; an inferred one sits in a closed also-ran fold, one line, no frames",
+      b.files.join(",") === "1-flow-01.png" && b.md.indexOf("the voyage flow") < b.md.indexOf("<summary>Also ran: 1 default browser check(s)") &&
+      b.md.includes("- app-guest-chat-browser, increment 3: recipe app-guest-chat-browser, matched by app/ui/chat.ts (a default in .seamux/verify.json)") &&
+      !/#### app-guest-chat-browser/.test(b.md) && !/<details open>/.test(b.md), b.md);
+  }
 }
 
 // The repo policy (ADR 0108): read from the base branch, levels per path,
