@@ -217,6 +217,8 @@ export class VoyagesView {
   private pulling: string | null = null;
   private autoPulled = new Set<string>();
   /** A reply being written: its thread and text, kept across redraws. */
+  /** A read other than the timer's asked since the last draw. */
+  private full = false;
   private replying: { slug: string; tid: string; text: string; sending: boolean } | null = null;
 
   /** main.ts: open a page of the intent server (a plan, a review, a chart's
@@ -247,13 +249,17 @@ export class VoyagesView {
     if (!on) return;
     if (!this.list.length && !this.failed) this.drawLoading();
     void this.read();
-    this.timer = window.setInterval(() => void this.read(), EVERY);
+    this.timer = window.setInterval(() => void this.read(true), EVERY);
   }
 
   /** Read the list and the open voyage, then draw. */
-  async read(): Promise<void> {
+  /** Read and draw. `poll` marks the timer's read, which leaves the page
+   *  alone while someone types; any other read (a pick, a made voyage, an
+   *  action) draws it all. */
+  async read(poll = false): Promise<void> {
     // One read at a time; a call made meanwhile (a voyage picked mid-read)
     // runs once this one ends, so the page never keeps an older pick's items.
+    if (!poll) this.full = true;
     if (this.reading) {
       this.again = true;
       return;
@@ -279,13 +285,15 @@ export class VoyagesView {
     }
     if (this.again) {
       this.again = false;
-      return this.read();
+      return this.read(!this.full);
     }
+    const full = this.full;
+    this.full = false;
     if (this.shown) {
       // A poll never redraws under someone typing: the New voyage form or a
       // focused field keeps its text, caret and input method. The rail is
       // safe to redraw; the next read after they leave draws the rest.
-      if (this.editing()) {
+      if (!full && this.editing()) {
         const had = this.focusKey();
         this.drawRail();
         this.refocus(had);
