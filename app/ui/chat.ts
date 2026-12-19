@@ -3593,8 +3593,9 @@ export class ChatView {
       }
       clear();
       const said = feedSaid(v.title, !had, f.new);
-      this.onNote(said);
-      // Undo where it happened: the app's toast (onUndoable) offers it.
+      // Said once: the app's toast with its Undo when there is one to undo,
+      // else the note under the composer.
+      if (had && !f.new) this.onNote(said);
       if (!had) this.onUndoable(said, async () => {
         await invoke("voyage_unmake", { slug: v.slug, feedKind: "session", feedValue: session });
         return `Undone: ${v.title} is gone`;
