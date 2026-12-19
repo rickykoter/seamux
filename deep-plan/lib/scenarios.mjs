@@ -1004,12 +1004,7 @@ function segHits(s, at, text = false) {
 }
 const RECURSIVE = /(^|[\s;&|(`])(rg|ag|fd|find|tar|zip|rsync|du|tree|ls\s+(-\S*\s+)*-\S*R|grep\s+(-\S+\s+)*-\S*[rR]|cp\s+(-\S+\s+)*-\S*[rRa])\b/;
 
-// Whether a tool call names the sealed folder: {slugs, what} or null.
-// Read, Grep and Glob by their path fields (a Grep's pattern is a regex, not
-// a path); Bash by any spelling of the folder, a word that resolves into it
-// (the cwd and each `cd` taken in order), or a recursive reader aimed at a
-// folder above it.
-// The one way into the folder (ADR 0107): the regatta app's guarded voyage
+// The one way into the folder (ADR 0147): the regatta app's guarded voyage
 // publish run may Read a picture its export lists. The app starts that run
 // with VOYAGE_GUARD=publish and VOYAGE_DIR=<crew home>/voyages/<slug>, beside
 // the files.json it wrote (published name -> source path). Only a Read, only
@@ -1029,6 +1024,11 @@ export function voyagePicture(tool, input = {}, env = process.env) {
   return PICTURE.test(real) && Object.values(files).some(src => typeof src === "string" && path.isAbsolute(src) && canon(src) === real);
 }
 
+// Whether a tool call names the sealed folder: {slugs, what} or null.
+// Read, Grep and Glob by their path fields (a Grep's pattern is a regex, not
+// a path); Bash by any spelling of the folder, a word that resolves into it
+// (the cwd and each `cd` taken in order), or a recursive reader aimed at a
+// folder above it.
 export function sealedTouch(tool, input = {}, cwd = process.cwd()) {
   const at0 = cwd || process.cwd();
   if (tool === "Read" || tool === "Grep" || tool === "Glob" || tool === "NotebookRead") {

@@ -44,7 +44,7 @@ if (tool === "Read" || tool === "Grep" || tool === "Glob" || tool === "Bash") {
   let t = null;
   try { t = sealedTouch(tool, input, cwd); } catch { /* fail open: the access log is the backstop */ }
   // The app's guarded voyage publish reading a picture its export lists
-  // (ADR 0107): let through, and not logged, since the log is of refusals.
+  // (ADR 0147): let through, and not logged, since the log is of refusals.
   if (t && tool === "Read") {
     let ok = false;
     try { ok = voyagePicture(tool, input); } catch { /* refused below */ }

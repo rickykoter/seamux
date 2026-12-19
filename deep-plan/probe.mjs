@@ -10621,7 +10621,7 @@ console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false
     access("scn-a").length === 1 && /"tool":"Read"/.test(access("scn-a")[0]) && /"session":"scn-sess"/.test(access("scn-a")[0]), r.stderr);
   ok("scenarios gate: a Grep whose path is the folder is refused", sgate("Grep", { pattern: "x", path: SEALED }).status === 2);
   {
-    // ADR 0107: the app's guarded voyage publish may Read a picture its export lists, and nothing else.
+    // ADR 0147: the app's guarded voyage publish may Read a picture its export lists, and nothing else.
     const pic = path.join(SEALED, "scn-a", "shots", "s1.png");
     fs.mkdirSync(path.dirname(pic), { recursive: true });
     fs.writeFileSync(pic, "png");
