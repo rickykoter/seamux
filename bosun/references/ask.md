@@ -19,8 +19,9 @@ seamux bosun ask "<question>" --from "<repo>/<branch>"
 ```
 
 `ask` queues the question, waits for the answer and prints it. It waits up
-to 15 minutes by default, far longer than a Bash call's usual limit, so run
-it with the Bash tool's `run_in_background` and go on with other work. You
+to 15 minutes by default, far longer than a shell call's usual limit, so run
+it in the background (`run_in_background` in Claude Code, or a low
+`WaitMsBeforeAsync` in agy's `run_command`) and go on with other work. You
 are told when it ends.
 
 | Exit | What it means | Then |

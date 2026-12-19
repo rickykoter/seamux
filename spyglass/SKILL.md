@@ -25,7 +25,7 @@ python3 "$SPYGLASS" probe /path/to/recording.mov
 
 ### 2. Scan with one contact sheet
 
-Generate a single tiled JPEG with `#index M:SS.s` timestamp badges and static-frame deduplication, then open it with the Read tool:
+Generate a single tiled JPEG with `#index M:SS.s` timestamp badges and static-frame deduplication, then inspect it with your file-reading tool (`Read` / `read_file`):
 
 ```bash
 python3 "$SPYGLASS" sheet /path/to/recording.mov

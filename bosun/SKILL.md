@@ -45,7 +45,7 @@ dashboards, tickets and data say. Real work goes out to a workspace. The
 
 ## The commands
 
-These are the only shapes. Write each file with the Write tool first, then
+These are the only shapes. Write each file with your file-writing tool (`Write` / `write_file`) first, then
 run the command on its own, with nothing chained to it.
 
 ```bash

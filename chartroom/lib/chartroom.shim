@@ -1,0 +1,21 @@
+#!/bin/sh
+# ~/.local/bin/chartroom, installed by `chartroom setup` and `install.sh`.
+# It holds no path of its own: the engine is $CHARTROOM_ENGINE, else the root
+# the plugin last wrote to ~/.claude/chartroom/engine.json. engine.json is
+# written with one key per line so sed can read it here without a JSON parser.
+ROOT=${CHARTROOM_ENGINE:-}
+if [ -z "$ROOT" ] && [ -f "$HOME/.claude/chartroom/engine.json" ]; then
+  ROOT=$(sed -n 's/^  "root": "\(.*\)",\{0,1\}$/\1/p' "$HOME/.claude/chartroom/engine.json")
+fi
+# Resolve node without trusting PATH: callers include processes fired from a GUI
+# app or non-login shell whose environment has no version manager loaded.
+if command -v node >/dev/null 2>&1; then
+  NODE=node
+else
+  for c in "$HOME/.asdf/shims/node" "$HOME/.nvm/versions/node/v$(cat "$HOME/.nvm/alias/default" 2>/dev/null)/bin/node" /opt/homebrew/bin/node /usr/local/bin/node; do
+    [ -x "$c" ] && NODE="$c" && break
+  done
+fi
+[ -n "${NODE:-}" ] || { echo "chartroom: node not found" >&2; exit 127; }
+[ -n "$ROOT" ] && [ -f "$ROOT/chartroom.mjs" ] || { echo "chartroom: no engine found (run chartroom setup, or set CHARTROOM_ENGINE)" >&2; exit 127; }
+exec "$NODE" "$ROOT/chartroom.mjs" "$@"

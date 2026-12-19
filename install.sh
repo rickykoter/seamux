@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
-# install.sh — seamux, as Claude Code plugins.
+# install.sh — seamux, as Claude Code plugins and Antigravity (agy) skills.
 #
-#   ./install.sh [--dry-run] [--github] [--mods] [--no-crew] [--no-restack]
-#                [--no-guard] [--no-lookout] [--no-humanize] [--no-chartroom] [--no-bosun] [--no-spyglass]
+#   ./install.sh [--dry-run] [--github] [--mods] [--no-claude] [--no-agy]
+#                [--no-crew] [--no-restack] [--no-guard] [--no-lookout]
+#                [--no-humanize] [--no-chartroom] [--no-bosun] [--no-spyglass]
 #                [--no-apply] [--no-migrate]
 #                [--main-repo PATH]
 #                [--with-jira[=SITE]] [--with-shortcut=SLUG] [--with-github-issues] [--with-beads]
 #                [--with-observability=STACK]
-#   ./install.sh --check        what is installed, and drift in the crew tree
-#   ./install.sh --uninstall    remove the plugins, the shims and the crew tree
+#   ./install.sh --check        what is installed (Claude plugins, agy skills, app, crew drift)
+#   ./install.sh --uninstall    remove the plugins, agy skill entry, shims and crew tree
 #   ./install.sh --app [--dry-run]  build the regatta app (app/) into
 #                               ~/Applications/Regatta.app and link its seamux CLI
 #                               into ~/.local/bin; needs cargo, node and Xcode CLT
@@ -21,21 +22,23 @@
 #                               (Develop > the Mac > Regatta), to profile a page;
 #                               --app alone builds it off again
 #
-# A thin bootstrap over `claude plugin`. It adds this checkout as the `seamux`
-# marketplace (a folder marketplace: the plugins run from the checkout itself,
-# so an edit plus /reload-plugins is live with no version bump; --github adds
-# the published repo instead), installs deep-plan, restack, bash-guard, lookout,
-# humanize, chartroom and crew (and bosun with it; seamux-mods with --mods), runs each engine's `setup` and `crew apply`, then
-# migrates what the old installer left behind: the ~/.claude/skills copies,
-# their shims, and the settings.json hook entries the plugins now carry. Every
-# file it migrates is moved into ~/.claude/seamux-migrated/<time>/, never
-# deleted. Safe to re-run.
+# Auto-detects `claude` and `agy` on PATH and wires whichever are installed
+# (`--no-claude` / `--no-agy` skips one). For Claude Code it adds this checkout
+# as the `seamux` directory marketplace (or `--github` for the published repo),
+# installs the selected plugins, runs `crew apply`, and migrates legacy
+# `~/.claude/skills` copies into `~/.claude/seamux-migrated/<time>/`. For agy
+# it registers the selected skills in `~/.gemini/config/skills.json` pointing
+# at this checkout. For both, it runs each engine's `setup` so `deep-plan`,
+# `restack`, `lookout` and `chartroom` shims live in `~/.local/bin`. Safe to
+# re-run.
 
 set -uo pipefail
 
 HERE="$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 CLAUDE_DIR="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
 SETTINGS="$CLAUDE_DIR/settings.json"
+AGY_DIR="${AGY_CONFIG_DIR:-$HOME/.gemini/config}"
+AGY_SKILLS_JSON="$AGY_DIR/skills.json"
 DEST="$HOME/.config/cmux/crew"
 LOCALBIN="$HOME/.local/bin"
 GITHUB_REPO="rickykoter/seamux"
@@ -50,6 +53,7 @@ APP_BUNDLE_ID="dev.seamux.app"
 SIGN_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/seamux/signing"
 SIGN_CN="Regatta Local Signing"
 DRY=0 CHECK=0 UNINSTALL=0 APP=0 GITHUB=0 MODS=0 CREW=1 RESTACK=1 GUARD=1 LOOKOUT=1 HUMANIZE=1 CHARTROOM=1 BOSUN=1 SPYGLASS=1 APPLY=1 MIGRATE=1 MAIN="" FROM="" INSPECTOR=0
+USE_CLAUDE=auto USE_AGY=auto
 WITH_JIRA="" JIRA_SITE="" SC_SLUG="" WITH_GHI="" WITH_BEADS="" OBS_STACK=""
 
 while [ $# -gt 0 ]; do
@@ -64,6 +68,8 @@ while [ $# -gt 0 ]; do
       FROM="$2"; shift 2 ;;
     --github) GITHUB=1; shift ;;
     --mods) MODS=1; shift ;;
+    --no-claude) USE_CLAUDE=0; shift ;;
+    --no-agy) USE_AGY=0; shift ;;
     --no-crew) CREW=0; shift ;;
     --no-restack) RESTACK=0; shift ;;
     --no-guard) GUARD=0; shift ;;
@@ -83,7 +89,7 @@ while [ $# -gt 0 ]; do
     --with-github-issues) WITH_GHI=1; shift ;;
     --with-beads) WITH_BEADS=1; shift ;;
     --with-observability=*) OBS_STACK="${1#--with-observability=}"; shift ;;
-    -h|--help) sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) awk 'NR>1 && !/^#/{exit} NR>1{sub(/^# ?/,""); print}' "$0"; exit 0 ;;
     *) echo "install.sh: unknown option $1 (--help lists them)" >&2; exit 2 ;;
   esac
 done
@@ -116,6 +122,8 @@ PLUGINS="deep-plan"
 [ "$CREW" = 1 ] && [ "$BOSUN" = 1 ] && PLUGINS="$PLUGINS bosun"
 [ "$MODS" = 1 ]    && PLUGINS="$PLUGINS seamux-mods"
 ALL_PLUGINS="deep-plan restack bash-guard lookout humanize chartroom spyglass crew bosun seamux-mods"
+# The subset that ships a root SKILL.md (registered in ~/.gemini/config/skills.json for agy).
+ALL_SKILLS="deep-plan restack lookout humanize chartroom spyglass bosun"
 
 # Where Claude runs a plugin from (the checkout folder for a folder marketplace).
 # Through `seamux crew-plugin-root` once seamux is installed. Before it is (a
@@ -544,21 +552,181 @@ fi
 # reads the published repo and --uninstall points nothing here, so both may run
 # from anywhere. --dry-run and --check refuse the same way, so a preview says so.
 abs_git_dir() { (cd "$HERE" && cd "$(git rev-parse "$1" 2>/dev/null)" 2>/dev/null && pwd -P); }
-if [ "$GITHUB" = 0 ] && [ "$UNINSTALL" = 0 ] && command -v git >/dev/null; then
+IS_WORKTREE=0
+if command -v git >/dev/null; then
   GD="$(abs_git_dir --git-dir)" GCD="$(abs_git_dir --git-common-dir)"
   if [ -n "$GD" ] && [ -n "$GCD" ] && [ "$GD" != "$GCD" ]; then
-    MAIN_CHECKOUT="$(git -C "$HERE" worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')"
-    printf '\n\033[1mseamux install\033[0m\n'
-    die "$HERE is a git worktree: the plugins would run from it and break when it is removed. Install from the main checkout instead: ${MAIN_CHECKOUT:-the checkout you keep}/install.sh  (./install.sh --app --from $HERE still tries an app build from here)"
+    IS_WORKTREE=1
+    if [ "$GITHUB" = 0 ] && [ "$UNINSTALL" = 0 ]; then
+      MAIN_CHECKOUT="$(git -C "$HERE" worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')"
+      printf '\n\033[1mseamux install\033[0m\n'
+      die "$HERE is a git worktree: the plugins would run from it and break when it is removed. Install from the main checkout instead: ${MAIN_CHECKOUT:-the checkout you keep}/install.sh  (./install.sh --app --from $HERE still tries an app build from here)"
+    fi
   fi
 fi
 
 # ---------------------------------------------------------------- preflight
 printf '\n\033[1mseamux install\033[0m  %s\n' "$([ "$DRY" = 1 ] && echo '(dry run: nothing changes)')"
-command -v claude  >/dev/null || die "the claude CLI is required (https://code.claude.com) — the features ship as its plugins"
+HAS_CLAUDE=0; command -v claude >/dev/null 2>&1 && HAS_CLAUDE=1
+HAS_AGY=0; command -v agy >/dev/null 2>&1 && HAS_AGY=1
+DO_CLAUDE=0; [ "$USE_CLAUDE" != 0 ] && [ "$HAS_CLAUDE" = 1 ] && DO_CLAUDE=1
+DO_AGY=0; [ "$USE_AGY" != 0 ] && [ "$HAS_AGY" = 1 ] && DO_AGY=1
+if [ "$DO_CLAUDE" = 0 ] && [ "$DO_AGY" = 0 ]; then
+  die "neither claude nor agy is installed (install Claude Code or Antigravity CLI, or drop --no-claude / --no-agy)"
+fi
 command -v python3 >/dev/null || die "python3 is required (crew, the option bridge, this script's checks)"
 NODE="$(find_node)"
-[ -n "$NODE" ] || die "node is required (deep-plan, restack, the board renderer)"
+[ -n "$NODE" ] || die "node is required (deep-plan, restack, lookout, chartroom, the board renderer)"
+
+# Manage this checkout's entry in ~/.gemini/config/skills.json without touching
+# any other entries or inherits the user keeps there.
+agy_skills_py() {
+  local action="$1"; shift
+  python3 - "$action" "$AGY_SKILLS_JSON" "$HERE" "$LOCALBIN" "$ALL_SKILLS" "$@" <<'PY'
+import json, os, sys, tempfile
+
+action, cfg_path, here, localbin, all_skills_s = sys.argv[1:6]
+extra = sys.argv[6:]
+here = os.path.realpath(here)
+known_tuple = tuple(all_skills_s.split())
+known = set(known_tuple)
+
+def is_seamux_entry(entry):
+    if not isinstance(entry, dict):
+        return False
+    p = entry.get("path")
+    if not isinstance(p, str) or not p:
+        return False
+    expanded = os.path.realpath(os.path.expanduser(p))
+    if expanded == here:
+        return True
+    mp = os.path.join(expanded, ".claude-plugin", "marketplace.json")
+    try:
+        if json.load(open(mp, encoding="utf-8")).get("name") == "seamux":
+            return True
+    except (OSError, ValueError):
+        pass
+    inc = entry.get("include_only")
+    if isinstance(inc, list) and inc and set(inc).issubset(known) and os.path.basename(expanded.rstrip("/")) == "seamux":
+        return True
+    return False
+
+def write_atomic(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    real_path = os.path.realpath(path) if os.path.exists(path) else path
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(real_path), prefix=".skills.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(data, fh, indent=2, ensure_ascii=False)
+            fh.write("\n")
+        os.replace(tmp, real_path)
+    except BaseException:
+        os.unlink(tmp)
+        raise
+
+if action == "install":
+    data = {}
+    if os.path.exists(cfg_path):
+        try:
+            loaded = json.load(open(cfg_path, encoding="utf-8"))
+            if isinstance(loaded, dict):
+                data = loaded
+        except ValueError as e:
+            print(f"  fail {cfg_path} is not valid JSON ({e})", file=sys.stderr)
+            sys.exit(1)
+    entries = [e for e in (data.get("entries") or []) if not is_seamux_entry(e)]
+    entries.append({"path": here, "include_only": extra})
+    data["entries"] = entries
+    write_atomic(cfg_path, data)
+elif action == "uninstall":
+    try:
+        data = json.load(open(cfg_path, encoding="utf-8"))
+    except (OSError, ValueError):
+        sys.exit(0)
+    if not isinstance(data, dict):
+        sys.exit(0)
+    before = data.get("entries") or []
+    after = [e for e in before if not is_seamux_entry(e)]
+    if len(after) == len(before):
+        sys.exit(0)
+    data["entries"] = after
+    real_path = os.path.realpath(cfg_path)
+    if not after and list(data.keys()) == ["entries"]:
+        if os.path.islink(cfg_path):
+            write_atomic(cfg_path, data)
+            print("updated")
+        else:
+            os.unlink(cfg_path)
+            print("removed")
+        sys.exit(0)
+    write_atomic(cfg_path, data)
+    print("updated")
+elif action == "check":
+    if not os.path.exists(cfg_path):
+        print(f"  \033[31mfail\033[0m {cfg_path} not found — run ./install.sh")
+        sys.exit(1)
+    try:
+        data = json.load(open(cfg_path, encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        print(f"  \033[31mfail\033[0m {cfg_path} is not valid JSON ({e})")
+        sys.exit(1)
+    entry = None
+    for e in (data.get("entries") or []):
+        if is_seamux_entry(e):
+            entry = (os.path.realpath(os.path.expanduser(e["path"])), e)
+            break
+    if not entry:
+        print(f"  \033[31mfail\033[0m no seamux entry in {cfg_path} — run ./install.sh")
+        sys.exit(1)
+    root, e = entry
+    note = "" if root == here else f"  (not this checkout: {here})"
+    print(f"  \033[32mok\033[0m   {cfg_path} -> {root}{note}")
+    inc = e.get("include_only")
+    listed = inc if isinstance(inc, list) else [s for s in known_tuple if os.path.isfile(os.path.join(root, s, "SKILL.md"))]
+    bad = 0
+    for s in known_tuple:
+        if s not in listed:
+            print(f"  \033[2m·    {s}: not registered\033[0m")
+            continue
+        skill_md = os.path.join(root, s, "SKILL.md")
+        if os.path.isfile(skill_md):
+            print(f"  \033[32mok\033[0m   {s} ({skill_md})")
+        else:
+            print(f"  \033[31mfail\033[0m {s}: missing {skill_md}")
+            bad += 1
+    for cli in ("deep-plan", "restack", "lookout", "chartroom"):
+        if cli in listed:
+            shim = os.path.join(localbin, cli)
+            if os.access(shim, os.X_OK):
+                print(f"  \033[32mok\033[0m   shim {shim}")
+            else:
+                print(f"  \033[33mwarn\033[0m shim {shim} missing (run ./install.sh or {cli} setup)")
+                bad += 1
+    sys.exit(1 if bad else 0)
+PY
+}
+
+agy_skills_install() {
+  local skills="$1"
+  if [ "$DRY" = 1 ]; then
+    say "would register in ${AGY_SKILLS_JSON/#$HOME/~} -> $HERE ($skills)"
+    return 0
+  fi
+  agy_skills_py install $skills
+}
+
+agy_skills_uninstall() {
+  [ -f "$AGY_SKILLS_JSON" ] || return 0
+  if [ "$DRY" = 1 ]; then
+    say "would remove the seamux entry from ${AGY_SKILLS_JSON/#$HOME/~}"
+    return 0
+  fi
+  agy_skills_py uninstall
+}
+
+agy_skills_check() {
+  agy_skills_py check
+}
 
 # crew runs as seamux since the cutover, its hooks included, and they are silent
 # no-ops without it. So a crew install with no seamux yet builds the app first
@@ -566,7 +734,7 @@ NODE="$(find_node)"
 # through it. An existing seamux is left as it is: ./install.sh --app rebuilds.
 # Without the toolchain to build it, crew is skipped with a reason and the other
 # plugins still install.
-if [ "$CREW" = 1 ] && [ "$CHECK" = 0 ] && [ "$UNINSTALL" = 0 ] && [ ! -x "$LOCALBIN/seamux" ]; then
+if [ "$DO_CLAUDE" = 1 ] && [ "$CREW" = 1 ] && [ "$CHECK" = 0 ] && [ "$UNINSTALL" = 0 ] && [ ! -x "$LOCALBIN/seamux" ]; then
   if command -v cargo >/dev/null && command -v npm >/dev/null && xcode-select -p >/dev/null 2>&1; then
     say "crew needs seamux, and $LOCALBIN/seamux is not there: building the app first"
     install_app
@@ -580,8 +748,9 @@ fi
 # ---------------------------------------------------------------- check
 if [ "$CHECK" = 1 ]; then
   rc=0
-  head_ "marketplace"
-  python3 - "$HERE" "$GITHUB_REPO" <<'PY' || rc=1
+  if [ "$DO_CLAUDE" = 1 ]; then
+    head_ "marketplace"
+    python3 - "$HERE" "$GITHUB_REPO" <<'PY' || rc=1
 import json, subprocess, sys
 here, repo = sys.argv[1:3]
 try:
@@ -596,8 +765,8 @@ where = m.get("path") or m.get("repo") or m.get("url") or str(m.get("source"))
 note = "" if m.get("source") != "directory" or where == here else f"  (not this checkout: {here})"
 print(f"  \033[32mok\033[0m   seamux -> {where}{note}")
 PY
-  head_ "plugins"
-  python3 - "$HERE" <<'PY' || rc=1
+    head_ "plugins"
+    python3 - "$HERE" <<'PY' || rc=1
 import json, subprocess, sys
 here = sys.argv[1]
 try:
@@ -622,11 +791,18 @@ for name in ("deep-plan", "restack", "bash-guard", "lookout", "humanize", "chart
     bad += not p.get("enabled")
 sys.exit(1 if bad else 0)
 PY
+  fi
+  if [ "$DO_AGY" = 1 ]; then
+    head_ "agy skills"
+    agy_skills_check || rc=1
+  fi
   head_ "app"
   app_report || rc=1
-  head_ "left by the old installer"
-  left="$(legacy_report)"
-  if [ -z "$left" ]; then ok "nothing"; else printf '%s\n' "$left" | sed 's/^/  warn /'; rc=1; fi
+  if [ "$DO_CLAUDE" = 1 ]; then
+    head_ "left by the old installer"
+    left="$(legacy_report)"
+    if [ -z "$left" ]; then ok "nothing"; else printf '%s\n' "$left" | sed 's/^/  warn /'; rc=1; fi
+  fi
   if [ -x "$DEST/bin/crew" ]; then
     head_ "crew tree"
     out="$("$DEST/bin/crew" drift 2>&1)"; drc=$?
@@ -641,25 +817,38 @@ fi
 # each repo's .seamux/restack.json, ~/.config/cmux/crew-local, the crew backups,
 # and the old ~/.claude/hooks/cmux/guard_bash.sh if it is there.
 if [ "$UNINSTALL" = 1 ]; then
-  if [ -x "$DEST/bin/crew" ]; then
-    run "$(q "$DEST/bin/crew") uninstall" || warn "crew uninstall failed — continuing"
-  fi
-  if [ -d "$DEST" ]; then
-    BAK="$HOME/.config/cmux/crew-backups/crew.uninstalled.$(date +%Y%m%d-%H%M%S)"
-    run "mkdir -p $(q "$(dirname "$BAK")") && mv $(q "$DEST") $(q "$BAK")" && did "crew tree moved aside -> ${BAK/#$HOME/~}"
-  fi
-  for p in $ALL_PLUGINS; do
-    if claude plugin list --json 2>/dev/null | grep -q "\"$p@$MARKET\""; then
-      run "claude plugin uninstall '$p@$MARKET' >/dev/null" && did "uninstalled $p"
+  if [ "$DO_CLAUDE" = 1 ]; then
+    if [ -x "$DEST/bin/crew" ]; then
+      run "$(q "$DEST/bin/crew") uninstall" || warn "crew uninstall failed — continuing"
     fi
-  done
-  for name in deep-plan restack lookout; do
-    f="$LOCALBIN/$name"
-    if [ -f "$f" ] && grep -q "engine.json" "$f" 2>/dev/null; then
-      run "rm -f $(q "$f")" && did "removed the $name shim"
+    if [ -d "$DEST" ]; then
+      BAK="$HOME/.config/cmux/crew-backups/crew.uninstalled.$(date +%Y%m%d-%H%M%S)"
+      run "mkdir -p $(q "$(dirname "$BAK")") && mv $(q "$DEST") $(q "$BAK")" && did "crew tree moved aside -> ${BAK/#$HOME/~}"
     fi
-  done
-  run "claude plugin marketplace remove '$MARKET' >/dev/null 2>&1" && did "removed the seamux marketplace"
+    for p in $ALL_PLUGINS; do
+      if claude plugin list --json 2>/dev/null | grep -q "\"$p@$MARKET\""; then
+        run "claude plugin uninstall '$p@$MARKET' >/dev/null" && did "uninstalled $p"
+      fi
+    done
+    run "claude plugin marketplace remove '$MARKET' >/dev/null 2>&1" && did "removed the seamux marketplace"
+  fi
+  if [ "$USE_AGY" != 0 ] && { [ "$DO_AGY" = 1 ] || [ -f "$AGY_SKILLS_JSON" ]; }; then
+    res="$(agy_skills_uninstall)"
+    [ "$DRY" = 1 ] && [ -n "$res" ] && printf '%s\n' "$res"
+    [ "$DRY" = 0 ] && [ -n "$res" ] && ok "removed seamux entry from ${AGY_SKILLS_JSON/#$HOME/~} ($res)"
+  fi
+  # Keep shared ~/.local/bin shims when one harness was explicitly skipped and is still present.
+  KEEP_SHIMS=0
+  [ "$USE_CLAUDE" = 0 ] && [ "$HAS_CLAUDE" = 1 ] && KEEP_SHIMS=1
+  [ "$USE_AGY" = 0 ] && [ "$HAS_AGY" = 1 ] && KEEP_SHIMS=1
+  if [ "$KEEP_SHIMS" = 0 ]; then
+    for name in deep-plan restack lookout chartroom; do
+      f="$LOCALBIN/$name"
+      if [ -f "$f" ] && grep -q "engine.json" "$f" 2>/dev/null; then
+        run "rm -f $(q "$f")" && did "removed the $name shim"
+      fi
+    done
+  fi
   say "kept: ~/.claude/deep-plan (plan state, keys, the engine pointer), ~/.claude/plans"
   say "      (reviews included), ~/.claude/lookout (its pointer and highlight.js),"
   say "      each repo's .seamux/restack.json, ~/.config/cmux/crew-local, crew backups"
@@ -668,38 +857,39 @@ if [ "$UNINSTALL" = 1 ]; then
 fi
 
 # ---------------------------------------------------------------- platform
-if [ "$CREW" = 1 ]; then
+if [ "$DO_CLAUDE" = 1 ] && [ "$CREW" = 1 ]; then
   [ "$(uname -s)" = "Darwin" ] || { warn "not macOS — skipping crew (the regatta app is mac-only); --no-crew silences this"; CREW=0; PLUGINS="${PLUGINS/ crew/}"; PLUGINS="${PLUGINS/ bosun/}"; }
 fi
-if [ "$CREW" = 1 ]; then
+if [ "$DO_CLAUDE" = 1 ] && [ "$CREW" = 1 ]; then
   # The regatta app runs every session on its own tmux.
   if [ -x "$LOCALBIN/seamux" ] && command -v tmux >/dev/null; then ok "the regatta app and tmux present"
   else warn "no regatta app with tmux — crew installs, but nothing drives it until one runs (./install.sh --app, and tmux)"; fi
   command -v gh      >/dev/null && ok "gh present (PR chips, checks)" || warn "no gh — PR and check chips stay blank"
   command -v ccusage >/dev/null && ok "ccusage present (usage windows)" || warn "no ccusage — the status line says so (npm i -g ccusage)"
 fi
-if [ "$MODS" = 1 ]; then
+if [ "$DO_CLAUDE" = 1 ] && [ "$MODS" = 1 ]; then
   v="$(claude --version 2>/dev/null | sed -n 's/^\([0-9][0-9.]*\).*/\1/p')"
   python3 -c 'import sys;v=tuple(int(x) for x in sys.argv[1].split("."));sys.exit(0 if v>=(2,1,287) else 1)' "${v:-0}" 2>/dev/null \
     || warn "seamux-mods needs Claude Code 2.1.287 or later (this is ${v:-unknown}); it installs but will not load"
 fi
 
-# ---------------------------------------------------------------- plugins
-head_ "plugins"
-SOURCE="$HERE"
-[ "$GITHUB" = 1 ] && SOURCE="$GITHUB_REPO"
-# Adding again re-points an existing `seamux` marketplace at this source, and
-# installed plugins follow it; nothing is uninstalled.
-run "claude plugin marketplace add $(q "$SOURCE") >/dev/null" && did "marketplace seamux -> $SOURCE" \
-  || die "could not add the seamux marketplace from $SOURCE — nothing else was changed"
-for p in $PLUGINS; do
-  run "claude plugin install '$p@$MARKET' >/dev/null" && did "installed $p" \
-    || die "could not install $p@$MARKET — stopping before the migration, so the old wiring stays"
-done
+# ---------------------------------------------------------------- plugins (Claude Code)
+if [ "$DO_CLAUDE" = 1 ]; then
+  head_ "plugins (Claude Code)"
+  SOURCE="$HERE"
+  [ "$GITHUB" = 1 ] && SOURCE="$GITHUB_REPO"
+  # Adding again re-points an existing `seamux` marketplace at this source, and
+  # installed plugins follow it; nothing is uninstalled.
+  run "claude plugin marketplace add $(q "$SOURCE") >/dev/null" && did "marketplace seamux -> $SOURCE" \
+    || die "could not add the seamux marketplace from $SOURCE — nothing else was changed"
+  for p in $PLUGINS; do
+    run "claude plugin install '$p@$MARKET' >/dev/null" && did "installed $p" \
+      || die "could not install $p@$MARKET — stopping before the migration, so the old wiring stays"
+  done
 
-# crew's options, from the flags (the same values /plugin configure crew@seamux sets).
-if [ "$CREW" = 1 ] && { [ -n "$WITH_JIRA" ] || [ -n "$SC_SLUG" ] || [ -n "$WITH_GHI" ] || [ -n "$WITH_BEADS" ] || [ -n "$OBS_STACK" ] || [ -n "$MAIN" ]; }; then
-  VALUES="$(python3 - "$JIRA_SITE" "$WITH_GHI" "$OBS_STACK" "$MAIN" "$WITH_BEADS" "$SC_SLUG" <<'PY'
+  # crew's options, from the flags (the same values /plugin configure crew@seamux sets).
+  if [ "$CREW" = 1 ] && { [ -n "$WITH_JIRA" ] || [ -n "$SC_SLUG" ] || [ -n "$WITH_GHI" ] || [ -n "$WITH_BEADS" ] || [ -n "$OBS_STACK" ] || [ -n "$MAIN" ]; }; then
+    VALUES="$(python3 - "$JIRA_SITE" "$WITH_GHI" "$OBS_STACK" "$MAIN" "$WITH_BEADS" "$SC_SLUG" <<'PY'
 import json, sys
 site, ghi, stack, main, beads, sc = sys.argv[1:7]
 v = {}
@@ -712,9 +902,29 @@ if main: v["main_repo"] = main
 print(json.dumps(v))
 PY
 )"
-  [ -n "$WITH_JIRA" ] && [ -z "$JIRA_SITE" ] && warn "--with-jira needs a site now (--with-jira=yourco.atlassian.net): Jira is on when jira_site is set"
-  if [ "$VALUES" != "{}" ]; then
-    run "printf '%s' $(q "$VALUES") | claude plugin configure crew@$MARKET --values-stdin >/dev/null" && did "crew options: $VALUES"
+    [ -n "$WITH_JIRA" ] && [ -z "$JIRA_SITE" ] && warn "--with-jira needs a site now (--with-jira=yourco.atlassian.net): Jira is on when jira_site is set"
+    if [ "$VALUES" != "{}" ]; then
+      run "printf '%s' $(q "$VALUES") | claude plugin configure crew@$MARKET --values-stdin >/dev/null" && did "crew options: $VALUES"
+    fi
+  fi
+fi
+
+# ---------------------------------------------------------------- skills (agy)
+if [ "$DO_AGY" = 1 ]; then
+  head_ "skills (agy)"
+  if [ "$IS_WORKTREE" = 1 ]; then
+    warn "$HERE is a git worktree: skipping agy skills.json registration (run from the checkout you keep, or pass --no-agy)"
+  else
+    AGY_SKILLS=""
+    for _s in $ALL_SKILLS; do
+      case " $PLUGINS " in *" $_s "*) AGY_SKILLS="${AGY_SKILLS:+$AGY_SKILLS }$_s" ;; esac
+    done
+    if [ -n "$AGY_SKILLS" ]; then
+      agy_skills_install "$AGY_SKILLS" && did "registered in ${AGY_SKILLS_JSON/#$HOME/~} -> $HERE ($AGY_SKILLS)" \
+        || die "could not update $AGY_SKILLS_JSON"
+    else
+      warn "no skills selected for agy"
+    fi
   fi
 fi
 
@@ -724,22 +934,24 @@ fi
 # skills copy when it matches the pin, so this runs before the migration moves
 # that copy) and lookout's highlight.js.
 head_ "engines"
-for pair in deep-plan:deep_plan.mjs restack:restack.mjs lookout:lookout.mjs; do
+for pair in deep-plan:deep_plan.mjs restack:restack.mjs lookout:lookout.mjs chartroom:chartroom.mjs; do
   name="${pair%%:*}"; script="${pair#*:}"
   case " $PLUGINS " in *" $name "*) ;; *) continue ;; esac
-  root="$(plugin_root "$name")"
+  root=""
+  [ "$DO_CLAUDE" = 1 ] && root="$(plugin_root "$name")"
+  [ -n "$root" ] || [ "$IS_WORKTREE" = 1 ] || [ ! -f "$HERE/$name/$script" ] || root="$HERE/$name"
   if [ "$DRY" = 1 ]; then
     extra=""; [ "$name" = deep-plan ] && extra=", mermaid"; [ "$name" = lookout ] && extra=", highlight.js"
     say "would run: $name setup (shim, engine pointer$extra)"; continue
   fi
-  if [ -z "$root" ] || [ ! -f "$root/$script" ]; then warn "$name: plugin root not found — run \`$name setup\` inside Claude"; continue; fi
+  if [ -z "$root" ] || [ ! -f "$root/$script" ]; then warn "$name: engine root not found — run \`$name setup\` from the checkout"; continue; fi
   out="$("$NODE" "$root/$script" setup 2>&1)"; src=$?
   printf '%s\n' "$out" | sed "s/^  /  $name /"
   [ "$src" = 0 ] || warn "$name setup reported a problem (above)"
 done
 
 # ---------------------------------------------------------------- crew
-if [ "$CREW" = 1 ] && [ "$APPLY" = 1 ]; then
+if [ "$DO_CLAUDE" = 1 ] && [ "$CREW" = 1 ] && [ "$APPLY" = 1 ]; then
   head_ "crew"
   root="$(plugin_root crew)"
   if [ "$DRY" = 1 ]; then
@@ -754,11 +966,12 @@ if [ "$CREW" = 1 ] && [ "$APPLY" = 1 ]; then
     if [ -n "$MAIN" ]; then CREW_MONOLITH="$MAIN" "$root/bin/crew" apply; else "$root/bin/crew" apply; fi \
       || warn "crew apply reported a problem (above)"
   fi
-elif [ "$CREW" = 1 ]; then
+elif [ "$DO_CLAUDE" = 1 ] && [ "$CREW" = 1 ]; then
   say "skipped crew apply (--no-apply) — run it yourself: crew apply"
 fi
 
 # ---------------------------------------------------------------- migration
+if [ "$DO_CLAUDE" = 1 ]; then
 head_ "migration from the old installer"
 left="$(legacy_report)"
 if [ -z "$left" ]; then
@@ -832,13 +1045,20 @@ PY
     done
   fi
 fi
+fi
 
 # ---------------------------------------------------------------- next
 head_ "next"
-say "Start new Claude sessions: hooks bind at session start, so a running one keeps"
-say "whatever it started with."
-[ "$CREW" = 1 ] && say "crew doctor                  # must be green"
-say "./install.sh --check         # plugins, leftovers, drift in the crew tree"
-say "claude plugin list           # each seamux plugin, read from $([ "$GITHUB" = 1 ] && echo 'its cached copy' || echo 'this checkout')"
-[ "$GITHUB" = 0 ] && say "edit a plugin here, then /reload-plugins in a session: no version bump needed"
+if [ "$DO_CLAUDE" = 1 ]; then
+  say "Start new Claude sessions: hooks bind at session start, so a running one keeps"
+  say "whatever it started with."
+  [ "$CREW" = 1 ] && say "crew doctor                  # must be green"
+  say "claude plugin list           # each seamux plugin, read from $([ "$GITHUB" = 1 ] && echo 'its cached copy' || echo 'this checkout')"
+  [ "$GITHUB" = 0 ] && say "edit a plugin here, then /reload-plugins in a session: no version bump needed"
+fi
+if [ "$DO_AGY" = 1 ] && [ "$IS_WORKTREE" = 0 ]; then
+  say "Start a new agy session: skills load from ${AGY_SKILLS_JSON/#$HOME/~} -> $HERE"
+  case ":$PATH:" in *":$LOCALBIN:"*) ;; *) warn "$LOCALBIN is not on PATH; add it so agy finds deep-plan, restack, lookout and chartroom" ;; esac
+fi
+say "./install.sh --check         # plugins, agy skills, leftovers, drift in the crew tree"
 printf '\n'

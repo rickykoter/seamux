@@ -5,6 +5,7 @@
 // Every verb works on the chart dir lib/store.mjs resolves from the cwd.
 // Output is plain text for people; --json gives the same facts to a script.
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -18,6 +19,8 @@ import { waitsOnPerson } from "./lib/ops.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const VERSION = JSON.parse(fs.readFileSync(path.join(HERE, ".claude-plugin", "plugin.json"), "utf8")).version;
+const ENGINE_FILE = process.env.CHARTROOM_ENGINE_FILE || path.join(os.homedir(), ".claude", "chartroom", "engine.json");
+const SHIM_DIR = process.env.CHARTROOM_BIN_DIR || path.join(os.homedir(), ".local", "bin");
 
 const USAGE = `chartroom ${VERSION}: charts kept with the repo, reviewed in a local studio
 
@@ -40,6 +43,8 @@ const USAGE = `chartroom ${VERSION}: charts kept with the repo, reviewed in a lo
   chartroom share [on|off|status]
   chartroom open [id] [--no-open] [--json]   the studio, beside the terminal where it can be
   chartroom serve [--status|--stop|--foreground]
+  chartroom setup                           write the engine pointer, install the ~/.local/bin shim
+  chartroom engine [--json]                 print the engine root (which copy runs)
   chartroom doctor [--json]
 `;
 
@@ -316,6 +321,41 @@ const verbs = {
     if (!rec) return flags.status ? out({ running: false }, "no chartroom server is running") : die(`chartroom serve did not start (see ${SV.logFile()})`);
     out({ running: true, port: rec.port, pid: rec.pid, root: rec.root, version: rec.version },
       `chartroom serve: http://127.0.0.1:${rec.port} (pid ${rec.pid}, ${rec.root})`);
+  },
+
+  setup() {
+    const body = JSON.stringify({ root: HERE, version: VERSION }, null, 2) + "\n";
+    let cur = null;
+    try { cur = fs.readFileSync(ENGINE_FILE, "utf8"); } catch { /* first write */ }
+    if (cur !== body) {
+      fs.mkdirSync(path.dirname(ENGINE_FILE), { recursive: true });
+      const tmp = ENGINE_FILE + ".tmp-" + process.pid;
+      fs.writeFileSync(tmp, body);
+      fs.renameSync(tmp, ENGINE_FILE);
+    }
+    const want = fs.readFileSync(path.join(HERE, "lib", "chartroom.shim"), "utf8");
+    const shim = path.join(SHIM_DIR, "chartroom");
+    try { if (fs.lstatSync(shim).isSymbolicLink()) fs.unlinkSync(shim); } catch { /* absent */ }
+    let have = null;
+    try { have = fs.readFileSync(shim, "utf8"); } catch { /* not installed */ }
+    let shimAction = "unchanged";
+    if (have !== want) {
+      fs.mkdirSync(SHIM_DIR, { recursive: true });
+      fs.writeFileSync(shim, want, { mode: 0o755 });
+      fs.chmodSync(shim, 0o755);
+      shimAction = have === null ? "installed" : "updated";
+    }
+    const onPath = (process.env.PATH || "").split(":").includes(SHIM_DIR);
+    const lines = [
+      `  ok    engine pointer -> ${ENGINE_FILE} (root ${HERE})`,
+      shimAction === "unchanged" ? `  ok    shim in place: ${shim}` : `  ok    ${shimAction} the shim: ${shim}`,
+      ...(onPath ? [] : [`  warn  ${SHIM_DIR} is not on PATH; add it to call \`chartroom\` from your own shell`]),
+    ];
+    out({ pointer: ENGINE_FILE, root: HERE, version: VERSION, shim, shimAction, onPath }, lines.join("\n"));
+  },
+
+  engine() {
+    out({ root: HERE, version: VERSION, pointer: ENGINE_FILE }, HERE);
   },
 
   doctor() {
