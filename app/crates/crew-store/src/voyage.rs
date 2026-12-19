@@ -997,9 +997,10 @@ fn guard_publish(tool: &str, inp: &Value, url: &str, dir: &str) -> std::result::
             }
         }
         "Artifact" => {
+            // No action is a publish: the tool's default.
             match inp["action"].as_str().unwrap_or("") {
                 "quickstart" => return Ok(()),
-                "publish" => {}
+                "publish" | "" => {}
                 _ => return Err("this run only publishes the voyage's page".into()),
             }
             if !same(inp["file_path"].as_str().unwrap_or(""), &index) {
@@ -1009,10 +1010,11 @@ fn guard_publish(tool: &str, inp: &Value, url: &str, dir: &str) -> std::result::
             if to != url {
                 return Err(if url.is_empty() { "this voyage has no page yet: publish a new one".into() } else { "this run only updates the voyage's own page".into() });
             }
-            for k in ["asset", "asset_ids", "from_url", "type_url", "file_paths", "type"] {
-                if !inp[k].is_null() && inp[k] != Value::Bool(false) {
-                    return Err(format!("this run does not use {k}"));
-                }
+            // Only the parameters a publish of this page needs; any other
+            // (assets, copies, types, force) is refused.
+            const OK: [&str; 10] = ["action", "file_path", "files", "url", "overwrite_unread", "root", "title", "description", "icon", "label"];
+            if let Some(k) = inp.as_object().and_then(|o| o.keys().find(|k| !OK.contains(&k.as_str()))) {
+                return Err(format!("this run does not use {k}"));
             }
             if let Some(r) = inp["root"].as_str().filter(|r| !r.is_empty()) {
                 if !same(r, dir) {

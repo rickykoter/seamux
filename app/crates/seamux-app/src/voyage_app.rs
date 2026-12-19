@@ -67,7 +67,7 @@ pub async fn voyage_export_preview(slug: String) -> Result<Value, String> {
             "media": hub.media.iter().map(|m| json!({
                 "name": m.published.trim_start_matches("media/"), "bytes": m.bytes, "video": m.video,
             })).collect::<Vec<_>>(),
-            "kept": hub.kept, "bytes": hub.bytes(), "key": hub.key(),
+            "kept": hub.kept, "recordings": hub.recordings, "bytes": hub.bytes(), "key": hub.key(),
         }))
     })
     .await
@@ -92,8 +92,8 @@ pub async fn voyage_export(slug: String, key: String) -> Result<Value, String> {
         let to = if url.starts_with("https://claude.ai/") { url.clone() } else { String::new() };
         let prompt = seamux_app::voyage_hub::publish_prompt(&index, hub.media.len(), &to);
         let dirs = dir.to_string_lossy().into_owned();
-        let ran = run_claude(&prompt, PUBLISH_TOOLS, PUBLISH_TOOLS, &[("VOYAGE_GUARD", "publish"), ("VOYAGE_URL", &to), ("VOYAGE_DIR", &dirs)], PUBLISH_LIMIT)
-            .and_then(|answer| seamux_app::voyage_hub::published_url(&answer));
+        let ran = run_claude(&prompt, PUBLISH_TOOLS, PUBLISH_TOOLS, &[("VOYAGE_GUARD", "publish"), ("VOYAGE_URL", &to), ("VOYAGE_DIR", &dirs)], PUBLISH_LIMIT, true)
+            .and_then(|answer| seamux_app::voyage_hub::published_url(&answer, &to));
         let landed = match ran {
             Ok(u) => u,
             Err(why) => {
@@ -234,13 +234,14 @@ const PUBLISH_LIMIT: std::time::Duration = std::time::Duration::from_secs(900);
 /// A pull or reply: claude -p limited to the comment tool.
 fn run_guarded(prompt: &str, env: &[(&str, &str)]) -> Result<String, String> {
     use seamux_app::voyage_comments as vc;
-    run_claude(prompt, vc::TOOLS, vc::ALLOWED, env, RUN_LIMIT)
+    run_claude(prompt, vc::TOOLS, vc::ALLOWED, env, RUN_LIMIT, false)
 }
 
 /// Run `claude -p` in the home folder with only `tools`, `allowed` of them
 /// without asking, and the guard hook reading `env`; give its answer or why
 /// it failed. Nothing opens: no pane, no workspace, no trust prompt.
-fn run_claude(prompt: &str, tools: &str, allowed: &str, env: &[(&str, &str)], limit: std::time::Duration) -> Result<String, String> {
+/// `publish` reads the answer even after a refused call (vc::answer).
+fn run_claude(prompt: &str, tools: &str, allowed: &str, env: &[(&str, &str)], limit: std::time::Duration, publish: bool) -> Result<String, String> {
     use seamux_app::voyage_comments as vc;
     use std::io::Read;
     use std::process::{Command, Stdio};
@@ -284,7 +285,8 @@ fn run_claude(prompt: &str, tools: &str, allowed: &str, env: &[(&str, &str)], li
             Err(e) => return Err(e.to_string()),
         }
     }
-    vc::outcome(&reader.join().unwrap_or_default())
+    let out = reader.join().unwrap_or_default();
+    if publish { vc::answer(&out) } else { vc::outcome(&out) }
 }
 
 /// Pull the page's comments: a guarded claude run reads every thread, and

@@ -136,7 +136,7 @@ ok("ago: steps", [ago("2026-12-18T11:59:30Z", NOW), ago("2026-12-18T11:55:00Z", 
   ok("ask: private until shared", a.after.startsWith("Only you can see it on claude.ai until you share it there."));
   const m = exportAsk(P({ url: "https://claude.ai/artifact/abc", items: 1, bytes: 5 * 1024 * 1024,
     media: [{ name: "p/s1/1.png", bytes: 1, video: false }, { name: "p/s1/2.png", bytes: 1, video: false }, { name: "p/s1/c.mp4", bytes: 1, video: true }],
-    kept: ["p s2: long.webm (22.0 MB), a recording, kept on the owner's machine", "p s3: c.webm (1 KB), a recording, kept on the owner's machine", "p s4: big.png (16.0 MB), kept on the owner's machine"] }));
+    kept: ["p s2: long.webm (22.0 MB), a recording, kept on the owner's machine", "p s3: c.webm (1 KB), a recording, kept on the owner's machine", "p s4: big.png (16.0 MB), kept on the owner's machine"], recordings: 2 }));
   ok("ask: update names the page", m.lead === "This sends 1 item to claude.ai and updates the page at https://claude.ai/artifact/abc.", m.lead);
   ok("ask: media counted by kind", m.going === "Going with it: the page, 2 screenshots and 1 recording (5.0 MB in all).", m.going);
   ok("ask: kept recordings and big files said apart", m.kept === "Staying on this machine: 2 recordings, which Claude can't look at; 1 file too large to send.", m.kept);

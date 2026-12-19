@@ -285,6 +285,8 @@ export type ExportPreview = {
   items: number;
   media: { name: string; bytes: number; video: boolean }[];
   kept: string[];
+  /** How many of `kept` are recordings, which never go. */
+  recordings?: number;
   bytes: number;
   /** This page and media set: Send passes it back, so what leaves is what was shown. */
   key: string;
@@ -306,7 +308,7 @@ export function exportAsk(p: ExportPreview): { lead: string; going: string; kept
   const parts = [shots ? n(shots, "screenshot") : "", clips ? n(clips, "recording") : ""].filter(Boolean);
   const going = `Going with it: the page${parts.length ? `, ${parts.join(" and ")}` : ""} (${sizeOf(p.bytes)} in all).`;
   // Recordings never go: Claude publishes only what it has looked at.
-  const recs = p.kept.filter((k) => k.endsWith("a recording, kept on the owner's machine")).length;
+  const recs = Math.min(p.recordings ?? 0, p.kept.length);
   const big = p.kept.length - recs;
   const stay = [recs ? `${n(recs, "recording")}, which Claude can't look at` : "", big ? `${n(big, "file")} too large to send` : ""].filter(Boolean);
   const kept = stay.length ? `Staying on this machine: ${stay.join("; ")}.` : "";

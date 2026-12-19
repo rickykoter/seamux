@@ -522,6 +522,8 @@ fn a_publish_run_reads_and_publishes_only_the_hub_page() {
     assert!(g(&call("ToolSearch", json!({"query": "select:Bash"})), "").is_err());
     let publish = call("Artifact", json!({"action": "publish", "file_path": index, "files": {"media/p/s4/1.png": shot}}));
     assert!(g(&publish, "").is_ok(), "a first publish makes a new page");
+    let bare = call("Artifact", json!({"file_path": index, "icon": "test", "files": {"media/p/s4/1.png": shot}}));
+    assert!(g(&bare, "").is_ok(), "no action is a publish, the tool's default (seen live)");
     assert!(g(&publish, "https://claude.ai/artifact/abc").is_err(), "a voyage with a page updates it");
     let update = call("Artifact", json!({"action": "publish", "file_path": index, "url": "https://claude.ai/artifact/abc"}));
     assert!(g(&update, "https://claude.ai/artifact/abc").is_ok());
@@ -530,6 +532,8 @@ fn a_publish_run_reads_and_publishes_only_the_hub_page() {
     assert!(g(&call("Artifact", json!({"action": "publish", "file_path": map})), "").is_err(), "only the hub page");
     assert!(g(&call("Artifact", json!({"action": "delete", "url": "https://claude.ai/artifact/abc"})), "https://claude.ai/artifact/abc").is_err());
     assert!(g(&call("Artifact", json!({"action": "publish", "file_path": index, "asset": true})), "").is_err());
+    assert!(g(&call("Artifact", json!({"action": "publish", "file_path": index, "force": true})), "").is_err(), "only the parameters a publish needs");
+    assert!(g(&call("Artifact", json!({"file_path": index, "title": "T", "description": "d", "label": "l"})), "").is_ok());
     assert!(g(&call("ArtifactComments", json!({"action": "read"})), "").is_err());
     assert!(voyage::guard(&call("Read", json!({"file_path": index})), "publish", "", "", "", "").is_err(), "no folder, nothing runs");
     std::fs::remove_dir_all(&d).ok();

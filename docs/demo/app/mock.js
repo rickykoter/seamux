@@ -3280,7 +3280,7 @@ const handlers = {
         if (sc.video) kept.push(`${it.locator} ${sc.id}: walkthrough.webm (2.3 MB), a recording, kept on the owner's machine`);
       }
     }
-    return { title: v.title, url: v.hub_url, items: v.items.length, media, kept, bytes: media.reduce((n, m) => n + m.bytes, 46_000), key: `${slug}:${v.items.length}:${media.length}` };
+    return { title: v.title, url: v.hub_url, items: v.items.length, media, kept, recordings: kept.length, bytes: media.reduce((n, m) => n + m.bytes, 46_000), key: `${slug}:${v.items.length}:${media.length}` };
   },
   // voyage_export: the page written and a background claude -p publishing
   // it; the command answers once the page has landed, with its URL.

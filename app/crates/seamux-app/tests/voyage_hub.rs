@@ -117,6 +117,7 @@ fn media_go_along_and_a_file_past_the_cap_stays() {
     assert!(hub.html.contains("<img loading=\"lazy\" alt=\"s4 1.png\" src=\"media/demo-coupons/s4/shots/1.png\">"));
     assert!(!hub.html.contains("<video"));
     assert_eq!(hub.kept.len(), 2, "{:?}", hub.kept);
+    assert_eq!(hub.recordings, 2);
     assert!(hub.kept[0].starts_with("demo-coupons s4: clip.mp4 (") && hub.kept[0].ends_with("a recording, kept on the owner's machine"));
     assert_eq!(hub.kept[1], "demo-coupons s4: long.webm (15.0 MB), a recording, kept on the owner's machine");
     assert!(hub.html.contains("long.webm (15.0 MB), a recording, kept on the owner&#39;s machine"));
@@ -190,9 +191,12 @@ fn past_the_file_count_the_rest_stays() {
 #[test]
 fn a_publish_answer_gives_the_url_or_why_not() {
     use seamux_app::voyage_hub::published_url;
-    assert_eq!(published_url("https://claude.ai/artifact/abc\n").unwrap(), "https://claude.ai/artifact/abc");
-    assert_eq!(published_url("Published: <https://claude.ai/artifact/abc>.").unwrap(), "https://claude.ai/artifact/abc");
-    assert_eq!(published_url("NOT PUBLISHED: a picture would not load.").unwrap_err(), "a picture would not load.");
-    assert!(published_url("Done!").unwrap_err().starts_with("claude gave no page URL"));
-    assert!(published_url("see https://evil.example/x").is_err(), "only a claude.ai page");
+    assert_eq!(published_url("https://claude.ai/artifact/abc\n", "").unwrap(), "https://claude.ai/artifact/abc");
+    assert_eq!(published_url("Published: <https://claude.ai/artifact/abc>.", "").unwrap(), "https://claude.ai/artifact/abc");
+    assert_eq!(published_url("NOT PUBLISHED: a picture would not load.", "").unwrap_err(), "a picture would not load.");
+    assert!(published_url("Done!", "").unwrap_err().starts_with("claude gave no page URL"));
+    assert!(published_url("see https://evil.example/x", "").is_err(), "only a claude.ai page");
+    assert!(published_url("see https://claude.ai/settings then https://claude.ai/artifact/abc", "").unwrap() == "https://claude.ai/artifact/abc", "an artifact link, not any claude.ai one");
+    assert_eq!(published_url("https://claude.ai/artifact/abc", "https://claude.ai/artifact/abc").unwrap(), "https://claude.ai/artifact/abc");
+    assert!(published_url("https://claude.ai/artifact/other", "https://claude.ai/artifact/abc").is_err(), "an update lands on its own page");
 }
