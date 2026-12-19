@@ -3268,31 +3268,30 @@ const handlers = {
     return null;
   },
   // voyage_app.rs voyage_export_preview: what an export would send, from
-  // each plan's kept shots and recordings (a demo size for each).
+  // each plan's kept shots (a demo size for each). Recordings stay behind:
+  // Claude publishes only what it has looked at, and it can't watch video.
   voyage_export_preview: ({ slug }) => {
     const v = voyShow(voyNeed(slug));
     const media = [];
+    const kept = [];
     for (const it of v.items.filter((i) => i.kind === "plan")) {
       for (const sc of it.scenarios?.items ?? []) {
         for (let n = 1; n <= sc.shots; n++) media.push({ name: `${it.locator}/${sc.id}/shots/${n}.png`, bytes: 180_000 + n * 9_000, video: false });
-        if (sc.video) media.push({ name: `${it.locator}/${sc.id}/walkthrough.webm`, bytes: 2_400_000, video: true });
+        if (sc.video) kept.push(`${it.locator} ${sc.id}: walkthrough.webm (2.3 MB), a recording, kept on the owner's machine`);
       }
     }
-    // One recording past the Artifact tool's 15 MB cap stays behind.
-    const big = media.findIndex((m) => m.video);
-    const kept = big >= 0 ? [`${media[big].name.split("/")[0]} ${media[big].name.split("/")[1]}: walkthrough.webm (22.4 MB), kept on the owner's machine`] : [];
-    if (big >= 0) media.splice(big, 1);
-    return { title: v.title, url: v.hub_url, items: v.items.length, media, kept, bytes: media.reduce((n, m) => n + m.bytes, 46_000), key: `${slug}:${v.items.length}:${media.length}` };
+    return { title: v.title, url: v.hub_url, items: v.items.length, media, kept, recordings: kept.length, bytes: media.reduce((n, m) => n + m.bytes, 46_000), key: `${slug}:${v.items.length}:${media.length}` };
   },
-  // voyage_export: the page written and a terminal publishing it; the URL
-  // lands a moment later, as the index would find it.
-  voyage_export: ({ slug, key }) => {
+  // voyage_export: the page written and a background claude -p publishing
+  // it; the command answers once the page has landed, with its URL.
+  voyage_export: async ({ slug, key }) => {
     const v = voyNeed(slug);
     const sh = voyShow(v);
     if (key !== `${slug}:${sh.items.length}:${handlers.voyage_export_preview({ slug }).media.length}`) throw "the voyage changed since you looked; press Export again to see what would be sent";
+    await new Promise((r) => setTimeout(r, 2500));
+    v.hub_url ||= `https://claude.ai/artifact/demo-${slug}`;
     v.exported_at = iso(Date.now());
-    setTimeout(() => { v.hub_url ||= `https://claude.ai/artifact/demo-${slug}`; }, 2500);
-    return { said: `publishing ${v.title} in a terminal; the URL lands here when it finishes`, media: 0, kept: 0 };
+    return { url: v.hub_url, media: handlers.voyage_export_preview({ slug }).media.length, kept: 0 };
   },
   // Comments on the hub page (voyage_app.rs voyage_pull, through a guarded
   // claude run): two threads come back at the first pull, one sent to

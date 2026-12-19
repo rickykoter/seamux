@@ -136,10 +136,12 @@ ok("ago: steps", [ago("2026-12-18T11:59:30Z", NOW), ago("2026-12-18T11:55:00Z", 
   ok("ask: private until shared", a.after.startsWith("Only you can see it on claude.ai until you share it there."));
   const m = exportAsk(P({ url: "https://claude.ai/artifact/abc", items: 1, bytes: 5 * 1024 * 1024,
     media: [{ name: "p/s1/1.png", bytes: 1, video: false }, { name: "p/s1/2.png", bytes: 1, video: false }, { name: "p/s1/c.mp4", bytes: 1, video: true }],
-    kept: ["p s2: long.webm (22.0 MB), kept on the owner's machine"] }));
+    kept: ["p s2: long.webm (22.0 MB), a recording, kept on the owner's machine", "p s3: c.webm (1 KB), a recording, kept on the owner's machine", "p s4: big.png (16.0 MB), kept on the owner's machine"], recordings: 2 }));
   ok("ask: update names the page", m.lead === "This sends 1 item to claude.ai and updates the page at https://claude.ai/artifact/abc.", m.lead);
   ok("ask: media counted by kind", m.going === "Going with it: the page, 2 screenshots and 1 recording (5.0 MB in all).", m.going);
-  ok("ask: kept files named", m.kept === "Staying here, too large to send: 1 file.", m.kept);
+  ok("ask: kept recordings and big files said apart", m.kept === "Staying on this machine: 2 recordings, which Claude can't look at; 1 file too large to send.", m.kept);
+  ok("ask: only big files", exportAsk(P({ kept: ["p s4: big.png (16.0 MB), kept on the owner's machine"] })).kept === "Staying on this machine: 1 file too large to send.");
+  ok("ask: says the publish runs in the background", a.after.endsWith("Claude looks at each screenshot first, then publishes in the background; it can take a few minutes."));
   const now = Date.parse("2026-12-18T12:00:00Z");
   ok("line: never sent", exportLine({ hub_url: "", exported_at: null }, now) === "Not exported. It stays on this machine.");
   ok("line: sent, link pending", exportLine({ hub_url: "", exported_at: "2026-12-18T11:58:00Z" }, now) === "Sent 2m ago; its link shows here once the publish finishes.");

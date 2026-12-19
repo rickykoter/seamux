@@ -67,16 +67,17 @@ pub async fn voyage_export_preview(slug: String) -> Result<Value, String> {
             "media": hub.media.iter().map(|m| json!({
                 "name": m.published.trim_start_matches("media/"), "bytes": m.bytes, "video": m.video,
             })).collect::<Vec<_>>(),
-            "kept": hub.kept, "bytes": hub.bytes(), "key": hub.key(),
+            "kept": hub.kept, "recordings": hub.recordings, "bytes": hub.bytes(), "key": hub.key(),
         }))
     })
     .await
 }
 
-/// Export after the person said yes to the ask whose `key` they saw: write the hub page to the voyage's
-/// hub folder, then publish it in a terminal they see, through a claude
-/// limited to Artifact and Read (in place when the voyage has a URL). The
-/// URL comes back through the index (crew_store::voyage sync_hub).
+/// Export after the person said yes to the ask whose `key` they saw: write
+/// the hub page to the voyage's hub folder, then publish it with a
+/// background claude -p limited to Artifact and Read, which the guard holds
+/// to that page, its files map and the pictures it names (in place when the
+/// voyage has a URL). Answers once the page has landed, with its URL.
 #[tauri::command]
 pub async fn voyage_export(slug: String, key: String) -> Result<Value, String> {
     blocking(move || {
@@ -87,19 +88,28 @@ pub async fn voyage_export(slug: String, key: String) -> Result<Value, String> {
         }
         let dir = crew_store::voyage::hub_dir(&slug);
         let index = seamux_app::voyage_hub::write(&hub, &dir).map_err(|e| format!("the hub page could not be written: {e}"))?;
-        let prompt = seamux_app::voyage_hub::publish_prompt(&index, hub.media.len(), v["hub_url"].as_str().unwrap_or(""));
-        let title = v["title"].as_str().unwrap_or(&slug).to_string();
-        let (ok, said) = crew_board::wake::publish_in_terminal(&dir.to_string_lossy(), &prompt, &title);
-        if !ok {
-            let _ = std::fs::remove_file(&index);
-            let _ = std::fs::remove_file(dir.join("files.json"));
-            return Err(said);
-        }
-        crew_store::voyage::exported(&slug).map_err(err)?;
-        Ok(json!({"said": said, "media": hub.media.len(), "kept": hub.kept.len()}))
+        let url = v["hub_url"].as_str().unwrap_or("").to_string();
+        let to = if url.starts_with("https://claude.ai/") { url.clone() } else { String::new() };
+        let prompt = seamux_app::voyage_hub::publish_prompt(&index, hub.media.len(), &to);
+        let dirs = dir.to_string_lossy().into_owned();
+        let ran = run_claude(&prompt, PUBLISH_TOOLS, PUBLISH_TOOLS, &[("VOYAGE_GUARD", "publish"), ("VOYAGE_URL", &to), ("VOYAGE_DIR", &dirs)], PUBLISH_LIMIT, true)
+            .and_then(|answer| seamux_app::voyage_hub::published_url(&answer, &to));
+        let landed = match ran {
+            Ok(u) => u,
+            Err(why) => {
+                let _ = std::fs::remove_file(&index);
+                let _ = std::fs::remove_file(dir.join("files.json"));
+                return Err(format!("not published: {why}"));
+            }
+        };
+        crew_store::voyage::published(&slug, &landed).map_err(err)?;
+        Ok(json!({"url": landed, "media": hub.media.len(), "kept": hub.kept.len()}))
     })
     .await
 }
+
+/// The tools a publish run has, all of them allowed: the guard holds each.
+const PUBLISH_TOOLS: &str = "Artifact Read";
 
 fn err(e: crew_store::voyage::Refused) -> String {
     e.to_string()
@@ -218,25 +228,35 @@ pub async fn voyage_threads(slug: String) -> Result<Value, String> {
 
 /// How long a pull or reply run of claude may take before it is stopped.
 const RUN_LIMIT: std::time::Duration = std::time::Duration::from_secs(240);
+/// How long a publish may take: it reads every picture before it sends.
+const PUBLISH_LIMIT: std::time::Duration = std::time::Duration::from_secs(900);
 
-/// Run `claude -p` limited to the comment tool, with the guard hook in
-/// `mode` and its `env`, and give its answer or why it failed.
+/// A pull or reply: claude -p limited to the comment tool.
 fn run_guarded(prompt: &str, env: &[(&str, &str)]) -> Result<String, String> {
+    use seamux_app::voyage_comments as vc;
+    run_claude(prompt, vc::TOOLS, vc::ALLOWED, env, RUN_LIMIT, false)
+}
+
+/// Run `claude -p` in the home folder with only `tools`, `allowed` of them
+/// without asking, and the guard hook reading `env`; give its answer or why
+/// it failed. Nothing opens: no pane, no workspace, no trust prompt.
+/// `publish` reads the answer even after a refused call (vc::answer).
+fn run_claude(prompt: &str, tools: &str, allowed: &str, env: &[(&str, &str)], limit: std::time::Duration, publish: bool) -> Result<String, String> {
     use seamux_app::voyage_comments as vc;
     use std::io::Read;
     use std::process::{Command, Stdio};
     let home = crew_core::py::home();
     let texts: Vec<String> = vc::settings_files(&home).iter().filter_map(|p| std::fs::read_to_string(p).ok()).collect();
     if vc::hooks_off(&texts) {
-        return Err("your Claude settings turn hooks off, and comments are read only with the guard hook on".into());
+        return Err("your Claude settings turn hooks off, and this runs only with the guard hook on".into());
     }
     let seamux = crew_core::bosun::launch::seamux_bin();
     let mut cmd = Command::new("claude");
     cmd.args(["-p", prompt, "--model", "sonnet", "--output-format", "json", "--strict-mcp-config", "--settings", &vc::settings(&seamux)])
         .arg("--tools")
-        .args(vc::TOOLS.split(' '))
+        .args(tools.split(' '))
         .arg("--allowedTools")
-        .args(vc::ALLOWED.split(' '))
+        .args(allowed.split(' '))
         .current_dir(&home)
         .env("PATH", crate::shell::login_path())
         .stdin(Stdio::null())
@@ -256,16 +276,17 @@ fn run_guarded(prompt: &str, env: &[(&str, &str)]) -> Result<String, String> {
     loop {
         match child.try_wait() {
             Ok(Some(_)) => break,
-            Ok(None) if start.elapsed() >= RUN_LIMIT => {
+            Ok(None) if start.elapsed() >= limit => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(format!("claude did not finish in {}s", RUN_LIMIT.as_secs()));
+                return Err(format!("claude did not finish in {}s", limit.as_secs()));
             }
             Ok(None) => std::thread::sleep(std::time::Duration::from_millis(200)),
             Err(e) => return Err(e.to_string()),
         }
     }
-    vc::outcome(&reader.join().unwrap_or_default())
+    let out = reader.join().unwrap_or_default();
+    if publish { vc::answer(&out) } else { vc::outcome(&out) }
 }
 
 /// Pull the page's comments: a guarded claude run reads every thread, and

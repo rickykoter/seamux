@@ -6,9 +6,10 @@
 //! a Proof section: each plan's last scenarios verdict, every check with
 //! its cause, the judge's reason, and the shots and recordings the run
 //! kept. Text is escaped and the host's paths are cut, as the share pages
-//! do. Pictures and recordings go along as files beside the page, up to
-//! the Artifact tool's limits; one past them is named as kept on the
-//! owner's machine.
+//! do. Pictures go along as files beside the page, up to the Artifact
+//! tool's limits; one past them is named as kept on the owner's machine,
+//! and so is every recording, since Claude publishes only what it has
+//! looked at and can't watch video.
 
 use std::path::{Path, PathBuf};
 
@@ -40,8 +41,11 @@ pub struct Media {
 pub struct Hub {
     pub html: String,
     pub media: Vec<Media>,
-    /// Media left on this machine, past a size cap: "<plan> s1: clip.mp4 (22 MB)".
+    /// Media left on this machine, recordings and files past a size cap:
+    /// "<plan> s1: clip.mp4 (22 MB), a recording, kept on the owner's machine".
     pub kept: Vec<String>,
+    /// How many of `kept` are recordings, which never go.
+    pub recordings: usize,
     pub items: usize,
 }
 
@@ -228,18 +232,23 @@ pub fn build(v: &Value, sealed: &Path, homes: &[&str]) -> Hub {
                         m.published = format!("{stem}-{n}{ext}");
                     }
                     let name = m.published.rsplit('/').next().unwrap_or("").to_string();
+                    // Claude publishes only what it has looked at, and it
+                    // can't watch a recording: recordings stay here.
+                    if m.video {
+                        let why = format!("{} {}: {} ({}), a recording, kept on the owner's machine", slug, id, name, size(m.bytes));
+                        hub.kept.push(why.clone());
+                        hub.recordings += 1;
+                        videos.push_str(&format!("<p class=\"dim\">{}</p>", t(&why)));
+                        continue;
+                    }
                     if m.bytes > FILE_MAX || total + m.bytes > TOTAL_MAX || hub.media.len() >= FILES_MAX {
                         let why = format!("{} {}: {} ({}), kept on the owner's machine", slug, id, name, size(m.bytes));
                         hub.kept.push(why.clone());
-                        (if m.video { &mut videos } else { &mut shots }).push_str(&format!("<p class=\"dim\">{}</p>", t(&why)));
+                        shots.push_str(&format!("<p class=\"dim\">{}</p>", t(&why)));
                         continue;
                     }
                     total += m.bytes;
-                    if m.video {
-                        videos.push_str(&format!("<video controls preload=\"metadata\" src=\"{}\"></video>", esc(&m.published)));
-                    } else {
-                        shots.push_str(&format!("<img loading=\"lazy\" alt=\"{} {}\" src=\"{}\">", t(id), t(&name), esc(&m.published)));
-                    }
+                    shots.push_str(&format!("<img loading=\"lazy\" alt=\"{} {}\" src=\"{}\">", t(id), t(&name), esc(&m.published)));
                     hub.media.push(m);
                 }
                 if !shots.is_empty() {
@@ -293,6 +302,26 @@ fn when(iso: &str) -> String {
     }
 }
 
+/// The page's URL from a publish run's answer, or why it did not publish.
+/// An update must answer with the page it updated (`to`); a new page with
+/// an artifact link.
+pub fn published_url(answer: &str, to: &str) -> Result<String, String> {
+    let a = answer.trim();
+    if let Some(why) = a.strip_prefix("NOT PUBLISHED:") {
+        return Err(why.trim().chars().take(300).collect());
+    }
+    let found = a
+        .split(|c: char| c.is_whitespace() || "<>()[]`\"'".contains(c))
+        .map(|w| w.trim_end_matches(|c: char| ".,;:!".contains(c)))
+        .find(|w| w.starts_with("https://claude.ai/artifact/") && w.len() > "https://claude.ai/artifact/".len())
+        .map(str::to_string)
+        .ok_or_else(|| format!("claude gave no page URL: {}", a.chars().take(200).collect::<String>()))?;
+    if !to.is_empty() && found != to {
+        return Err(format!("claude answered {found}, not the voyage's page {to}"));
+    }
+    Ok(found)
+}
+
 /// A size in KB or MB, for the confirm and the kept notes.
 pub fn size(b: u64) -> String {
     if b >= 1024 * 1024 {
@@ -315,11 +344,11 @@ pub fn write(hub: &Hub, dir: &Path) -> std::io::Result<PathBuf> {
     Ok(index)
 }
 
-/// The one-line prompt the limited claude gets: publish `index` with the
-/// media files.json beside it lists, unchanged, in place at `url` when the
-/// voyage was exported before. The map stays in the file, so the prompt is
-/// short however many files go, and on one line, so a terminal never
-/// submits it early.
+/// The prompt the background claude -p gets: publish `index` with the
+/// pictures files.json beside it lists, unchanged, in place at `url` when
+/// the voyage was exported before. Claude publishes only what it has seen,
+/// so it reads each picture first. The map stays in the file, so the prompt
+/// is short however many files go. The answer is the URL or NOT PUBLISHED.
 pub fn publish_prompt(index: &Path, media: usize, url: &str) -> String {
     let mut p = format!(
         "Publish the page {} to claude.ai with the Artifact tool, exactly as it is: read it first and do not edit or rewrite it.",
@@ -328,13 +357,13 @@ pub fn publish_prompt(index: &Path, media: usize, url: &str) -> String {
     if media > 0 {
         let files = index.with_file_name("files.json");
         p.push_str(&format!(
-            " Read {}: it maps {media} published paths to local files. Pass that map as the files parameter of the same publish. Do not read the files it names; they are pictures and recordings.",
+            " Read {}: it maps {media} published paths to local pictures, screenshots of the voyage's checks. Read each picture it names, then pass that map as the files parameter of the same publish.",
             files.display()
         ));
     }
     if url.starts_with("https://claude.ai/") {
         p.push_str(&format!(" Update the existing artifact at {url} in place (pass it as url), with overwrite_unread listing index.html and every published path in that map."));
     }
-    p.push_str(" Then reply with only the URL.");
+    p.push_str(" Then reply with only the URL, or, if you did not publish, with NOT PUBLISHED: and the reason in one sentence.");
     p
 }

@@ -110,14 +110,19 @@ fn media_go_along_and_a_file_past_the_cap_stays() {
     ];
     let hub = build(&voyage(&media), &d, &[HOME]);
     let names: Vec<&str> = hub.media.iter().map(|m| m.published.as_str()).collect();
-    assert_eq!(names, vec!["media/demo-coupons/s4/shots/1.png", "media/demo-coupons/s4/clip.mp4"]);
-    assert!(hub.media[1].video && !hub.media[0].video);
+    // Claude publishes only what it has looked at, and it can't watch a
+    // recording: recordings stay, said on the page.
+    assert_eq!(names, vec!["media/demo-coupons/s4/shots/1.png"]);
+    assert!(!hub.media[0].video);
     assert!(hub.html.contains("<img loading=\"lazy\" alt=\"s4 1.png\" src=\"media/demo-coupons/s4/shots/1.png\">"));
-    assert!(hub.html.contains("<video controls preload=\"metadata\" src=\"media/demo-coupons/s4/clip.mp4\"></video>"));
-    assert_eq!(hub.kept, vec!["demo-coupons s4: long.webm (15.0 MB), kept on the owner's machine".to_string()]);
-    assert!(hub.html.contains("long.webm (15.0 MB), kept on the owner&#39;s machine"));
+    assert!(!hub.html.contains("<video"));
+    assert_eq!(hub.kept.len(), 2, "{:?}", hub.kept);
+    assert_eq!(hub.recordings, 2);
+    assert!(hub.kept[0].starts_with("demo-coupons s4: clip.mp4 (") && hub.kept[0].ends_with("a recording, kept on the owner's machine"));
+    assert_eq!(hub.kept[1], "demo-coupons s4: long.webm (15.0 MB), a recording, kept on the owner's machine");
+    assert!(hub.html.contains("long.webm (15.0 MB), a recording, kept on the owner&#39;s machine"));
     assert!(!hub.html.contains("secret"), "a path out of the plan's folder is never sent");
-    assert_eq!(hub.bytes(), 2048 + 4096 + hub.html.len() as u64);
+    assert_eq!(hub.bytes(), 2048 + hub.html.len() as u64);
     std::fs::remove_dir_all(&d).ok();
 }
 
@@ -146,6 +151,9 @@ fn the_publish_prompt_is_one_line_and_the_files_map_is_beside_the_page() {
     assert!(!first.contains('\n'));
     assert!(first.contains(&format!("Publish the page {}", index.display())));
     assert!(first.contains(&format!("Read {}: it maps 1 published paths", out.join("files.json").display())));
+    assert!(first.contains("Read each picture it names"), "Claude publishes only what it has seen");
+    assert!(!first.contains("Do not read"));
+    assert!(first.ends_with("with NOT PUBLISHED: and the reason in one sentence."));
     assert!(!first.contains("in place"));
     let again = publish_prompt(&index, 1, "https://claude.ai/artifact/abc");
     assert!(again.contains("Update the existing artifact at https://claude.ai/artifact/abc in place") && again.contains("overwrite_unread"));
@@ -178,4 +186,17 @@ fn past_the_file_count_the_rest_stays() {
     assert_eq!(hub.media.len(), FILES_MAX);
     assert_eq!(hub.kept.len(), 3);
     std::fs::remove_dir_all(&d).ok();
+}
+
+#[test]
+fn a_publish_answer_gives_the_url_or_why_not() {
+    use seamux_app::voyage_hub::published_url;
+    assert_eq!(published_url("https://claude.ai/artifact/abc\n", "").unwrap(), "https://claude.ai/artifact/abc");
+    assert_eq!(published_url("Published: <https://claude.ai/artifact/abc>.", "").unwrap(), "https://claude.ai/artifact/abc");
+    assert_eq!(published_url("NOT PUBLISHED: a picture would not load.", "").unwrap_err(), "a picture would not load.");
+    assert!(published_url("Done!", "").unwrap_err().starts_with("claude gave no page URL"));
+    assert!(published_url("see https://evil.example/x", "").is_err(), "only a claude.ai page");
+    assert!(published_url("see https://claude.ai/settings then https://claude.ai/artifact/abc", "").unwrap() == "https://claude.ai/artifact/abc", "an artifact link, not any claude.ai one");
+    assert_eq!(published_url("https://claude.ai/artifact/abc", "https://claude.ai/artifact/abc").unwrap(), "https://claude.ai/artifact/abc");
+    assert!(published_url("https://claude.ai/artifact/other", "https://claude.ai/artifact/abc").is_err(), "an update lands on its own page");
 }

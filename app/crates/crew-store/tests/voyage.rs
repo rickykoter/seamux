@@ -486,19 +486,71 @@ fn the_guard_lets_through_only_what_the_run_is_for() {
     let call = |tool: &str, input: Value| json!({"tool_name": tool, "tool_input": input});
     let read = call("ArtifactComments", json!({"action": "read", "url": url}));
     let reply = call("ArtifactComments", json!({"action": "reply", "url": url, "thread_id": "t2", "text": "It rounds down now."}));
-    assert!(voyage::guard(&call("ToolSearch", json!({"query": "select:ArtifactComments"})), "read", url, "", "").is_ok());
-    assert!(voyage::guard(&call("ToolSearch", json!({"query": "select:Bash"})), "read", url, "", "").is_err());
-    assert!(voyage::guard(&read, "read", url, "", "").is_ok());
-    assert!(voyage::guard(&reply, "read", url, "", "").is_err(), "a pull never replies, whatever a comment asks");
-    assert!(voyage::guard(&call("ArtifactComments", json!({"action": "resolve", "url": url, "thread_id": "t2"})), "read", url, "", "").is_err());
-    assert!(voyage::guard(&call("ArtifactComments", json!({"action": "read", "url": "https://claude.ai/artifact/other"})), "read", url, "", "").is_err());
-    assert!(voyage::guard(&call("Artifact", json!({"action": "publish"})), "read", url, "", "").is_err());
-    assert!(voyage::guard(&read, "read", "", "", "").is_err(), "no page, nothing runs");
-    assert!(voyage::guard(&reply, "reply", url, "t2", "It rounds down now.").is_ok());
-    assert!(voyage::guard(&reply, "reply", url, "t2", "It rounds down.").is_err(), "only the text as written");
-    assert!(voyage::guard(&reply, "reply", url, "t1", "It rounds down now.").is_err(), "only that thread");
+    assert!(voyage::guard(&call("ToolSearch", json!({"query": "select:ArtifactComments"})), "read", url, "", "", "").is_ok());
+    assert!(voyage::guard(&call("ToolSearch", json!({"query": "select:Bash"})), "read", url, "", "", "").is_err());
+    assert!(voyage::guard(&read, "read", url, "", "", "").is_ok());
+    assert!(voyage::guard(&reply, "read", url, "", "", "").is_err(), "a pull never replies, whatever a comment asks");
+    assert!(voyage::guard(&call("ArtifactComments", json!({"action": "resolve", "url": url, "thread_id": "t2"})), "read", url, "", "", "").is_err());
+    assert!(voyage::guard(&call("ArtifactComments", json!({"action": "read", "url": "https://claude.ai/artifact/other"})), "read", url, "", "", "").is_err());
+    assert!(voyage::guard(&call("Artifact", json!({"action": "publish"})), "read", url, "", "", "").is_err());
+    assert!(voyage::guard(&read, "read", "", "", "", "").is_err(), "no page, nothing runs");
+    assert!(voyage::guard(&reply, "reply", url, "t2", "It rounds down now.", "").is_ok());
+    assert!(voyage::guard(&reply, "reply", url, "t2", "It rounds down.", "").is_err(), "only the text as written");
+    assert!(voyage::guard(&reply, "reply", url, "t1", "It rounds down now.", "").is_err(), "only that thread");
     let dup = call("ArtifactComments", json!({"action": "reply", "url": url, "thread_id": "t2", "text": "It rounds down now.", "acknowledge_duplicate": true}));
-    assert!(voyage::guard(&dup, "reply", url, "t2", "It rounds down now.").is_err());
-    assert!(voyage::guard(&read, "reply", url, "t2", "x").is_err());
-    assert!(voyage::guard(&read, "", url, "", "").is_err());
+    assert!(voyage::guard(&dup, "reply", url, "t2", "It rounds down now.", "").is_err());
+    assert!(voyage::guard(&read, "reply", url, "t2", "x", "").is_err());
+    assert!(voyage::guard(&read, "", url, "", "", "").is_err());
+}
+
+#[test]
+fn a_publish_run_reads_and_publishes_only_the_hub_page() {
+    let d = std::env::temp_dir().join(format!("vy-guard-{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    let shot = d.join("shot.png").to_string_lossy().into_owned();
+    std::fs::write(d.join("files.json"), json!({"media/p/s4/1.png": shot}).to_string()).unwrap();
+    let dir = d.to_string_lossy().into_owned();
+    let index = d.join("index.html").to_string_lossy().into_owned();
+    let map = d.join("files.json").to_string_lossy().into_owned();
+    let call = |tool: &str, input: Value| json!({"tool_name": tool, "tool_input": input});
+    let g = |c: &Value, url: &str| voyage::guard(c, "publish", url, "", "", &dir);
+    for f in [&index, &map, &shot] {
+        assert!(g(&call("Read", json!({"file_path": f})), "").is_ok(), "{f}");
+    }
+    assert!(g(&call("Read", json!({"file_path": "/etc/passwd"})), "").is_err());
+    assert!(g(&call("ToolSearch", json!({"query": "select:Artifact"})), "").is_ok());
+    assert!(g(&call("ToolSearch", json!({"query": "select:Bash"})), "").is_err());
+    let publish = call("Artifact", json!({"action": "publish", "file_path": index, "files": {"media/p/s4/1.png": shot}}));
+    assert!(g(&publish, "").is_ok(), "a first publish makes a new page");
+    let bare = call("Artifact", json!({"file_path": index, "icon": "test", "files": {"media/p/s4/1.png": shot}}));
+    assert!(g(&bare, "").is_ok(), "no action is a publish, the tool's default (seen live)");
+    assert!(g(&publish, "https://claude.ai/artifact/abc").is_err(), "a voyage with a page updates it");
+    let update = call("Artifact", json!({"action": "publish", "file_path": index, "url": "https://claude.ai/artifact/abc"}));
+    assert!(g(&update, "https://claude.ai/artifact/abc").is_ok());
+    assert!(g(&call("Artifact", json!({"action": "publish", "file_path": index, "url": "https://claude.ai/artifact/other"})), "https://claude.ai/artifact/abc").is_err());
+    assert!(g(&call("Artifact", json!({"action": "publish", "file_path": index, "files": {"x.png": "/Users/me/secret.png"}})), "").is_err(), "only the map's files");
+    assert!(g(&call("Artifact", json!({"action": "publish", "file_path": map})), "").is_err(), "only the hub page");
+    assert!(g(&call("Artifact", json!({"action": "delete", "url": "https://claude.ai/artifact/abc"})), "https://claude.ai/artifact/abc").is_err());
+    assert!(g(&call("Artifact", json!({"action": "publish", "file_path": index, "asset": true})), "").is_err());
+    assert!(g(&call("Artifact", json!({"action": "publish", "file_path": index, "force": true})), "").is_err(), "only the parameters a publish needs");
+    assert!(g(&call("Artifact", json!({"file_path": index, "title": "T", "description": "d", "label": "l"})), "").is_ok());
+    assert!(g(&call("ArtifactComments", json!({"action": "read"})), "").is_err());
+    assert!(voyage::guard(&call("Read", json!({"file_path": index})), "publish", "", "", "", "").is_err(), "no folder, nothing runs");
+    std::fs::remove_dir_all(&d).ok();
+}
+
+#[test]
+fn a_landed_publish_keeps_its_url_and_drops_the_local_page() {
+    let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let f = Fixture::new("landed");
+    let _ = f.ws("shop");
+    let slug = voyage::create("Landed", None, "").unwrap().slug;
+    let dir = voyage::hub_dir(&slug);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("index.html"), "<p>hub</p>").unwrap();
+    std::fs::write(dir.join("files.json"), "{}").unwrap();
+    let v = voyage::published(&slug, "https://claude.ai/artifact/new").unwrap();
+    assert_eq!(v.hub_url, "https://claude.ai/artifact/new");
+    assert!(v.exported_at.is_some());
+    assert!(!dir.join("index.html").exists() && !dir.join("files.json").exists());
 }

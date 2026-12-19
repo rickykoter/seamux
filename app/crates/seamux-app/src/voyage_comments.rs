@@ -152,11 +152,24 @@ fn made_id(thread: &str, at: &str, author: &str, body: &str) -> String {
 /// A run's outcome from its `--output-format json` output: its answer, or
 /// why it failed. A call the guard or a permission refused fails the run.
 pub fn outcome(stdout: &str) -> Result<String, String> {
+    outcome_in(stdout, true)
+}
+
+/// A publish run's answer: a call the guard refused along the way does not
+/// fail it by itself, since the answer says whether the page landed.
+pub fn answer(stdout: &str) -> Result<String, String> {
+    outcome_in(stdout, false)
+}
+
+fn outcome_in(stdout: &str, strict: bool) -> Result<String, String> {
     let v: Value = serde_json::from_str(stdout.trim()).map_err(|_| "claude gave no answer".to_string())?;
     let result = v["result"].as_str().unwrap_or("").to_string();
-    if let Some(d) = v["permission_denials"].as_array().filter(|d| !d.is_empty()) {
+    if let Some(d) = v["permission_denials"].as_array().filter(|d| strict && !d.is_empty()) {
         let what: Vec<String> = d.iter().map(|x| format!("{} {}", x["tool_name"].as_str().unwrap_or("?"), x["tool_input"]["action"].as_str().unwrap_or(""))).collect();
-        return Err(format!("claude.ai asked to approve {}; open the page on claude.ai to check it is yours, then try again", what.join(", ").trim()));
+        if d.iter().all(|x| x["tool_name"] == "ArtifactComments") {
+            return Err(format!("claude.ai asked to approve {}; open the page on claude.ai to check it is yours, then try again", what.join(", ").trim()));
+        }
+        return Err(format!("the run was refused {}", what.join(", ").trim()));
     }
     if v["is_error"] == Value::Bool(true) {
         return Err(format!("the run failed: {}", cut(&result, 300)));
