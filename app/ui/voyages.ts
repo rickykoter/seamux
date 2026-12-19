@@ -210,7 +210,8 @@ export class VoyagesView {
   /** An export asked about and not yet answered: what it would send. */
   private ask: { slug: string; p: ExportPreview } | null = null;
   /** An export on its way to the terminal. */
-  private sending = false;
+  /** The slug a publish runs for, "" when none. */
+  private sending = "";
   /** The open voyage's threads from its page, as last read. */
   private threads: Thread[] = [];
   /** A pull running (by its voyage), and the voyages pulled on their own once this run. */
@@ -735,7 +736,7 @@ export class VoyagesView {
   private exportBox(v: Shown): HTMLElement {
     const ex = h("section", "vy-box vy-export");
     ex.setAttribute("aria-label", "Export");
-    ex.append(h("h3", "", "Export"), h("p", "vy-quiet", exportLine(v, Date.now())));
+    ex.append(h("h3", "", "Export"), h("p", "vy-quiet", this.sending === v.slug ? "Publishing: Claude is looking at each screenshot, then sending the page." : exportLine(v, Date.now())));
     if (v.hub_url) {
       const o = btn("vy-btn", "Open the page", () => void invoke("open_url", { url: v.hub_url }).catch((e) => say(String(e), undefined, true)), v.hub_url);
       o.dataset.fk = "x:open";
@@ -743,9 +744,9 @@ export class VoyagesView {
     }
     const ask = this.ask?.slug === v.slug ? this.ask.p : null;
     if (!ask) {
-      const b = btn("vy-btn", this.sending ? "Sending…" : v.hub_url ? "Export again…" : "Export to claude.ai…", () => void this.askExport(v.slug), "see what would be sent before anything leaves");
+      const b = btn("vy-btn", this.sending === v.slug ? "Publishing…" : v.hub_url ? "Export again…" : "Export to claude.ai…", () => void this.askExport(v.slug), "see what would be sent before anything leaves");
       b.dataset.fk = "x:ask";
-      b.disabled = this.sending;
+      b.disabled = !!this.sending;
       ex.append(b);
       return ex;
     }
@@ -807,16 +808,17 @@ export class VoyagesView {
   /** The person said Send: the page is written and a terminal publishes it. */
   private async sendExport(slug: string, key: string): Promise<void> {
     this.ask = null;
-    this.sending = true;
+    this.sending = slug;
     if (this.shownV) this.drawSide(this.shownV);
     this.refocus("x:ask");
     try {
-      const r = await invoke<{ said: string }>("voyage_export", { slug, key });
-      say(r.said);
+      // A background claude -p publishes; this answers once the page landed.
+      const r = await invoke<{ url: string }>("voyage_export", { slug, key });
+      say("Published to claude.ai", { label: "Open", run: () => void invoke("open_url", { url: r.url }).catch((e) => say(String(e), undefined, true)) });
     } catch (e) {
-      say(`Not exported: ${String(e)}`, undefined, true);
+      say(String(e), undefined, true);
     } finally {
-      this.sending = false;
+      this.sending = "";
       await this.read();
     }
   }

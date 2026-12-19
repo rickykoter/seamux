@@ -471,7 +471,7 @@ pub fn voyage_main(argv: &[String]) -> i32 {
             let _ = std::io::stdin().read_to_string(&mut raw);
             let call: Value = serde_json::from_str(&raw).unwrap_or(Value::Null);
             let env = |k: &str| std::env::var(k).unwrap_or_default();
-            match voyage::guard(&call, &env("VOYAGE_GUARD"), &env("VOYAGE_URL"), &env("VOYAGE_THREAD"), &env("VOYAGE_TEXT")) {
+            match voyage::guard(&call, &env("VOYAGE_GUARD"), &env("VOYAGE_URL"), &env("VOYAGE_THREAD"), &env("VOYAGE_TEXT"), &env("VOYAGE_DIR")) {
                 Ok(()) => 0,
                 Err(why) => {
                     eprintln!("{why}");

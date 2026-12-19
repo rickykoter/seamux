@@ -305,8 +305,12 @@ export function exportAsk(p: ExportPreview): { lead: string; going: string; kept
     : `This sends ${n(p.items, "item")} to claude.ai as a new page.`;
   const parts = [shots ? n(shots, "screenshot") : "", clips ? n(clips, "recording") : ""].filter(Boolean);
   const going = `Going with it: the page${parts.length ? `, ${parts.join(" and ")}` : ""} (${sizeOf(p.bytes)} in all).`;
-  const kept = p.kept.length ? `Staying here, too large to send: ${p.kept.length === 1 ? "1 file" : `${p.kept.length} files`}.` : "";
-  const after = "Only you can see it on claude.ai until you share it there. A terminal runs the publish where you can watch it.";
+  // Recordings never go: Claude publishes only what it has looked at.
+  const recs = p.kept.filter((k) => k.endsWith("a recording, kept on the owner's machine")).length;
+  const big = p.kept.length - recs;
+  const stay = [recs ? `${n(recs, "recording")}, which Claude can't look at` : "", big ? `${n(big, "file")} too large to send` : ""].filter(Boolean);
+  const kept = stay.length ? `Staying on this machine: ${stay.join("; ")}.` : "";
+  const after = "Only you can see it on claude.ai until you share it there. Claude looks at each screenshot first, then publishes in the background; it can take a few minutes.";
   return { lead, going, kept, after };
 }
 

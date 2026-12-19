@@ -156,7 +156,10 @@ pub fn outcome(stdout: &str) -> Result<String, String> {
     let result = v["result"].as_str().unwrap_or("").to_string();
     if let Some(d) = v["permission_denials"].as_array().filter(|d| !d.is_empty()) {
         let what: Vec<String> = d.iter().map(|x| format!("{} {}", x["tool_name"].as_str().unwrap_or("?"), x["tool_input"]["action"].as_str().unwrap_or(""))).collect();
-        return Err(format!("claude.ai asked to approve {}; open the page on claude.ai to check it is yours, then try again", what.join(", ").trim()));
+        if d.iter().all(|x| x["tool_name"] == "ArtifactComments") {
+            return Err(format!("claude.ai asked to approve {}; open the page on claude.ai to check it is yours, then try again", what.join(", ").trim()));
+        }
+        return Err(format!("the run was refused {}", what.join(", ").trim()));
     }
     if v["is_error"] == Value::Bool(true) {
         return Err(format!("the run failed: {}", cut(&result, 300)));

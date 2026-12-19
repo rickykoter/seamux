@@ -495,8 +495,23 @@ fn sync_hub(db: &Connection, v: &Voyage) -> Res<()> {
     Ok(())
 }
 
-/// Mark an export sent: the time, for the tab's "exported" line. The URL
-/// comes later, from the index (sync_hub).
+/// An export's page landed at `url` (a background publish answered with
+/// it): keep the URL and the time, and drop the local page, which the
+/// published one replaces. The index (sync_hub) stays a second way in.
+pub fn published(slug: &str, url: &str) -> Res<Voyage> {
+    let db = connect()?;
+    let v = tx(&db, || {
+        let v = need(&db, slug)?;
+        db.execute("UPDATE voyages SET hub_url = ?, exported_at = ? WHERE id = ?", (url, now(), v.id))?;
+        need(&db, slug)
+    })?;
+    let dir = hub_dir(slug);
+    let _ = std::fs::remove_file(dir.join("index.html"));
+    let _ = std::fs::remove_file(dir.join("files.json"));
+    Ok(v)
+}
+
+/// Mark an export sent: the time, for the tab's "exported" line.
 pub fn exported(slug: &str) -> Res<Voyage> {
     let db = connect()?;
     tx(&db, || {
@@ -920,9 +935,12 @@ pub fn replied(slug: &str, tid: &str, text: &str) -> Res<()> {
 /// "read": only ArtifactComments read on `url` (and loading that tool). Mode
 /// "reply": only ArtifactComments reply on `url`, to `thread`, with `text`
 /// exactly as the person wrote it.
-pub fn guard(call: &Value, mode: &str, url: &str, thread: &str, text: &str) -> std::result::Result<(), String> {
+pub fn guard(call: &Value, mode: &str, url: &str, thread: &str, text: &str, dir: &str) -> std::result::Result<(), String> {
     let tool = call["tool_name"].as_str().unwrap_or("");
     let inp = &call["tool_input"];
+    if mode == "publish" {
+        return guard_publish(tool, inp, url, dir);
+    }
     if tool == "ToolSearch" {
         return if inp["query"].as_str().map(str::trim) == Some("select:ArtifactComments") {
             Ok(())
@@ -951,6 +969,79 @@ pub fn guard(call: &Value, mode: &str, url: &str, thread: &str, text: &str) -> s
         }
         "reply" => Err("this run only posts the person's reply, as written, to that thread".into()),
         _ => Err("no guard mode".into()),
+    }
+}
+
+/// A publish run (mode "publish") may read the hub page, its files map and
+/// the pictures that map names, and publish that page: to `url` when the
+/// voyage has one, as a new artifact when not. Nothing else.
+fn guard_publish(tool: &str, inp: &Value, url: &str, dir: &str) -> std::result::Result<(), String> {
+    if dir.is_empty() {
+        return Err("no hub folder".into());
+    }
+    let dir = std::path::Path::new(dir);
+    let index = dir.join("index.html");
+    let map = dir.join("files.json");
+    // published path -> source, from the files map the app wrote.
+    let files: Map<String, Value> = std::fs::read_to_string(&map).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    let sources: Vec<String> = files.values().filter_map(Value::as_str).map(str::to_string).collect();
+    let same = |a: &str, b: &std::path::Path| std::path::Path::new(a) == b;
+    match tool {
+        "ToolSearch" if inp["query"].as_str().map(str::trim) == Some("select:Artifact") => Ok(()),
+        "Read" => {
+            let f = inp["file_path"].as_str().unwrap_or("");
+            if same(f, &index) || same(f, &map) || sources.iter().any(|s| s == f) {
+                Ok(())
+            } else {
+                Err("this run may only read the hub page, its files map and the pictures it names".into())
+            }
+        }
+        "Artifact" => {
+            match inp["action"].as_str().unwrap_or("") {
+                "quickstart" => return Ok(()),
+                "publish" => {}
+                _ => return Err("this run only publishes the voyage's page".into()),
+            }
+            if !same(inp["file_path"].as_str().unwrap_or(""), &index) {
+                return Err("this run only publishes the voyage's hub page".into());
+            }
+            let to = inp["url"].as_str().unwrap_or("");
+            if to != url {
+                return Err(if url.is_empty() { "this voyage has no page yet: publish a new one".into() } else { "this run only updates the voyage's own page".into() });
+            }
+            for k in ["asset", "asset_ids", "from_url", "type_url", "file_paths", "type"] {
+                if !inp[k].is_null() && inp[k] != Value::Bool(false) {
+                    return Err(format!("this run does not use {k}"));
+                }
+            }
+            if let Some(r) = inp["root"].as_str().filter(|r| !r.is_empty()) {
+                if !same(r, dir) {
+                    return Err("files come from the hub folder only".into());
+                }
+            }
+            let mut named = Vec::new();
+            leaves(&inp["files"], &mut named);
+            for n in named {
+                let n = n.trim_start_matches("./");
+                if !files.contains_key(n) && !sources.iter().any(|s| s == n) {
+                    return Err(format!("{n} is not in the files map"));
+                }
+            }
+            Ok(())
+        }
+        _ => Err(format!("this run may not use {tool}")),
+    }
+}
+
+fn leaves(v: &Value, out: &mut Vec<String>) {
+    match v {
+        Value::String(s) => out.push(s.clone()),
+        Value::Array(a) => a.iter().for_each(|x| leaves(x, out)),
+        Value::Object(o) => o.iter().for_each(|(k, x)| {
+            out.push(k.clone());
+            leaves(x, out)
+        }),
+        _ => {}
     }
 }
 
