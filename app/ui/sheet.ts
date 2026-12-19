@@ -24,6 +24,7 @@ import { NavBar, moveFrame, sendTo } from "./navbar";
 import { NavStack, pagePath, samePage, type Stop } from "./navstack";
 import { awayLabel, openElsewhere, openFramed, type Away } from "./panelinks";
 import { chatFlow } from "./chat_rail";
+import { promptRenameWorkspace } from "./renamews";
 
 type IntentServer = { origin: string | null; up: boolean; reason: string | null };
 
@@ -1015,6 +1016,8 @@ class Chat {
       menuBtn("M5 2v6M2 5h6", "New terminal", "New native session: Claude in tmux, a real terminal here", () => void this.native(t), { disabled: this.starting }),
     );
     overflowWs.push(
+      menuBtn("M2 7.5 7 2.5 8.5 4 3.5 9H2z", "Rename workspace…", "Rename this workspace (stays sticky across branches and plans)",
+        () => void promptRenameWorkspace(t.workspace, t.workspace_title || "")),
       menuBtn("M3.5 2.5 1 5l2.5 2.5M6.5 2.5 9 5 6.5 7.5", "Open worktree in VS Code", "Open this worktree in VS Code",
         () => void openInVSCode(this.shown?.cwd ?? "", (m) => (this.note.textContent = m))),
     );

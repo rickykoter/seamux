@@ -67,6 +67,8 @@ pub struct Paned {
 #[derive(Debug, Default, PartialEq)]
 pub struct Args {
     pub path: PathBuf,
+    /// Sticky workspace title (`--name` / `--title`).
+    pub name: Option<String>,
     pub prompt: Option<String>,
     /// What the session runs, in place of the Claude command.
     pub command: Option<String>,
@@ -101,6 +103,7 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
     let mut it = args.iter();
     while let Some(x) = it.next() {
         match x.as_str() {
+            "--name" | "--title" => a.name = Some(it.next().ok_or("--name wants the workspace title")?.clone()),
             "--prompt" => a.prompt = Some(it.next().ok_or("--prompt wants the text")?.clone()),
             "--command" => a.command = Some(it.next().ok_or("--command wants the command")?.clone()),
             "--no-remote" => a.remote = Some(false),
@@ -242,13 +245,19 @@ pub fn pane_for(b: &dyn Backend, top: &Path, cmd: &str) -> Result<Paned, String>
 
 /// Open (or with `if_missing`, find) the workspace for worktree `top`.
 pub fn open_for(b: &dyn Backend, top: &Path, cmd: &str, if_missing: bool) -> Result<Outcome, String> {
+    open_for_titled(b, top, cmd, if_missing, None)
+}
+
+/// Open (or with `if_missing`, find) the workspace for worktree `top`,
+/// giving it sticky `title` when created.
+pub fn open_for_titled(b: &dyn Backend, top: &Path, cmd: &str, if_missing: bool, title: Option<&str>) -> Result<Outcome, String> {
     if if_missing {
         let rows = b.workspaces()?;
         if let Some(w) = rows.iter().find(|w| same_dir(&w.cwd, top)) {
             return Ok(Outcome::Already { workspace: w.id.clone() });
         }
     }
-    let (workspace, id) = b.open_workspace(top, cmd)?;
+    let (workspace, id) = b.open_workspace_titled(top, cmd, title)?;
     Ok(Outcome::Opened { workspace, id })
 }
 
@@ -280,7 +289,11 @@ pub fn main(args: &[String]) -> i32 {
         }
         let (kind, b) = crate::backend::pick();
         let b = b?;
-        let out = if a.pane { Done::Pane(pane_for(b.as_ref(), &top, &cmd)?) } else { Done::Workspace(open_for(b.as_ref(), &top, &cmd, a.if_missing)?) };
+        let out = if a.pane {
+            Done::Pane(pane_for(b.as_ref(), &top, &cmd)?)
+        } else {
+            Done::Workspace(open_for_titled(b.as_ref(), &top, &cmd, a.if_missing, a.name.as_deref())?)
+        };
         Ok((out, top, kind.name()))
     };
     match run() {
@@ -457,6 +470,11 @@ mod tests {
         assert!(parse(&s(&["/w/x", "--env", "K=a\nb"])).is_err());
         let plain = parse(&s(&["/w/x", "--prompt", "go"])).unwrap();
         assert_eq!(session_command(&plain, None), claude_command(None, Some("go")), "no --env, no export");
+        let named = parse(&s(&["/w/x", "--name", "Auth refactor"])).unwrap();
+        assert_eq!(named.name.as_deref(), Some("Auth refactor"));
+        let titled = parse(&s(&["/w/x", "--title", "Payments"])).unwrap();
+        assert_eq!(titled.name.as_deref(), Some("Payments"));
+        assert!(parse(&s(&["/w/x", "--name"])).is_err());
     }
 
     #[test]

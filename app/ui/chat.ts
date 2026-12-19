@@ -26,6 +26,7 @@ import { blockBody, isSpawn, type LanesEntry } from "./chat_lanes_model";
 import { ringPart, stackPart } from "./chat_glyphs";
 import { ChatSearch, searchable, type Searchable } from "./chat_search";
 import { ChatWaypoints, type Ref } from "./chat_waypoints";
+import { promptRenameWorkspace } from "./renamews";
 
 /** What an extension of the chat view may reach: the chat, its pane, the
  *  composer's box, and ways to redraw an entry or the dock and to say
@@ -3645,6 +3646,24 @@ export class ChatView {
     if (route.kind === "voyage" && transport().kind === "app") {
       // Never Claude's: the app ties this chat's session to a voyage.
       void this.voyageCmd(route.args, text);
+      return;
+    }
+    if (route.kind === "rename" && transport().kind === "app") {
+      // Never Claude's: renames this workspace in the app (sticky across branches).
+      if (this.box.value === text) this.box.value = "";
+      this.grow();
+      if (!this.cwd) {
+        this.onNote("Couldn't rename: this pane has no workspace folder.");
+        return;
+      }
+      if (!route.args) {
+        void promptRenameWorkspace(this.cwd, "");
+        return;
+      }
+      void invoke<string>("workspace_rename", { ws: this.cwd, title: route.args }).then(
+        (saved) => this.onNote(`Renamed workspace to ${saved}`),
+        (e) => this.onNote(`Couldn't rename workspace: ${String(e)}`),
+      );
       return;
     }
     if (route.kind === "pill") {

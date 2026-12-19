@@ -141,7 +141,11 @@ impl SandboxMode {
 pub struct Request {
     /// A repo name under the code root, or an absolute path.
     pub repo: String,
-    /// `dev/foo`, `foo` (gets the prefix), or a bare ticket.
+    /// The workspace's sticky title (human-readable name for the work).
+    /// When `branch` is empty, the starting branch is derived from this.
+    pub name: Option<String>,
+    /// `dev/foo`, `foo` (gets the prefix), or a bare ticket. Optional when
+    /// `name` is given (derived as a slug from `name`).
     pub branch: String,
     /// The start point; the repo's default base when empty.
     pub base: Option<String>,
@@ -180,6 +184,34 @@ pub struct Plan {
     pub existing: bool,
 }
 
+/// Turn a workspace name or sentence into a branch-safe slug:
+/// `"Fix the login bug!"` -> `"fix-the-login-bug"`.
+pub fn slug(text: &str) -> String {
+    const TRAILING: &[&str] = &["a", "an", "and", "as", "at", "by", "for", "from", "in", "into", "of", "on", "or", "the", "to", "with"];
+    let mut cleaned = String::with_capacity(text.len());
+    for c in text.chars() {
+        if c == '\'' || c == '\u{2019}' {
+            continue;
+        }
+        if c.is_ascii_alphanumeric() {
+            cleaned.push(c.to_ascii_lowercase());
+        } else {
+            cleaned.push('-');
+        }
+    }
+    let mut parts: Vec<&str> = cleaned.split('-').filter(|p| !p.is_empty()).take(6).collect();
+    let mut out = parts.join("-");
+    if out.len() > 48 {
+        out.truncate(48);
+        out = out.trim_end_matches('-').to_string();
+        parts = out.split('-').filter(|p| !p.is_empty()).collect();
+    }
+    while parts.len() > 1 && parts.last().is_some_and(|w| TRAILING.contains(w)) {
+        parts.pop();
+    }
+    parts.join("-")
+}
+
 /// Resolve a request into a plan, refusing what the script would refuse.
 pub fn plan(s: &Settings, r: &Request) -> Result<Plan, String> {
     let want = r.repo.trim();
@@ -198,9 +230,15 @@ pub fn plan(s: &Settings, r: &Request) -> Result<Plan, String> {
     if !is_repo(&repo) {
         return Err(format!("not a git checkout: {}", repo.display()));
     }
-    let branch = r.branch.trim();
+    let raw_branch = r.branch.trim();
+    let branch_owned = if raw_branch.is_empty() {
+        r.name.as_deref().map(slug).unwrap_or_default()
+    } else {
+        raw_branch.to_string()
+    };
+    let branch = branch_owned.trim();
     if branch.is_empty() {
-        return Err("no branch given".into());
+        return Err("no branch or workspace name given".into());
     }
     let full = if branch.contains('/') { branch.to_string() } else { format!("{}{branch}", s.prefix) };
     if git(&repo, &["check-ref-format", "--branch", &full]).is_err() {
@@ -569,6 +607,19 @@ mod tests {
         assert_eq!(command(&s, &p, &Request { model: Some("opus".into()), prompt: Some("go".into()), ..r.clone() }).unwrap(), "claude --model opus -- go");
         r.sandbox = Some(SandboxMode::Link);
         assert!(command(&s, &p, &r).unwrap().ends_with(&format!("crew-sandbox attach {}", p.path.display())));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn plan_derives_starting_branch_from_workspace_name() {
+        assert_eq!(slug("Auth refactor!"), "auth-refactor");
+        assert_eq!(slug("Fix the login bug on"), "fix-the-login-bug");
+        let (root, s) = fixture("named");
+        let p = plan(&s, &Request { repo: "app".into(), name: Some("Auth refactor".into()), ..Default::default() }).unwrap();
+        assert_eq!(p.branch, "dev/auth-refactor");
+        assert!(p.path.ends_with("app.worktrees/auth-refactor"));
+        let p2 = plan(&s, &Request { repo: "app".into(), name: Some("Auth refactor".into()), branch: "custom-br".into(), ..Default::default() }).unwrap();
+        assert_eq!(p2.branch, "dev/custom-br");
         let _ = std::fs::remove_dir_all(root);
     }
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# crew-worktree [--repo <name|path>] [--sandbox [--claude=link|isolated]]
-#               [--dry-run] [branch] [base]
+# crew-worktree [--repo <name|path>] [--name <title>] [--branch <branch>]
+#               [--sandbox [--claude=link|isolated]] [--dry-run] [branch] [base]
 #   new worktree for any repo under ~/code, ready to commit, opened as a
 #   workspace on the regatta app's own tmux with Claude already running.
 #
@@ -120,14 +120,22 @@ default_base() {
 sandbox=""
 claude_mode=""
 want_repo=""
+ws_name=""
+want_branch=""
 dry=""
 while :; do
   case "${1:-}" in
-    --sandbox)  sandbox=1; shift ;;
-    --claude=*) claude_mode="${1#--claude=}"; shift ;;
-    --repo)     want_repo="${2:-}"; shift 2 ;;
-    --repo=*)   want_repo="${1#--repo=}"; shift ;;
-    --dry-run)  dry=1; shift ;;
+    --sandbox)   sandbox=1; shift ;;
+    --claude=*)  claude_mode="${1#--claude=}"; shift ;;
+    --repo)      want_repo="${2:-}"; shift 2 ;;
+    --repo=*)    want_repo="${1#--repo=}"; shift ;;
+    --name)      ws_name="${2:-}"; shift 2 ;;
+    --name=*)    ws_name="${1#--name=}"; shift ;;
+    --title)     ws_name="${2:-}"; shift 2 ;;
+    --title=*)   ws_name="${1#--title=}"; shift ;;
+    --branch)    want_branch="${2:-}"; shift 2 ;;
+    --branch=*)  want_branch="${1#--branch=}"; shift ;;
+    --dry-run)   dry=1; shift ;;
     *) break ;;
   esac
 done
@@ -135,6 +143,15 @@ case "$claude_mode" in
   ""|link|isolated) ;;
   *) die "--claude must be 'link' or 'isolated' (got '$claude_mode')" ;;
 esac
+
+slugify() {
+  printf '%s' "$1" \
+    | tr "[:upper:]" "[:lower:]" \
+    | sed -E "s/['’]//g; s/[^a-z0-9]+/-/g; s/^-+//; s/-+$//" \
+    | cut -d- -f1-6 \
+    | cut -c1-48 \
+    | sed -E 's/-+$//'
+}
 
 MAIN="$(resolve_repo "$want_repo")"
 is_repo "$MAIN" || die "not a git checkout: $MAIN"
@@ -149,14 +166,31 @@ else
   TREES="$MAIN.worktrees"
 fi
 
-branch="${1:-}"
-base="${2:-$(default_base "$MAIN")}"
+if [ -n "$want_branch" ]; then
+  branch="$want_branch"
+  base="${1:-$(default_base "$MAIN")}"
+else
+  branch="${1:-}"
+  base="${2:-$(default_base "$MAIN")}"
+fi
+
+if [ -z "$branch" ] && [ -n "$ws_name" ]; then
+  branch="$(slugify "$ws_name")"
+  [ -n "$branch" ] || die "cannot derive a branch name from '$ws_name' (pass --branch <branch>)"
+fi
 
 if [ -z "$branch" ]; then
-  printf '\033[1mNew %s worktree\033[0m \033[2m(off %s)\033[0m\n' "$NAME" "$base"
-  printf 'Branch name (without %s): ' "$PREFIX"
-  read -r branch
-  [ -n "$branch" ] || die "no branch given"
+  printf '\033[1mNew %s workspace\033[0m \033[2m(off %s)\033[0m\n' "$NAME" "$base"
+  printf 'Workspace name (or branch): '
+  read -r input_name
+  [ -n "$input_name" ] || die "no workspace name or branch given"
+  if printf '%s' "$input_name" | grep -qE '[[:space:]A-Z]'; then
+    ws_name="$input_name"
+    branch="$(slugify "$input_name")"
+    [ -n "$branch" ] || die "cannot derive a branch name from '$input_name'"
+  else
+    branch="$input_name"
+  fi
 fi
 
 # Only ask when it is a real choice: sandboxed, interactive, and not already
@@ -258,7 +292,7 @@ start_by_hand="start it with: cd $(printf '%q' "$path") && $command"
 if [ -z "$SEAMUX_BIN" ] || [ ! -x "$SEAMUX_BIN" ]; then
   printf '\033[33m!\033[0m %s\n' "no regatta app here to open it (./install.sh --app installs one)"
   printf '\033[32m✓\033[0m %s\n' "$full ready at $path — $start_by_hand"
-elif opened="$("$SEAMUX_BIN" workspace-open "$path" --command "$command" 2>&1)"; then
+elif opened="$("$SEAMUX_BIN" workspace-open "$path" ${ws_name:+--name "$ws_name"} --command "$command" 2>&1)"; then
   say "$opened"
   printf '\033[32m✓\033[0m %s\n' "$full ready at $path${sandbox:+ (sandboxed)}"
 else

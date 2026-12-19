@@ -372,7 +372,7 @@ r = thook("session")
 check("session exits 0 and prints nothing (SessionStart stdout reaches the model)",
       r.returncode == 0 and r.stdout == "", r.stdout + r.stderr)
 check("the session marker is written", marker("session-s-1"))
-check("the registry's workspace is named for the branch's ticket", rws().get("title") == LABEL, rws())
+check("the registry's existing workspace title stays sticky across SessionStart", rws().get("title") == "thing", rws())
 pane = tpane()
 check("a new session's pane is idle; the workspace is pinned to its worktree in the registry",
       pane.get("state") == "idle" and pane.get("session") == "s-1"
@@ -392,12 +392,12 @@ check("…but a title the person gave is kept: the hook renames only crew's own"
 
 treset()
 thook("session", CREW_ADOPT="1")
-check("CREW_ADOPT replays the session without leaving the marker",
-      not marker("session-s-1") and rws().get("title") == LABEL, rws())
+check("CREW_ADOPT replays the session without leaving the marker or clobbering the title",
+      not marker("session-s-1") and rws().get("title") == "thing", rws())
 
-treset()
+treset(title="")
 thook("session", stdin=payload(cwd=MAIN_WT))
-check("on main there is no ticket: the workspace takes the directory's name",
+check("only an empty workspace title falls back to the directory's name",
       rws().get("title") == "plain", rws())
 
 treset()

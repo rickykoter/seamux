@@ -387,17 +387,15 @@ fn session(h: &mut Hook) {
         }
     }
     let cwd = h.cwd();
-    let dir = basename(&cwd);
-    let br = branch(&cwd);
-    let mut label = if br.is_empty() { String::new() } else { ticket_label(&br) };
-    if label.is_empty() {
-        label = dir;
-    }
-    // The app's registry holds the title, written only on a change and
-    // never over one the person gave (crew_may_retitle).
+    // A workspace's title is sticky once set: SessionStart (which also fires
+    // on /compact, subdirs, and nested invocations) only fills it in when the
+    // workspace has no title yet.
     let t = TmuxBackend::default();
-    if t.title_for_crew(&h.ws).is_some_and(|(title, mine)| mine && title != label) {
-        let _ = t.set_title(&h.ws, &label);
+    if t.title_for_crew(&h.ws).is_some_and(|(title, _)| title.is_empty()) {
+        let dir = basename(&cwd);
+        if !dir.is_empty() {
+            let _ = t.set_title(&h.ws, &dir);
+        }
     }
     h.color_ensure(&cwd);
     // A new session is idle until its first prompt: it has not worked yet,

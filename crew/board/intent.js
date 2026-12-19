@@ -779,6 +779,15 @@ function __boardIntent(cfg) {
         }
         return;
       }
+      // The ⋯ menu's Rename item: the app asks for a new sticky name.
+      if (t.a === "rename") {
+        shutMenu();
+        if (framed() && (" " + (host.getAttribute("data-app-can") || "") + " ").indexOf(" rename ") >= 0) {
+          var rnm2 = row.querySelector(".nm");
+          tell({ crew: "rename", ws: rid, name: rnm2 ? rnm2.textContent : rid });
+        }
+        return;
+      }
       // The ⋯ menu's colour row: the app gives the worktree that colour
       // (crew-color set), and the next push draws it.
       if (t.a === "color") {

@@ -1109,6 +1109,34 @@ pub fn main(args: &[String]) -> i32 {
         ("forget", false) => {
             if forget(arg) { 0 } else { 1 }
         }
+        ("rename", false) => {
+            // `seamux workspaces rename <ws-or-cwd> <title...>`
+            // or `seamux workspaces rename <title...>` when SEAMUX_WORKSPACE_ID is set.
+            let rest: Vec<&str> = args[1..].iter().map(|s| s.as_str()).collect();
+            let live = live_workspaces();
+            let matched = if rest.len() >= 2 { live.as_ref().and_then(|l| find_live(rest[0], Some(l))) } else { None };
+            let env_ws = std::env::var("SEAMUX_WORKSPACE_ID").ok().filter(|v| !v.trim().is_empty());
+            let (id, title) = if let Some(w) = matched {
+                (w.id, rest[1..].join(" "))
+            } else if let Some(ws_id) = env_ws {
+                (ws_id, rest.join(" "))
+            } else if rest.len() >= 2 {
+                (rest[0].to_string(), rest[1..].join(" "))
+            } else {
+                eprintln!("workspaces rename: usage: seamux workspaces rename <workspace> <title>");
+                return 2;
+            };
+            match tmux().set_custom_title(&id, &title) {
+                Ok(()) => {
+                    println!("{}", title.trim());
+                    0
+                }
+                Err(e) => {
+                    eprintln!("workspaces rename: {e}");
+                    1
+                }
+            }
+        }
         // ---- Rust-only, for the probe shim ----
         ("scan", false) => {
             println!("{}", pyjson::dumps(&scan(Path::new(arg)).map(Value::Object).unwrap_or(Value::Null)));

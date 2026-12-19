@@ -125,6 +125,10 @@ pub async fn new_ws_beads_ready(path: String) -> Result<Option<crew_core::beads:
 #[serde(rename_all = "camelCase")]
 pub struct Form {
     repo: String,
+    /// Sticky workspace title; when omitted, falls back to the folder name.
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
     branch: String,
     base: Option<String>,
     prompt: Option<String>,
@@ -169,8 +173,10 @@ pub async fn new_ws_create(form: Form, on_step: Channel<StepMsg>) -> Result<Made
         return Err("a sandboxed workspace cannot take a first prompt yet".into());
     }
     let some = |s: Option<String>| s.filter(|v| !v.trim().is_empty());
+    let name = some(form.name);
     let req = Request {
         repo: form.repo,
+        name: name.clone(),
         branch: form.branch,
         base: form.base,
         prompt: form.prompt,
@@ -197,7 +203,7 @@ pub async fn new_ws_create(form: Form, on_step: Channel<StepMsg>) -> Result<Made
         };
         // The app's own tmux opens the workspace.
         let b = seamux_app::backend::get()?;
-        let open = |cwd: &std::path::Path, cmd: &str| b.open_workspace(cwd, cmd);
+        let open = |cwd: &std::path::Path, cmd: &str| b.open_workspace_titled(cwd, cmd, name.as_deref());
         worktree::create(&s, &req, &open, &mut tell).map(|m| Made {
             path: m.path.to_string_lossy().into_owned(),
             branch: m.branch,
@@ -207,6 +213,36 @@ pub async fn new_ws_create(form: Form, on_step: Channel<StepMsg>) -> Result<Made
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// Rename a workspace (by id or folder path), making its title sticky.
+#[tauri::command]
+pub async fn workspace_rename(ws: String, title: String) -> Result<String, String> {
+    let clean = title.trim().to_string();
+    if clean.is_empty() {
+        return Err("workspace name cannot be empty".into());
+    }
+    let clean_out = clean.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let b = seamux_app::backend::get()?;
+        let id = if ws.starts_with('/') {
+            let canon = |p: &std::path::Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+            let want = canon(std::path::Path::new(&ws));
+            b.workspaces()?
+                .into_iter()
+                .find(|w| !w.cwd.is_empty() && canon(std::path::Path::new(&w.cwd)) == want)
+                .map(|w| w.id)
+                .ok_or_else(|| format!("no workspace works in {ws}"))?
+        } else {
+            ws
+        };
+        b.rename_workspace(&id, &clean)?;
+        crate::board_app::wanted();
+        Ok::<(), String>(())
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    Ok(clean_out)
 }
 
 #[cfg(test)]

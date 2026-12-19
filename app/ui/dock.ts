@@ -16,6 +16,7 @@ import { Board } from "./board";
 import { NewWorkspace } from "./newws";
 import { sprite } from "./panecat";
 import { ReclaimWizard } from "./reclaim";
+import { promptRenameWorkspace } from "./renamews";
 import { setDockSheet, Sheet } from "./sheet";
 import { splitter } from "./splitter";
 import { Tray } from "./tray";
@@ -200,6 +201,12 @@ export class DockView {
             (err) => say(`${nm} kept its colour: ${String(err)}`, undefined, true),
           );
         }
+      }
+      // The board's ⋯ Rename item: sets the workspace's sticky custom_title.
+      const rn = d as { name?: unknown } | null;
+      if (d?.crew === "rename" && typeof d.ws === "string" && d.ws) {
+        const cur = typeof rn?.name === "string" && rn.name ? rn.name : (this.tiles.find((x) => x.workspace === d.ws)?.workspace_title || "");
+        void promptRenameWorkspace(d.ws, cur);
       }
       // The board's "Resume when the limit resets" (its ⋯ menu) and the armed chip's disarm.
       const u = d as { on?: unknown; name?: unknown } | null;
@@ -393,7 +400,7 @@ export class DockView {
    *  `peek`: ⌘. brought it here, so its card opens for the visit only. */
   private tell(): void {
     const peek = !!this.peek && this.peek === this.ws;
-    this.boardView.tell({ crew: "selected", ws: this.ws, can: ["reclaim", "sprites", "agents", "prs", "held", "land", "diff", "color"], peek, sprite: sprite.get() });
+    this.boardView.tell({ crew: "selected", ws: this.ws, can: ["reclaim", "sprites", "agents", "prs", "held", "land", "diff", "color", "rename"], peek, sprite: sprite.get() });
   }
 
   /** The board's diff chip (its can list says diff): a lookout

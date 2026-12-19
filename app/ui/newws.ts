@@ -136,6 +136,8 @@ export class NewWorkspace {
   private el = el("div", "newws");
   private card = el("form", "newws-card");
   private repo = el("select", "newws-repo");
+  /** Sticky workspace name (what the work is about, independent of branch). */
+  private name = el("input", "newws-name");
   private prefix = el("span", "newws-prefix");
   private branch = el("input", "newws-branch");
   private prompt = el("textarea", "newws-prompt");
@@ -218,10 +220,14 @@ export class NewWorkspace {
     this.modelNote.append(el("span"), noteText);
     this.modelNote.hidden = true;
     this.fillModels("");
+    this.name.type = "text";
+    this.name.autocomplete = "off";
+    this.name.setAttribute("aria-label", "Workspace name");
+    this.name.addEventListener("input", () => this.drawBranch());
     this.branch.type = "text";
     this.branch.spellcheck = false;
     this.branch.autocomplete = "off";
-    this.branch.setAttribute("aria-label", "Branch");
+    this.branch.setAttribute("aria-label", "Starting branch");
     this.branch.addEventListener("input", () => this.drawBranch());
     const branchBox = el("span", "newws-branchbox");
     branchBox.append(this.prefix, this.branch);
@@ -305,6 +311,7 @@ export class NewWorkspace {
     this.sandbox.addEventListener("change", () => this.drawMore());
     this.more.append(
       this.moreSum,
+      this.row("Branch", branchBox),
       this.row("Base", this.base),
       this.row("Open as chat", this.chat, "newws-check"),
       this.modeRow,
@@ -329,7 +336,7 @@ export class NewWorkspace {
     this.card.append(
       head,
       this.row("Repo", this.repo),
-      this.row("Branch", branchBox),
+      this.row("Name", this.name),
       this.row("Prompt", this.prompt, "newws-top"),
       this.sourceRow,
       this.beadsRow,
@@ -454,7 +461,7 @@ export class NewWorkspace {
     this.create.disabled = true;
     // Focus lands now, not after git answers: ⌘N then typing at once used to
     // lose its first keys to the capture listener above.
-    this.branch.focus();
+    this.name.focus();
     let opts: Options;
     try {
       opts = await invoke<Options>("new_ws_options");
@@ -484,12 +491,13 @@ export class NewWorkspace {
     this.drawMore();
     void this.loadModels();
     void this.loadBeads();
-    // Still on Branch unless the person has moved on while the list loaded.
-    if (!this.card.contains(document.activeElement)) this.branch.focus();
+    // Still on Name unless the person has moved on while the list loaded.
+    if (!this.card.contains(document.activeElement)) this.name.focus();
   }
 
   close(): void {
     this.el.hidden = true;
+    this.name.value = "";
     this.branch.value = "";
     this.prompt.value = "";
     this.dismissed = "";
@@ -499,9 +507,14 @@ export class NewWorkspace {
     this.steps.replaceChildren();
   }
 
-  /** The branch to make: what was typed, else the source's or one from the prompt. */
+  /** The workspace's sticky name: what was typed, else the source's or one from the prompt/branch. */
+  private workspaceName(): string {
+    return this.name.value.trim() || this.source?.label || slug(this.prompt.value) || this.branch.value.trim();
+  }
+
+  /** The starting branch: what was typed in More, else derived from Name, source, or prompt. */
   private branchName(): string {
-    return this.branch.value.trim() || this.source?.branch || slug(this.prompt.value);
+    return this.branch.value.trim() || slug(this.name.value) || this.source?.branch || slug(this.prompt.value);
   }
 
   /** The picked repo's ready beads; the row stays hidden until they answer. */
@@ -576,9 +589,25 @@ export class NewWorkspace {
 
   private drawBranch(): void {
     this.drawSource();
-    const typed = this.branch.value.trim();
-    this.prefix.hidden = typed.includes("/");
-    this.branch.placeholder = this.source?.branch || slug(this.prompt.value) || "branch-name";
+    const typedName = this.name.value.trim();
+    this.name.placeholder = this.source?.label || slug(this.prompt.value) || "workspace name";
+    const typedBranch = this.branch.value.trim();
+    this.prefix.hidden = typedBranch.includes("/");
+    this.branch.placeholder = slug(typedName) || this.source?.branch || slug(this.prompt.value) || "branch-name";
+    this.drawMoreSummary();
+  }
+
+  private drawMoreSummary(): void {
+    const asChat = this.chat.checked && !this.chat.disabled;
+    const sandboxed = this.sandbox.value !== "";
+    const br = this.branchName();
+    const fullBr = br ? (br.includes("/") ? br : `${this.opts?.prefix ?? ""}${br}`) : "";
+    const bits: string[] = [];
+    if (fullBr) bits.push(`branch ${fullBr}`);
+    bits.push(`base ${this.base.value.trim() || this.base.placeholder}`);
+    if (sandboxed) bits.push(`sandbox ${this.sandbox.value}`);
+    else bits.push(`${asChat ? `chat · ${this.mode.selectedOptions[0]?.textContent?.split(":")[0].toLowerCase() ?? "auto"}` : "terminal"} · Remote Control ${this.remote.checked ? "on" : "off"}`);
+    this.moreSum.textContent = `More · ${bits.join(" · ")}`;
   }
 
   private drawMore(): void {
@@ -609,16 +638,12 @@ export class NewWorkspace {
     this.prompt.disabled = sandboxed || this.busy;
     this.prompt.placeholder = sandboxed ? "A sandboxed workspace can't take a first prompt yet" : `What should ${who} start on? (optional)`;
     this.remote.disabled = sandboxed || noRemote || this.busy;
-    const bits = [`base ${this.base.value.trim() || this.base.placeholder}`];
-    if (sandboxed) bits.push(`sandbox ${this.sandbox.value}`);
-    else bits.push(`${asChat ? `chat · ${this.mode.selectedOptions[0]?.textContent?.split(":")[0].toLowerCase() ?? "auto"}` : "terminal"} · Remote Control ${this.remote.checked ? "on" : "off"}`);
-    this.moreSum.textContent = `More · ${bits.join(" · ")}`;
     this.drawBranch();
   }
 
   private setBusy(on: boolean): void {
     this.busy = on;
-    for (const f of [this.repo, this.branch, this.base, this.sandbox, this.model, this.cancel, this.create]) f.disabled = on;
+    for (const f of [this.repo, this.name, this.branch, this.base, this.sandbox, this.model, this.cancel, this.create]) f.disabled = on;
     if (on) this.create.textContent = "Creating…";
     else keyed(this.create, "Create", "⌘↵");
     this.drawMore();
@@ -647,11 +672,12 @@ export class NewWorkspace {
 
   private async go(): Promise<void> {
     if (this.busy || this.made || !this.opts) return;
+    const name = this.workspaceName();
     const branch = this.branchName();
     if (!this.repo.value) return this.tell("Pick a repo.", true);
     if (!branch) {
-      this.branch.focus();
-      return this.tell("Name the branch, or write a prompt to name it from.", true);
+      this.name.focus();
+      return this.tell("Name the workspace, or write a prompt to name it from.", true);
     }
     const sandbox = this.sandbox.value || null;
     // Read before setBusy greys the box out.
@@ -672,6 +698,7 @@ export class NewWorkspace {
       const made = await invoke<Made>("new_ws_create", {
         form: {
           repo: this.repo.value,
+          name: name || null,
           branch,
           base: this.base.value.trim() || null,
           prompt: sandbox ? null : this.source ? firstMessage(this.source) : this.prompt.value.trim() || null,
