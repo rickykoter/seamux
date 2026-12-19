@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { say } from "./tuck";
 import {
   ago, addSaid, recent, addsLine, descLine, failingLine, fedCounts, feedLabel, itemMeta, KIND_WORD, mediaLine, pick, pills,
-  sections, verdictLine, exportAsk, exportLine, mediaGroups, pullLine, wantsPull, pulledSaid, replyBlocked, threadTags, type ExportPreview, type Thread, type Item, type Listed, type SectionId, type Shown,
+  sections, verdictLine, findVoyage, exportAsk, exportLine, mediaByPlan, feedLine, blockedNote, pullLine, wantsPull, pulledSaid, replyBlocked, threadTags, type ExportPreview, type Thread, type Item, type Listed, type SectionId, type Shown,
 } from "./voyages_model";
 
 // The Voyages tab (⌘2): named groups of what sessions made, across sessions
@@ -79,7 +79,9 @@ export async function pickVoyage(row: AddRow, source: "wake" | "tab", at?: HTMLE
   const box = h("div", "vy-pick");
   box.setAttribute("role", "dialog");
   box.setAttribute("aria-label", `Add ${row.title} to a voyage`);
-  box.append(h("div", "vy-pick-h", "Add to a voyage"));
+  const head = h("div", "vy-pick-h", `Add ${row.title} to a voyage`);
+  head.title = row.title;
+  box.append(head);
   const done = () => closePicker(back?.isConnected ? back : at);
   const add = async (slug: string, title: string) => {
     done();
@@ -92,27 +94,70 @@ export async function pickVoyage(row: AddRow, source: "wake" | "tab", at?: HTMLE
     }
   };
   const ul = h("ul", "vy-pick-list");
-  for (const v of recent(list)) {
-    const li = h("li");
-    const b = btn("vy-pick-v", "", () => void add(v.slug, v.title));
-    b.append(icon("voyage"), h("span", "vy-v-name", v.title), h("small", "vy-v-n", String(v.items)));
-    li.append(b);
-    ul.append(li);
-  }
+  // What Enter adds to: the exact name, else the only voyage the typing found.
+  let only: Listed | null = null;
+  // The most recent voyages; typing finds any voyage by name, the older ones too.
+  const fill = (q: string) => {
+    const n = q.trim().toLowerCase();
+    const shown = n ? list.filter((v) => v.title.toLowerCase().includes(n) || v.slug.includes(n)).slice(0, 8) : recent(list);
+    only = n && shown.length === 1 ? shown[0] : null;
+    ul.replaceChildren(...shown.map((v) => {
+      const li = h("li");
+      // The one voyage the typing found is what Enter adds to: it shows so.
+      const b = btn(`vy-pick-v${only === v ? " on" : ""}`, "", () => void add(v.slug, v.title));
+      b.append(icon("voyage"), h("span", "vy-v-name", v.title), h("small", "vy-v-n", String(v.items)));
+      li.append(b);
+      return li;
+    }));
+    ul.hidden = shown.length === 0;
+  };
+  fill("");
   if (list.length) box.append(ul);
-  // New voyage from this session: a title, then Enter.
+  // Find a voyage, or name a new one, then Enter: a name that is already a voyage adds to it.
   const form = h("form", "vy-pick-new");
   const input = h("input", "vy-input");
   input.type = "text";
-  input.placeholder = row.session_id ? "New voyage from this session…" : "New voyage…";
+  input.placeholder = list.length ? "Find a voyage or name a new one" : "Name a new voyage";
   input.setAttribute("aria-label", input.placeholder);
-  const make = h("button", "vy-btn", "Make");
+  const make = h("button", "vy-btn vy-pri", "Make");
   make.type = "submit";
-  form.append(input, make);
+  // When the typing found one voyage by part of its name, a new one by the
+  // whole typed name is still one press away.
+  const alt = btn("vy-btn", "", () => makeNew(input.value.trim()));
+  alt.hidden = true;
+  form.append(input, alt, make);
+  const note = h("p", "vy-pick-note", row.session_id ? "A new voyage is also fed from this session: what it makes later joins too." : "");
+  const err = h("p", "vy-bad vy-pick-err", "Type a name first.");
+  err.id = "vy-pick-err";
+  err.setAttribute("role", "alert");
+  err.hidden = true;
+  input.setAttribute("aria-describedby", err.id);
+  note.hidden = !row.session_id;
+  input.addEventListener("input", () => {
+    fill(input.value);
+    input.removeAttribute("aria-invalid");
+    err.hidden = true;
+    const hit = findVoyage(list, input.value) ?? only;
+    const t = input.value.trim();
+    make.textContent = hit ? `Add to ${hit.title}` : t ? `Make "${t}"` : "Make";
+    const exact = findVoyage(list, input.value);
+    alt.hidden = !(only && !exact);
+    alt.textContent = `Make "${t}"`;
+    note.hidden = !!hit || !row.session_id;
+  });
   form.addEventListener("submit", (e) => {
     e.preventDefault();
     const title = input.value.trim();
-    if (!title) return input.focus();
+    if (!title) {
+      input.setAttribute("aria-invalid", "true");
+      err.hidden = false;
+      return input.focus();
+    }
+    const hit = findVoyage(list, title) ?? only;
+    if (hit) return void add(hit.slug, hit.title);
+    makeNew(title);
+  });
+  function makeNew(title: string) {
     done();
     void (async () => {
       try {
@@ -134,14 +179,19 @@ export async function pickVoyage(row: AddRow, source: "wake" | "tab", at?: HTMLE
         say(`No voyage made: ${String(e)}`, undefined, true);
       }
     })();
-  });
-  box.append(form);
+  }
+  box.append(form, err, note);
   // Up and Down move through the choices; Esc closes; a click outside closes.
   box.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
       return done();
+    }
+    // Typing on a listed voyage goes to the find field.
+    if (e.key.length === 1 && e.key !== " " && !e.metaKey && !e.ctrlKey && !e.altKey && document.activeElement !== input) {
+      input.focus();
+      return;
     }
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
     const stops = [...box.querySelectorAll<HTMLElement>(".vy-pick-v, .vy-input")];
@@ -150,6 +200,11 @@ export async function pickVoyage(row: AddRow, source: "wake" | "tab", at?: HTMLE
     e.preventDefault();
     e.stopPropagation();
     stops[j]?.focus();
+  });
+  // Tab out of the picker closes it, as a click elsewhere does.
+  box.addEventListener("focusout", (e) => {
+    const to = e.relatedTarget as Node | null;
+    if (to && !box.contains(to) && picker === box) closePicker();
   });
   // A click elsewhere closes and leaves focus where that click puts it.
   pickerAway = (e: PointerEvent) => {
@@ -161,11 +216,20 @@ export async function pickVoyage(row: AddRow, source: "wake" | "tab", at?: HTMLE
   // By the opener when there is room, else in the window's middle.
   const r = at?.getBoundingClientRect();
   const w = box.offsetWidth, hgt = box.offsetHeight;
-  const left = r ? Math.min(Math.max(8, r.right - w), innerWidth - w - 8) : (innerWidth - w) / 2;
-  const top = r ? (r.bottom + hgt + 8 < innerHeight ? r.bottom + 4 : Math.max(8, r.top - hgt - 4)) : (innerHeight - hgt) / 3;
+  // Lined up with the opener's left edge, so it stays over the column it came from.
+  const left = r ? Math.min(Math.max(8, r.left), innerWidth - w - 8) : (innerWidth - w) / 2;
+  const below = !r || r.bottom + hgt + 8 < innerHeight;
+  const top = r ? (below ? r.bottom + 4 : Math.max(8, r.top - hgt - 4)) : (innerHeight - hgt) / 3;
+  // It grows from the opener: down from under it, or up from above it.
+  box.classList.toggle("up", !below);
   box.style.left = `${Math.round(left)}px`;
   box.style.top = `${Math.round(top)}px`;
   (box.querySelector<HTMLElement>(".vy-pick-v") ?? input).focus();
+}
+
+/** An error as a sentence: its first letter capitalised. */
+function sentence(t: string): string {
+  return t ? t[0].toUpperCase() + t.slice(1) : t;
 }
 
 /** A small drawn mark, 16 by 16: a sail for a voyage, and one per kind. */
@@ -209,18 +273,23 @@ export class VoyagesView {
   private loaded = false;
   /** An export asked about and not yet answered: what it would send. */
   private ask: { slug: string; p: ExportPreview } | null = null;
-  /** An export on its way to the terminal. */
   /** The slug a publish runs for, "" when none. */
   private sending = "";
+  /** The export preview is being read: the button says so and waits. */
+  private previewing = false;
+  /** The last pull's failure, kept in Came back until the next pull. */
+  private pullErr: { slug: string; text: string } | null = null;
   /** The open voyage's threads from its page, as last read. */
   private threads: Thread[] = [];
   /** A pull running (by its voyage), and the voyages pulled on their own once this run. */
   private pulling: string | null = null;
   private autoPulled = new Set<string>();
-  /** A reply being written: its thread and text, kept across redraws. */
+  /** The last export's failure, kept in its box until the next try. */
+  private exportErr: { slug: string; text: string } | null = null;
   /** A read other than the timer's asked since the last draw. */
   private full = false;
-  private replying: { slug: string; tid: string; text: string; sending: boolean } | null = null;
+  /** A reply being written: its thread and text, kept across redraws. */
+  private replying: { slug: string; tid: string; text: string; sending: boolean; err?: string; empty?: boolean } | null = null;
 
   /** main.ts: open a page of the intent server (a plan, a review, a chart's
    *  scenarios) in the Dock, beside the terminal working in `dir`. */
@@ -341,6 +410,7 @@ export class VoyagesView {
   private draw(): void {
     // Keep the focused control focused across a redraw: a rail button, a pill or an item.
     const had = this.focusKey();
+    this.root.classList.remove("vy-none");
     this.drawRail();
     this.refocus(had);
     if (this.failed) {
@@ -406,8 +476,7 @@ export class VoyagesView {
     };
     const title = h("input", "vy-input");
     title.type = "text";
-    title.required = true;
-    title.placeholder = "Chat search";
+    title.placeholder = "e.g. Coupon codes at checkout";
     const about = h("input", "vy-input");
     about.type = "text";
     about.placeholder = "What it gathers, in a line (optional)";
@@ -419,6 +488,7 @@ export class VoyagesView {
     sess.type = "text";
     sess.placeholder = "Session id";
     const sessRow = field("Session id", sess);
+    const feedNote = h("p", "vy-pick-note", "What a fed workspace or session makes later joins on its own.");
     sessRow.hidden = true;
     feed.addEventListener("change", () => {
       sessRow.hidden = feed.value !== "session";
@@ -427,8 +497,23 @@ export class VoyagesView {
     const bar = h("div", "vy-form-bar");
     const make = h("button", "vy-btn vy-pri", "Make voyage");
     make.type = "submit";
-    bar.append(make, btn("vy-btn", "Cancel", () => this.draw()));
-    form.append(h("h1", "vy-title", "New voyage"), field("Title", title), field("About", about), field("Fed from", feed), sessRow, bar);
+    bar.append(make, btn("vy-btn", "Cancel", () => {
+      this.draw();
+      this.focusMain();
+    }));
+    const bad = h("p", "vy-bad");
+    bad.id = "vy-new-err";
+    bad.setAttribute("role", "alert");
+    bad.hidden = true;
+    const fail = (el: HTMLInputElement, text: string) => {
+      el.setAttribute("aria-invalid", "true");
+      el.setAttribute("aria-describedby", bad.id);
+      bad.textContent = text;
+      bad.hidden = false;
+      el.focus();
+    };
+    for (const el of [title, sess]) el.addEventListener("input", () => { el.removeAttribute("aria-invalid"); el.removeAttribute("aria-describedby"); bad.hidden = true; });
+    form.append(h("h1", "vy-title", "New voyage"), field("Title", title), bad, field("About", about), field("Fed from", feed), feedNote, sessRow, bar);
     form.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
         e.preventDefault();
@@ -439,10 +524,15 @@ export class VoyagesView {
     });
     form.addEventListener("submit", (e) => {
       e.preventDefault();
+      if (make.disabled) return;
       const t = title.value.trim();
-      if (!t) return title.focus();
+      if (!t) return fail(title, "Give the voyage a title first.");
       const [kind, value] = feed.value === "session" ? ["session", sess.value.trim()] : feed.value ? ["workspace", feed.value.slice("workspace:".length)] : ["", ""];
-      if (kind === "session" && !value) return sess.focus();
+      if (kind === "session" && !value) return fail(sess, "Paste the session's id, or pick another feed.");
+      const same = findVoyage(this.list, t);
+      if (same) return fail(title, `There is already a voyage called ${same.title}. Open it from the list, or pick another title.`);
+      make.disabled = true;
+      make.textContent = "Making…";
       void (async () => {
         try {
           const v = await invoke<Shown>("voyage_new", { title: t, about: about.value.trim(), ...(kind ? { feedKind: kind, feedValue: value } : {}) });
@@ -456,12 +546,19 @@ export class VoyagesView {
           await this.read();
           this.focusMain();
         } catch (err) {
+          make.disabled = false;
+          make.textContent = "Make voyage";
           say(`No voyage made: ${String(err)}`, undefined, true);
         }
       })();
     });
     this.main.replaceChildren(form);
     this.side.replaceChildren();
+    // The form is where you are now: no voyage in the rail is current.
+    for (const el of this.rail.querySelectorAll(".vy-v.on")) {
+      el.classList.remove("on");
+      el.removeAttribute("aria-current");
+    }
     title.focus();
   }
 
@@ -469,8 +566,14 @@ export class VoyagesView {
   private async removeItem(it: Item): Promise<void> {
     const slug = this.slug;
     if (!slug) return;
+    // Focus goes to the next item (else the one before, else the pills)
+    // before the redraw, so a keyboard user keeps their place.
+    const mine = this.main.querySelector<HTMLElement>(`[data-fk="rm:${it.id}"]`)?.closest(".vy-item");
+    const near = (mine?.nextElementSibling ?? mine?.previousElementSibling)?.querySelector<HTMLElement>(".vy-open")
+      ?? this.main.querySelector<HTMLElement>(".vy-pill.on");
     try {
       await invoke("voyage_remove", { slug, itemId: it.id });
+      near?.focus();
       const name = it.title || it.locator;
       say(`Removed ${name}`, { label: "Undo", run: () => void invoke("voyage_restore", { slug, itemId: it.id }).then(() => void this.read(), (e) => say(`Couldn't undo: ${String(e)}`, undefined, true)) });
       await this.read();
@@ -485,10 +588,15 @@ export class VoyagesView {
       icon("voyage"),
       h("h1", "", "No voyages yet"),
       h("p", "", "A voyage gathers what sessions made (charts, claude.ai pages, plans with their scenario verdicts, and reviews) across sessions and workspaces, on this machine."),
-      h("p", "vy-quiet", "Start one here with New voyage, from a Wake row's menu (Add to voyage), or in a chat with /voyage <name>."),
     );
+    const nu = btn("vy-btn vy-pri", "New voyage", () => void this.newForm());
+    nu.dataset.fk = "empty:new";
+    const how = h("p", "vy-quiet");
+    how.append(document.createTextNode("Or add from the Wake (Add to voyage in a row's menu, or ⇧V), or type "), h("code", "vy-code", "/voyage <name>"), document.createTextNode(" in a chat."));
+    box.append(nu, how);
     this.main.replaceChildren(box);
     this.side.replaceChildren();
+    this.root.classList.add("vy-none");
   }
 
   private drawMain(v: Shown): void {
@@ -543,11 +651,14 @@ export class VoyagesView {
     li.dataset.kind = it.kind;
     const kind = h("span", "vy-kind");
     kind.append(icon(it.kind), document.createTextNode(KIND_WORD[it.kind]));
-    const title = btn("vy-open", it.title || it.locator, () => void this.openItem(it), it.gone && !it.url ? "Its row is gone: this shows what was kept" : "Open");
+    const name = it.title || it.locator;
+    const title = btn("vy-open", name, () => void this.openItem(it), it.gone ? `${name}: its row is gone; this opens what was kept` : name);
     title.dataset.fk = `i:${tile ? "t" : "r"}:${it.id}`;
     const meta = h("span", "vy-meta", itemMeta(it, now));
+    meta.title = meta.textContent ?? "";
     const line = h("div", "vy-item-h");
     line.append(kind, title);
+    if (it.gone) line.append(h("span", "vy-gone", "gone"));
     if (it.kind === "plan" && it.scenarios?.items.length) {
       const bad = it.scenarios.items.filter((s) => !s.pass).length;
       line.append(h("span", `vy-badge ${bad ? "bad" : "good"}`, bad ? `${bad} failing` : "scenarios pass"));
@@ -574,7 +685,9 @@ export class VoyagesView {
     head.append(all);
     box.append(head);
     const grid = h("ul", "vy-grid");
-    for (const s of p.scenarios?.items ?? []) {
+    // The failures first: they are what a reviewer needs to see.
+    const scs = [...(p.scenarios?.items ?? [])].sort((a, b) => Number(a.pass) - Number(b.pass));
+    for (const s of scs) {
       const li = h("li", `vy-tile vy-sc ${s.pass ? "pass" : "fail"}`);
       const t = h("div", "vy-item-h");
       const pill = h("span", `vy-verdict ${s.pass ? "good" : "bad"}`);
@@ -601,7 +714,7 @@ export class VoyagesView {
     for (const f of v.feeds) {
       const l = feedLabel(f);
       const row = h("div", `vy-feed${l.on ? "" : " off"}`);
-      row.append(h("span", "vy-mono", l.what), h("span", "vy-quiet", `${l.kind} · ${l.on ? "feeds" : "stopped"} · ${counts.get(f.id) ?? 0}`));
+      row.append(h("span", "vy-mono", `${l.kind} ${l.what}`), h("span", "vy-quiet", feedLine(l.on, counts.get(f.id) ?? 0)));
       row.title = f.value;
       feeds.append(row);
     }
@@ -617,6 +730,8 @@ export class VoyagesView {
     const box = h("section", "vy-box vy-back");
     box.setAttribute("aria-label", "Came back");
     box.append(h("h3", "", "Came back"), h("p", "vy-quiet", pullLine(v, Date.now())));
+    // The last pull's failure stays until the next one.
+    if (this.pullErr?.slug === v.slug) box.append(h("p", "vy-bad", `Comments not read: ${this.pullErr.text}`));
     const pulling = this.pulling === v.slug;
     const pb = btn("vy-btn", pulling ? "Reading comments…" : "Pull comments", () => void this.pull(v.slug, true), "read the page's comments now");
     pb.dataset.fk = "y:pull";
@@ -625,6 +740,13 @@ export class VoyagesView {
     if (!this.threads.length) {
       if (v.pulled_at) box.append(h("p", "vy-quiet", "No comments on the page yet."));
       return box;
+    }
+    const note = blockedNote(this.threads);
+    if (note) {
+      box.append(h("p", "vy-quiet", note));
+      const o = btn("vy-btn", "Reply on claude.ai", () => void invoke("open_url", { url: v.hub_url }).catch((e) => say(String(e), undefined, true)), v.hub_url);
+      o.dataset.fk = "y:open";
+      box.append(o);
     }
     const now = Date.now();
     for (const t of this.threads.slice(0, 30)) {
@@ -638,15 +760,19 @@ export class VoyagesView {
         row.append(h("div", "vy-comment-by", `${c.author || "someone"}${c.at ? ` · ${ago(c.at, now) || c.at}` : ""}`), h("div", "vy-comment-body", c.body));
         th.append(row);
       }
-      if (t.reply) th.append(h("p", "vy-quiet", `You replied: ${t.reply}`));
-      const blocked = replyBlocked(t);
+      if (t.reply) {
+        const row = h("div", "vy-comment vy-mine");
+        row.append(h("div", "vy-comment-by", `You, as Claude${t.reply_sent_at ? ` · ${ago(t.reply_sent_at, now) || t.reply_sent_at}` : ""}`), h("div", "vy-comment-body", t.reply));
+        th.append(row);
+      }
       const r = this.replying?.slug === v.slug && this.replying.tid === t.id ? this.replying : null;
-      if (blocked) {
-        const note = h("p", "vy-quiet", blocked);
-        const o = btn("vy-btn", "Open the page", () => void invoke("open_url", { url: v.hub_url }).catch((e) => say(String(e), undefined, true)));
-        o.dataset.fk = `y:o:${t.id}`;
-        th.append(note, o);
-      } else if (!r) {
+      // A thread Claude can't answer is said once, above the threads, and marked here.
+      if (replyBlocked(t)) {
+        if (!t.resolved) head.append(h("span", "vy-tag", "only you can answer"));
+        box.append(th);
+        continue;
+      }
+      if (!r) {
         const rb = btn("vy-btn", "Reply", () => {
           this.replying = { slug: v.slug, tid: t.id, text: "", sending: false };
           this.drawSide(v);
@@ -662,7 +788,25 @@ export class VoyagesView {
         ta.disabled = r.sending;
         ta.setAttribute("aria-label", "Your reply");
         ta.dataset.fk = `y:t:${t.id}`;
-        ta.addEventListener("input", () => { r.text = ta.value; });
+        ta.addEventListener("input", () => {
+          r.text = ta.value;
+          if (r.empty && ta.value.trim()) {
+            r.empty = false;
+            ta.removeAttribute("aria-invalid");
+            hint.textContent = "It shows on the page as Claude, for you. ⌘Enter sends, Esc cancels.";
+            hint.className = "vy-quiet";
+            hint.removeAttribute("role");
+          }
+        });
+        const hint = h("p", "vy-quiet", "It shows on the page as Claude, for you. ⌘Enter sends, Esc cancels.");
+        hint.id = `vy-hint-${t.id}`;
+        ta.setAttribute("aria-describedby", hint.id);
+        if (r.empty) {
+          ta.setAttribute("aria-invalid", "true");
+          hint.textContent = "Type a reply first. ⌘Enter sends, Esc cancels.";
+          hint.className = "vy-bad";
+          hint.setAttribute("role", "alert");
+        }
         const bar = h("div", "vy-form-bar");
         const send = btn("vy-btn vy-pri", r.sending ? "Sending…" : "Send", () => void this.sendReply(v.slug, t.id), "posts on the page as Claude for you; only this text, to this thread");
         send.dataset.fk = `y:s:${t.id}`;
@@ -685,7 +829,8 @@ export class VoyagesView {
             send.click();
           }
         });
-        th.append(ta, h("p", "vy-quiet", "It shows on the page as Claude, for you."), bar);
+        th.append(ta, hint, bar);
+        if (r.err) th.append(h("p", "vy-bad", `Not sent: ${r.err}`));
       }
       box.append(th);
     }
@@ -701,9 +846,11 @@ export class VoyagesView {
     if (this.shownV) this.drawSide(this.shownV);
     try {
       const r = await invoke<{ new: number; threads: Thread[] }>("voyage_pull", { slug });
+      this.pullErr = null;
       if (this.slug === slug) this.threads = r.threads;
       if (asked || r.new) say(pulledSaid(r.new));
     } catch (e) {
+      this.pullErr = { slug, text: String(e) };
       say(`Comments not read: ${String(e)}`, undefined, true);
     } finally {
       this.pulling = null;
@@ -715,15 +862,25 @@ export class VoyagesView {
   private async sendReply(slug: string, tid: string): Promise<void> {
     const r = this.replying;
     if (!r || r.slug !== slug || r.tid !== tid || r.sending) return;
-    if (!r.text.trim()) return this.refocus(`y:t:${tid}`);
+    if (!r.text.trim()) {
+      r.empty = true;
+      if (this.shownV) this.drawSide(this.shownV);
+      return this.refocus(`y:t:${tid}`);
+    }
     r.sending = true;
+    r.err = undefined;
     if (this.shownV) this.drawSide(this.shownV);
     try {
       await invoke("voyage_reply", { slug, thread: tid, text: r.text });
       this.replying = null;
+      // Answered: what was new on it is read now.
+      const t = this.threads.find((x) => x.id === tid);
+      if (t) t.new = 0;
       say("Replied on the page");
     } catch (e) {
       r.sending = false;
+      // The reason stays under the box until the next try.
+      r.err = String(e);
       say(`Reply not sent: ${String(e)}`, undefined, true);
     } finally {
       await this.read();
@@ -737,6 +894,8 @@ export class VoyagesView {
     const ex = h("section", "vy-box vy-export");
     ex.setAttribute("aria-label", "Export");
     ex.append(h("h3", "", "Export"), h("p", "vy-quiet", this.sending === v.slug ? "Publishing: Claude is looking at each screenshot, then sending the page." : exportLine(v, Date.now())));
+    // The last export's failure stays until the next try, as the run said it.
+    if (this.exportErr?.slug === v.slug) ex.append(h("p", "vy-bad", sentence(this.exportErr.text)));
     if (v.hub_url) {
       const o = btn("vy-btn", "Open the page", () => void invoke("open_url", { url: v.hub_url }).catch((e) => say(String(e), undefined, true)), v.hub_url);
       o.dataset.fk = "x:open";
@@ -744,9 +903,9 @@ export class VoyagesView {
     }
     const ask = this.ask?.slug === v.slug ? this.ask.p : null;
     if (!ask) {
-      const b = btn("vy-btn", this.sending === v.slug ? "Publishing…" : v.hub_url ? "Export again…" : "Export to claude.ai…", () => void this.askExport(v.slug), "see what would be sent before anything leaves");
+      const b = btn("vy-btn", this.sending === v.slug ? "Publishing…" : this.previewing ? "Reading what goes…" : v.hub_url ? "Export again…" : "Export to claude.ai…", () => void this.askExport(v.slug), "see what would be sent before anything leaves");
       b.dataset.fk = "x:ask";
-      b.disabled = !!this.sending;
+      b.disabled = !!this.sending || this.previewing;
       ex.append(b);
       return ex;
     }
@@ -757,16 +916,33 @@ export class VoyagesView {
     box.append(h("h4", "", "Send to claude.ai?"), h("p", "", a.lead), h("p", "", a.going));
     if (ask.media.length) {
       const ul = h("ul", "vy-ask-list");
-      const groups = mediaGroups(ask.media);
-      for (const g of groups.slice(0, 8)) ul.append(h("li", "", g));
-      if (groups.length > 8) ul.append(h("li", "vy-quiet", `and ${groups.length - 8} more scenarios`));
+      let shown = 0, total = 0;
+      for (const g of mediaByPlan(ask.media, v.items)) {
+        total += g.rows.length;
+        if (shown >= 8) continue;
+        ul.append(h("li", "vy-ask-g", g.plan));
+        for (const r of g.rows) {
+          if (shown >= 8) break;
+          const li = h("li");
+          const n = h("span", "vy-ask-n", r.sc);
+          n.title = `${g.plan} ${r.sc}`;
+          li.append(n, h("span", "vy-ask-c", r.count));
+          ul.append(li);
+          shown++;
+        }
+      }
+      if (total > shown) ul.append(h("li", "vy-quiet", `and ${total - shown} more scenarios`));
       box.append(ul);
     }
     if (a.kept) {
       box.append(h("p", "", a.kept));
+      // The line above says what stays and why; each file is one click away.
+      const more = h("details", "vy-kept");
+      more.append(h("summary", "", ask.kept.length === 1 ? "Which file" : `Which ${ask.kept.length} files`));
       const ul = h("ul", "vy-ask-list");
       for (const k of ask.kept) ul.append(h("li", "vy-quiet", k));
-      box.append(ul);
+      more.append(ul);
+      box.append(more);
     }
     box.append(h("p", "vy-quiet", a.after));
     const bar = h("div", "vy-form-bar");
@@ -788,14 +964,29 @@ export class VoyagesView {
 
   /** Read what an export would send and ask about it; Cancel takes focus. */
   private async askExport(slug: string): Promise<void> {
+    if (this.previewing) return;
+    this.previewing = true;
+    if (this.shownV) this.drawSide(this.shownV);
     try {
       const p = await invoke<ExportPreview>("voyage_export_preview", { slug });
       if (this.slug !== slug || !this.shownV) return;
       this.ask = { slug, p };
+      this.exportErr = null;
       this.drawSide(this.shownV);
-      this.refocus("x:cancel");
+      // Focus Cancel without scrolling to it, and show the ask from its top:
+      // what goes and where, before the buttons.
+      this.side.querySelector<HTMLElement>('[data-fk="x:cancel"]')?.focus({ preventScroll: true });
+      this.side.querySelector(".vy-export")?.scrollIntoView({ block: "start" });
     } catch (e) {
+      this.exportErr = { slug, text: `can't build the page: ${String(e)}` };
       say(`Can't build the page: ${String(e)}`, undefined, true);
+    } finally {
+      this.previewing = false;
+      if (!this.ask && this.shownV) {
+        this.drawSide(this.shownV);
+        // Focus goes back only on the voyage that asked: one opened meanwhile keeps its own.
+        if (this.slug === slug) this.refocus("x:ask");
+      }
     }
   }
 
@@ -816,7 +1007,8 @@ export class VoyagesView {
       const r = await invoke<{ url: string }>("voyage_export", { slug, key });
       say("Published to claude.ai", { label: "Open", run: () => void invoke("open_url", { url: r.url }).catch((e) => say(String(e), undefined, true)) });
     } catch (e) {
-      say(String(e), undefined, true);
+      this.exportErr = { slug, text: String(e) };
+      say(sentence(String(e)), undefined, true);
     } finally {
       this.sending = "";
       await this.read();

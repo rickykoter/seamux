@@ -1842,7 +1842,7 @@ ${p.url}`;
     if (r.publishable && primary !== publish) items.push(publish);
     if (r.path) items.push({ label: "copy path", hint: "c", run: () => void this.copy(r.path, "the path") });
     if (r.session_id) items.push({ label: "copy resume", hint: "r", run: () => void this.copy(resumeCmd(r), "the resume command") });
-    if (ADDABLE.has(r.kind)) items.push({ label: "Add to voyage", hint: "⇧V", title: "group it with other work in a voyage (the Voyages tab, ⌘2)", run: (_e, b) => this.addToVoyage(r, b.closest(".tuck-wrap")?.querySelector<HTMLElement>(".tuck-btn") ?? b) });
+    if (ADDABLE.has(r.kind)) items.push({ label: "add to voyage", hint: "⇧V", title: "group it with other work in a voyage (the Voyages tab, ⌘2)", run: (_e, b) => this.addToVoyage(r, b.closest(".tuck-wrap")?.querySelector<HTMLElement>(".tuck-btn") ?? b) });
     if (items.length) acts.append(dotsMenu(`${title}: more`, items));
     // A group of one whose caption was dropped: its time at the row's end.
     if (tail) li.append(tail);

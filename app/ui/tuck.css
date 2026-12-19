@@ -36,8 +36,10 @@
 }
 .tuck-note.on { opacity: 1; pointer-events: auto; }
 .tuck-note.bad { color: var(--bad-t); }
-.tuck-note button { font: inherit; font-size: var(--fs-2); padding: 3px 10px; border-radius: var(--r-ctl); border: 1px solid var(--line); background: var(--on); color: var(--fg); cursor: pointer; }
+.tuck-note button { font: inherit; font-size: var(--fs-2); min-height: 24px; padding: 3px 10px; border-radius: var(--r-ctl); border: 1px solid var(--line); background: var(--on); color: var(--fg); cursor: pointer; }
 @media (prefers-reduced-motion: reduce) { .tuck-note { transition: none; } }
+/* An Undo or Open in a toast is a finger's size at Touch (the hard bar). */
+:root[data-density="touch"] .tuck-note button { min-height: 44px; padding: 6px 14px; }
 
 /* ---- the Tucked chip and the palette ---- */
 .tuck-chip {

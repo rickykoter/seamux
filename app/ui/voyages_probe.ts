@@ -3,7 +3,7 @@
 // check, where each item came from, and the voyage's lines. Node runs this
 // file as TypeScript.
 import {
-  ADDABLE, addSaid, feedSaid, findVoyage, listNote, recent, slugify, exportAsk, exportLine, mediaGroups, sizeOf, pullLine, wantsPull, pulledSaid, replyBlocked, threadTags, type ExportPreview,
+  ADDABLE, addSaid, feedSaid, findVoyage, listNote, recent, slugify, exportAsk, exportLine, mediaByPlan, feedLine, blockedNote, sizeOf, pullLine, wantsPull, pulledSaid, replyBlocked, threadTags, type ExportPreview,
   addsLine, ago, descLine, failingLine, fedCounts, feedLabel, itemMeta, mediaLine, pick, pills,
   scenarioCounts, sections, sourceLabel, verdictLine, type Feed, type Item, type Scenario, type Shown,
 } from "./voyages_model.ts";
@@ -146,7 +146,6 @@ ok("ago: steps", [ago("2026-12-18T11:59:30Z", NOW), ago("2026-12-18T11:55:00Z", 
   ok("line: never sent", exportLine({ hub_url: "", exported_at: null }, now) === "Not exported. It stays on this machine.");
   ok("line: sent, link pending", exportLine({ hub_url: "", exported_at: "2026-12-18T11:58:00Z" }, now) === "Sent 2m ago; its link shows here once the publish finishes.");
   ok("line: on claude.ai", exportLine({ hub_url: "https://claude.ai/artifact/abc", exported_at: "2026-12-18T09:00:00Z" }, now) === "On claude.ai, last sent 3h ago.");
-  ok("media: grouped by scenario", mediaGroups([{ name: "p/s1/shots/1.png", bytes: 1, video: false }, { name: "p/s1/shots/2.png", bytes: 1, video: false }, { name: "p/s1/c.webm", bytes: 1, video: true }, { name: "p/s2/1.png", bytes: 1, video: false }]).join(" | ") === "p s1: 2 screenshots and 1 recording | p s2: 1 screenshot");
   ok("size: KB and MB", sizeOf(1) === "1 KB" && sizeOf(1536 * 1024) === "1.5 MB");
 }
 
@@ -163,6 +162,18 @@ ok("ago: steps", [ago("2026-12-18T11:59:30Z", NOW), ago("2026-12-18T11:55:00Z", 
   ok("pulled: counts", [pulledSaid(0), pulledSaid(1), pulledSaid(3)].join("|") === "No new comments|1 new comment|3 new comments");
   ok("reply: only on a thread sent to Claude", replyBlocked({ activated: true }) === "" && replyBlocked({ activated: false }).startsWith("Claude can answer only"));
   ok("tags", threadTags({ new: 2, activated: true, resolved: true }).join(", ") === "2 new, sent to Claude, resolved" && threadTags({ new: 0, activated: false, resolved: false }).length === 0);
+  {
+    const g = mediaByPlan([{ name: "demo/s1/a.png", video: false }, { name: "demo/s1/b.png", video: false }, { name: "demo/s2/c.webm", video: true }, { name: "other/s1/d.png", video: false }] as ExportPreview["media"]);
+    ok("ask: media grouped by plan, a row a scenario", g.length === 2 && g[0].plan === "demo" && g[0].rows.map((r) => `${r.sc}=${r.count}`).join("|") === "s1=2 screenshots|s2=1 recording" && g[1].rows[0].count === "1 screenshot", JSON.stringify(g));
+  }
+  {
+    const items = [{ kind: "plan", locator: "demo", title: "Take coupons", scenarios: { at: "", pass: true, full: true, threshold: 1, items: [{ id: "s1", title: "A code rounds down" }] } }] as unknown as Item[];
+    const g = mediaByPlan([{ name: "demo/s1/a.png", video: false }, { name: "demo/s9/b.png", video: false }] as ExportPreview["media"], items);
+    ok("ask: plans and scenarios by their titles, ids when unknown", g[0].plan === "Take coupons" && g[0].rows.map((r) => r.sc).join("|") === "A code rounds down|s9", JSON.stringify(g));
+  }
+  ok("feed: its line in words", feedLine(true, 3) === "feeding · brought 3" && feedLine(false, 0) === "stopped · nothing yet");
+  ok("came back: one note for threads Claude can't answer", blockedNote([{ activated: true, resolved: false }]) === "" && blockedNote([{ activated: false, resolved: true }]) === ""
+    && blockedNote([{ activated: false, resolved: false }]).startsWith("1 thread wasn't") && blockedNote([{ activated: false, resolved: false }, { activated: false, resolved: false }]).startsWith("2 threads weren't"));
 }
 
 let bad = 0;

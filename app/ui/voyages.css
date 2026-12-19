@@ -7,7 +7,13 @@
   background: var(--bg); color: var(--fg);
 }
 #voyages[hidden] { display: none; }
-@media (max-width: 1000px) { #voyages { grid-template-columns: 190px minmax(0, 1fr); } #voyages .vy-side { display: none; } }
+/* Narrow: the side rail (feeds, export, comments) goes under the voyage
+   instead of away, so the way out is always there. */
+@media (max-width: 1000px) {
+  #voyages { grid-template-columns: 190px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
+  #voyages .vy-rail { grid-row: 1 / span 2; }
+  #voyages .vy-side { grid-column: 2; max-height: 45vh; border-left: 0; border-top: 1px solid var(--line); }
+}
 
 .vy-rail { border-right: 1px solid var(--line); padding: 12px 8px; overflow: auto; min-height: 0; }
 .vy-rail-h { font-size: var(--fs-1); color: var(--section); text-transform: uppercase; letter-spacing: 0.06em; padding: 0 8px 8px; }
@@ -33,7 +39,7 @@
   background: transparent; color: var(--muted); font: inherit; font-size: var(--fs-2); cursor: pointer;
 }
 .vy-pill:hover { color: var(--fg); }
-.vy-pill.on { color: var(--fg); background: var(--card); border-color: var(--line2, var(--line)); }
+.vy-pill.on { color: var(--fg); background: color-mix(in srgb, var(--fg) 10%, var(--card)); border-color: var(--line2, var(--line)); }
 
 .vy-sec { margin-top: 20px; }
 .vy-sh { font-size: var(--fs-1); color: var(--section); text-transform: uppercase; letter-spacing: 0.06em; font-weight: 600; margin: 0 0 8px; }
@@ -41,9 +47,13 @@
 .vy-rows { border: 1px solid var(--line); border-radius: var(--r-surf); overflow: hidden; }
 .vy-rows > .vy-item { padding: var(--row-pad) 12px; border-top: 1px solid var(--line); min-height: var(--tap); display: flex; flex-direction: column; justify-content: center; }
 .vy-rows > .vy-item:first-child { border-top: 0; }
-.vy-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; }
+.vy-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; }
+/* In a tile the kind is its mark alone, and the title wraps to two lines before it cuts. */
+.vy-tile .vy-kind { min-width: 0; }
+.vy-tile .vy-item-h { align-items: baseline; }
+.vy-tile .vy-open { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.35; padding-top: 3px; overflow-wrap: anywhere; }
 .vy-tile { border: 1px solid var(--line); border-radius: var(--r-surf); padding: 10px 12px; background: var(--card); display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.vy-item.gone { opacity: 0.8; }
+.vy-gone { flex: none; white-space: nowrap; font-size: var(--fs-1); color: var(--muted); background: color-mix(in srgb, var(--fg) 7%, transparent); border-radius: 4px; padding: 0 6px; margin-left: 6px; font-style: normal; }
 .vy-item.gone .vy-open { font-style: italic; }
 
 .vy-item-h { display: flex; align-items: center; gap: 8px; min-width: 0; }
@@ -52,7 +62,8 @@
   min-height: var(--tap); flex: 0 1 auto; min-width: 0; padding: 0; border: 0; background: none; color: var(--fg); font: inherit; font-weight: 600;
   text-align: left; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.vy-open:hover { color: var(--accent-t, var(--accent)); text-decoration: underline; }
+.vy-open { text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 20%, transparent); text-underline-offset: 3px; }
+.vy-open:hover { color: var(--accent-t, var(--accent)); text-decoration-color: currentColor; }
 .vy-meta { font-size: var(--fs-1); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .vy-badge { margin-left: auto; flex: none; font-size: var(--fs-1); padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); }
 .vy-badge.bad, .vy-verdict.bad { color: var(--bad-t); border-color: color-mix(in srgb, var(--bad-t) 45%, transparent); }
@@ -74,13 +85,13 @@
   min-height: var(--tap); padding: 2px 12px; border-radius: var(--r-ctl); border: 1px solid var(--line);
   background: transparent; color: var(--fg); font: inherit; font-size: var(--fs-2); cursor: pointer;
 }
-.vy-btn:hover { background: var(--card); }
+.vy-btn:hover:not(:disabled) { background: var(--card); }
+.vy-btn:disabled { opacity: 0.55; cursor: default; }
 
 .vy-side { border-left: 1px solid var(--line); padding: 18px 14px; overflow: auto; min-height: 0; display: flex; flex-direction: column; gap: 12px; }
 .vy-box { border: 1px solid var(--line); border-radius: var(--r-surf); padding: 10px 12px; }
 .vy-box h3 { margin: 0 0 6px; font-size: var(--fs-2); }
 .vy-feed { display: flex; flex-direction: column; padding: 4px 0; }
-.vy-feed.off { opacity: 0.7; }
 .vy-mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: var(--fs-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .vy-quiet { color: var(--muted); font-size: var(--fs-2); margin: 4px 0; }
 .vy-bad { color: var(--bad-t); }
@@ -101,25 +112,26 @@
   min-height: var(--tap); box-sizing: border-box; padding: 4px 10px; border-radius: var(--r-ctl); border: 1px solid var(--line);
   background: var(--bg); color: var(--fg); font: inherit;
 }
+.vy-input::placeholder { color: var(--muted); opacity: 1; }
+.vy-input[aria-invalid="true"] { border-color: var(--bad-t); }
+.vy-input[aria-invalid="true"]::placeholder { color: var(--bad-t); }
 .vy-input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .vy-form-bar { display: flex; gap: 8px; margin-top: 4px; }
 .vy-pri { background: var(--role-primary, var(--card)); color: var(--role-on-primary, var(--fg)); border-color: transparent; font-weight: 600; }
 
-/* An item's remove button: quiet until its row is hovered or focused. */
+/* An item's remove button: muted at rest (still 3:1), red on hover. */
 .vy-rm {
   margin-left: auto; flex: none; min-width: var(--tap); min-height: var(--tap); display: inline-flex; align-items: center; justify-content: center;
-  border: 0; border-radius: var(--r-ctl); background: none; color: var(--muted); cursor: pointer; opacity: 0.35;
+  border: 0; border-radius: var(--r-ctl); background: none; color: var(--muted); cursor: pointer;
 }
 .vy-badge + .vy-rm { margin-left: 4px; }
-.vy-item:hover .vy-rm, .vy-rm:focus-visible { opacity: 1; }
 .vy-rm:hover { background: var(--card); color: var(--bad-t); }
-:root[data-density="touch"] .vy-rm { opacity: 0.8; }
 
 /* The Add to voyage picker: over everything, by what opened it. */
 .vy-pick {
   position: fixed; z-index: 1000; width: 300px; max-height: 70vh; overflow: auto; padding: 8px;
-  border: 1px solid var(--line2, var(--line)); border-radius: var(--r-surf); background: var(--bg); color: var(--fg);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+  border: 1px solid var(--menu-edge); border-radius: var(--menu-radius); background: var(--menu-bg); color: var(--fg);
+  box-shadow: var(--menu-shadow); animation: menu-rise 140ms cubic-bezier(0.23, 1, 0.32, 1);
 }
 .vy-pick-h { font-size: var(--fs-1); color: var(--section); text-transform: uppercase; letter-spacing: 0.06em; padding: 2px 6px 6px; }
 .vy-pick-list { list-style: none; margin: 0 0 6px; padding: 0; }
@@ -127,7 +139,8 @@
   width: 100%; min-height: var(--tap); display: flex; align-items: center; gap: 8px; padding: var(--row-pad) 8px;
   border: 0; border-radius: var(--r-ctl); background: none; color: var(--fg); font: inherit; text-align: left; cursor: pointer;
 }
-.vy-pick-v:hover, .vy-pick-v:focus-visible { background: var(--card); outline: none; box-shadow: inset 2px 0 0 var(--accent); }
+.vy-pick-v:hover { background: var(--card); }
+.vy-pick-v:focus-visible { background: var(--card); outline: 2px solid var(--accent); outline-offset: -2px; }
 .vy-pick-new { display: flex; gap: 6px; border-top: 1px solid var(--line); padding-top: 8px; }
 .vy-pick-new .vy-input { flex: 1 1 auto; min-width: 0; }
 #voyages :is(.vy-rm, .vy-new):focus-visible, .vy-pick :is(.vy-btn):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
@@ -135,24 +148,58 @@
 /* Export: the box's buttons, and the ask before anything leaves. */
 .vy-export { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
 .vy-export > p { margin: 0; }
-.vy-ask { align-self: stretch; border: 1px solid var(--line); border-radius: var(--r-surf); padding: 10px 12px; background: var(--card); }
-.vy-ask h4 { margin: 0 0 6px; font-size: var(--fs-2); }
+.vy-ask { align-self: stretch; border-top: 1px solid var(--line); padding: 10px 0 0; margin-top: 4px; scroll-margin-top: 12px; }
+.vy-ask h4 { margin: 0 0 6px; font-size: 15px; }
 .vy-ask p { margin: 0 0 6px; }
-.vy-ask-list { margin: 0 0 8px; padding-left: 16px; max-width: 100%; }
-.vy-ask-list li { overflow: hidden; text-overflow: ellipsis; }
-.vy-ask .vy-form-bar { flex-wrap: wrap; }
+.vy-ask-list { margin: 0 0 8px; padding: 0; list-style: none; max-width: 100%; display: flex; flex-direction: column; gap: 6px; }
+/* A scenario's title in full, its count under it: the rail is too narrow for both on a line. */
+.vy-ask-list li { display: flex; flex-direction: column; min-width: 0; }
+.vy-ask-list .vy-ask-n { overflow-wrap: anywhere; }
+.vy-ask-list .vy-ask-c { color: var(--muted); font-size: var(--fs-1); }
+.vy-ask-list .vy-ask-g { font-weight: 600; margin-top: 4px; }
+.vy-ask .vy-form-bar { flex-wrap: nowrap; }
 .vy-ask .vy-btn { white-space: nowrap; }
 
 /* Came back: comments pulled from the page, as text. */
 .vy-back { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
 .vy-back > p { margin: 0; }
 .vy-thread { align-self: stretch; border-top: 1px solid var(--line); padding-top: 8px; margin-top: 4px; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
-.vy-thread.done { opacity: 0.75; }
 .vy-thread p { margin: 0; }
 .vy-thread-h { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.vy-tag { font-size: var(--fs-1); border: 1px solid var(--line); border-radius: 99px; padding: 0 8px; color: var(--muted, var(--fg)); }
-.vy-tag.new { border-color: var(--role-primary, var(--line)); color: var(--fg); }
+/* A tag is a state, not a control: a tinted fill, no border. */
+.vy-tag { font-size: var(--fs-1); border-radius: 4px; padding: 0 6px; color: var(--muted); background: color-mix(in srgb, var(--fg) 7%, transparent); white-space: nowrap; }
+/* New: the text at full contrast on the same neutral tint, bold, with an accent dot. */
+.vy-tag.new { color: var(--fg); font-weight: 600; }
+.vy-tag.new::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); margin-right: 4px; vertical-align: 1px; }
 .vy-comment { align-self: stretch; }
 .vy-comment-by { font-size: var(--fs-1); color: var(--muted, var(--fg)); }
 .vy-comment-body { white-space: pre-wrap; overflow-wrap: anywhere; }
 .vy-reply { align-self: stretch; resize: vertical; min-height: 64px; }
+.vy-pick-note { margin: 6px 2px 0; font-size: var(--fs-1); color: var(--muted); }
+/* No voyages: no side rail, and the empty page has the room. */
+#voyages.vy-none { grid-template-columns: 220px minmax(0, 1fr); }
+#voyages.vy-none .vy-side { display: none; }
+.vy-empty .vy-pri { margin: 4px auto 10px; }
+.vy-bad { color: var(--bad-t); margin: 4px 0 6px; }
+.vy-pick-h { text-transform: none; letter-spacing: 0; font-size: var(--fs-2); color: var(--fg); font-weight: 600; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.vy-pick-v.on { background: var(--card); box-shadow: inset 0 0 0 1px var(--line2, var(--line)); }
+.vy-pick-err { margin: 6px 2px 0; font-size: var(--fs-1); }
+/* The field takes the row; the button under it says what Enter does, in full. */
+.vy-pick-new { flex-wrap: wrap; }
+.vy-pick-new .vy-input { flex-basis: 100%; }
+.vy-pick-new .vy-btn { margin-left: auto; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* At Touch the title button already carries the 44px; the row adds no padding on top. */
+:root[data-density="touch"] .vy-rows > .vy-item { padding-block: 2px; }
+/* Your own reply reads as a comment in the thread. */
+.vy-mine { border-left: 2px solid var(--line2, var(--line)); padding-left: 8px; }
+/* No voyages: the page's New voyage is the one; the rail's would repeat it. */
+#voyages.vy-none .vy-rail .vy-new { display: none; }
+.vy-pick { transform-origin: top left; }
+.vy-pick.up { transform-origin: bottom left; animation-name: menu-rise-up; }
+/* The row focus starts on shows it, by mouse too: it is what Enter adds to. */
+.vy-pick-v:focus { background: var(--card); }
+/* What stays on the machine, file by file, folded under its summary line. */
+.vy-kept { margin: 0 0 8px; }
+.vy-kept > summary { cursor: pointer; color: var(--muted); font-size: var(--fs-2); min-height: var(--tap); display: flex; align-items: center; }
+.vy-kept > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.vy-kept .vy-ask-list { margin-top: 4px; }
