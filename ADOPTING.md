@@ -150,10 +150,15 @@ git clone https://github.com/rickykoter/seamux ~/code/seamux
 cd ~/code/seamux && ./install.sh
 ```
 
-deep-plan, lookout, restack, humanize and chartroom need only Claude Code
-and `node`, and run in a terminal, Claude desktop or the regatta app.
-spyglass needs Claude Code and `python3` (using `ffmpeg` when installed, or
-native macOS AVFoundation).
+`./install.sh` detects `claude` and `agy` on your PATH and wires whichever are
+installed (`--no-claude` and `--no-agy` skip one). For `agy`, it registers the
+selected skills in `~/.gemini/config/skills.json` pointing at this checkout
+and installs the `~/.local/bin` shims.
+
+deep-plan, lookout, restack, humanize and chartroom need only Claude Code or
+`agy` and `node`, and run in a terminal, Claude desktop or the regatta app.
+spyglass needs Claude Code or `agy` and `python3` (using `ffmpeg` when
+installed, or native macOS AVFoundation).
 bash-guard needs only `bash`. crew needs macOS and the `seamux` CLI, which
 `./install.sh --app` builds with `cargo` and the Xcode command line tools;
 without them, install skips crew and bosun and installs the rest. The app

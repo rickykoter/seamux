@@ -275,6 +275,13 @@ then Google's terms and a data-use checkbox that starts ticked. That screen is
 the person's to answer, so regatta must not drive it. After sign-in, `agy -p`
 works without a TTY.
 
+**Skills.** `./install.sh` detects `agy` alongside `claude` (or alone, with
+`--no-claude`) and registers the selected seamux skills (`deep-plan`,
+`restack`, `lookout`, `humanize`, `chartroom`, `spyglass`, `bosun`) in
+`~/.gemini/config/skills.json` pointing at the checkout, plus `~/.local/bin`
+shims for `deep-plan`, `restack`, `lookout` and `chartroom`. Edits in the
+checkout take effect in the next `agy` session.
+
 **Hooks need a file in the working folder.** `--settings <json|file>` applies
 settings to one session without saving them, but it refuses hooks:
 

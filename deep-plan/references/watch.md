@@ -90,7 +90,7 @@ itself: a check with a recipe runs once at the merge commit and is recorded
 there. One that could not run, because its recipe needs a person's acquire
 step or no worktree could be cut, records nothing and is listed in
 `later`.) Each one needs a person, so ask them first whether now is a good
-time. Then walk the steps one at a time, one `AskUserQuestion` per step,
+time. Then walk the steps one at a time, one `AskUserQuestion` / `ask_question` per step,
 and say what to look for before asking what they saw. Record what they
 saw, not that they looked:
 `deep-plan watch observed <slug> <check id> pass|fail "<what they saw>"`.

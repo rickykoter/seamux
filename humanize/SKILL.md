@@ -1,6 +1,6 @@
 ---
 name: "humanize"
-description: "Rewrites prose so it reads like a careful human wrote it: removes AI writing tells (puffery, AI vocabulary, em dashes, formulaic structure) and untangles hard-to-parse syntax (stacked nouns, personified code, long subject-verb gaps, coined jargon). Use whenever the user asks to humanize, de-AI, clean up, or make text more readable, and use it as a final pass on any project or technical prose Claude writes: design docs, architecture docs, ADRs, RFCs, READMEs, runbooks, PR descriptions, commit messages, and summaries written at the end of long coding sessions, even if the user doesn't say 'humanize.'"
+description: "Rewrites prose so it reads like a careful human wrote it: removes AI writing tells (puffery, AI vocabulary, em dashes, formulaic structure) and untangles hard-to-parse syntax (stacked nouns, personified code, long subject-verb gaps, coined jargon). Use whenever the user asks to humanize, de-AI, clean up, or make text more readable, and use it as a final pass on any project or technical prose the agent writes: design docs, architecture docs, ADRs, RFCs, READMEs, runbooks, PR descriptions, commit messages, and summaries written at the end of long coding sessions, even if the user doesn't say 'humanize.'"
 ---
 
 # Humanize

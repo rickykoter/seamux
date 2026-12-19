@@ -7,7 +7,8 @@ description: Use whenever the user asks to mock up, sketch, wireframe or lay out
 
 A chart is a folder of plain files in the repo: one HTML file per option or
 view, kept per version, with the person's comments and picks beside them.
-`chartroom` is on the Bash tool's PATH from the plugin's `bin/`. The studio
+`chartroom` is on PATH from the plugin's `bin/` (Claude Code) or
+`~/.local/bin/chartroom` (`chartroom setup`, for shells and agy). The studio
 is a local page; nothing leaves the machine unless the person says yes.
 
 ## Must hold
@@ -56,9 +57,10 @@ chartroom wait checkout-layout        # run in the background: returns when the 
    on it opens the Dock; in Claude desktop, open it with `preview_start`; in
    a plain terminal they click it. On a remote host there is no live page:
    see [references/publishing.md](references/publishing.md).
-3. **Listen.** Start `chartroom wait <id>` with `run_in_background` so you
-   hear the person as soon as they pin a comment or pick. Without it, their
-   words arrive at their next prompt.
+3. **Listen.** Start `chartroom wait <id>` in the background
+   (`run_in_background` in Claude Code, or a low `WaitMsBeforeAsync` in agy's
+   `run_command`) so you hear the person as soon as they pin a comment or
+   pick. Without it, their words arrive at their next prompt.
 4. **Answer in the thread** with `chartroom reply <id> <t#> "<text>"`, then
    revise: write the changed panes and `add` them as the next version. Keep
    the ids people pinned on (`id="pay"`) so their pins follow into the new
@@ -98,6 +100,7 @@ chartroom resolve|reopen <id> <t#> [text] chartroom status <id> <exploring|chose
 chartroom list | show <id>                chartroom share [on|off|status]
 chartroom export <id>                     chartroom link <id> <url> [--version N]
 chartroom pull <id> <rows>                chartroom serve [--status|--stop]   chartroom doctor
+chartroom setup                           chartroom engine
 ```
 
 Every verb takes `--json`. A pane is `FILE.html`, `KEY=FILE.html` or

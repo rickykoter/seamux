@@ -27,11 +27,11 @@ change in a later step, with a fallback for the old name
 | plugin | what it does | runs on | adopt |
 |---|---|---|---|
 | **crew** | A board in the regatta app's Dock that ranks your worktrees by which one needs you next. | macOS, with the regatta app | [guide](crew/ADOPTING.md) |
-| **deep-plan** | Turns "make a plan" into a page you review, with a short quiz. The agent can't edit until you approve each increment, and can't call an increment done until its checks pass. | anywhere Claude Code runs | [guide](deep-plan/ADOPTING.md) |
-| **restack** | Rebases a stack of branches onto a moved base and regenerates conflicting generated files instead of making you merge them. | anywhere Claude Code runs | [guide](restack/ADOPTING.md) |
-| **lookout** | Opens a diff beside the terminal, riskiest files first, with a reviewer's findings on their lines for you and the agent to talk through. A plan can make an increment wait on its review. | anywhere Claude Code runs | [guide](lookout/ADOPTING.md) |
-| **humanize** | Rewrites prose so it reads like a careful human wrote it: strips AI writing tells and untangles sentences that are hard to parse. Other regatta skills use it on the text they write. | anywhere Claude Code runs | [guide](humanize/ADOPTING.md) |
-| **chartroom** | Draws the UX mocks, architecture views and domain maps you'd otherwise ask an Artifact for, keeps them with the repo, and shows them in a studio beside the terminal, where you pin comments, flip versions and pick an option. Publishes only on your yes. | anywhere Claude Code runs | [guide](chartroom/ADOPTING.md) |
+| **deep-plan** | Turns "make a plan" into a page you review, with a short quiz. The agent can't edit until you approve each increment, and can't call an increment done until its checks pass. | Claude Code or agy | [guide](deep-plan/ADOPTING.md) |
+| **restack** | Rebases a stack of branches onto a moved base and regenerates conflicting generated files instead of making you merge them. | Claude Code or agy | [guide](restack/ADOPTING.md) |
+| **lookout** | Opens a diff beside the terminal, riskiest files first, with a reviewer's findings on their lines for you and the agent to talk through. A plan can make an increment wait on its review. | Claude Code or agy | [guide](lookout/ADOPTING.md) |
+| **humanize** | Rewrites prose so it reads like a careful human wrote it: strips AI writing tells and untangles sentences that are hard to parse. Other regatta skills use it on the text they write. | Claude Code or agy | [guide](humanize/ADOPTING.md) |
+| **chartroom** | Draws the UX mocks, architecture views and domain maps you'd otherwise ask an Artifact for, keeps them with the repo, and shows them in a studio beside the terminal, where you pin comments, flip versions and pick an option. Publishes only on your yes. | Claude Code or agy | [guide](chartroom/ADOPTING.md) |
 | **spyglass** | Inspects local video files and screen recordings by rendering one timestamped contact sheet first, then pulling full-resolution frames only at the moments that matter. Uses `ffmpeg` when installed and degrades to native macOS AVFoundation with no extra installs. | macOS (or anywhere with `ffmpeg`) | [guide](spyglass/ADOPTING.md) |
 | **bosun** | A skill for the Bosun, a read-only Claude session the regatta app keeps over your code root. It gives sitreps, answers with a source on every fact, and hands real work to a new workspace. Any other session can ask it a question. | macOS, with the regatta app on tmux | [guide](bosun/ADOPTING.md) |
 | **seamux-mods** *(optional)* | Draws deep-plan inside the terminal: a plan pane, a `go next` prompt when the gate blocks an edit, and the plan in the status line. | Claude Code 2.1.287+ | [guide](seamux-mods/ADOPTING.md) |
@@ -810,14 +810,14 @@ environment), or push anything.
 | `tmux` | the regatta app runs every session in its own tmux server | no app; crew's files install and nothing shows |
 | `cargo`, `node` + Xcode CLT | build the regatta app and its `seamux` CLI, which every crew tool and hook runs as | install refuses |
 | `python3` | crew apply's and the bash tools' JSON helpers, and the probes | install refuses |
-| Claude Code | the agents this is all for | not much point |
+| Claude Code or `agy` | at least one agent CLI to wire plugins or skills into | install refuses |
 | `gh` *(optional)* | PR and checks chips on rows | those chips stay blank |
 | `ccusage` *(optional)* | spend on rows and `/usage` | cost surfaces are absent |
 | [TypeSafe](https://typesafe.ai) key *(optional)* | judgment calls: turn-end questions, board ranking, plan citation checks | those judgments don't happen |
 | Rust (`cargo`) + Xcode command line tools *(optional)* | building the regatta app with `./install.sh --app` | no app; everything else works |
 
-deep-plan, lookout, restack, humanize and chartroom need only Claude Code and `node`;
-spyglass needs only Claude Code and `python3` (using `ffmpeg` when installed or native macOS AVFoundation);
+deep-plan, lookout, restack, humanize and chartroom need only Claude Code or `agy` and `node`;
+spyglass needs only Claude Code or `agy` and `python3` (using `ffmpeg` when installed or native macOS AVFoundation);
 the macOS and tmux rows are for crew and the app.
 
 ### Install
@@ -828,20 +828,23 @@ cd ~/code/seamux
 ./install.sh
 ```
 
-`install.sh` is a thin wrapper around `claude plugin`. It:
+`install.sh` detects `claude` and `agy` on your PATH and wires whichever are
+installed (`--no-claude` and `--no-agy` skip one). It:
 
-1. adds this checkout as the `seamux` marketplace,
-2. installs deep-plan, restack, bash-guard, lookout and crew (add `--mods`
-   for seamux-mods),
+1. for Claude Code, adds this checkout as the `seamux` marketplace and
+   installs deep-plan, restack, bash-guard, lookout, humanize, chartroom,
+   spyglass, crew and bosun (add `--mods` for seamux-mods),
+2. for `agy`, registers the selected skills in `~/.gemini/config/skills.json`
+   pointing straight at this checkout,
 3. runs each engine's `setup`, which downloads a pinned, checksum-verified
-   `mermaid.min.js` and `highlight.min.js` and puts `deep-plan`, `restack`
-   and `lookout` on your PATH,
-4. runs `crew apply`.
+   `mermaid.min.js` and `highlight.min.js` and installs `~/.local/bin` shims
+   for `deep-plan`, `restack`, `lookout` and `chartroom`,
+4. runs `crew apply` (when Claude Code and crew are installed).
 
-Because the marketplace is a folder, the plugins run straight from this
-checkout. Edit a file, run `/reload-plugins` in a session, and the change is
-live; there is no version to bump. `--github` installs the published copy
-from GitHub instead.
+Because both Claude Code's folder marketplace and `agy`'s `skills.json` point
+straight at this checkout, edits take effect without bumping a version: run
+`/reload-plugins` in Claude Code or start a new `agy` session. `--github`
+installs the published Claude plugins from GitHub instead.
 
 To install without the script, from inside Claude Code:
 
@@ -906,8 +909,9 @@ is in, so they stay on the checkout you keep.
 
 For scripted installs, `--main-repo PATH`, `--with-jira=SITE`, `--with-shortcut=SLUG`,
 `--with-github-issues` and `--with-observability=STACK` set the crew plugin's
-options, and `--no-crew`, `--no-restack`, `--no-guard`, `--no-lookout`,
-`--no-humanize`, `--no-chartroom`, `--no-spyglass` and `--no-bosun` skip plugins. bosun installs only with crew.
+options, `--no-claude` and `--no-agy` target one harness, and `--no-crew`,
+`--no-restack`, `--no-guard`, `--no-lookout`, `--no-humanize`,
+`--no-chartroom`, `--no-spyglass` and `--no-bosun` skip plugins. bosun installs only with crew.
 
 ### Without the app: Claude desktop, Orca, a terminal, the cloud
 

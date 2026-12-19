@@ -19,8 +19,8 @@ These survive a compaction; everything below them is how.
 - **Challenge the goal before anything else**, unless the human says "skip
   the challenge".
 - **Every hard-to-reverse fork goes to the human before the spec exists**, as
-  a concrete `AskUserQuestion` choice. One question per call while an ask
-  page is open.
+  a multiple-choice question (`AskUserQuestion` / `ask_question`). One question
+  per call while an ask page is open.
 - **Evidence or it is a risk.** A verifiedFact cites `path:line` you read this
   session; every existing file a deliverable names must be cited by one.
 - **No edit inside a plan root without `deep-plan go`.** The gate hook refuses
@@ -57,7 +57,7 @@ These survive a compaction; everything below them is how.
    (what should it do, and what would a good first version be?), and wait; a brief that names
    a change goes straight to the challenge. The stated goal is a claim too. Restate it in your
    own words, list the assumptions in it, and put the strongest
-   counter-position to the human as an `AskUserQuestion` ("the simpler fix is
+   counter-position to the human as a multiple-choice question ("the simpler fix is
    X", "this symptom usually means Y", "is this worth doing at all?"). A
    confirmed goal plans faster and better than an assumed one. Given a bug
    report, issue, failing PR or CI run link, run `deep-plan intake <link>`
@@ -78,7 +78,7 @@ These survive a compaction; everything below them is how.
    always asked ([adrs-contracts-risks.md](references/adrs-contracts-risks.md)). When a
    fork is about shape, placement, flow or a payload, show it on an ask page
    ([asks.md](references/asks.md)). At most one open question per turn;
-   anything with listable answers goes through `AskUserQuestion`. Write a
+   anything with listable answers goes through `AskUserQuestion` / `ask_question`. Write a
    cut fork or goal down as it is cut: a non-goal with `why` (`cant`,
    `credential` or `scope`) and a `later` line
    ([spec.md](references/spec.md#non-goals-and-deferrals)).
@@ -90,14 +90,14 @@ These survive a compaction; everything below them is how.
    that came up empty. Read the repo's `.seamux/lessons.md` too (a session hears it
    at start): a lesson whose paths the plan touches is cited by id in a
    decision or risk that says how the plan heeds it, or render warns.
-3. **Scout the uncertainty.** Fan out cheap sub-agents (Explore, or
-   haiku-tier via the Agent tool): one per low-confidence claim and one per
+3. **Scout the uncertainty.** Fan out cheap subagents (Explore/haiku via
+   `Agent`, or `invoke_subagent` with `research`): one per low-confidence claim and one per
    contract surface, to map callers, consumers and schema reach. Cap it
    there: one scout per question, results read as conclusions. What a
    scout confirms lands in `verifiedFacts` with its evidence; what stays
    unconfirmed stays in `risks` — uncertainty is never silently promoted to
    fact. A contract's `reach` is written from scouting, not memory. With
-   the Workflow tool, run them as one `deep-plan:scout` workflow (args
+   Claude Code's Workflow tool, run them as `deep-plan:scout` (args
    `{"questions": [{id, claim, kind: fact|contract|hypothesis, falsify}],
    "root": "<worktree>"}`; if the name is not found, `scriptPath` is
    `workflows/scout.js` under the root `deep-plan engine` prints). It
@@ -138,7 +138,7 @@ These survive a compaction; everything below them is how.
    [spec.md](references/spec.md); `examples/example.spec.json` is a worked
    one. `render` archives it. The prose in it (context, deliverable bodies,
    risks, decision text) is read by people, so run the `humanize` skill over
-   those strings before rendering, editing them in place with Edit rather
+   those strings before rendering, editing them in place rather
    than rewriting the file. Leave ids, `path:line` citations, check
    commands and quiz options alone: the renderer and the quiz linter measure
    those. Write a file an increment deletes as `{"path": …, "change":
@@ -298,9 +298,9 @@ string from the engine.
 
 ## The gate
 
-`hooks/gate.sh` is a PreToolUse hook on `Edit|Write|MultiEdit|NotebookEdit|Bash`
-(shipped in the plugin's `hooks/hooks.json`). Hard deny: exit 2 with the
-reason; one `go` authorizes a whole increment.
+`hooks/gate.sh` is Claude Code's PreToolUse hook (in `hooks/hooks.json`); in
+agy, obey the same rule yourself. Hard deny: exit 2 with the reason; one `go`
+authorizes a whole increment.
 
 - Only paths **inside a tracked plan's root** are ever gated.
 - Reads, greps, status commands and test runs always pass. Bash mutation is a

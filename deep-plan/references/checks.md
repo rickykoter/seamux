@@ -39,7 +39,7 @@ an increment nothing executable or observable can prove (docs only), and
 says why.
 
 **Then ask which increments deserve a lookout review**, and whether the
-full delivery does: one `AskUserQuestion` with `multiSelect` over the
+full delivery does: one multiple-choice question (`AskUserQuestion` with `multiSelect` or `ask_question` with `is_multi_select`) over the
 increments (each option the increment's title and what it touches), and
 one with the delivery as a yes or no — a review of every increment's
 work together, after the last one, that the plan cannot close without.
@@ -428,8 +428,8 @@ check and what it runs.
   lookout prompt <slug>-inc<n>`: then spawn one fresh reviewer subagent
   whose prompt is that command's output, and run the check again. On a
   panel plan it ends with `review: run the review panel — /lookout:review
-  <slug>-inc<n>`: run the Workflow tool with the name and args it prints
-  (lookout's skill says how, and what to do without the tool)
+  <slug>-inc<n>`: run Claude Code's Workflow tool with the name and args it prints
+  (lookout's skill says how, and what to do without it, including in agy)
   (`deep-plan review <slug> <n>` opens it by hand). Its base is the start
   sha `go` recorded; an increment authorized before go recorded one has
   none, and `review`, `diff` and `deliver` then take `--base <sha>`, which

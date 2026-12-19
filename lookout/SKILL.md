@@ -6,9 +6,9 @@ description: Reviews a diff in a browser pane beside the terminal — a branch a
 # lookout
 
 A review is a source, the diff it yields, and (later) what you and the human
-say about it. `lookout` is on the Bash tool's PATH from the plugin's `bin/`
-while the plugin is enabled; `lookout setup` adds a `~/.local/bin/lookout`
-shim for the human's own shell and fetches the pinned highlight.js.
+say about it. `lookout` is on PATH from the plugin's `bin/` (Claude Code) or
+`~/.local/bin/lookout` (`lookout setup`, which installs the shim for shells
+and agy and fetches the pinned highlight.js).
 
 ## Must hold
 
@@ -67,7 +67,8 @@ The findings come from ONE fresh subagent, not from you: reviewing your own
 change in the context that wrote it reads your intent instead of the code.
 
 1. `lookout open …` (above). Note the id it prints.
-2. Spawn a subagent (the Agent tool, general-purpose) whose prompt is the
+2. Spawn a fresh subagent (Claude Code's `Agent` tool, general-purpose, or
+   agy's `invoke_subagent` with `self`) whose prompt is the
    exact output of `lookout prompt <id>`. The brief carries the patch path,
    how to read whole files, the files riskiest first, lookout's groups, the
    rubric, the severities and the JSON schema, and tells the subagent to run
@@ -103,15 +104,16 @@ change in the context that wrote it reads your intent instead of the code.
 
    **When `lookout open` names the review panel** (the review was opened
    with `--reviewer panel`, from a plan's `review.reviewer` or the repo's
-   `.seamux/lookout.json`), run the Workflow tool instead of the subagent:
-   name `lookout:review`, args `{"reviews": ["<id>"], "ingest": "agent"}`.
+   `.seamux/lookout.json`), run Claude Code's Workflow tool instead of the
+   subagent: name `lookout:review`, args `{"reviews": ["<id>"], "ingest": "agent"}`.
    A lead runs the brief above, three finders each take one dimension, a
    skeptic tries to refute each blocker or major, and a last fresh agent
    saves the result. When the notes carry assumptions, a fresh agent then
    runs the claims check. Each agent prints its own brief, so pass nothing else.
    If the name is not found, pass `scriptPath`: `workflows/review.js` under
-   the root `lookout engine` prints. With no Workflow tool, brief one
-   subagent as above. Tell the human what the run's `dropped` lists (the
+   the root `lookout engine` prints. Without Claude Code's Workflow tool
+   (including agy, whose `run_workflow` runs Python), brief one subagent as
+   above. Tell the human what the run's `dropped` lists (the
    findings a skeptic refuted, with why) and what `unsure` lists (the ones
    it could not settle, kept as PLAUSIBLE for the human to judge).
 3. **The claims check.** When `lookout gate <id>` exits 4, the reviewer's

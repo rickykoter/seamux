@@ -91,7 +91,7 @@ schema, API, method-signature, event, or config surface the plan creates or
 changes shape on.
 
 1. **Interrogation-time sign-off.** Every contract fork reaches the human as
-   an `AskUserQuestion` during interrogation — before the spec exists. The
+   a multiple-choice question (`AskUserQuestion` / `ask_question`) during interrogation — before the spec exists. The
    entry's `decisionRef` must name the decision that came out of it; the
    renderer refuses a contract owned by no decision.
 2. **Reach is scouted, never assumed.** The `reach` field records who
