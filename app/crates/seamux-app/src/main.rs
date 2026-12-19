@@ -133,6 +133,22 @@ macro_rules! handlers {
             crate::wake_app::wake_plans,
             crate::wake_app::wake_charts,
             crate::wake_app::wake_open,
+            crate::voyage_app::voyage_list,
+            crate::voyage_app::voyage_show,
+            crate::voyage_app::voyage_new,
+            crate::voyage_app::voyage_add,
+            crate::voyage_app::voyage_unadd,
+            crate::voyage_app::voyage_remove,
+            crate::voyage_app::voyage_restore,
+            crate::voyage_app::voyage_feed,
+            crate::voyage_app::voyage_unfeed,
+            crate::voyage_app::voyage_unmake,
+            crate::voyage_app::voyage_export_preview,
+            crate::voyage_app::voyage_export,
+            crate::voyage_app::voyage_threads,
+            crate::voyage_app::voyage_pull,
+            crate::voyage_app::voyage_reply,
+            crate::voyage_app::voyage_workspaces,
             crate::wake_app::wake_keep,
             crate::wake_app::wake_publish,
             crate::wake_app::home_dir,
@@ -218,6 +234,7 @@ mod stop_app;
 mod sync_watch;
 mod tuck_app;
 mod views_app;
+mod voyage_app;
 mod wake_app;
 mod wall_app;
 

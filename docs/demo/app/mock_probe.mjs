@@ -102,6 +102,8 @@ export const VIEWS = {
   wakeprs: { go: wakeUp, shows: ".dockview .sheet .sheet-wake :is(.w-shelf.prs, .w-prs)" },
   // coupons-api's Claude runs its dev server in the background.
   bgshells: { go: (p) => pickRow(p, "api"), shows: ".dockview .bg-summary" },
+  // The demo voyage's failing scenario: drawn only once voyage_show answered.
+  voyages: { go: (p) => tab(p, "Voyages"), shows: "#voyages .vy-sc.fail .vy-fail" },
   lookout: { go: (p) => tab(p, "Lookout"), shows: ".review .r-stage-chip, .r-side .r-stage-chip" },
   // A contact's row in the card: drawn only once a frame has workspaces in it.
   radar: { go: (p) => tab(p, "Radar"), shows: ".radar-card .radar-name" },

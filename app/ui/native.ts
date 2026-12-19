@@ -5,6 +5,7 @@
 // TermSlot puts it where a pane is tmux-backed. Any other pane is "plain":
 // the slot draws nothing, and the sheet says why.
 import { nearAttend } from "./tiles";
+import { say } from "./tuck";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -1495,6 +1496,7 @@ export class TermSlot {
   private makeChat(): void {
     const view = new ChatView();
     view.onNote = (m) => this.onNote(m);
+    view.onUndoable = (text, undo) => say(text, { label: "Undo", run: () => void undo().then((m) => say(m), (e) => say(`Couldn't undo: ${String(e)}`, undefined, true)) });
     view.onTerminal = (command) => this.onHandover(command);
     view.onShell = () => this.openShell();
     // ⌘J in the chat, as in a terminal: the shell under it, shown or hidden

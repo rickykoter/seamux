@@ -4,14 +4,15 @@
 // chat_attach; chat_model.ts makes the state they describe, and this file
 // draws it. The Sheet mounts it in the pane's TermSlot (native.ts) when the
 // pane's Tile has view "chat".
-import { follow, invoke, stream } from "./chat_transport";
+import { follow, invoke, stream, transport } from "./chat_transport";
+import { feedSaid, findVoyage, listNote, type Listed } from "./voyages_model";
 import { linkChip, loadRefSites, refCards, refsInto, setRefRepo, watchCodePath } from "./chat_refchip";
 import { mdBlocks, type Block, type Span } from "./bosun_model";
 import "./chat.css";
 import {
   stableCut, textEdit, keyedDiff, toolShape, cardShape, nextPinned, REPIN_GAP, type CardShape, type Question,
   apply, contextGauge, oldRelay, settled, clipOutput, composerKey, endText, infoTone, infoLabel, tokens, permissionChoices, denyResponse, oldestWaiting, pinnedWaiting, waitingPosition, answeredCount, questionsOf, questionResponse,
-  hookParts, hookGroups, answerWords, answerPicks, refusedHook, slashMatches, slashRoute, BTW, modeName, modelName, pillModes, PILL_MODELS, type Choice, type SlashItem, fresh, heldLine, queueCount, noteText, toolDiff, toolState, toolSummary,
+  hookParts, hookGroups, answerWords, answerPicks, refusedHook, slashMatches, slashRoute, BTW, VOYAGE, modeName, modelName, pillModes, PILL_MODELS, type Choice, type SlashItem, fresh, heldLine, queueCount, noteText, toolDiff, toolState, toolSummary,
   groupTurns, activitySummary, isEmptyThinking, busyWord, rawName, type ActivitySummary, type Turn,
   type Chat, type Ev, type ExtItem, type Item, type Line, type Tool,
 } from "./chat_model";
@@ -523,6 +524,10 @@ export class ChatView {
   el = el("div", "chat-view");
   /** Something to say outside the feed (a refusal, a failed send). */
   onNote: (m: string) => void = () => {};
+  /** Something the chat did that can be undone: say `text` with an Undo
+   *  that runs `undo` (which answers what to say after). The app's pane
+   *  shows it as a toast; a page without one just says nothing more. */
+  onUndoable: (text: string, undo: () => Promise<string>) => void = () => {};
   /** Asked to run slash command `command` in a terminal: the pane swaps to
    *  one on this session, which runs it, and comes back on Back to chat. */
   onTerminal: (command: string) => void = () => {};
@@ -3051,7 +3056,8 @@ export class ChatView {
   private drawSlash(): void {
     const found = !this.cmdMode && (document.activeElement === this.box || this.slash) ? slashMatches(this.c, this.box.value) : null;
     // A share's guest has no Bosun to ask: its /btw goes to Claude.
-    const items = found && !this.aside.available() ? found.filter((s) => s !== BTW) : found;
+    // Nor are a guest's voyages its own: /voyage is the app's.
+    const items = found && !this.aside.available() ? found.filter((s) => s !== BTW && s !== VOYAGE) : found;
     if (!items || !items.length) {
       this.slash = null;
       this.slashEl.hidden = true;
@@ -3559,6 +3565,49 @@ export class ChatView {
     this.box.style.height = `${Math.min(this.box.scrollHeight, 200)}px`;
   }
 
+  /** /voyage: with a name, this chat's session feeds that voyage (made if
+   *  the name is new), and the toast offers Undo; with none, the voyages are
+   *  listed in a note. */
+  private async voyageCmd(name: string, text: string): Promise<void> {
+    const clear = () => {
+      if (this.box.value === text) this.box.value = "";
+      this.grow();
+    };
+    try {
+      const list = await invoke<Listed[]>("voyage_list");
+      if (!name) {
+        clear();
+        return this.onNote(listNote(list));
+      }
+      const session = this.c.session ?? "";
+      if (!session) return this.onNote("/voyage needs this chat's session: send a first prompt, then try again.");
+      const had = findVoyage(list, name);
+      const v = had ?? (await invoke<Listed>("voyage_new", { title: name }));
+      let f: { new: boolean; since: string; stopped: string | null };
+      try {
+        f = await invoke<{ new: boolean; since: string; stopped: string | null }>("voyage_feed", { slug: v.slug, kind: "session", value: session });
+      } catch (e) {
+        // A voyage made only for this feed is no use without it.
+        if (!had) await invoke("voyage_unmake", { slug: v.slug }).catch(() => undefined);
+        throw e;
+      }
+      clear();
+      const said = feedSaid(v.title, !had, f.new);
+      this.onNote(said);
+      // Undo where it happened: the app's toast (onUndoable) offers it.
+      if (!had) this.onUndoable(said, async () => {
+        await invoke("voyage_unmake", { slug: v.slug, feedKind: "session", feedValue: session });
+        return `Undone: ${v.title} is gone`;
+      });
+      else if (f.new) this.onUndoable(said, async () => {
+        await invoke("voyage_unfeed", { slug: v.slug, kind: "session", value: session, since: f.since, stopped: f.stopped });
+        return `Undone: this chat no longer feeds ${v.title}`;
+      });
+    } catch (e) {
+      this.onNote(`/voyage: ${String(e)}`);
+    }
+  }
+
   private async send(): Promise<void> {
     if (this.cmdMode) return this.runCmd();
     const text = this.box.value;
@@ -3591,6 +3640,11 @@ export class ChatView {
       }
       this.sending = false;
       this.drawDock();
+      return;
+    }
+    if (route.kind === "voyage" && transport().kind === "app") {
+      // Never Claude's: the app ties this chat's session to a voyage.
+      void this.voyageCmd(route.args, text);
       return;
     }
     if (route.kind === "pill") {

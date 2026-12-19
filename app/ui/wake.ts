@@ -4,6 +4,8 @@ import type { Sheet, Shown } from "./sheet";
 import { openElsewhere } from "./panelinks";
 import { flagOf, nearAttend } from "./tiles";
 import { dotsMenu, type MenuItem, type TuckRow } from "./tuck";
+import { pickVoyage } from "./voyages";
+import { ADDABLE } from "./voyages_model";
 import { fileUrl, mediaOf, PREVIEW, previewable, thumbUrl, Viewer } from "./wakeview";
 import { age, badgeOf, byUrl, groupOf, type Group, type Pr } from "./prs";
 import { chipFor, readLandings, type Landing, type PrRow } from "./release";
@@ -310,6 +312,7 @@ export class Wake {
         ["Enter", "preview a picture, video or page; open the rest (⌘ opens it outside the Wake)"],
         ["Space", "the whole prompt of its turn; again to hide it"],
         ["⇧K", "keep a file at risk"],
+        ["⇧V", "add it to a voyage"],
         ["s", "a plan's scenarios"],
         ["c", "copy the path (a pull request's link)"],
         ["r", "copy the resume command"],
@@ -1234,6 +1237,8 @@ export class Wake {
     }
     chip("Review", "", "the plan's review page and quiz", "review");
     chip("Markdown", "", "the plan as markdown", "md");
+    // Into a voyage: the plan, with its scenario verdicts.
+    acts.append(this.voyageChip(key, r, "add this plan, with its scenario verdicts, to a voyage (⇧V)"));
     d.append(acts);
     d.addEventListener("click", (e) => {
       this.selectKey(key);
@@ -1280,6 +1285,7 @@ export class Wake {
       chip("Studio", "the chart's studio, in the Dock: compare, comment, pick", "studio");
       if (c?.published || r.url) chip("Published", "its latest page on claude.ai, in the browser", "published");
       chip("Folder", "its folder, in Finder", "folder");
+      acts.append(this.voyageChip(key, r, "add this chart to a voyage (⇧V)"));
       d.append(acts);
     }
     d.addEventListener("click", (e) => {
@@ -1836,6 +1842,7 @@ ${p.url}`;
     if (r.publishable && primary !== publish) items.push(publish);
     if (r.path) items.push({ label: "copy path", hint: "c", run: () => void this.copy(r.path, "the path") });
     if (r.session_id) items.push({ label: "copy resume", hint: "r", run: () => void this.copy(resumeCmd(r), "the resume command") });
+    if (ADDABLE.has(r.kind)) items.push({ label: "Add to voyage", hint: "⇧V", title: "group it with other work in a voyage (the Voyages tab, ⌘2)", run: (_e, b) => this.addToVoyage(r, b.closest(".tuck-wrap")?.querySelector<HTMLElement>(".tuck-btn") ?? b) });
     if (items.length) acts.append(dotsMenu(`${title}: more`, items));
     // A group of one whose caption was dropped: its time at the row's end.
     if (tail) li.append(tail);
@@ -1850,6 +1857,31 @@ ${p.url}`;
       if (this.openable(r)) void this.open(r, "", e);
     });
     return li;
+  }
+
+  /** A card's "Add to voyage" chip: picks the card, then opens the picker by it. */
+  private voyageChip(key: string, r: Row, title: string): HTMLButtonElement {
+    const b = button("Add to voyage", "w-chip");
+    b.title = title;
+    b.addEventListener("click", (e) => {
+      e.stopPropagation();
+      this.selectKey(key);
+      this.addToVoyage(r, b);
+    });
+    return b;
+  }
+
+  /** Add row `r` to a voyage through the picker, which sits by `at`. */
+  private addToVoyage(r: Row, at?: HTMLElement | null): void {
+    void pickVoyage({ id: r.id, title: r.title || r.locator, kind: r.kind, session_id: r.session_id }, "wake", at);
+  }
+
+  /** The row ⇧V adds: the picked row when a voyage holds its kind, or a
+   *  review card's own row (the Reviews shelf shows lookout's reviews). */
+  private voyageRow(key: string | null, r: Row | undefined): Row | undefined {
+    if (r) return ADDABLE.has(r.kind) ? r : undefined;
+    const rv = key?.startsWith("review:") ? key.slice("review:".length) : "";
+    return rv ? this.data.rows.find((x) => x.kind === "review" && x.locator === rv) : undefined;
   }
 
   /** Whether the row has anything to open: a gone file has nothing, unless a URL or commit stands in. */
@@ -2063,6 +2095,14 @@ ${p.url}`;
           this.list.querySelector<HTMLElement>(".sel[data-key]")?.scrollIntoView({ block: "nearest" });
         }
         break;
+      // ⇧V: the picked row into a voyage (plain v is the preview's layout).
+      case "V": {
+        const vr = this.voyageRow(this.selKey, r);
+        if (vr) this.addToVoyage(vr, this.list.querySelector<HTMLElement>(".sel[data-key]"));
+        else if (this.selKey?.startsWith("review:")) this.toast("this review has no Wake row yet; its card can't join a voyage until lookout records it");
+        else this.toast(act ? "only an artifact, chart, plan or review joins a voyage" : "pick something first: j");
+        break;
+      }
       case "K":
         if (!act) this.toast("pick something first: j");
         else if (r?.state === "risk") void this.keep(r);

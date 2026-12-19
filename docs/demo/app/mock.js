@@ -33,7 +33,7 @@
 // window.__seamuxDemo.opened lists what the app asked to open elsewhere
 // (open_url, open_in_editor, open_away).
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
-import { QUESTION, HOME, REPO, TREES, GH, WORKSPACES, byKey, treeOf, HELD_UI, HELD_DOCS, boardCast } from "./world.mjs";
+import { QUESTION, HOME, REPO, TREES, GH, WORKSPACES, byKey, treeOf, HELD_UI, HELD_DOCS, VOYAGES, boardCast } from "./world.mjs";
 import { FakeClaude } from "./scrollclaude.mjs";
 // A chat pane's events, as crew-core's chat::model made them from recorded
 // claude sessions (app/crates/crew-core/tests/fixtures/chat): the chat
@@ -583,6 +583,116 @@ function wakeRows() {
     .sort((a, b) => b._at - a._at);
 }
 const strip = ({ _ws, _at, ...r }) => r;
+
+// The Voyages tab (voyage_app.rs over crew_store::voyage), from the world's
+// VOYAGES: a feed brings its workspace's (or session's) rows of the four
+// kinds, a removed row stays out, and a kept item shows from its snapshot.
+const VOYAGE_KINDS = ["artifact", "chart", "plan", "review"];
+// demo-coupons' last full verdict, as voyage_app.rs scenarios_in reads it
+// (the titles and scores wake_plans gives, with each check's label).
+const VOYAGE_SCENARIOS = {
+  "demo-coupons": {
+    at: iso(ago(25)), pass: false, full: true, threshold: 0.8,
+    items: [
+      { id: "s1", title: "A valid code takes money off the total", score: 1, pass: true, met: 4, of: 4, failing: [], reason: "", video: true, shots: 3 },
+      { id: "s2", title: "An expired code says it expired", score: 1, pass: true, met: 3, of: 3, failing: [], reason: "", video: true, shots: 2 },
+      { id: "s3", title: "Codes match whatever their case", score: 1, pass: true, met: 3, of: 3, failing: [], reason: "", video: false, shots: 2 },
+      { id: "s4", title: "A percent-off code rounds the total down", score: 0.4, pass: false, met: 3, of: 4,
+        failing: [{ label: "The total rounds down to the cent", cause: "" }],
+        reason: "SPRING25 on $19.99 shows $14.9925, not $14.99", video: true, shots: 4 },
+      { id: "s5", title: "A second code replaces the first", score: 1, pass: true, met: 3, of: 3, failing: [], reason: "", video: true, shots: 1 },
+      { id: "s6", title: "Removing the code restores the total", score: 1, pass: true, met: 3, of: 3, failing: [], reason: "", video: false, shots: 1 },
+    ],
+  },
+};
+// The voyages as crew_store::voyage keeps them, made from the world's
+// VOYAGES on first use and changed by the voyage_* commands: items keep
+// their ids, a removed one stays (removed_at) so a feed never brings it
+// back, and a feed brings its rows in at each read.
+let voyNext = 1;
+const voyages = new Map();
+// Threads pulled from each voyage's page, by slug.
+const voyThreads = new Map();
+const voyKey = (r) => `${r.ws}|${r.kind}|${r.locator || r.url}`;
+function voyItem(r, source, at, more = {}) {
+  return {
+    id: voyNext++, row_id: r.id ?? null, ws: r.ws, kind: r.kind, locator: r.locator || r.url, title: r.title,
+    path: r.path ?? "", url: r.url ?? "", sha: "", was_path: "", repo: "", branch: r.branch ?? "", session_id: r.session_id ?? "",
+    prompt: r.prompt ?? "", created_at: r.created_at, updated_at: r.created_at, source, added_at: at,
+    removed_at: null, gone: false, kept_at: null, ...more,
+  };
+}
+function voyInit() {
+  if (voyages.size) return;
+  const rows = wakeRows();
+  for (const v of VOYAGES) {
+    const feeds = v.feeds.filter((f) => byKey[f.key]).map((f, i) => ({ id: i + 1, kind: f.kind, value: f.kind === "session" ? SESS[f.key] : treeOf(byKey[f.key]), started_at: iso(ago(f.min)), stopped_at: null }));
+    const items = [];
+    for (const h of v.hand) {
+      const r = rows.find((x) => x.id === h.row);
+      if (r) items.push(voyItem(r, h.source, iso(ago(h.min))));
+    }
+    for (const k of v.kept) {
+      const w = byKey[k.key];
+      items.push(voyItem({ id: null, ws: w ? treeOf(w) : "", kind: k.kind, locator: k.locator, title: k.title, url: k.locator, created_at: iso(ago(k.min)), branch: w?.branch ?? "", session_id: SESS[k.key] ?? "" },
+        k.source, iso(ago(k.min)), { gone: true }));
+    }
+    // Brought by a feed and taken out by the person: kept, marked removed.
+    for (const id of v.removed) {
+      const r = rows.find((x) => x.id === id);
+      const f = feeds[0];
+      if (r && f) items.push(voyItem(r, `feed:${f.kind}:${f.value}`, f.started_at, { removed_at: iso(ago(30)) }));
+    }
+    voyages.set(v.slug, { slug: v.slug, title: v.title, about: v.about, created_at: iso(ago(v.createdMin)), updated_at: iso(ago(v.createdMin)), hub_url: "", exported_at: null, feeds, items });
+  }
+}
+function voyNeed(slug) {
+  voyInit();
+  const v = voyages.get(slug);
+  if (!v) throw `no voyage '${slug}'`;
+  return v;
+}
+const voyTouch = (v) => (v.updated_at = iso(Date.now()));
+/** A feed's rows the voyage has not seen join it. */
+function voySync(v) {
+  const rows = wakeRows().filter((r) => VOYAGE_KINDS.includes(r.kind)).reverse();
+  const have = new Set(v.items.map(voyKey));
+  for (const f of v.feeds.filter((x) => !x.stopped_at)) {
+    for (const r of rows.filter((x) => (f.kind === "session" ? x.session_id === f.value : x.ws === f.value))) {
+      if (have.has(voyKey(r))) continue;
+      have.add(voyKey(r));
+      v.items.push(voyItem(r, `feed:${f.kind}:${f.value}`, f.started_at));
+    }
+  }
+}
+function voyEnrich(it) {
+  const out = { ...it };
+  if (out.kind === "plan" && VOYAGE_SCENARIOS[out.locator]) out.scenarios = VOYAGE_SCENARIOS[out.locator];
+  if (out.kind === "chart") {
+    const c = CHARTS[(out.path || "").split("/").pop()];
+    if (c) out.chart = { status: c.status, decision: c.decision, chosen: c.chosen?.label ?? null, versions: c.versions };
+  }
+  return out;
+}
+function voyShow(v) {
+  voySync(v);
+  const items = v.items.filter((i) => !i.removed_at).sort((a, b) => (a.added_at < b.added_at ? -1 : a.added_at > b.added_at ? 1 : a.id - b.id)).map(voyEnrich);
+  const { feeds, items: _all, ...meta } = v;
+  return { ...meta, feeds: feeds.map((f) => ({ ...f })), items };
+}
+function voySlug(title) {
+  let s = "";
+  for (const c of title.toLowerCase()) s += /[a-z0-9]/.test(c) ? c : s && !s.endsWith("-") ? "-" : "";
+  s = s.replace(/-+$/, "").slice(0, 48).replace(/-+$/, "") || "voyage";
+  let out = s, n = 2;
+  while (voyages.has(out)) out = `${s}-${n++}`;
+  return out;
+}
+const voyItemOf = (v, id) => {
+  const it = v.items.find((i) => i.id === id);
+  if (!it) throw `no item ${id} in this voyage`;
+  return it;
+};
 
 // How far ?chat=plan's story has played, as views.rs would see it: 0 none,
 // 1 deep-plan started, 2 rendered (the plan at its alignment check), 3 its
@@ -3051,6 +3161,174 @@ const handlers = {
     const id = p.split("/").pop();
     return CHARTS[id] ? { path: p, room: "r1", id, ...CHARTS[id] } : null;
   }).filter(Boolean),
+  // A file dropped or pasted on the chat (chat_app.rs chat_read_images): the
+  // demo reads no disk, so each path says so as the app says an unreadable one.
+  chat_read_images: ({ paths }) => (paths ?? []).map((p) => ({ kind: "error", name: String(p).split("/").pop() ?? "", error: "the demo reads no files from disk" })),
+  voyage_list: () => {
+    voyInit();
+    return [...voyages.values()].map((v) => {
+      voySync(v);
+      return { slug: v.slug, title: v.title, about: v.about, created_at: v.created_at, updated_at: v.updated_at, hub_url: v.hub_url, exported_at: v.exported_at,
+        items: v.items.filter((i) => !i.removed_at).length, feeds: v.feeds.filter((f) => !f.stopped_at).length };
+    }).sort((a, b) => (a.updated_at < b.updated_at ? 1 : a.updated_at > b.updated_at ? -1 : 0));
+  },
+  voyage_show: ({ slug }) => voyShow(voyNeed(slug)),
+  voyage_new: ({ title, about, feedKind, feedValue }) => {
+    voyInit();
+    const t = String(title ?? "").trim();
+    if (!t) throw "a voyage needs a title";
+    if (feedKind && !["session", "workspace"].includes(feedKind)) throw `a feed is a session or a workspace, not '${feedKind}'`;
+    const now = iso(Date.now());
+    const v = { slug: voySlug(t), title: t, about: String(about ?? "").trim(), created_at: now, updated_at: now, hub_url: "", exported_at: null, feeds: [], items: [] };
+    if (feedKind && String(feedValue ?? "").trim()) v.feeds.push({ id: 1, kind: feedKind, value: String(feedValue).trim().replace(/\/+$/, ""), started_at: now, stopped_at: null });
+    voyages.set(v.slug, v);
+    return voyShow(v);
+  },
+  voyage_add: ({ slug, rowId, source }) => {
+    const v = voyNeed(slug);
+    const r = wakeRows().find((x) => x.id === rowId);
+    if (!r) throw `no row ${rowId} in the store`;
+    if (!VOYAGE_KINDS.includes(r.kind)) throw `a voyage holds artifacts, charts, plans and reviews, not '${r.kind}'`;
+    const src = ["wake", "chat", "tab"].includes(source) ? source : "app";
+    const had = v.items.find((i) => voyKey(i) === voyKey(r));
+    const now = iso(Date.now());
+    let out;
+    if (!had) {
+      const it = voyItem(r, src, now);
+      v.items.push(it);
+      out = { item: voyEnrich(it), new: true, restored: false };
+    } else if (had.removed_at) {
+      Object.assign(had, { removed_at: null, source: src, added_at: now });
+      out = { item: voyEnrich(had), new: false, restored: true };
+    } else out = { item: voyEnrich(had), new: false, restored: false };
+    if (out.new || out.restored) voyTouch(v);
+    return out;
+  },
+  voyage_unadd: ({ slug, itemId, restored }) => {
+    const v = voyNeed(slug);
+    const it = voyItemOf(v, itemId);
+    if (restored) it.removed_at = iso(Date.now());
+    else v.items = v.items.filter((i) => i !== it);
+    voyTouch(v);
+    return null;
+  },
+  voyage_remove: ({ slug, itemId }) => {
+    const v = voyNeed(slug);
+    const it = voyItemOf(v, itemId);
+    if (!it.removed_at) {
+      it.removed_at = iso(Date.now());
+      voyTouch(v);
+    }
+    return voyEnrich(it);
+  },
+  voyage_restore: ({ slug, itemId }) => {
+    const v = voyNeed(slug);
+    const it = voyItemOf(v, itemId);
+    if (it.removed_at) {
+      it.removed_at = null;
+      voyTouch(v);
+    }
+    return voyEnrich(it);
+  },
+  voyage_feed: ({ slug, kind, value }) => {
+    const v = voyNeed(slug);
+    if (!["session", "workspace"].includes(kind)) throw `a feed is a session or a workspace, not '${kind}'`;
+    const val = String(value ?? "").trim().replace(/\/+$/, "");
+    if (!val) throw "a feed needs a session id or a workspace directory";
+    let f = v.feeds.find((x) => x.kind === kind && x.value === val);
+    const fresh = !f || !!f.stopped_at;
+    const since = iso(Date.now());
+    const stopped = f?.stopped_at ?? null;
+    if (!f) {
+      f = { id: v.feeds.length + 1, kind, value: val, started_at: iso(Date.now()), stopped_at: null };
+      v.feeds.push(f);
+    } else f.stopped_at = null;
+    voyTouch(v);
+    return { feed: { ...f }, new: fresh, since, stopped };
+  },
+  // crew_store::voyage::forget_feed: what the feed brought since goes; a
+  // feed that ran before goes back to its old stop.
+  voyage_unfeed: ({ slug, kind, value, since, stopped }) => {
+    const v = voyNeed(slug);
+    const val = String(value ?? "").trim().replace(/\/+$/, "");
+    v.items = v.items.filter((i) => !(i.source === `feed:${kind}:${val}` && i.added_at >= since));
+    v.feeds = v.feeds.filter((x) => !(x.kind === kind && x.value === val && x.started_at >= since));
+    for (const x of v.feeds) if (x.kind === kind && x.value === val && !x.stopped_at) x.stopped_at = stopped ?? since;
+    voyTouch(v);
+    return null;
+  },
+  // crew_store::voyage::unmake: refused once the voyage holds more than
+  // the making's own item and feed.
+  voyage_unmake: ({ slug, itemId, feedKind, feedValue }) => {
+    const v = voyNeed(slug);
+    const hand = v.items.some((i) => !i.source.startsWith("feed:") && i.id !== itemId);
+    const other = v.feeds.some((x) => !(x.kind === feedKind && x.value === String(feedValue ?? "").trim().replace(/\/+$/, "")));
+    if (hand || other) throw `${v.title} holds more than it was made with; remove those first`;
+    voyages.delete(slug);
+    return null;
+  },
+  // voyage_app.rs voyage_export_preview: what an export would send, from
+  // each plan's kept shots and recordings (a demo size for each).
+  voyage_export_preview: ({ slug }) => {
+    const v = voyShow(voyNeed(slug));
+    const media = [];
+    for (const it of v.items.filter((i) => i.kind === "plan")) {
+      for (const sc of it.scenarios?.items ?? []) {
+        for (let n = 1; n <= sc.shots; n++) media.push({ name: `${it.locator}/${sc.id}/shots/${n}.png`, bytes: 180_000 + n * 9_000, video: false });
+        if (sc.video) media.push({ name: `${it.locator}/${sc.id}/walkthrough.webm`, bytes: 2_400_000, video: true });
+      }
+    }
+    // One recording past the Artifact tool's 15 MB cap stays behind.
+    const big = media.findIndex((m) => m.video);
+    const kept = big >= 0 ? [`${media[big].name.split("/")[0]} ${media[big].name.split("/")[1]}: walkthrough.webm (22.4 MB), kept on the owner's machine`] : [];
+    if (big >= 0) media.splice(big, 1);
+    return { title: v.title, url: v.hub_url, items: v.items.length, media, kept, bytes: media.reduce((n, m) => n + m.bytes, 46_000), key: `${slug}:${v.items.length}:${media.length}` };
+  },
+  // voyage_export: the page written and a terminal publishing it; the URL
+  // lands a moment later, as the index would find it.
+  voyage_export: ({ slug, key }) => {
+    const v = voyNeed(slug);
+    const sh = voyShow(v);
+    if (key !== `${slug}:${sh.items.length}:${handlers.voyage_export_preview({ slug }).media.length}`) throw "the voyage changed since you looked; press Export again to see what would be sent";
+    v.exported_at = iso(Date.now());
+    setTimeout(() => { v.hub_url ||= `https://claude.ai/artifact/demo-${slug}`; }, 2500);
+    return { said: `publishing ${v.title} in a terminal; the URL lands here when it finishes`, media: 0, kept: 0 };
+  },
+  // Comments on the hub page (voyage_app.rs voyage_pull, through a guarded
+  // claude run): two threads come back at the first pull, one sent to
+  // Claude so a reply can land on it; a reply shows on the page as Claude.
+  voyage_threads: ({ slug }) => (voyThreads.get(slug) ?? []).map((t) => ({ ...t, comments: t.comments.map((c) => ({ ...c })) })),
+  voyage_pull: ({ slug }) => {
+    const v = voyNeed(slug);
+    if (!v.hub_url) throw "this voyage has no page on claude.ai yet: export it first";
+    const had = voyThreads.get(slug);
+    const at = iso(Date.now());
+    let fresh = 0;
+    if (!had) {
+      voyThreads.set(slug, [
+        { id: "8f1c2d3e-0000-4000-8000-000000000001", anchor: "Proof", activated: true, resolved: false, new: 1, reply: "", reply_sent_at: null,
+          comments: [{ id: "c1", author: "Dana", at: iso(ago(6)), body: "@claude s4 still fails on rounding. Is a fix in this release?" }] },
+        { id: "8f1c2d3e-0000-4000-8000-000000000002", anchor: "Decisions", activated: false, resolved: false, new: 1, reply: "", reply_sent_at: null,
+          comments: [{ id: "c2", author: "Lee", at: iso(ago(3)), body: "Inline field looks right. <b>Ship it</b> once s4 passes." }] },
+      ]);
+      fresh = 2;
+    } else for (const t of had) t.new = 0;
+    v.pulled_at = at;
+    return { new: fresh, threads: handlers.voyage_threads({ slug }) };
+  },
+  voyage_reply: ({ slug, thread, text }) => {
+    const v = voyNeed(slug);
+    const t = (voyThreads.get(slug) ?? []).find((x) => x.id === thread);
+    if (!t) throw `no thread ${thread} on this voyage's page`;
+    if (!t.activated) throw "Claude can answer only a thread someone sent to Claude on claude.ai; reply there yourself, or ask them to send it";
+    const body = String(text ?? "").trim();
+    if (!body || body.length > 4000) throw "a reply is 1 to 4000 characters";
+    t.reply = body;
+    t.reply_sent_at = iso(Date.now());
+    voyTouch(v);
+    return { posted: true };
+  },
+  voyage_workspaces: () => ws.map((w) => ({ ws: treeOf(w), name: w.title, last: iso(ago(w.sinceMin ?? 0)) })),
   wake_plans: ({ dir }) => {
     const w = wakeOf(dir);
     return w ? plansOf(w) : [];

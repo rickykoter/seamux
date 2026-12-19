@@ -34,7 +34,7 @@ const GROUPS: { name: string; rows: Row[] }[] = [
   {
     name: "In the app's own bars",
     rows: [
-      { keys: "⌘1 … ⌘9", what: "The views: Dock, Lookout, Radar, Bosun, then More's" },
+      { keys: "⌘1 … ⌘9", what: "The views: Dock, Voyages, Lookout, Radar, Bosun, then More's" },
       { keys: "Esc", what: "Hide the window (or put the Bosun away)" },
       { keys: "?", what: "This sheet" },
       { keys: "Tab", what: "Across the top bar, then the Dock's band" },

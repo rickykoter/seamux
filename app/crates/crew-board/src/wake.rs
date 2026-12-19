@@ -617,16 +617,27 @@ pub fn publish_artifact(rid: i64) -> (bool, String) {
     let cwd = if !r.ws.is_empty() && Path::new(&r.ws).is_dir() { r.ws.clone() } else { crew_core::py::home().to_string_lossy().into_owned() };
     let prompt = format!("Publish the file {path} to claude.ai with the Artifact tool, exactly as it is: read it \
 first and do not edit or rewrite it. Then reply with only the URL.");
-    let cmd = format!("claude --tools Artifact Read --strict-mcp-config {}", shlex_quote(&prompt));
-    let wid = workspace_for(&cwd);
     let name = Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    // A pane in the row's workspace, else a new workspace, brought forward
-    // in the app.
+    publish_in_terminal(&cwd, &prompt, &name)
+}
+
+/// Run a publish where the person sees it: a terminal in `cwd`'s workspace
+/// (else a new workspace) runs an interactive claude limited to the
+/// Artifact and Read tools, with `prompt`. `name` is what the answer calls
+/// the thing being published. The URL reaches the store through the
+/// transcript index, as any Artifact publish does.
+pub fn publish_in_terminal(cwd: &str, prompt: &str, name: &str) -> (bool, String) {
+    if prompt.chars().any(|c| (c as u32) < 32) {
+        return (false, "a prompt with control characters is not sent to a terminal".into());
+    }
+    let cmd = format!("claude --tools Artifact Read --strict-mcp-config {}", shlex_quote(prompt));
+    let wid = workspace_for(cwd);
+    // A pane in the workspace, else a new workspace, brought forward in the app.
     let b = crate::backend::tmux();
     let started = if crew_core::ident::is_uuid(&wid) {
-        b.start_session(&wid, &cwd, &cmd).map(|pane| (wid.clone(), Some(pane)))
+        b.start_session(&wid, cwd, &cmd).map(|pane| (wid.clone(), Some(pane)))
     } else {
-        b.open_workspace(Path::new(&cwd), &cmd).map(|(r, id)| (id.unwrap_or(r), None))
+        b.open_workspace(Path::new(cwd), &cmd).map(|(r, id)| (id.unwrap_or(r), None))
     };
     match started {
         Ok((ws, pane)) => {
