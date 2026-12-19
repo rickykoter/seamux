@@ -590,7 +590,7 @@ export class VoyagesView {
     meta.title = meta.textContent ?? "";
     const line = h("div", "vy-item-h");
     line.append(kind, title);
-    if (it.gone) line.append(h("span", "vy-gone", "gone, kept"));
+    if (it.gone) line.append(h("span", "vy-gone", "gone"));
     if (it.kind === "plan" && it.scenarios?.items.length) {
       const bad = it.scenarios.items.filter((s) => !s.pass).length;
       line.append(h("span", `vy-badge ${bad ? "bad" : "good"}`, bad ? `${bad} failing` : "scenarios pass"));
