@@ -346,7 +346,10 @@ export function mediaGroups(media: ExportPreview["media"]): string[] {
 
 /** The ask's media grouped by plan, for a list a person can scan: each
  *  plan once, then a row a scenario with its count. */
-export function mediaByPlan(media: ExportPreview["media"]): { plan: string; rows: { sc: string; count: string }[] }[] {
+export function mediaByPlan(media: ExportPreview["media"], items: Pick<Item, "kind" | "locator" | "title" | "scenarios">[] = []): { plan: string; rows: { sc: string; count: string }[] }[] {
+  // The page names a plan and its scenarios by title: so does the ask.
+  const plan = (slug: string) => items.find((i) => i.kind === "plan" && i.locator === slug);
+  const scTitle = (slug: string, id: string) => plan(slug)?.scenarios?.items.find((s) => s.id === id)?.title || id;
   const plans = new Map<string, Map<string, { shots: number; clips: number }>>();
   for (const m of media) {
     const [plan = "", sc = ""] = m.name.split("/");
@@ -358,9 +361,9 @@ export function mediaByPlan(media: ExportPreview["media"]): { plan: string; rows
     plans.set(plan, p);
   }
   const n = (k: number, one: string) => `${k} ${one}${k === 1 ? "" : "s"}`;
-  return [...plans].map(([plan, p]) => ({
-    plan,
-    rows: [...p].map(([sc, g]) => ({ sc: sc || plan, count: [g.shots ? n(g.shots, "screenshot") : "", g.clips ? n(g.clips, "recording") : ""].filter(Boolean).join(", ") })),
+  return [...plans].map(([slug, p]) => ({
+    plan: plan(slug)?.title || slug,
+    rows: [...p].map(([sc, g]) => ({ sc: sc ? scTitle(slug, sc) : plan(slug)?.title || slug, count: [g.shots ? n(g.shots, "screenshot") : "", g.clips ? n(g.clips, "recording") : ""].filter(Boolean).join(", ") })),
   }));
 }
 

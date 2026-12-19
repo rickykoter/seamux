@@ -167,6 +167,11 @@ ok("ago: steps", [ago("2026-12-18T11:59:30Z", NOW), ago("2026-12-18T11:55:00Z", 
     const g = mediaByPlan([{ name: "demo/s1/a.png", video: false }, { name: "demo/s1/b.png", video: false }, { name: "demo/s2/c.webm", video: true }, { name: "other/s1/d.png", video: false }] as ExportPreview["media"]);
     ok("ask: media grouped by plan, a row a scenario", g.length === 2 && g[0].plan === "demo" && g[0].rows.map((r) => `${r.sc}=${r.count}`).join("|") === "s1=2 screenshots|s2=1 recording" && g[1].rows[0].count === "1 screenshot", JSON.stringify(g));
   }
+  {
+    const items = [{ kind: "plan", locator: "demo", title: "Take coupons", scenarios: { at: "", pass: true, full: true, threshold: 1, items: [{ id: "s1", title: "A code rounds down" }] } }] as unknown as Item[];
+    const g = mediaByPlan([{ name: "demo/s1/a.png", video: false }, { name: "demo/s9/b.png", video: false }] as ExportPreview["media"], items);
+    ok("ask: plans and scenarios by their titles, ids when unknown", g[0].plan === "Take coupons" && g[0].rows.map((r) => r.sc).join("|") === "A code rounds down|s9", JSON.stringify(g));
+  }
   ok("feed: its line in words", feedLine(true, 3) === "feeding · brought 3" && feedLine(false, 0) === "stopped · nothing yet");
   ok("came back: one note for threads Claude can't answer", blockedNote([{ activated: true, resolved: false }]) === "" && blockedNote([{ activated: false, resolved: true }]) === ""
     && blockedNote([{ activated: false, resolved: false }]).startsWith("1 thread wasn't") && blockedNote([{ activated: false, resolved: false }, { activated: false, resolved: false }]).startsWith("2 threads weren't"));
