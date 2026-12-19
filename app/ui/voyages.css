@@ -175,6 +175,9 @@
 .vy-empty .vy-pri { margin: 4px auto 10px; }
 .vy-bad { color: var(--bad-t); margin: 4px 0 6px; }
 .vy-pick-h { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.vy-pick-new .vy-btn { flex: none; max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The field takes the row; the button under it says what Enter does, in full. */
+.vy-pick-new { flex-wrap: wrap; }
+.vy-pick-new .vy-input { flex-basis: 100%; }
+.vy-pick-new .vy-btn { margin-left: auto; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* At Touch the title button already carries the 44px; the row adds no padding on top. */
 :root[data-density="touch"] .vy-rows > .vy-item { padding-block: 2px; }
