@@ -165,6 +165,13 @@ const empty: Input = { ws: WS, rows: [], prs: [], reviews: [], plans: [] };
     stageSaid(review("r", { stage: "finding", reviewer: "panel" })) === "panel · finding" &&
     stageSaid(review("r", { stage: "close", needsPerson: true })) === "you close it" &&
     stageSaid(review("r", { stage: "claims", claims: { unchecked: 3, broken: 0 } })) === "3 claims unchecked");
+ok("stage words: a raised finding is named, not the stage it sits in",
+  stageSaid(review("r", { stage: "fix", needsPerson: true, raised: [{ id: "f2", severity: "minor" }] })) === "1 raised for you" &&
+    stageSaid(review("r", { stage: "round", needsPerson: true, round: { sealed: 0, pending: 1, max: 2, n: 1 },
+      raised: [{ id: "f1", severity: "nit" }, { id: "f2", severity: "minor" }] })) === "2 raised for you" &&
+    stageSaid(review("r", { stage: "close", needsPerson: true, raised: [{ id: "f2", severity: "minor" }] })) === "you close it" &&
+    stageSaid(review("r", { stage: "fix" })) === "fixing" &&
+    stageSaid(review("r", { stage: "fix", needsPerson: true })) === "fixing");
 }
 
 // ------------------------------------------------------------ gone last, background tasks, review names

@@ -52,6 +52,9 @@ export type ReviewSum = {
   claims: { unchecked: number; broken: number };
   needsPerson: boolean;
   closeIds: string[];
+  /** Findings the agent was unsure of and put to the person (lookout raise).
+   *  Missing from an older lookout. */
+  raised?: { id: string; severity: string }[];
   past: boolean;
   closedAt: string | null;
 };
@@ -496,6 +499,12 @@ export function stepKey(order: string[], key: string | null, by: 1 | -1): string
 
 /** A review's one-line stage, as its row on the Reviews shelf says it. */
 export function stageSaid(r: ReviewSum): string {
+  // A raised finding waits on the person at any stage, so the stage's own
+  // word ("fixing", "round 1 of 2") would say the agent is still on it.
+  // At close and ask the person is already named.
+  const raised = r.raised?.length ?? 0;
+  if (raised && r.needsPerson && r.stage !== "close" && r.stage !== "ask")
+    return `${raised} raised for you`;
   switch (r.stage) {
     case "finding": return r.reviewer === "panel" ? "panel · finding" : "finding";
     case "claims": return `${r.claims.unchecked} claim${r.claims.unchecked === 1 ? "" : "s"} unchecked`;
