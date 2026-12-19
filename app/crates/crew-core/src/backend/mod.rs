@@ -138,6 +138,17 @@ pub trait Backend: Send + Sync {
     /// A new workspace at `cwd` running `cmd` (Claude and its first prompt),
     /// in worktree::create's opener shape: its ref, and its id when known.
     fn open_workspace(&self, cwd: &Path, cmd: &str) -> Result<(String, Option<String>), String>;
+    /// A new workspace at `cwd` running `cmd`, given a sticky `title` when
+    /// `Some` and non-empty.
+    fn open_workspace_titled(&self, cwd: &Path, cmd: &str, title: Option<&str>) -> Result<(String, Option<String>), String> {
+        let _ = title;
+        self.open_workspace(cwd, cmd)
+    }
+    /// Rename workspace `ws` (its id) to `title`, making it sticky
+    /// (`custom_title`).
+    fn rename_workspace(&self, _ws: &str, _title: &str) -> Result<(), String> {
+        Err("rename is not supported by this backend".into())
+    }
     /// A new pane in `ws` at `cwd` running `claude` (a shell command line):
     /// the new pane's id.
     fn start_session(&self, ws: &str, cwd: &str, claude: &str) -> Result<String, String>;

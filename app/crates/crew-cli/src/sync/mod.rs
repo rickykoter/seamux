@@ -192,7 +192,6 @@ pub fn main(args: &[String]) -> i32 {
     if let Some(bad) = rows.iter().find(|w| !w.is_object()) {
         return pyerr::crash(&format!("AttributeError: '{}' object has no attribute 'get'", py_str(bad)));
     }
-    let mut taken: HashSet<String> = rows.iter().map(title_of).collect();
 
     let mut roots: HashMap<String, String> = HashMap::new();
     for w in &rows {
@@ -238,7 +237,6 @@ pub fn main(args: &[String]) -> i32 {
 
     for w in &rows {
         let ws = field(w, "id");
-        let title = title_of(w);
         let cwd = dir_of(w);
 
         // Every Claude in the workspace, not only its active one: the
@@ -260,23 +258,6 @@ pub fn main(args: &[String]) -> i32 {
             .or_else(|| recs.first().map(|(s, _)| s.clone()))
             .unwrap_or_default();
         let sids: Vec<&String> = recs.iter().map(|(s, _)| s).collect();
-
-        // --- name ---------------------------------------------------------------
-        // A bead branch has no ticket title: `repo-687` is not `REPO-687`.
-        let bead_branch = !cwd.is_empty() && beads.id_for(roots.get(&ws).map(String::as_str).unwrap_or(""), &facts::branch(&cwd)).is_some();
-        let want = if cwd.is_empty() || bead_branch { String::new() } else { facts::desired_name(&cwd) };
-        let may_rename = !truthy(w.get("has_custom_title")) || facts::crew_named(&title_of(w));
-        if !want.is_empty() && want != title && may_rename {
-            if taken.contains(&want) {
-                if verbose {
-                    note(&mut changes, &ws, format!("skipped name '{want}' (already used by another workspace)"));
-                }
-            } else {
-                out.rename(&ws, &want);
-                taken.insert(want.clone());
-                note(&mut changes, &ws, format!("name -> {want}"));
-            }
-        }
 
         // --- task list ------------------------------------------------------------
         // It goes in the registry, compared there; the tab shows the count.

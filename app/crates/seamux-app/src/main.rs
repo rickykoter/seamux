@@ -168,6 +168,7 @@ macro_rules! handlers {
             crate::newws_app::new_ws_models,
             crate::newws_app::new_ws_beads_ready,
             crate::newws_app::new_ws_create,
+            crate::newws_app::workspace_rename,
             crate::bosun_app::bosun_status,
             crate::bosun_app::bosun_view_set,
             crate::bosun_app::bosun_ensure,

@@ -1156,7 +1156,9 @@ function __boardRender(d, env) {
     return '<span class="tk' + (verbs ? " tkv" : "") + '" data-a="tk" role="button" tabindex="0" title="' + (verbs ? "Actions and hide" : "Hide") + '" aria-label="' +
       (verbs ? "Actions, hide or show again" : "Hide or show again") + '">' +
       '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="12.5" cy="8" r="1.3"/></svg></span>' +
-      '<span class="tkm">' + tkHead(a) + (verbs ? verbs + sep : "") + (a.tuck === "mute" ? back : item("Hide until it needs you", "mute")) + sep + snooze + sep +
+      '<span class="tkm">' + tkHead(a) + (verbs ? verbs + sep : "") +
+      '<span class="tki" data-a="rename" role="menuitem" tabindex="0" title="Rename this workspace">Rename\u2026</span>' + sep +
+      (a.tuck === "mute" ? back : item("Hide until it needs you", "mute")) + sep + snooze + sep +
       (a.tuck === "tuck" ? back : item("Hide until you bring it back", "tuck")) +
       (a.parked ? "" : item("Park: close it, resume on return", "park", PARK_TIP)) + resumeOf(a, sep) +
       (colourRow(a) ? sep + colourRow(a) : "") + "</span>";

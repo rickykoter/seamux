@@ -827,6 +827,23 @@ impl TmuxBackend {
         })
     }
 
+    /// Give workspace `ws` a sticky title chosen by the person (`custom_title`,
+    /// and `title` too so readers of either see it). Empty titles are refused;
+    /// unknown workspaces are an error.
+    pub fn set_custom_title(&self, ws: &str, title: &str) -> Result<(), String> {
+        let clean = title.trim();
+        if clean.is_empty() {
+            return Err("workspace name cannot be empty".into());
+        }
+        self.update(|reg| {
+            let all = reg["workspaces"].as_array_mut().ok_or("the registry has no workspaces list")?;
+            let w = all.iter_mut().find(|w| s(w, "id").eq_ignore_ascii_case(ws)).ok_or_else(|| format!("no workspace {ws:?}"))?;
+            w["title"] = json!(clean);
+            w["custom_title"] = json!(clean);
+            Ok(())
+        })
+    }
+
     /// Whether crew may retitle each workspace, by upper-case id: see
     /// crew_may_retitle.
     pub fn retitleable(&self) -> Result<HashMap<String, bool>, String> {
@@ -955,10 +972,23 @@ impl TmuxBackend {
 
     /// A workspace record at `cwd`, titled by its folder: its id.
     fn add_workspace(&self, reg: &mut Value, cwd: &str) -> Result<String, String> {
+        self.add_workspace_titled(reg, cwd, None)
+    }
+
+    /// A workspace record at `cwd`, titled `custom` (sticky `custom_title`)
+    /// when `Some` and non-empty, else by its folder: its id.
+    fn add_workspace_titled(&self, reg: &mut Value, cwd: &str, custom: Option<&str>) -> Result<String, String> {
         let id = new_id();
-        let title = Path::new(cwd).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| cwd.to_string());
+        let clean = custom.map(str::trim).filter(|t| !t.is_empty());
+        let title = clean
+            .map(str::to_string)
+            .unwrap_or_else(|| Path::new(cwd).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| cwd.to_string()));
         let ws = reg["workspaces"].as_array_mut().ok_or("the registry has no workspaces list")?;
-        ws.push(json!({"id": id, "title": title, "cwd": cwd, "created": now_secs()}));
+        let mut row = json!({"id": id, "title": title, "cwd": cwd, "created": now_secs()});
+        if let Some(c) = clean {
+            row["custom_title"] = json!(c);
+        }
+        ws.push(row);
         Ok(id)
     }
 
@@ -1036,16 +1066,24 @@ impl Backend for TmuxBackend {
     }
 
     fn open_workspace(&self, cwd: &Path, cmd: &str) -> Result<(String, Option<String>), String> {
+        self.open_workspace_titled(cwd, cmd, None)
+    }
+
+    fn open_workspace_titled(&self, cwd: &Path, cmd: &str, title: Option<&str>) -> Result<(String, Option<String>), String> {
         let cwd = cwd.to_string_lossy().into_owned();
         let mut made = None;
         let id = self
             .update(|reg| {
-                let ws = self.add_workspace(reg, &cwd)?;
+                let ws = self.add_workspace_titled(reg, &cwd, title)?;
                 self.start(reg, &ws, &cwd, cmd, &mut made)?;
                 Ok(ws)
             })
             .map_err(|e| self.unmake(made.take(), e))?;
         Ok((id.clone(), Some(id)))
+    }
+
+    fn rename_workspace(&self, ws: &str, title: &str) -> Result<(), String> {
+        self.set_custom_title(ws, title)
     }
 
     fn start_session(&self, ws: &str, cwd: &str, claude: &str) -> Result<String, String> {
@@ -1552,6 +1590,23 @@ mod tests {
         b.set_todo("W1", None).unwrap();
         assert!(!fs::read_to_string(dir.join("workspaces.json")).unwrap().contains("todo"), "None drops the field");
         assert!(b.set_todo("W9", None).is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn custom_title_sets_sticky_name_and_refuses_empty() {
+        let dir = PathBuf::from(format!("/tmp/sx-custom-title-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let b = TmuxBackend::at(dir.clone());
+        fs::write(dir.join("workspaces.json"), r#"{"version":1,"workspaces":[{"id":"W1","title":"shop","cwd":"/w"}],"panes":[]}"#).unwrap();
+        assert!(b.set_custom_title("W1", "   ").is_err(), "empty name refused");
+        assert!(b.set_custom_title("W9", "Auth").is_err(), "unknown workspace refused");
+        b.set_custom_title("w1", "  Auth refactor  ").unwrap();
+        assert_eq!(b.title_for_crew("W1"), Some(("Auth refactor".into(), false)));
+        let raw: Value = serde_json::from_str(&fs::read_to_string(dir.join("workspaces.json")).unwrap()).unwrap();
+        assert_eq!(raw["workspaces"][0]["title"], "Auth refactor");
+        assert_eq!(raw["workspaces"][0]["custom_title"], "Auth refactor");
         let _ = fs::remove_dir_all(&dir);
     }
 

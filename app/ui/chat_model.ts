@@ -1854,19 +1854,24 @@ export const BTW: SlashItem = { name: "btw", description: "ask the Bosun on the 
 /** The chat's own /voyage: this chat's session feeds a voyage (Voyages, ⌘2). */
 export const VOYAGE: SlashItem = { name: "voyage", description: "this chat's session feeds a voyage; no name lists them", hint: "[name]", terminal: false };
 
+/** The chat's own /rename: rename this workspace (sticky across branches and plans). */
+export const RENAME: SlashItem = { name: "rename", description: "rename this workspace (sticky across branches and plans)", hint: "<name>", terminal: false };
+
 /** What sending `text` does when it is a slash command: "terminal" (the
  *  pane swaps to a terminal that runs it), "color" (it passes through and
- *  the workspace wears the color too), "pill" (a bare /model or /effort,
+ *  the workspace wears the color too), "rename" (/rename: renames this
+ *  workspace in the app), "pill" (a bare /model or /effort,
  *  whose picker is the composer's pill), "bosun" (/btw: `args` is asked of
  *  the Bosun), "voyage" (/voyage: the session feeds voyage `args`, or the
  *  voyages are listed), or "send". */
-export type SlashRoute = { kind: "send" | "terminal" | "color" | "pill" | "bosun" | "voyage"; name: string; args: string };
+export type SlashRoute = { kind: "send" | "terminal" | "color" | "rename" | "pill" | "bosun" | "voyage"; name: string; args: string };
 export function slashRoute(c: Chat, text: string): SlashRoute {
   const m = /^\/([^\s]+)\s*([\s\S]*)$/.exec(text.trim());
   if (!m) return { kind: "send", name: "", args: "" };
   const [name, args] = [m[1], m[2].trim()];
   if (name === BTW.name) return { kind: "bosun", name, args };
   if (name === VOYAGE.name) return { kind: "voyage", name, args };
+  if (name === RENAME.name) return { kind: "rename", name, args };
   if (needsTerminal(c, name)) return { kind: "terminal", name, args };
   if (name === "color" && args) return { kind: "color", name, args };
   if (!args && (name === "model" || name === "effort")) return { kind: "pill", name, args };
@@ -1881,9 +1886,9 @@ export function slashMatches(c: Chat, text: string, max = 12): SlashItem[] | nul
   const m = /^\/([^\s]*)$/.exec(text);
   if (!m) return null;
   const q = m[1].toLowerCase();
-  // /btw is the chat's own, whatever claude says of it.
-  const seen = new Set<string>([BTW.name, VOYAGE.name]);
-  const all: SlashItem[] = [BTW, VOYAGE];
+  // /btw, /voyage, and /rename are the chat's own, whatever claude says of them.
+  const seen = new Set<string>([BTW.name, VOYAGE.name, RENAME.name]);
+  const all: SlashItem[] = [BTW, VOYAGE, RENAME];
   for (const cmd of c.commands) {
     if (seen.has(cmd.name)) continue;
     seen.add(cmd.name);

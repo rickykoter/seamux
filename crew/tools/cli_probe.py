@@ -406,12 +406,12 @@ check("crew-sync publishes a worktree's phase and stamp to its registry record, 
       and desc == "phase:working" and "gone:" not in desc
       and len(hue) == 7 and hue[0] == "#",
       f"rc={r.returncode} desc={desc!r} color={hue!r}\n       {r.stdout[-600:]}{r.stderr[-300:]}")
-check("…the folder-named title is renamed for the branch's ticket", reg_ws("ws-y").get("title") == "PROJ-3 · tidy",
+check("…the workspace title stays sticky (not overwritten from the branch)", reg_ws("ws-y").get("title") == "syncwt",
       str(reg_ws("ws-y")))
 check("…and the session's task list lands in the registry as its todo, in file order",
       reg_ws("ws-y").get("todo") == [{"text": "a", "state": "completed"}, {"text": "b", "state": "in-progress"}],
       str(reg_ws("ws-y")))
-check("…each said once", "  ws-y  name -> PROJ-3 · tidy\n" in r.stdout and "  ws-y  todo -> 1/2 · Doing b\n" in r.stdout,
+check("…said once without renaming", "name ->" not in r.stdout and "  ws-y  todo -> 1/2 · Doing b\n" in r.stdout,
       r.stdout)
 
 # crew's pane files decide working: Claude still runs on the terminal, but the
@@ -438,24 +438,22 @@ M.workspace("ws-y", reg_ws("ws-y")["title"], SYNCWT, description="phase:working 
 run("crew-sync", env=dict(TENV, CREW_GH_INTERVAL="0"), timeout=120)
 check("…and an old synced: stamp is dropped", "synced:" not in (reg_ws("ws-y").get("description") or ""), str(reg_ws("ws-y")))
 
-# A title with no custom_title beside it is the registry's or crew's (d9, as
-# on cmux), even the old name of a folder renamed since: crew-sync renames it.
+# Workspace titles stay sticky across branch switches and sync runs.
 M.workspace("ws-y", "old-folder", SYNCWT, todo=reg_ws("ws-y").get("todo"))
 r = run("crew-sync", env=dict(TENV, CREW_GH_INTERVAL="0", CREW_SYNC_FORCE="1"), timeout=120)
-check("a title the registry gave stays crew's after the folder is renamed: crew-sync renames it",
-      reg_ws("ws-y").get("title") == "PROJ-3 · tidy", f"{reg_ws('ws-y')}\n       {r.stdout[-400:]}")
-# …but the person's title (custom_title) is kept, even the folder's name.
-M.workspace("ws-y", "PROJ-3 · tidy", SYNCWT, custom_title="syncwt", todo=reg_ws("ws-y").get("todo"))
+check("crew-sync keeps an existing workspace title instead of deriving it from the branch",
+      reg_ws("ws-y").get("title") == "old-folder" and "name ->" not in r.stdout, f"{reg_ws('ws-y')}\n       {r.stdout[-400:]}")
+# …and the person's title (custom_title) is kept, even the folder's name.
+M.workspace("ws-y", "old-folder", SYNCWT, custom_title="syncwt", todo=reg_ws("ws-y").get("todo"))
 r = run("crew-sync", env=dict(TENV, CREW_GH_INTERVAL="0", CREW_SYNC_FORCE="1"), timeout=120)
 check("…and the person's custom_title is kept, even one that is the folder's name",
       reg_ws("ws-y").get("custom_title") == "syncwt" and "name ->" not in r.stdout, f"{reg_ws('ws-y')}\n       {r.stdout[-400:]}")
 
-# A title crew wrote for an earlier ticket is crew's own: the branch's ticket replaces it.
+# Even a ticket-shaped custom_title stays sticky now that titles are decoupled from branches.
 M.workspace("ws-y", "shop", SYNCWT, custom_title="PROJ-9 · old work", todo=reg_ws("ws-y").get("todo"))
 r = run("crew-sync", env=dict(TENV, CREW_GH_INTERVAL="0", CREW_SYNC_FORCE="1"), timeout=120)
-check("a title crew gave for another ticket is renamed for the branch's",
-      reg_ws("ws-y").get("title") == "PROJ-3 · tidy" and "custom_title" not in reg_ws("ws-y")
-      and "  ws-y  name -> PROJ-3 · tidy\n" in r.stdout,
+check("a ticket-shaped custom_title also stays sticky across branch switches",
+      reg_ws("ws-y").get("custom_title") == "PROJ-9 · old work" and "name ->" not in r.stdout,
       f"{reg_ws('ws-y')}\n       {r.stdout[-400:]}")
 
 # A title the person gave stays; a session whose tasks are gone clears its todo.
