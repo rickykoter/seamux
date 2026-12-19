@@ -198,3 +198,8 @@
 .vy-pick.up { transform-origin: bottom left; animation-name: menu-rise-up; }
 /* The row focus starts on shows it, by mouse too: it is what Enter adds to. */
 .vy-pick-v:focus { background: var(--card); }
+/* What stays on the machine, file by file, folded under its summary line. */
+.vy-kept { margin: 0 0 8px; }
+.vy-kept > summary { cursor: pointer; color: var(--muted); font-size: var(--fs-2); min-height: var(--tap); display: flex; align-items: center; }
+.vy-kept > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.vy-kept .vy-ask-list { margin-top: 4px; }

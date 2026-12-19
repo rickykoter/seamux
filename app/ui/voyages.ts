@@ -937,9 +937,13 @@ export class VoyagesView {
     }
     if (a.kept) {
       box.append(h("p", "", a.kept));
+      // The line above says what stays and why; each file is one click away.
+      const more = h("details", "vy-kept");
+      more.append(h("summary", "", ask.kept.length === 1 ? "Which file" : `Which ${ask.kept.length} files`));
       const ul = h("ul", "vy-ask-list");
       for (const k of ask.kept) ul.append(h("li", "vy-quiet", k));
-      box.append(ul);
+      more.append(ul);
+      box.append(more);
     }
     box.append(h("p", "vy-quiet", a.after));
     const bar = h("div", "vy-form-bar");
