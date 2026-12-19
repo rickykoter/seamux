@@ -1009,6 +1009,26 @@ const RECURSIVE = /(^|[\s;&|(`])(rg|ag|fd|find|tar|zip|rsync|du|tree|ls\s+(-\S*\
 // a path); Bash by any spelling of the folder, a word that resolves into it
 // (the cwd and each `cd` taken in order), or a recursive reader aimed at a
 // folder above it.
+// The one way into the folder (ADR 0107): the regatta app's guarded voyage
+// publish run may Read a picture its export lists. The app starts that run
+// with VOYAGE_GUARD=publish and VOYAGE_DIR=<crew home>/voyages/<slug>, beside
+// the files.json it wrote (published name -> source path). Only a Read, only
+// a picture (never scenarios.json, verdicts or transcripts), and only a path
+// that map names. Everything else in the folder stays refused, that run's
+// other reads included.
+const PICTURE = /\.(png|jpe?g|gif|webp)$/i;
+export function voyagePicture(tool, input = {}, env = process.env) {
+  if (tool !== "Read" || env.VOYAGE_GUARD !== "publish") return false;
+  const dir = String(env.VOYAGE_DIR || ""), f = String(input.file_path || "");
+  if (!path.isAbsolute(dir) || path.basename(path.dirname(dir)) !== "voyages") return false;
+  if (!path.isAbsolute(f) || !PICTURE.test(f)) return false;
+  let files;
+  try { files = JSON.parse(fs.readFileSync(path.join(dir, "files.json"), "utf8")); } catch { return false; }
+  if (!files || typeof files !== "object" || Array.isArray(files)) return false;
+  const real = canon(f);
+  return PICTURE.test(real) && Object.values(files).some(src => typeof src === "string" && path.isAbsolute(src) && canon(src) === real);
+}
+
 export function sealedTouch(tool, input = {}, cwd = process.cwd()) {
   const at0 = cwd || process.cwd();
   if (tool === "Read" || tool === "Grep" || tool === "Glob" || tool === "NotebookRead") {
