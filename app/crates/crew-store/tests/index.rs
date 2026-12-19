@@ -415,3 +415,158 @@ fn v2_to_v3_adds_made_and_keeps_every_row() {
     let curs: i64 = c.query_row("SELECT COUNT(*) FROM cursors", [], |r| r.get(0)).unwrap();
     assert_eq!(curs, 0, "cursors are dropped so the next index backfills made");
 }
+
+#[test]
+fn charts_show_only_for_workspaces_that_made_or_referenced_them() {
+    let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let f = fixture("charts-ws");
+    let home = f.root.join("home");
+    let db = s(&f.root.join("charts-db"));
+    std::fs::create_dir_all(&db).unwrap();
+
+    // Two git worktrees sharing the main checkout's hidden .chartroom/.
+    let wt_a = s(&home.join("code/shop-wt-a"));
+    let wt_b = s(&home.join("code/shop-wt-b"));
+    git(&f.ws, &["worktree", "add", "-q", "-b", "feat-a", &wt_a]);
+    git(&f.ws, &["worktree", "add", "-q", "-b", "feat-b", &wt_b]);
+
+    let cdir = format!("{}/.chartroom", f.ws);
+    let cr = s(&home.join(".claude/chartroom"));
+    std::fs::create_dir_all(&cr).unwrap();
+    for (id, json_body) in [
+        ("made-in-a", r#"{"id":"made-in-a","title":"Made in A","created":"2026-11-27T10:00:00.000Z","updated":"2026-11-27T10:00:00.000Z"}"#),
+        ("made-in-b", r#"{"id":"made-in-b","title":"Made in B","created":"2026-11-27T10:05:00.000Z","updated":"2026-11-27T10:05:00.000Z"}"#),
+        ("kept-in-a", r#"{"id":"kept-in-a","title":"Kept in A","session":"sess-keep-a","created":"2026-11-27T10:10:00.000Z","updated":"2026-11-27T10:10:00.000Z"}"#),
+        ("stray-old", r#"{"id":"stray-old","title":"Old stray chart","created":"2026-11-20T10:00:00.000Z","updated":"2026-11-20T10:00:00.000Z"}"#),
+    ] {
+        std::fs::create_dir_all(format!("{cdir}/{id}")).unwrap();
+        std::fs::write(format!("{cdir}/{id}/chart.json"), json_body).unwrap();
+    }
+    // rooms.json lists the shared .chartroom/ with top = wt_b (as if wt_b last ran `chartroom open`).
+    std::fs::write(
+        format!("{cr}/rooms.json"),
+        json!({"0123456789ab": {"dir": cdir, "top": wt_b, "mode": "hidden"}}).to_string(),
+    )
+    .unwrap();
+    // origins.json records made-in-b as created in wt_b (e.g. from a terminal or chartroom new).
+    std::fs::write(
+        format!("{cr}/origins.json"),
+        json!({"0123456789ab/made-in-b": wt_b}).to_string(),
+    )
+    .unwrap();
+
+    // Transcript in wt_a makes `made-in-a` via Bash; another session in wt_a has no artifacts
+    // except its transcript's cwd so `kept-in-a` (via chart.json session) maps to wt_a.
+    let pdir_a = home.join(".claude/projects/-probe-shop-wt-a");
+    std::fs::create_dir_all(&pdir_a).unwrap();
+    let tr_a = s(&pdir_a.join("sess-a.jsonl"));
+    jl(&tr_a, &[
+        json!({"cwd": wt_a, "sessionId": "sess-a", "type": "user", "timestamp": "2026-11-27T09:59:00.000Z", "message": {"role": "user", "content": "Make a chart"}}),
+        json!({"cwd": wt_a, "sessionId": "sess-a", "type": "assistant", "timestamp": "2026-11-27T10:00:00.000Z",
+            "message": {"content": [{"type": "tool_use", "id": "c1", "name": "Bash", "input": {"command": "chartroom new ux \"Made in A\""}}]}}),
+        json!({"cwd": wt_a, "sessionId": "sess-a", "type": "user", "timestamp": "2026-11-27T10:00:01.000Z",
+            "toolUseResult": {"stdout": "made made-in-a (ux) in .chartroom/made-in-a\n", "stderr": ""},
+            "message": {"content": [{"type": "tool_result", "tool_use_id": "c1", "content": "ok"}]}}),
+    ]);
+    let tr_keep_a = s(&pdir_a.join("sess-keep-a.jsonl"));
+    jl(&tr_keep_a, &[
+        json!({"cwd": wt_a, "sessionId": "sess-keep-a", "type": "user", "timestamp": "2026-11-27T10:09:00.000Z", "message": {"role": "user", "content": "Draw a visual"}}),
+    ]);
+
+    // Transcript in wt_b runs `chartroom list` (must NOT pull in every chart in the room).
+    let pdir_b = home.join(".claude/projects/-probe-shop-wt-b");
+    std::fs::create_dir_all(&pdir_b).unwrap();
+    let tr_b = s(&pdir_b.join("sess-b.jsonl"));
+    jl(&tr_b, &[
+        json!({"cwd": wt_b, "sessionId": "sess-b", "type": "user", "timestamp": "2026-11-27T10:04:00.000Z", "message": {"role": "user", "content": "Check charts"}}),
+        json!({"cwd": wt_b, "sessionId": "sess-b", "type": "assistant", "timestamp": "2026-11-27T10:04:01.000Z",
+            "message": {"content": [{"type": "tool_use", "id": "b1", "name": "Bash", "input": {"command": "chartroom list"}}]}}),
+        json!({"cwd": wt_b, "sessionId": "sess-b", "type": "user", "timestamp": "2026-11-27T10:04:02.000Z",
+            "toolUseResult": {"stdout": "made-in-a\nmade-in-b\nstray-old\n", "stderr": ""},
+            "message": {"content": [{"type": "tool_result", "tool_use_id": "b1", "content": "ok"}]}}),
+    ]);
+
+    rs_index(&db);
+    std::env::set_var("CREW_DURABLE_DIR", &db);
+    let charts_of = |w: &str| -> Vec<String> {
+        let mut v: Vec<String> = crew_store::search("", Some(w), Some("chart"), 100)
+            .unwrap()
+            .into_iter()
+            .map(|r| r.locator)
+            .collect();
+        v.sort();
+        v
+    };
+    assert_eq!(charts_of(&wt_a), vec!["0123456789ab/kept-in-a", "0123456789ab/made-in-a"]);
+    assert_eq!(charts_of(&wt_b), vec!["0123456789ab/made-in-b"], "wt_b gets only its own chart, not A's or stray-old");
+    assert!(charts_of(&f.ws).is_empty(), "main checkout made/referenced no charts");
+
+    // A voyage following wt_b gets only wt_b's chart.
+    crew_store::voyage::create("B work", None, "").unwrap();
+    crew_store::voyage::feed("b-work", "workspace", &wt_b).unwrap();
+    let shown = crew_store::voyage::show("b-work", false).unwrap();
+    let vcharts: Vec<String> = shown.items.iter().filter(|i| i.kind == "chart").map(|i| i.locator.clone()).collect();
+    assert_eq!(vcharts, vec!["0123456789ab/made-in-b"]);
+    std::env::remove_var("CREW_DURABLE_DIR");
+
+    // When wt_b @-references `made-in-a`, it joins wt_b's wake and voyage (stray-old still excluded).
+    jl(&tr_b, &[
+        json!({"cwd": wt_b, "sessionId": "sess-b", "type": "user", "timestamp": "2026-11-27T11:00:00.000Z",
+            "message": {"role": "user", "content": "Compare with this:\nChart made-in-a (Made in A): read it with `chartroom show made-in-a` and its comments with `chartroom threads made-in-a`."}}),
+    ]);
+    // Publishing `made-in-a` in chart.json refreshes its URL on the next index without rescanning tr_a.
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    std::fs::write(
+        format!("{cdir}/made-in-a/chart.json"),
+        r#"{"id":"made-in-a","title":"Made in A (v2)","created":"2026-11-27T10:00:00.000Z","updated":"2026-11-27T12:00:00.000Z","published":[{"url":"https://claude.ai/artifact/pub-a"}]}"#,
+    )
+    .unwrap();
+    rs_index(&db);
+    std::env::set_var("CREW_DURABLE_DIR", &db);
+    assert_eq!(charts_of(&wt_b), vec!["0123456789ab/made-in-a", "0123456789ab/made-in-b"]);
+    let row_a = crew_store::search("", Some(&wt_a), Some("chart"), 100)
+        .unwrap()
+        .into_iter()
+        .find(|r| r.locator == "0123456789ab/made-in-a")
+        .unwrap();
+    assert_eq!(row_a.url, "https://claude.ai/artifact/pub-a", "publish URL refreshed from chart.json");
+    assert_eq!(row_a.title, "Made in A (v2)");
+    let shown2 = crew_store::voyage::show("b-work", false).unwrap();
+    let mut vcharts2: Vec<String> = shown2.items.iter().filter(|i| i.kind == "chart").map(|i| i.locator.clone()).collect();
+    vcharts2.sort();
+    assert_eq!(vcharts2, vec!["0123456789ab/made-in-a", "0123456789ab/made-in-b"]);
+    std::env::remove_var("CREW_DURABLE_DIR");
+}
+
+#[test]
+fn v5_to_v6_clears_stale_chart_rows_and_cursors() {
+    let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let f = fixture("v6");
+    let dir = s(&f.root.join("v5"));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::env::set_var("CREW_DURABLE_DIR", &dir);
+    drop(crew_store::connect().unwrap());
+    std::env::remove_var("CREW_DURABLE_DIR");
+    {
+        let c = rusqlite::Connection::open(format!("{dir}/artifacts.db")).unwrap();
+        c.execute_batch(
+            "UPDATE meta SET version = 5;
+             INSERT INTO artifacts(ws, kind, locator, title) VALUES ('/w', 'chart', 'r1/stray', 'Stray');
+             INSERT INTO artifacts(ws, kind, locator, title) VALUES ('/w', 'doc', '/w/a.md', 'a.md');
+             INSERT INTO cursors(transcript, offset) VALUES ('/t.jsonl', 10);",
+        )
+        .unwrap();
+    }
+    std::env::set_var("CREW_DURABLE_DIR", &dir);
+    let c = crew_store::connect().unwrap();
+    std::env::remove_var("CREW_DURABLE_DIR");
+    let v: i64 = c.query_row("SELECT version FROM meta", [], |r| r.get(0)).unwrap();
+    assert_eq!(v, crew_store::VERSION);
+    let kinds: Vec<String> = c
+        .prepare("SELECT kind FROM artifacts ORDER BY kind").unwrap()
+        .query_map([], |r| r.get(0)).unwrap()
+        .collect::<Result<_, _>>().unwrap();
+    assert_eq!(kinds, vec!["doc"], "stale chart rows are cleared; non-chart rows stay");
+    let curs: i64 = c.query_row("SELECT COUNT(*) FROM cursors", [], |r| r.get(0)).unwrap();
+    assert_eq!(curs, 0, "cursors are dropped so transcripts re-index chart references");
+}

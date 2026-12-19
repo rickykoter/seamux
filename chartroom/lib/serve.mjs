@@ -36,6 +36,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PAGE = path.join(HERE, "..", "page");
 export const serveFile = () => path.join(S.homeDir(), "serve.json");
 export const roomsFile = () => path.join(S.homeDir(), "rooms.json");
+export const originsFile = () => path.join(S.homeDir(), "origins.json");
 export const logFile = () => path.join(S.homeDir(), "serve.log");
 export const portFile = () => path.join(S.homeDir(), "serve.port");
 // Long, because a studio link waits in the terminal until someone clicks it,
@@ -96,6 +97,20 @@ export function addRoom(loc) {
   S.withLock(file + ".lock", () => {
     const cur = readJson(file) || {};
     cur[id] = { dir: loc.dir, top: loc.top, mode: loc.mode, seen: new Date().toISOString() };
+    S.writeAtomic(file, JSON.stringify(cur, null, 2) + "\n");
+  });
+  return id;
+}
+
+// Record which worktree made chart `chartId` in `loc`'s room, so a shared
+// hidden .chartroom/ or committed charts dir knows each chart's workspace
+// without touching rooms.json (only open and pull register a room for hooks).
+export function recordOrigin(loc, chartId) {
+  const id = roomId(loc.dir);
+  const file = originsFile();
+  S.withLock(file + ".lock", () => {
+    const cur = readJson(file) || {};
+    cur[`${id}/${chartId}`] = loc.top;
     S.writeAtomic(file, JSON.stringify(cur, null, 2) + "\n");
   });
   return id;

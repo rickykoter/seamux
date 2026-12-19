@@ -8,7 +8,7 @@ use rusqlite::{Connection, OptionalExtension};
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::time::Duration;
 
-pub const VERSION: i64 = 5;
+pub const VERSION: i64 = 6;
 
 pub const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS artifacts(
@@ -185,6 +185,10 @@ fn version(db: &Connection) -> i64 {
 ///    columns added to a v4 store, which a fresh one gets from SCHEMA.
 ///    A binary from before reads a newer store as its own, since it
 ///    returns early on any version at or above its own.
+/// 6  chart rows belong only to workspaces that made or referenced them
+///    (transcripts, origins.json, or chart.json session), never every chart in
+///    a shared room folder. Old chart rows and cursors are dropped so the next
+///    index rebuilds them from transcripts and origins.
 pub fn migrate(db: &Connection) -> Result<()> {
     if version(db) >= VERSION {
         return Ok(());
@@ -210,7 +214,8 @@ pub fn migrate(db: &Connection) -> Result<()> {
                 }
             }
         }
-        if (2..3).contains(&have) {
+        if (1..6).contains(&have) {
+            db.execute("DELETE FROM artifacts WHERE kind = 'chart'", [])?;
             db.execute("DELETE FROM cursors", [])?;
         }
         if (1..2).contains(&have) {

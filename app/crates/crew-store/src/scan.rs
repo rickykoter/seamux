@@ -6,8 +6,9 @@
 //! shape costs that one row, never the run.
 
 use crate::classify::{
-    classify, commit_re, changed_re, gh_create_title_re, gh_link_re, gh_pr_create_re, gh_pr_reader_re, git_commit_re, github_re, gs, media_paths,
-    oneline_re, prompt_of, splitext_ext, tmp_redirect_re, truthy, IMAGE_EXT, MEDIA_SLACK, VIDEO_EXT,
+    chart_ref_ids, chart_studio_urls, chartroom_cmd_ids, classify, clean_prompt, commit_re, changed_re, gh_create_title_re, gh_link_re,
+    gh_pr_create_re, gh_pr_reader_re, git_commit_re, github_re, gs, is_chart_id, media_paths, oneline_re, prompt_of, splitext_ext,
+    tmp_redirect_re, truthy, user_text, IMAGE_EXT, MEDIA_SLACK, VIDEO_EXT,
 };
 use crate::paths::{basename, norm, wskey, Paths};
 use crate::{iso, py_isspace};
@@ -24,12 +25,22 @@ pub const SKIP_DIRS: [&str; 6] = [".git", "node_modules", "__pycache__", ".venv"
 pub struct Ctx {
     pub paths: Paths,
     git: HashMap<String, (String, String)>,
+    git_tops: HashMap<String, String>,
+    chart_shared: HashMap<String, bool>,
+    chart_rooms: Option<Vec<(String, String, String)>>,
     timelines: HashMap<String, Timeline>,
 }
 
 impl Ctx {
     pub fn new(paths: Paths) -> Ctx {
-        Ctx { paths, git: HashMap::new(), timelines: HashMap::new() }
+        Ctx {
+            paths,
+            git: HashMap::new(),
+            git_tops: HashMap::new(),
+            chart_shared: HashMap::new(),
+            chart_rooms: None,
+            timelines: HashMap::new(),
+        }
     }
 
     /// (repo toplevel, GitHub web base) for a cwd. Empty strings when the
@@ -50,6 +61,120 @@ impl Ctx {
         }
         self.git.insert(cwd.to_string(), (top.clone(), web.clone()));
         (top, web)
+    }
+
+    /// This worktree's own toplevel (`--show-toplevel`), or "" outside git.
+    pub fn git_top(&mut self, cwd: &str) -> String {
+        if let Some(v) = self.git_tops.get(cwd) {
+            return v.clone();
+        }
+        let top = if is_dir(cwd) {
+            git(cwd, &["rev-parse", "--path-format=absolute", "--show-toplevel"])
+        } else {
+            String::new()
+        };
+        self.git_tops.insert(cwd.to_string(), top.clone());
+        top
+    }
+
+    /// Whether `wt_top` uses shared `.chartroom/` (chartroom/lib/store.mjs:
+    /// `git config chartroom.share == true` or tracked files under `.chartroom`).
+    fn chart_shared(&mut self, wt_top: &str) -> bool {
+        if let Some(&v) = self.chart_shared.get(wt_top) {
+            return v;
+        }
+        let shared = !wt_top.is_empty()
+            && (git(wt_top, &["config", "--get", "chartroom.share"]) == "true"
+                || !git(wt_top, &["ls-files", "--", ".chartroom"]).is_empty());
+        self.chart_shared.insert(wt_top.to_string(), shared);
+        shared
+    }
+
+    /// chartroom's rooms, read once per index pass.
+    pub fn chart_rooms(&mut self) -> &[(String, String, String)] {
+        if self.chart_rooms.is_none() {
+            self.chart_rooms = Some(crate::stores::chart_rooms(&self.paths.chartroom));
+        }
+        self.chart_rooms.as_deref().unwrap_or(&[])
+    }
+
+    /// Resolve chart `id` referenced from `cwd` to `(room_id, chart_folder)`
+    /// when `<dir>/<id>/chart.json` exists in a room chartroom lists.
+    pub fn resolve_chart(&mut self, cwd: &str, id: &str, room_hint: Option<&str>) -> Option<(String, String)> {
+        if !is_chart_id(id) {
+            return None;
+        }
+        let rooms = self.chart_rooms().to_vec();
+        if rooms.is_empty() {
+            return None;
+        }
+        let has_chart = |dir: &str| std::path::Path::new(dir).join(id).join("chart.json").is_file();
+        let folder_of = |dir: &str| format!("{}/{id}", dir.trim_end_matches('/'));
+        if let Some(hint) = room_hint {
+            if let Some((rm, dir, _)) = rooms.iter().find(|(r, d, _)| r == hint && has_chart(d)) {
+                return Some((rm.clone(), folder_of(dir)));
+            }
+        }
+        let alive = is_dir(cwd);
+        if alive {
+            let mut cands: Vec<String> = Vec::new();
+            let wt_top = self.git_top(cwd);
+            let (main, _) = self.git_facts(cwd);
+            if !wt_top.is_empty() {
+                if let Ok(data) = std::fs::read(std::path::Path::new(&wt_top).join(".chartroom.json")) {
+                    if let Some(rel) = parse_line(&data)
+                        .and_then(|v| v.get("dir").and_then(Value::as_str).map(|s| s.trim().trim_end_matches('/').to_string()))
+                        .filter(|s| !s.is_empty() && !s.starts_with('/') && !s.split('/').any(|p| p == ".."))
+                    {
+                        cands.push(format!("{}/{rel}", wt_top.trim_end_matches('/')));
+                    }
+                }
+                let wt_dir = format!("{}/.chartroom", wt_top.trim_end_matches('/'));
+                let main_dir = if !main.is_empty() && main != wt_top {
+                    Some(format!("{}/.chartroom", main.trim_end_matches('/')))
+                } else {
+                    None
+                };
+                // Match chartroom/lib/store.mjs resolve(): shared mode uses
+                // <wt_top>/.chartroom first; hidden mode uses <main>/.chartroom first.
+                if self.chart_shared(&wt_top) {
+                    cands.push(wt_dir);
+                    if let Some(m) = main_dir {
+                        cands.push(m);
+                    }
+                } else {
+                    if let Some(m) = main_dir {
+                        cands.push(m);
+                    }
+                    cands.push(wt_dir);
+                }
+            } else if !main.is_empty() {
+                cands.push(format!("{}/.chartroom", main.trim_end_matches('/')));
+            }
+            for cand in cands {
+                let ck = wskey(&cand);
+                if let Some((rm, dir, _)) = rooms.iter().find(|(_, d, _)| wskey(d) == ck && has_chart(d)) {
+                    return Some((rm.clone(), folder_of(dir)));
+                }
+            }
+        }
+        if !cwd.is_empty() {
+            let cw = wskey(cwd);
+            let holds = |top: &str| {
+                let tw = wskey(top);
+                !tw.is_empty() && (cw == tw || cw.starts_with(&format!("{}/", tw.trim_end_matches('/'))))
+            };
+            if let Some((rm, dir, _)) = rooms.iter().filter(|(_, d, t)| has_chart(d) && holds(t)).max_by_key(|(_, _, t)| t.len()) {
+                return Some((rm.clone(), folder_of(dir)));
+            }
+        }
+        if !alive {
+            let found: Vec<_> = rooms.iter().filter(|(_, d, _)| has_chart(d)).collect();
+            if found.len() == 1 {
+                return Some((found[0].0.clone(), folder_of(&found[0].1)));
+            }
+        }
+        None
     }
 }
 
@@ -397,9 +522,17 @@ impl Scan {
             self.branch = b.to_string();
         }
         let ts = gs(d, "timestamp").unwrap_or("").to_string();
-        if let Some(p) = prompt_of(d) {
-            self.tl.add(&ts, &p);
-            return;
+        if let Some(raw) = user_text(d) {
+            let p = clean_prompt(&raw);
+            if !p.is_empty() {
+                self.tl.add(&ts, &p);
+            }
+            for id in chart_ref_ids(&raw) {
+                self.chart(ctx, d, &id, None);
+            }
+            if !p.is_empty() {
+                return;
+            }
         }
         self.tool_uses(ctx, d);
         self.tool_result(ctx, d);
@@ -489,6 +622,9 @@ impl Scan {
             if c.is_object() && c.get("type").and_then(Value::as_str) == Some("text") {
                 if let Some(t) = c.get("text").and_then(Value::as_str) {
                     self.gh_links(ctx, d, t, "", false);
+                    for (room, id) in chart_studio_urls(t) {
+                        self.chart(ctx, d, &id, Some(&room));
+                    }
                 }
                 continue;
             }
@@ -562,6 +698,35 @@ impl Scan {
         }
     }
 
+    /// Record a chartroom chart made or referenced by this session, when its
+    /// folder exists in a room chartroom lists.
+    fn chart(&mut self, ctx: &mut Ctx, d: &Value, id: &str, room_hint: Option<&str>) {
+        let cwd = if !self.root.is_empty() {
+            self.root.clone()
+        } else {
+            gs(d, "cwd").map(str::to_string).unwrap_or_else(|| self.cwd.clone())
+        };
+        let Some((room, folder)) = ctx.resolve_chart(&cwd, id, room_hint) else { return };
+        let Some(data) = std::fs::read(std::path::Path::new(&folder).join("chart.json")).ok() else { return };
+        let Some(c) = parse_line(&data).filter(Value::is_object) else { return };
+        let title = c.get("title").and_then(Value::as_str).filter(|t| !t.is_empty()).unwrap_or(id).to_string();
+        let url = c
+            .get("published")
+            .and_then(Value::as_array)
+            .and_then(|a| a.iter().rev().find_map(|p| p.get("url").and_then(Value::as_str)))
+            .filter(|u| u.starts_with("https://claude.ai/"))
+            .unwrap_or("");
+        self.add(ctx, d, "chart", &format!("{room}/{id}"), &title, &folder, url, "");
+        if let Some(last) = self.rows.last_mut() {
+            if let Some(created) = gs(&c, "created") {
+                last.row.insert("created_at".into(), Value::String(created.to_string()));
+            }
+            if let Some(updated) = gs(&c, "updated") {
+                last.row.insert("updated_at".into(), Value::String(updated.to_string()));
+            }
+        }
+    }
+
     fn tool_result(&mut self, ctx: &mut Ctx, d: &Value) {
         let Some(r) = d.get("toolUseResult").filter(|r| r.is_object()) else { return };
         if let Some(url) = r.get("url").and_then(Value::as_str).filter(|u| u.starts_with("https://claude.ai/")) {
@@ -579,10 +744,14 @@ impl Scan {
         }
         let Some(out) = r.get("stdout").and_then(Value::as_str) else { return };
         let mut use_: Option<(Value, Value)> = None;
+        let mut tool_id = String::new();
+        let mut is_error = false;
         if let Some(items) = d.get("message").and_then(|m| m.get("content")).and_then(Value::as_array) {
             for c in items {
                 if c.is_object() && c.get("type").and_then(Value::as_str) == Some("tool_result") {
-                    use_ = self.tools.get(&key(c.get("tool_use_id"))).cloned();
+                    tool_id = key(c.get("tool_use_id"));
+                    is_error = truthy(c.get("is_error"));
+                    use_ = self.tools.get(&tool_id).cloned();
                 }
             }
         }
@@ -593,8 +762,26 @@ impl Scan {
                 }
                 inp.get("command").and_then(Value::as_str).unwrap_or("").to_string()
             }
+            None if !tool_id.is_empty() && !self.from_start => {
+                self.bash_use(&tool_id).map(|(c, _, _)| c).unwrap_or_default()
+            }
             _ => String::new(),
         };
+        if !is_error && !truthy(r.get("interrupted")) {
+            let mut seen_charts: Vec<String> = Vec::new();
+            for (room, id) in chart_studio_urls(out) {
+                if !seen_charts.contains(&id) {
+                    seen_charts.push(id.clone());
+                }
+                self.chart(ctx, d, &id, Some(&room));
+            }
+            for id in chartroom_cmd_ids(&cmd, out) {
+                if !seen_charts.contains(&id) {
+                    seen_charts.push(id.clone());
+                    self.chart(ctx, d, &id, None);
+                }
+            }
+        }
         // The pull requests and issues a command printed (`gh pr create`
         // prints the new one): titled from --title when it made them.
         let made = gh_create_title_re()

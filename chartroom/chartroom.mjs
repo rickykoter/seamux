@@ -119,6 +119,7 @@ const verbs = {
     let c;
     try { c = S.create(l.dir, { kind, title: words.join(" "), purpose: flags.purpose || "", id: flags.id || "" }); }
     catch (e) { die(e.message); }
+    try { SV.recordOrigin(l, c.id); } catch { /* the chart itself stands */ }
     out({ chart: c, dir: l.dir, mode: l.mode },
       `made ${c.id} (${c.kind}) in ${rel(path.join(l.dir, c.id))}\n` +
       `next: write its panes as .html files, then chartroom add ${c.id} <file>...`);

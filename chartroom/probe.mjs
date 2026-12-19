@@ -353,6 +353,8 @@ if (want("serve: guards, routes and the pane sandbox")) {
   const port = rec.port, room = o.room, T = rec.token;
   const rooms = JSON.parse(fs.readFileSync(path.join(ENV.CHARTROOM_HOME, "rooms.json"), "utf8"));
   ok("rooms.json: the room names this repo's chart dir", rooms[room] && rooms[room].dir === dir);
+  const origins = JSON.parse(fs.readFileSync(path.join(ENV.CHARTROOM_HOME, "origins.json"), "utf8"));
+  ok("origins.json: records the worktree that made the chart", origins[`${room}/checkout`] === S.resolve(d).top, JSON.stringify(origins));
   const again = json(cli(d, "open", "--json"));
   ok("open again: the same server and room", again.url.startsWith(`http://127.0.0.1:${port}/room/${room}/`));
   {

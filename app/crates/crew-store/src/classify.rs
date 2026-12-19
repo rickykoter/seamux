@@ -62,6 +62,23 @@ re!(gh_pr_create_re, r"\bgh\s+pr\s+create\b");
 // gh commands that print other PRs: beside one, a create's output is not its own.
 re!(gh_pr_reader_re, r"\bgh\s+(?:pr\s+(?:list|view|status|checks)|search\s+prs|api)\b");
 re!(gh_create_title_re, r#"\bgh\s+(?:pr|issue)\s+create\b[^\n]*?(?:--title|-t)(?:\s+|=)(?:"([^"]*)"|'([^']*)'|(\S+))"#);
+// The sentence chat_turns_app.rs writes for an @-referenced chart.
+re!(
+    chart_ref_re,
+    r"(?m)^Chart ([a-z0-9][a-z0-9-]{0,63}) \([^\n]*\): read it with `chartroom show ([a-z0-9][a-z0-9-]{0,63})` and its comments with `chartroom threads ([a-z0-9][a-z0-9-]{0,63})`\.?$"
+);
+// A chartroom studio URL naming a specific chart: /room/<room>/#<id>.
+re!(chart_studio_re, r"http://(?:127\.0\.0\.1|localhost):[0-9]+/room/([a-f0-9]{12})/#([a-z0-9][a-z0-9-]{0,63})\b");
+re!(chart_made_re, r"(?m)^made ([a-z0-9][a-z0-9-]{0,63}) \(");
+re!(chart_added_re, r"(?m)^([a-z0-9][a-z0-9-]{0,63}) v[0-9]+: ");
+
+/// Whether `s` is a valid chartroom chart id (chartroom/lib/store.mjs ID_OK).
+pub fn is_chart_id(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 64
+        && !s.starts_with('-')
+        && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
 
 /// Python truthiness for a JSON value.
 pub fn truthy(v: Option<&Value>) -> bool {
@@ -99,10 +116,10 @@ pub fn clean_prompt(text: &str) -> String {
     py_prefix(&t, PROMPT_MAX).to_string()
 }
 
-/// A user line's prompt text, or None when the line is not a prompt (a tool
-/// result, a meta line, a compaction summary). A line whose message is not
-/// an object reads as no prompt.
-pub fn prompt_of(d: &Value) -> Option<String> {
+/// A user line's raw text (before clean_prompt truncates to PROMPT_MAX), or
+/// None when the line is not a user message (a tool result, meta line, or
+/// compaction summary).
+pub fn user_text(d: &Value) -> Option<String> {
     if d.get("type").and_then(Value::as_str) != Some("user")
         || truthy(d.get("isMeta"))
         || truthy(d.get("isCompactSummary"))
@@ -110,8 +127,8 @@ pub fn prompt_of(d: &Value) -> Option<String> {
         return None;
     }
     let content = d.get("message").and_then(|m| m.get("content"))?;
-    let text = match content {
-        Value::String(s) => s.clone(),
+    match content {
+        Value::String(s) => Some(s.clone()),
         Value::Array(items) => {
             let mut parts: Vec<&str> = Vec::new();
             for c in items {
@@ -124,10 +141,17 @@ pub fn prompt_of(d: &Value) -> Option<String> {
                     _ => {}
                 }
             }
-            parts.join("\n")
+            Some(parts.join("\n"))
         }
-        _ => return None,
-    };
+        _ => None,
+    }
+}
+
+/// A user line's prompt text, or None when the line is not a prompt (a tool
+/// result, a meta line, a compaction summary). A line whose message is not
+/// an object reads as no prompt.
+pub fn prompt_of(d: &Value) -> Option<String> {
+    let text = user_text(d)?;
     let t = clean_prompt(&text);
     if t.is_empty() {
         None
@@ -246,6 +270,197 @@ pub fn media_paths(cmd: &str, cwd: &str, home: &str) -> Vec<String> {
                     }
                 }
             }
+        }
+    }
+    out
+}
+
+/// Chart ids @-referenced in a user message (`Chart <id> (...): read it with ...`).
+pub fn chart_ref_ids(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for m in chart_ref_re().captures_iter(text) {
+        if &m[1] == &m[2] && &m[1] == &m[3] {
+            let id = m[1].to_string();
+            if !out.contains(&id) {
+                out.push(id);
+            }
+        }
+    }
+    out
+}
+
+/// `(room, id)` pairs from chartroom studio URLs (`http://127.0.0.1:<port>/room/<room>/#<id>`).
+pub fn chart_studio_urls(text: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for m in chart_studio_re().captures_iter(text) {
+        let pair = (m[1].to_string(), m[2].to_string());
+        if !out.contains(&pair) {
+            out.push(pair);
+        }
+    }
+    out
+}
+
+/// Split a shell command into segments (at `;`, `&&`, `||`, `|`, `\n`) and each
+/// segment into words, respecting single/double quotes and backslash escapes.
+fn shell_segments(cmd: &str) -> Vec<Vec<String>> {
+    let mut segs: Vec<Vec<String>> = Vec::new();
+    let mut words: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    let mut in_word = false;
+    let mut quote: Option<char> = None;
+    let mut chars = cmd.chars().peekable();
+    while let Some(c) = chars.next() {
+        if let Some(q) = quote {
+            if q == '\'' {
+                if c == '\'' {
+                    quote = None;
+                } else {
+                    cur.push(c);
+                }
+            } else if c == '\\' {
+                if let Some(n) = chars.next() {
+                    cur.push(n);
+                }
+            } else if c == '"' {
+                quote = None;
+            } else {
+                cur.push(c);
+            }
+            continue;
+        }
+        match c {
+            '\'' | '"' => {
+                quote = Some(c);
+                in_word = true;
+            }
+            '\\' => {
+                in_word = true;
+                if let Some(n) = chars.next() {
+                    cur.push(n);
+                }
+            }
+            '#' if !in_word => {
+                for n in chars.by_ref() {
+                    if n == '\n' {
+                        if !words.is_empty() {
+                            segs.push(std::mem::take(&mut words));
+                        }
+                        break;
+                    }
+                }
+            }
+            ';' | '\n' | '|' | '&' => {
+                if in_word {
+                    words.push(std::mem::take(&mut cur));
+                    in_word = false;
+                }
+                if (c == '|' || c == '&') && chars.peek() == Some(&c) {
+                    chars.next();
+                }
+                if !words.is_empty() {
+                    segs.push(std::mem::take(&mut words));
+                }
+            }
+            c if c.is_whitespace() => {
+                if in_word {
+                    words.push(std::mem::take(&mut cur));
+                    in_word = false;
+                }
+            }
+            _ => {
+                in_word = true;
+                cur.push(c);
+            }
+        }
+    }
+    if in_word {
+        words.push(cur);
+    }
+    if !words.is_empty() {
+        segs.push(words);
+    }
+    segs
+}
+
+/// Chart ids made or referenced by a `chartroom` Bash command and its stdout.
+pub fn chartroom_cmd_ids(cmd: &str, stdout: &str) -> Vec<String> {
+    const VALUED: [&str; 6] = ["--purpose", "--id", "--note", "--decision", "--version", "--timeout"];
+    const ID_VERBS: [&str; 12] = [
+        "show", "threads", "status", "link", "export", "pull", "reply", "resolve", "reopen", "open", "wait", "news",
+    ];
+    let mut out = Vec::new();
+    let mut push = |id: &str| {
+        if is_chart_id(id) && !out.iter().any(|x| x == id) {
+            out.push(id.to_string());
+        }
+    };
+    let json_id = || -> Option<String> {
+        let v: Value = serde_json::from_str(stdout.trim()).ok()?;
+        v.get("chart")?.get("id")?.as_str().map(str::to_string)
+    };
+    for seg in shell_segments(cmd) {
+        let mut i = 0;
+        while i < seg.len()
+            && seg[i]
+                .split_once('=')
+                .is_some_and(|(k, _)| !k.is_empty() && k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
+        {
+            i += 1;
+        }
+        let rest = &seg[i..];
+        let Some(prog) = rest.first() else { continue };
+        let base = crate::paths::basename(prog);
+        let after = if base == "chartroom" {
+            &rest[1..]
+        } else if base == "node" && rest.get(1).is_some_and(|a| crate::paths::basename(a) == "chartroom.mjs") {
+            &rest[2..]
+        } else {
+            continue;
+        };
+        let Some(verb) = after.first().map(String::as_str) else { continue };
+        let mut pos: Vec<&str> = Vec::new();
+        let mut all = false;
+        let mut j = 1;
+        while j < after.len() {
+            let a = after[j].as_str();
+            if all {
+                pos.push(a);
+            } else if a == "--" {
+                all = true;
+            } else if VALUED.contains(&a) {
+                j += 1;
+            } else if !a.starts_with("--") {
+                pos.push(a);
+            }
+            j += 1;
+        }
+        match verb {
+            "new" => {
+                for m in chart_made_re().captures_iter(stdout) {
+                    push(&m[1]);
+                }
+                if let Some(id) = json_id() {
+                    push(&id);
+                }
+            }
+            "add" => {
+                if let Some(id) = pos.first() {
+                    push(id);
+                }
+                for m in chart_added_re().captures_iter(stdout) {
+                    push(&m[1]);
+                }
+                if let Some(id) = json_id() {
+                    push(&id);
+                }
+            }
+            v if ID_VERBS.contains(&v) => {
+                if let Some(id) = pos.first() {
+                    push(id);
+                }
+            }
+            _ => {}
         }
     }
     out
@@ -378,5 +593,36 @@ mod tests {
         assert_eq!(splitext_ext("/a.d/b"), "");
         assert_eq!(splitext_ext("/a/..x.md"), ".md");
         assert_eq!(splitext_ext("/a/x."), ".");
+    }
+
+    #[test]
+    fn chart_refs_and_commands_name_only_the_charts_touched() {
+        assert_eq!(
+            chart_ref_ids(
+                "Please review this.\nChart checkout (Checkout layout): read it with `chartroom show checkout` and its comments with `chartroom threads checkout`.\nChart nav (Nav): read it with `chartroom show other` and its comments with `chartroom threads nav`."
+            ),
+            vec!["checkout"],
+            "mismatched ids in a spoofed line are ignored"
+        );
+        assert_eq!(
+            chart_studio_urls("served at http://127.0.0.1:43210/room/0123456789ab/#checkout\nand http://127.0.0.1:43210/room/0123456789ab/"),
+            vec![("0123456789ab".to_string(), "checkout".to_string())],
+            "only studio URLs with a #chart-id fragment"
+        );
+        assert_eq!(chartroom_cmd_ids("chartroom new ux \"Checkout layout\" --purpose \"a; b\"", "made checkout-layout (ux) in .chartroom/checkout-layout\n"), vec!["checkout-layout"]);
+        assert_eq!(chartroom_cmd_ids("node /opt/chartroom/chartroom.mjs new ux --json -- \"Pay\"", r#"{"chart":{"id":"pay"}}"#), vec!["pay"]);
+        assert_eq!(chartroom_cmd_ids("chartroom add checkout a.html b.html --note \"v1\"", "checkout v1: a (option), b (option)\n"), vec!["checkout"]);
+        assert_eq!(chartroom_cmd_ids("cd sub && CHARTROOM_HOME=/x chartroom show nav --json", "{}"), vec!["nav"]);
+        assert_eq!(chartroom_cmd_ids("chartroom reply nav t1 -- --version is fine", "nav t1: replied\n"), vec!["nav"]);
+        assert_eq!(chartroom_cmd_ids("chartroom open nav --no-open", "served at http://127.0.0.1:9/room/0123456789ab/#nav"), vec!["nav"]);
+        assert!(chartroom_cmd_ids("chartroom list --json", "{}").is_empty(), "list does not reference any chart");
+        assert!(chartroom_cmd_ids("chartroom open", "served at http://127.0.0.1:9/room/0123456789ab/").is_empty(), "open without id names no chart");
+        assert!(chartroom_cmd_ids("chartroom news --json", "{}").is_empty());
+        assert!(chartroom_cmd_ids("echo 'chartroom show fake'", "chartroom show fake").is_empty());
+        assert_eq!(
+            chartroom_cmd_ids("# Check the chart's threads\nchartroom threads checkout", "t1\n"),
+            vec!["checkout"],
+            "shell # comments do not open quotes across lines"
+        );
     }
 }
