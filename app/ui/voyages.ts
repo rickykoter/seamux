@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { say } from "./tuck";
 import {
   ago, addSaid, recent, addsLine, descLine, failingLine, fedCounts, feedLabel, itemMeta, KIND_WORD, mediaLine, pick, pills,
-  sections, verdictLine, findVoyage, exportAsk, exportLine, mediaGroups, pullLine, wantsPull, pulledSaid, replyBlocked, threadTags, type ExportPreview, type Thread, type Item, type Listed, type SectionId, type Shown,
+  sections, verdictLine, findVoyage, exportAsk, exportLine, mediaGroups, mediaByPlan, feedLine, blockedNote, pullLine, wantsPull, pulledSaid, replyBlocked, threadTags, type ExportPreview, type Thread, type Item, type Listed, type SectionId, type Shown,
 } from "./voyages_model";
 
 // The Voyages tab (⌘2): named groups of what sessions made, across sessions
@@ -79,7 +79,9 @@ export async function pickVoyage(row: AddRow, source: "wake" | "tab", at?: HTMLE
   const box = h("div", "vy-pick");
   box.setAttribute("role", "dialog");
   box.setAttribute("aria-label", `Add ${row.title} to a voyage`);
-  box.append(h("div", "vy-pick-h", "Add to a voyage"));
+  const head = h("div", "vy-pick-h", `Add ${row.title} to a voyage`);
+  head.title = row.title;
+  box.append(head);
   const done = () => closePicker(back?.isConnected ? back : at);
   const add = async (slug: string, title: string) => {
     done();
@@ -92,10 +94,13 @@ export async function pickVoyage(row: AddRow, source: "wake" | "tab", at?: HTMLE
     }
   };
   const ul = h("ul", "vy-pick-list");
+  // What Enter adds to: the exact name, else the only voyage the typing found.
+  let only: Listed | null = null;
   // The most recent voyages; typing finds any voyage by name, the older ones too.
   const fill = (q: string) => {
     const n = q.trim().toLowerCase();
     const shown = n ? list.filter((v) => v.title.toLowerCase().includes(n) || v.slug.includes(n)).slice(0, 8) : recent(list);
+    only = n && shown.length === 1 ? shown[0] : null;
     ul.replaceChildren(...shown.map((v) => {
       const li = h("li");
       const b = btn("vy-pick-v", "", () => void add(v.slug, v.title));
@@ -120,8 +125,10 @@ export async function pickVoyage(row: AddRow, source: "wake" | "tab", at?: HTMLE
   note.hidden = !row.session_id;
   input.addEventListener("input", () => {
     fill(input.value);
-    const hit = findVoyage(list, input.value);
-    make.textContent = hit ? "Add" : "Make";
+    input.removeAttribute("aria-invalid");
+    const hit = findVoyage(list, input.value) ?? only;
+    const t = input.value.trim();
+    make.textContent = hit ? `Add to ${hit.title}` : t ? `Make "${t}"` : "Make";
     note.hidden = !!hit || !row.session_id;
   });
   form.addEventListener("submit", (e) => {
@@ -132,7 +139,7 @@ export async function pickVoyage(row: AddRow, source: "wake" | "tab", at?: HTMLE
       input.placeholder = "Type a name first";
       return input.focus();
     }
-    const hit = findVoyage(list, title);
+    const hit = findVoyage(list, title) ?? only;
     if (hit) return void add(hit.slug, hit.title);
     done();
     void (async () => {
@@ -163,6 +170,11 @@ export async function pickVoyage(row: AddRow, source: "wake" | "tab", at?: HTMLE
       e.preventDefault();
       e.stopPropagation();
       return done();
+    }
+    // Typing on a listed voyage goes to the find field.
+    if (e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey && document.activeElement !== input) {
+      input.focus();
+      return;
     }
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
     const stops = [...box.querySelectorAll<HTMLElement>(".vy-pick-v, .vy-input")];
@@ -238,6 +250,8 @@ export class VoyagesView {
   /** An export on its way to the terminal. */
   /** The slug a publish runs for, "" when none. */
   private sending = "";
+  // The export preview is being read: the button says so and waits.
+  private previewing = false;
   /** The open voyage's threads from its page, as last read. */
   private threads: Thread[] = [];
   /** A pull running (by its voyage), and the voyages pulled on their own once this run. */
@@ -248,7 +262,7 @@ export class VoyagesView {
   private exportErr: { slug: string; text: string } | null = null;
   /** A read other than the timer's asked since the last draw. */
   private full = false;
-  private replying: { slug: string; tid: string; text: string; sending: boolean; err?: string } | null = null;
+  private replying: { slug: string; tid: string; text: string; sending: boolean; err?: string; empty?: boolean } | null = null;
 
   /** main.ts: open a page of the intent server (a plan, a review, a chart's
    *  scenarios) in the Dock, beside the terminal working in `dir`. */
@@ -435,8 +449,7 @@ export class VoyagesView {
     };
     const title = h("input", "vy-input");
     title.type = "text";
-    title.required = true;
-    title.placeholder = "Chat search";
+    title.placeholder = "e.g. Coupon codes at checkout";
     const about = h("input", "vy-input");
     about.type = "text";
     about.placeholder = "What it gathers, in a line (optional)";
@@ -448,6 +461,7 @@ export class VoyagesView {
     sess.type = "text";
     sess.placeholder = "Session id";
     const sessRow = field("Session id", sess);
+    const feedNote = h("p", "vy-pick-note", "What a fed workspace or session makes later joins on its own.");
     sessRow.hidden = true;
     feed.addEventListener("change", () => {
       sessRow.hidden = feed.value !== "session";
@@ -456,8 +470,20 @@ export class VoyagesView {
     const bar = h("div", "vy-form-bar");
     const make = h("button", "vy-btn vy-pri", "Make voyage");
     make.type = "submit";
-    bar.append(make, btn("vy-btn", "Cancel", () => this.draw()));
-    form.append(h("h1", "vy-title", "New voyage"), field("Title", title), field("About", about), field("Fed from", feed), sessRow, bar);
+    bar.append(make, btn("vy-btn", "Cancel", () => {
+      this.draw();
+      this.focusMain();
+    }));
+    const bad = h("p", "vy-bad");
+    bad.hidden = true;
+    const fail = (el: HTMLInputElement, text: string) => {
+      el.setAttribute("aria-invalid", "true");
+      bad.textContent = text;
+      bad.hidden = false;
+      el.focus();
+    };
+    for (const el of [title, sess]) el.addEventListener("input", () => { el.removeAttribute("aria-invalid"); bad.hidden = true; });
+    form.append(h("h1", "vy-title", "New voyage"), field("Title", title), field("About", about), field("Fed from", feed), feedNote, sessRow, bad, bar);
     form.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
         e.preventDefault();
@@ -468,10 +494,15 @@ export class VoyagesView {
     });
     form.addEventListener("submit", (e) => {
       e.preventDefault();
+      if (make.disabled) return;
       const t = title.value.trim();
-      if (!t) return title.focus();
+      if (!t) return fail(title, "Give the voyage a title first.");
       const [kind, value] = feed.value === "session" ? ["session", sess.value.trim()] : feed.value ? ["workspace", feed.value.slice("workspace:".length)] : ["", ""];
-      if (kind === "session" && !value) return sess.focus();
+      if (kind === "session" && !value) return fail(sess, "Paste the session's id, or pick another feed.");
+      const same = findVoyage(this.list, t);
+      if (same) return fail(title, `There is already a voyage called ${same.title}. Open it from the list, or pick another title.`);
+      make.disabled = true;
+      make.textContent = "Making…";
       void (async () => {
         try {
           const v = await invoke<Shown>("voyage_new", { title: t, about: about.value.trim(), ...(kind ? { feedKind: kind, feedValue: value } : {}) });
@@ -485,12 +516,19 @@ export class VoyagesView {
           await this.read();
           this.focusMain();
         } catch (err) {
+          make.disabled = false;
+          make.textContent = "Make voyage";
           say(`No voyage made: ${String(err)}`, undefined, true);
         }
       })();
     });
     this.main.replaceChildren(form);
     this.side.replaceChildren();
+    // The form is where you are now: no voyage in the rail is current.
+    for (const el of this.rail.querySelectorAll(".vy-v.on")) {
+      el.classList.remove("on");
+      el.removeAttribute("aria-current");
+    }
     title.focus();
   }
 
@@ -646,7 +684,7 @@ export class VoyagesView {
     for (const f of v.feeds) {
       const l = feedLabel(f);
       const row = h("div", `vy-feed${l.on ? "" : " off"}`);
-      row.append(h("span", "vy-mono", l.what), h("span", "vy-quiet", `${l.kind} · ${l.on ? "feeds" : "stopped"} · ${counts.get(f.id) ?? 0}`));
+      row.append(h("span", "vy-mono", `${l.kind} ${l.what}`), h("span", "vy-quiet", feedLine(l.on, counts.get(f.id) ?? 0)));
       row.title = f.value;
       feeds.append(row);
     }
@@ -671,6 +709,13 @@ export class VoyagesView {
       if (v.pulled_at) box.append(h("p", "vy-quiet", "No comments on the page yet."));
       return box;
     }
+    const note = blockedNote(this.threads);
+    if (note) {
+      box.append(h("p", "vy-quiet", note));
+      const o = btn("vy-btn", "Reply on claude.ai", () => void invoke("open_url", { url: v.hub_url }).catch((e) => say(String(e), undefined, true)), v.hub_url);
+      o.dataset.fk = "y:open";
+      box.append(o);
+    }
     const now = Date.now();
     for (const t of this.threads.slice(0, 30)) {
       const th = h("article", `vy-thread${t.resolved ? " done" : ""}`);
@@ -684,14 +729,13 @@ export class VoyagesView {
         th.append(row);
       }
       if (t.reply) th.append(h("p", "vy-quiet", `You replied: ${t.reply}`));
-      const blocked = replyBlocked(t);
       const r = this.replying?.slug === v.slug && this.replying.tid === t.id ? this.replying : null;
-      if (blocked) {
-        const note = h("p", "vy-quiet", blocked);
-        const o = btn("vy-btn", "Open the page", () => void invoke("open_url", { url: v.hub_url }).catch((e) => say(String(e), undefined, true)));
-        o.dataset.fk = `y:o:${t.id}`;
-        th.append(note, o);
-      } else if (!r) {
+      // A thread Claude can't answer is said once, above the threads.
+      if (replyBlocked(t)) {
+        box.append(th);
+        continue;
+      }
+      if (!r) {
         const rb = btn("vy-btn", "Reply", () => {
           this.replying = { slug: v.slug, tid: t.id, text: "", sending: false };
           this.drawSide(v);
@@ -707,7 +751,20 @@ export class VoyagesView {
         ta.disabled = r.sending;
         ta.setAttribute("aria-label", "Your reply");
         ta.dataset.fk = `y:t:${t.id}`;
-        ta.addEventListener("input", () => { r.text = ta.value; });
+        ta.addEventListener("input", () => {
+          r.text = ta.value;
+          if (r.empty && ta.value.trim()) {
+            r.empty = false;
+            ta.removeAttribute("aria-invalid");
+          }
+        });
+        const hint = h("p", "vy-quiet", "It shows on the page as Claude, for you. ⌘Enter sends, Esc cancels.");
+        hint.id = `vy-hint-${t.id}`;
+        ta.setAttribute("aria-describedby", hint.id);
+        if (r.empty) {
+          ta.setAttribute("aria-invalid", "true");
+          ta.placeholder = "Type a reply first";
+        }
         const bar = h("div", "vy-form-bar");
         const send = btn("vy-btn vy-pri", r.sending ? "Sending…" : "Send", () => void this.sendReply(v.slug, t.id), "posts on the page as Claude for you; only this text, to this thread");
         send.dataset.fk = `y:s:${t.id}`;
@@ -730,9 +787,8 @@ export class VoyagesView {
             send.click();
           }
         });
-        th.append(ta, bar);
+        th.append(ta, hint, bar);
         if (r.err) th.append(h("p", "vy-bad", `Not sent: ${r.err}`));
-        th.append(h("p", "vy-quiet", "It shows on the page as Claude, for you. ⌘Enter sends, Esc cancels."));
       }
       box.append(th);
     }
@@ -762,7 +818,11 @@ export class VoyagesView {
   private async sendReply(slug: string, tid: string): Promise<void> {
     const r = this.replying;
     if (!r || r.slug !== slug || r.tid !== tid || r.sending) return;
-    if (!r.text.trim()) return this.refocus(`y:t:${tid}`);
+    if (!r.text.trim()) {
+      r.empty = true;
+      if (this.shownV) this.drawSide(this.shownV);
+      return this.refocus(`y:t:${tid}`);
+    }
     r.sending = true;
     r.err = undefined;
     if (this.shownV) this.drawSide(this.shownV);
@@ -796,9 +856,9 @@ export class VoyagesView {
     }
     const ask = this.ask?.slug === v.slug ? this.ask.p : null;
     if (!ask) {
-      const b = btn("vy-btn", this.sending === v.slug ? "Publishing…" : v.hub_url ? "Export again…" : "Export to claude.ai…", () => void this.askExport(v.slug), "see what would be sent before anything leaves");
+      const b = btn("vy-btn", this.sending === v.slug ? "Publishing…" : this.previewing ? "Reading what goes…" : v.hub_url ? "Export again…" : "Export to claude.ai…", () => void this.askExport(v.slug), "see what would be sent before anything leaves");
       b.dataset.fk = "x:ask";
-      b.disabled = !!this.sending;
+      b.disabled = !!this.sending || this.previewing;
       ex.append(b);
       return ex;
     }
@@ -809,9 +869,22 @@ export class VoyagesView {
     box.append(h("h4", "", "Send to claude.ai?"), h("p", "", a.lead), h("p", "", a.going));
     if (ask.media.length) {
       const ul = h("ul", "vy-ask-list");
-      const groups = mediaGroups(ask.media);
-      for (const g of groups.slice(0, 8)) ul.append(h("li", "", g));
-      if (groups.length > 8) ul.append(h("li", "vy-quiet", `and ${groups.length - 8} more scenarios`));
+      let shown = 0, total = 0;
+      for (const g of mediaByPlan(ask.media)) {
+        total += g.rows.length;
+        if (shown >= 8) continue;
+        ul.append(h("li", "vy-ask-g", g.plan));
+        for (const r of g.rows) {
+          if (shown >= 8) break;
+          const li = h("li");
+          const n = h("span", "vy-ask-n", r.sc);
+          n.title = `${g.plan} ${r.sc}`;
+          li.append(n, h("span", "vy-ask-c", r.count));
+          ul.append(li);
+          shown++;
+        }
+      }
+      if (total > shown) ul.append(h("li", "vy-quiet", `and ${total - shown} more scenarios`));
       box.append(ul);
     }
     if (a.kept) {
@@ -840,6 +913,9 @@ export class VoyagesView {
 
   /** Read what an export would send and ask about it; Cancel takes focus. */
   private async askExport(slug: string): Promise<void> {
+    if (this.previewing) return;
+    this.previewing = true;
+    if (this.shownV) this.drawSide(this.shownV);
     try {
       const p = await invoke<ExportPreview>("voyage_export_preview", { slug });
       if (this.slug !== slug || !this.shownV) return;
@@ -849,9 +925,16 @@ export class VoyagesView {
       // Focus Cancel without scrolling to it, and show the ask from its top:
       // what goes and where, before the buttons.
       this.side.querySelector<HTMLElement>('[data-fk="x:cancel"]')?.focus({ preventScroll: true });
-      this.side.querySelector(".vy-ask")?.scrollIntoView({ block: "start" });
+      this.side.querySelector(".vy-export")?.scrollIntoView({ block: "start" });
     } catch (e) {
+      this.exportErr = { slug, text: `can't build the page: ${String(e)}` };
       say(`Can't build the page: ${String(e)}`, undefined, true);
+    } finally {
+      this.previewing = false;
+      if (!this.ask && this.shownV) {
+        this.drawSide(this.shownV);
+        this.refocus("x:ask");
+      }
     }
   }
 

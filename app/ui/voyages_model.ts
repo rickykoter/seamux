@@ -176,6 +176,11 @@ export function feedLabel(f: Feed): { what: string; kind: string; on: boolean } 
   return { what: f.kind === "session" ? shortSession(f.value) : base(f.value), kind: f.kind, on: !f.stopped_at };
 }
 
+/** A feed's second line in words: "feeding · brought 3", "stopped · brought 1". */
+export function feedLine(on: boolean, brought: number): string {
+  return `${on ? "feeding" : "stopped"} · ${brought ? `brought ${brought}` : "nothing yet"}`;
+}
+
 /** How many items each feed brought, keyed by feed id. */
 export function fedCounts(feeds: Feed[], items: Item[]): Map<number, number> {
   const out = new Map<number, number>();
@@ -339,6 +344,26 @@ export function mediaGroups(media: ExportPreview["media"]): string[] {
   return [...groups].map(([k, g]) => `${k}: ${[g.shots ? n(g.shots, "screenshot") : "", g.clips ? n(g.clips, "recording") : ""].filter(Boolean).join(" and ")}`);
 }
 
+/** The ask's media grouped by plan, for a list a person can scan: each
+ *  plan once, then a row a scenario with its count. */
+export function mediaByPlan(media: ExportPreview["media"]): { plan: string; rows: { sc: string; count: string }[] }[] {
+  const plans = new Map<string, Map<string, { shots: number; clips: number }>>();
+  for (const m of media) {
+    const [plan = "", sc = ""] = m.name.split("/");
+    const p = plans.get(plan) ?? new Map();
+    const g = p.get(sc) ?? { shots: 0, clips: 0 };
+    if (m.video) g.clips++;
+    else g.shots++;
+    p.set(sc, g);
+    plans.set(plan, p);
+  }
+  const n = (k: number, one: string) => `${k} ${one}${k === 1 ? "" : "s"}`;
+  return [...plans].map(([plan, p]) => ({
+    plan,
+    rows: [...p].map(([sc, g]) => ({ sc: sc || plan, count: [g.shots ? n(g.shots, "screenshot") : "", g.clips ? n(g.clips, "recording") : ""].filter(Boolean).join(", ") })),
+  }));
+}
+
 /** A thread pulled from the hub page (crew_store::voyage::Thread). Its
  *  comments are other people's words: shown as text, never as markup. */
 export type Thread = {
@@ -372,6 +397,13 @@ export function pulledSaid(n: number): string {
 /** Why a thread has no Reply, or "" when it has one. */
 export function replyBlocked(t: Pick<Thread, "activated">): string {
   return t.activated ? "" : "Claude can answer only a thread someone sent to Claude. Reply on claude.ai, or ask them to send it.";
+}
+
+/** Came back's one note for every thread Claude can't answer, or "". */
+export function blockedNote(threads: Pick<Thread, "activated" | "resolved">[]): string {
+  const k = threads.filter((t) => !t.activated && !t.resolved).length;
+  if (!k) return "";
+  return `${k === 1 ? "1 thread wasn't" : `${k} threads weren't`} sent to Claude, so only you can answer ${k === 1 ? "it" : "them"}, on claude.ai. Someone there can send a thread to Claude to let it reply here.`;
 }
 
 /** A thread's tags: how many comments are new, sent to Claude, resolved. */
