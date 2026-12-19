@@ -31,6 +31,27 @@ pub fn settings(seamux: &str) -> String {
     json!({"hooks": {"PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": cmd}]}]}}).to_string()
 }
 
+/// Whether settings Claude loads for the run would drop the guard hook
+/// (`disableAllHooks`, or managed `allowManagedHooksOnly`). The run
+/// auto-allows ArtifactComments, so without the hook nothing fences it:
+/// such a run is refused before it starts.
+pub fn hooks_off(settings: &[String]) -> bool {
+    settings.iter().filter_map(|t| serde_json::from_str::<Value>(t).ok()).any(|v| {
+        v["disableAllHooks"] == Value::Bool(true) || v["allowManagedHooksOnly"] == Value::Bool(true)
+    })
+}
+
+/// The settings files a run started in the home folder reads, user and
+/// managed.
+pub fn settings_files(home: &std::path::Path) -> Vec<std::path::PathBuf> {
+    vec![
+        home.join(".claude/settings.json"),
+        home.join(".claude/settings.local.json"),
+        std::path::PathBuf::from("/Library/Application Support/ClaudeCode/managed-settings.json"),
+        std::path::PathBuf::from("/etc/claude-code/managed-settings.json"),
+    ]
+}
+
 fn sh_quote(s: &str) -> String {
     if !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "@%+=:,./-_".contains(c)) {
         return s.to_string();
@@ -186,6 +207,13 @@ mod tests {
         assert!(outcome("not json").is_err());
         assert!(posted("POSTED").is_ok());
         assert_eq!(posted("NOT POSTED: not activated").unwrap_err(), "not activated");
+    }
+
+    #[test]
+    fn settings_that_drop_hooks_refuse_the_run() {
+        assert!(!hooks_off(&["{}".into(), "not json".into(), r#"{"disableAllHooks": false}"#.into()]));
+        assert!(hooks_off(&[r#"{"disableAllHooks": true}"#.into()]));
+        assert!(hooks_off(&["{}".into(), r#"{"allowManagedHooksOnly": true}"#.into()]));
     }
 
     #[test]

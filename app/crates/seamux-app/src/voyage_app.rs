@@ -225,6 +225,11 @@ fn run_guarded(prompt: &str, env: &[(&str, &str)]) -> Result<String, String> {
     use seamux_app::voyage_comments as vc;
     use std::io::Read;
     use std::process::{Command, Stdio};
+    let home = crew_core::py::home();
+    let texts: Vec<String> = vc::settings_files(&home).iter().filter_map(|p| std::fs::read_to_string(p).ok()).collect();
+    if vc::hooks_off(&texts) {
+        return Err("your Claude settings turn hooks off, and comments are read only with the guard hook on".into());
+    }
     let seamux = crew_core::bosun::launch::seamux_bin();
     let mut cmd = Command::new("claude");
     cmd.args(["-p", prompt, "--model", "sonnet", "--output-format", "json", "--strict-mcp-config", "--settings", &vc::settings(&seamux)])
@@ -232,7 +237,7 @@ fn run_guarded(prompt: &str, env: &[(&str, &str)]) -> Result<String, String> {
         .args(vc::TOOLS.split(' '))
         .arg("--allowedTools")
         .args(vc::ALLOWED.split(' '))
-        .current_dir(crew_core::py::home())
+        .current_dir(&home)
         .env("PATH", crate::shell::login_path())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

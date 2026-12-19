@@ -214,7 +214,19 @@ pub fn build(v: &Value, sealed: &Path, homes: &[&str]) -> Hub {
                 }
                 let (mut shots, mut videos) = (String::new(), String::new());
                 for rel in it["media"].as_array().into_iter().flatten().filter_map(Value::as_str) {
-                    let Some(m) = media_for(sealed, slug, id, rel) else { continue };
+                    let Some(mut m) = media_for(sealed, slug, id, rel) else { continue };
+                    // Two kept paths can clean to one published name: number the later one.
+                    if hub.media.iter().any(|x| x.published == m.published) {
+                        let (stem, ext) = match m.published.rsplit_once('.') {
+                            Some((a, b)) if !b.contains('/') => (a.to_string(), format!(".{b}")),
+                            _ => (m.published.clone(), String::new()),
+                        };
+                        let mut n = 2;
+                        while hub.media.iter().any(|x| x.published == format!("{stem}-{n}{ext}")) {
+                            n += 1;
+                        }
+                        m.published = format!("{stem}-{n}{ext}");
+                    }
                     let name = m.published.rsplit('/').next().unwrap_or("").to_string();
                     if m.bytes > FILE_MAX || total + m.bytes > TOTAL_MAX || hub.media.len() >= FILES_MAX {
                         let why = format!("{} {}: {} ({}), kept on the owner's machine", slug, id, name, size(m.bytes));

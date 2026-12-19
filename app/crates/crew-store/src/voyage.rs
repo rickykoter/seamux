@@ -897,14 +897,15 @@ pub fn can_reply(slug: &str, tid: &str) -> Res<()> {
     }
 }
 
-/// Record a reply the person sent and the page took, on the thread's first comment.
+/// Record a reply the person sent and the page took, on the thread's first
+/// comment; a later reply on the thread is kept after the earlier ones.
 pub fn replied(slug: &str, tid: &str, text: &str) -> Res<()> {
     let db = connect()?;
     tx(&db, || {
         let v = need(&db, slug)?;
         let n = db.execute(
-            "UPDATE voyage_threads SET reply = ?, reply_sent_at = ? WHERE id = (SELECT MIN(id) FROM voyage_threads WHERE voyage_id = ? AND parent_id = ?)",
-            (text, now(), v.id, tid),
+            "UPDATE voyage_threads SET reply = CASE WHEN COALESCE(reply, '') = '' THEN ?1 ELSE reply || char(10) || char(10) || ?1 END, reply_sent_at = ?2 WHERE id = (SELECT MIN(id) FROM voyage_threads WHERE voyage_id = ? AND parent_id = ?)",
+            rusqlite::params![text, now(), v.id, tid],
         )?;
         if n == 0 {
             return Err(Refused::NoThread(tid.to_string()));

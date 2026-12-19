@@ -281,7 +281,16 @@ export class VoyagesView {
       this.again = false;
       return this.read();
     }
-    if (this.shown) this.draw();
+    if (this.shown) {
+      // A poll never redraws under someone typing: the New voyage form or a
+      // focused field keeps its text, caret and input method. The rail is
+      // safe to redraw; the next read after they leave draws the rest.
+      if (this.editing()) {
+        const had = this.focusKey();
+        this.drawRail();
+        this.refocus(had);
+      } else this.draw();
+    }
     // Once an export's page lands, read its comments once on its own.
     const v = this.shownV;
     if (v && this.shown && wantsPull(v) && !this.autoPulled.has(v.slug) && !this.pulling) {
@@ -311,6 +320,13 @@ export class VoyagesView {
 
   private refocus(key: string | undefined): void {
     if (key) this.root.querySelector<HTMLElement>(`[data-fk="${CSS.escape(key)}"]`)?.focus();
+  }
+
+  private editing(): boolean {
+    if (this.main.querySelector("form.vy-form")) return true;
+    const a = document.activeElement;
+    return !!a && (a instanceof HTMLTextAreaElement || a instanceof HTMLInputElement || a instanceof HTMLSelectElement)
+      && (this.main.contains(a) || this.side.contains(a));
   }
 
   private draw(): void {

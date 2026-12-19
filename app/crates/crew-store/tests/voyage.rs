@@ -470,6 +470,9 @@ fn a_reply_goes_only_to_a_thread_sent_to_claude() {
     let t = voyage::threads("reply").unwrap().into_iter().find(|t| t.id == "t2").unwrap();
     assert_eq!(t.reply, "It rounds down now.");
     assert!(t.reply_sent_at.is_some());
+    voyage::replied("reply", "t2", "And the total too.").unwrap();
+    let t = voyage::threads("reply").unwrap().into_iter().find(|t| t.id == "t2").unwrap();
+    assert_eq!(t.reply, "It rounds down now.\n\nAnd the total too.", "a second reply keeps the first");
     assert!(matches!(voyage::replied("reply", "t9", "x"), Err(voyage::Refused::NoThread(_))));
     assert_eq!(cli(&["threads", "reply"]), 0);
     assert_eq!(cli(&["threads", "reply", "--json"]), 0);

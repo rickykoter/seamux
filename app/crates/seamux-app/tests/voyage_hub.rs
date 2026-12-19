@@ -122,6 +122,18 @@ fn media_go_along_and_a_file_past_the_cap_stays() {
 }
 
 #[test]
+fn two_files_that_clean_to_one_name_both_go() {
+    let d = temp("clash");
+    let run = "demo-coupons/evidence-20261218100000";
+    put(&d, &format!("{run}/s4/a b.png"), 10);
+    put(&d, &format!("{run}/s4/a!b.png"), 20);
+    let hub = build(&voyage(&["evidence-20261218100000/s4/a b.png", "evidence-20261218100000/s4/a!b.png"]), &d, &[HOME]);
+    let names: Vec<&str> = hub.media.iter().map(|m| m.published.as_str()).collect();
+    assert_eq!(names, vec!["media/demo-coupons/s4/a-b.png", "media/demo-coupons/s4/a-b-2.png"]);
+    std::fs::remove_dir_all(&d).ok();
+}
+
+#[test]
 fn the_publish_prompt_is_one_line_and_the_files_map_is_beside_the_page() {
     let d = temp("prompt");
     put(&d, "demo-coupons/evidence-1/s4/shots/1.png", 10);
