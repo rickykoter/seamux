@@ -10620,6 +10620,35 @@ console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false
     r.status === 2 && /^deep-plan gate \[scn-a\]: that names a plan's sealed scenarios/.test(r.stderr) &&
     access("scn-a").length === 1 && /"tool":"Read"/.test(access("scn-a")[0]) && /"session":"scn-sess"/.test(access("scn-a")[0]), r.stderr);
   ok("scenarios gate: a Grep whose path is the folder is refused", sgate("Grep", { pattern: "x", path: SEALED }).status === 2);
+  {
+    // ADR 0147: the app's guarded voyage publish may Read a picture its export lists, and nothing else.
+    const pic = path.join(SEALED, "scn-a", "shots", "s1.png");
+    fs.mkdirSync(path.dirname(pic), { recursive: true });
+    fs.writeFileSync(pic, "png");
+    const unlisted = path.join(SEALED, "scn-a", "shots", "s2.png");
+    fs.writeFileSync(unlisted, "png");
+    const fake = path.join(SEALED, "scn-a", "shots", "x.png");
+    try { fs.symlinkSync(file, fake); } catch { /* there */ }
+    const vdir = path.join(TMP, "crew", "voyages", "v1");
+    fs.mkdirSync(vdir, { recursive: true });
+    fs.writeFileSync(path.join(vdir, "files.json"), JSON.stringify({ "media/scn-a/s1/s1.png": pic, "media/scn-a/x.png": fake, "media/scn-a/scenarios.json": file }));
+    const pub = { ...SENV, VOYAGE_GUARD: "publish", VOYAGE_DIR: vdir };
+    const before = access("scn-a").length;
+    ok("scenarios gate: the voyage publish run may Read a picture its files map lists, and that read is not logged as refused",
+      sgate("Read", { file_path: pic }, SR, pub).status === 0 && access("scn-a").length === before);
+    ok("scenarios gate: that run is still refused a picture the map doesn't list, a listed non-picture, and a picture-named link to the scenarios",
+      sgate("Read", { file_path: unlisted }, SR, pub).status === 2 && sgate("Read", { file_path: file }, SR, pub).status === 2 &&
+      sgate("Read", { file_path: fake }, SR, pub).status === 2);
+    ok("scenarios gate: and refused a Grep, Glob or Bash of a listed picture",
+      sgate("Grep", { pattern: "x", path: pic }, SR, pub).status === 2 && sgate("Glob", { pattern: pic }, SR, pub).status === 2 &&
+      sgate("Bash", { command: `cat ${pic}` }, SR, pub).status === 2);
+    ok("scenarios gate: a listed picture is refused outside the publish run, in another guard mode, or with a map outside a voyages folder",
+      sgate("Read", { file_path: pic }).status === 2 && sgate("Read", { file_path: pic }, SR, { ...pub, VOYAGE_GUARD: "read" }).status === 2 &&
+      (() => { const o = path.join(TMP, "crew", "elsewhere"); fs.mkdirSync(o, { recursive: true }); fs.copyFileSync(path.join(vdir, "files.json"), path.join(o, "files.json"));
+        return sgate("Read", { file_path: pic }, SR, { ...pub, VOYAGE_DIR: o }).status === 2; })());
+    for (const f of [pic, unlisted, fake]) fs.rmSync(f, { force: true });
+    fs.rmSync(path.dirname(pic), { recursive: true, force: true });
+  }
   ok("scenarios gate: a Glob whose absolute pattern reaches inside is refused", sgate("Glob", { pattern: `${SEALED}/**/*.json` }).status === 2);
   const up = path.basename(TMP).slice(0, 4);
   ok("scenarios gate: a glob that names the folder only by wildcards is refused, in Bash and in a Glob (f1, f4)",

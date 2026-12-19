@@ -15,7 +15,7 @@ import { matchesGlob } from "../lib/verify.mjs";
 import path from "node:path";
 import { trespass, waitingOn, waitText, goOwner, delegatedGo } from "../lib/family.mjs";
 import { sessionIds } from "../lib/host.mjs";
-import { sealedTouch, logAccess, logSlugs } from "../lib/scenarios.mjs";
+import { sealedTouch, voyagePicture, logAccess, logSlugs } from "../lib/scenarios.mjs";
 
 let raw = "";
 try { raw = fs.readFileSync(0, "utf8"); } catch { process.exit(0); }
@@ -43,6 +43,13 @@ const who = {
 if (tool === "Read" || tool === "Grep" || tool === "Glob" || tool === "Bash") {
   let t = null;
   try { t = sealedTouch(tool, input, cwd); } catch { /* fail open: the access log is the backstop */ }
+  // The app's guarded voyage publish reading a picture its export lists
+  // (ADR 0147): let through, and not logged, since the log is of refusals.
+  if (t && tool === "Read") {
+    let ok = false;
+    try { ok = voyagePicture(tool, input); } catch { /* refused below */ }
+    if (ok) process.exit(0);
+  }
   if (t) {
     // In the plan the attempt names, else the session's own plan, else the
     // shared log: never every plan's (lib/scenarios.mjs logSlugs).
