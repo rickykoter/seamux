@@ -8,20 +8,25 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { clock, took } from "./scenarios.mjs";
+import { scrub, keyLines, machine } from "./scrub.mjs";
 
 export const OPEN = "<!-- deep-plan proof -->";
 export const CLOSE = "<!-- /deep-plan proof -->";
 
-// A step label or a check name is the repo's text: inert in markdown, one line.
-const mdText = s => String(s || "").replace(/[\r\n]+/g, " ").replace(/([\\`*_[\]<>#|!])/g, "\\$1");
+// A step label or a check name is the repo's text: inert in markdown, one
+// line, and scrubbed before it is escaped (an escape breaks a token's shape).
+let M = null;
+const clean = s => scrub(s, M || (M = machine()));
+const mdText = s => clean(String(s || "")).replace(/[\r\n]+/g, " ").replace(/([\\`*_[\]<>#|!])/g, "\\$1");
 // Text inside an html tag (a fold's <summary>), where markdown escapes show
 // as written.
-const htmlText = s => String(s || "").replace(/[\r\n]+/g, " ").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const htmlText = s => clean(String(s || "")).replace(/[\r\n]+/g, " ").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 // Build the proof directory from runs: [{ n, id, name, dir (abs evidence
 // dir), ev (readEvidence) }]. Returns { dir, md, files } — files are the
 // names inside dir that proof.md references (what --attach uploads).
-export function buildProof(slug, out, runs, { title = "", scenarios = null } = {}) {
+export function buildProof(slug, out, runs, { title = "", scenarios = null, machine: m = null } = {}) {
+  M = m || machine();
   fs.rmSync(out, { recursive: true, force: true });
   fs.mkdirSync(out, { recursive: true });
   const files = [];
@@ -49,7 +54,8 @@ export function buildProof(slug, out, runs, { title = "", scenarios = null } = {
     "", "</details>", "");
   if (scenarios && scenarios.items && scenarios.items.length) parts.push(...scenariosPart(out, scenarios, files));
   parts.push(CLOSE);
-  const md = parts.join("\n") + "\n";
+  // A last pass over the whole page: what the parts missed, it catches.
+  const md = clean(parts.join("\n")) + "\n";
   fs.writeFileSync(path.join(out, "proof.md"), md);
   return { dir: out, md, files };
 }
@@ -73,7 +79,7 @@ const mb = n => `${(n / 1024 / 1024).toFixed(1)} MB`;
 // and other text (notes, JSON, saved html).
 const KIND_MARKS = [["video", "🎬"], ["image", "🖼️"], ["log", "📜"], ["text", "📝"]];
 // A block of the repo's text kept as written, newlines and all: inert html.
-const pre = t => `<pre>${String(t || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</pre>`;
+const pre = t => `<pre>${clean(String(t || "")).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</pre>`;
 // The run a scenario's score came from, as one line (plan pr-proof-detail).
 export function provenance(run) {
   if (!run) return "";
@@ -136,7 +142,40 @@ export function scenariosPart(out, { head, threshold, fullAtHead, items }, files
       const cap = s.note || path.basename(s.path);
       parts.push(`${k}. ${shown && typeof s.at === "number" ? `(${clock(s.at)}) ` : ""}${mdText(cap)}`, "", `   ![${mdText(cap)}](./${name})`, "");
     }
+    parts.push(...logsPart(out, x, safe, files));
     parts.push("</details>", "");
+  }
+  return parts;
+}
+
+// A scenario's kept logs in its fold: each one's key lines, and the whole
+// log scrubbed into the proof folder for the upload. A log past LOG_MAX
+// keeps its end, where a run says how it finished.
+export const LOG_MAX = 1024 * 1024;
+function logsPart(out, x, safe, files) {
+  const parts = [];
+  let k = 0;
+  for (const l of x.logs || []) {
+    let raw;
+    try {
+      const size = fs.statSync(l.abs).size;
+      const fd = fs.openSync(l.abs, "r");
+      const n = Math.min(size, LOG_MAX), buf = Buffer.alloc(n);
+      fs.readSync(fd, buf, 0, n, size - n); fs.closeSync(fd);
+      // Cut at a line: a line cut in two could split a secret out of the
+      // shape the scrub finds.
+      let body = buf.toString("utf8");
+      if (size > n) { const nl = body.indexOf("\n"); body = nl >= 0 ? body.slice(nl + 1) : ""; }
+      raw = (size > n ? `[the log's first ${size - Buffer.byteLength(body)} bytes are left out]\n` : "") + body;
+    } catch { continue; }
+    k++;
+    const text = clean(raw);
+    const name = `scenario-${safe}-log-${String(k).padStart(2, "0")}${/\.txt$/i.test(l.path) ? ".txt" : ".log"}`;
+    fs.writeFileSync(path.join(out, name), text);
+    files.push(name);
+    const lines = keyLines(text);
+    parts.push(`📜 **${mdText(path.basename(l.path))}**: key lines; the whole log, scrubbed: [${name}](./${name})`, "",
+      lines.length ? pre(lines.join("\n")) : "(empty)", "");
   }
   return parts;
 }

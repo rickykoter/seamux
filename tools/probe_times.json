@@ -78,6 +78,7 @@
 "deep-plan-probe › scenarios: named harnesses": 6.7,
 "deep-plan-probe › scenarios: sealed, judged, refused to the builder": 34.3,
 "deep-plan-probe › scenarios: the PR proof": 1.8,
+"deep-plan-probe › proof: the scrub and key lines": 0.1,
 "deep-plan-probe › scenarios: the plan's own engine": 5.1,
 "deep-plan-probe › scout workflow": 0.1,
 "deep-plan-probe › seamux consolidate": 1.9,

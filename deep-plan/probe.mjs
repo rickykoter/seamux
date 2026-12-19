@@ -12650,7 +12650,8 @@ const save = (rel, text) => { fs.mkdirSync(path.dirname(path.join(ev, rel)), { r
 const s1 = [1, 2, 3, 4, 5, 6, 7, 8].map(i => "s1/0" + i + "-step.png");
 for (const f of s1) save(f, "PNG " + f);
 save("s1/video.webm", "WEBM s1");
-save("s1/run.log", "LOG s1"); save("s1/notes.txt", "NOTES s1");
+save("s1/run.log", ["LOG s1 start", "GH_TOKEN=ghp_" + "a".repeat(36) + " wrote " + process.env.HOME + "/cart.json", "step 2 fine",
+  "Error: the bag count was 0", "step 4", "step 5", "step 6", "step 7", "done"].join("\\n")); save("s1/notes.txt", "NOTES s1");
 save("s2/01-home.png", "PNG s2");
 // s2's video is past the proof's 10 MB cap, unless the probe says none.
 const noVid = fs.existsSync(${JSON.stringify(path.join(TMP, "pf-novideo"))});
@@ -12729,7 +12730,17 @@ console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false
     low.includes("1 of 2 passed") && low.includes("1 not judged at its current text yet"), low);
   const pj = JSON.parse(pc("proof", "pf", "--json").stdout || "{}");
   ok("proof --json: counts the scenarios and videos and lists their files for --attach",
-    pj.ok && pj.scenarios === 2 && pj.videos === 1 && pj.files.filter(f => /^scenario-/.test(f)).length === 8 && pj.files.includes("scenario-s1.webm"), JSON.stringify(pj));
+    pj.ok && pj.scenarios === 2 && pj.videos === 1 && pj.files.filter(f => /^scenario-/.test(f)).length === 10 && pj.files.includes("scenario-s1.webm") &&
+    pj.files.includes("scenario-s1-log-01.log") && pj.files.includes("scenario-s1-log-02.txt"), JSON.stringify(pj));
+  {
+    const log = fs.readFileSync(path.join(dir, "scenario-s1-log-01.log"), "utf8");
+    const s1f = md.slice(md.indexOf("<summary>s1:"), md.indexOf("<summary>s2:"));
+    ok("proof: each kept log shows its key lines in the fold, and its whole log is copied scrubbed for the upload, linked from the fold",
+      log.includes("GH_TOKEN=[redacted]") && log.includes("~/cart.json") && !/ghp_a|\/Users\/|\/home\//.test(log) && log.includes("step 2 fine") &&
+      s1f.includes("📜 **run.log**: key lines; the whole log, scrubbed: [scenario-s1-log-01.log](./scenario-s1-log-01.log)") &&
+      s1f.includes("<pre>Error: the bag count was 0\nstep 4\nstep 5\nstep 6\nstep 7\ndone</pre>") && !s1f.includes("step 2 fine") &&
+      !/ghp_a/.test(md), s1f.slice(s1f.indexOf("📜 **run"), s1f.indexOf("📜 **run") + 300) + log);
+  }
   // A run where s2 kept no video: the proof says so, and its still has no time.
   fs.writeFileSync(path.join(TMP, "pf-novideo"), "");
   const j2 = spawnSync("node", [path.join(HERE, "lib", "judge.mjs"), "run", "pf"], { encoding: "utf8", env: PENV, cwd: R });
@@ -12781,6 +12792,48 @@ console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false
       b.md.includes("- app-guest-chat-browser, increment 3: recipe app-guest-chat-browser, matched by app/ui/chat.ts (a default in .seamux/verify.json)") &&
       !/#### app-guest-chat-browser/.test(b.md) && !/<details open>/.test(b.md), b.md);
   }
+}
+
+if (want("proof: the scrub and key lines")) {
+  const { scrub, keyLines } = await import(path.join(HERE, "lib", "scrub.mjs"));
+  // Home paths built at run time: tools/scrub_check.py refuses one written out.
+  const UP = ["", "Users", "pat"].join("/"), HS = ["", "home", "sam"].join("/");
+  const m = { homes: [UP, "/private/var/pat"], user: "pat", host: "pats-mac.local", env: { MY_API_KEY: "s3cretvalue-123", PATH: "/usr/bin:/bin" } };
+  const t = scrub([
+    `home ${UP}/code/x and /private/var/pat/y, other ${HS}/z`,
+    "user pat on pats-mac.local and pats-mac; patio stays",
+    "env value s3cretvalue-123 in a line; /usr/bin stays",
+    "gh ghp_" + "A".repeat(36) + " pat github_pat_" + "B".repeat(30),
+    "anthropic sk-ant-api03-" + "c".repeat(20) + " aws AKIA" + "D".repeat(16) + " slack xoxb-" + "1".repeat(12),
+    "Authorization: Bearer abc.def-ghi_jkl123", "https://bob:hunter2@example.com/x",
+    "password=hunter22 \"apiKey\": \"zzzzzzzz\" client_secret: 'qqqqqqqq'",
+    "-----BEGIN OPENSSH PRIVATE KEY-----\nAAAA\nBBBB\n-----END OPENSSH PRIVATE KEY-----",
+    "a word like tokenize or passwordless stays, and so does sk-short"].join("\n"), m);
+  ok("scrub: home folders as ~, any home path too, user and host names as placeholders, whole words only",
+    t.includes("home ~/code/x and ~/y, other ~/z") && t.includes("user <user> on <host> and <host>; patio stays"), t);
+  ok("scrub: a secret-named variable's value, token shapes, bearer, URL credentials, secret-named assignments and key blocks are redacted",
+    t.includes("env value [redacted] in a line; /usr/bin stays") && t.includes("gh [redacted] <user> [redacted]") &&
+    t.includes("anthropic [redacted] aws [redacted] slack [redacted]") && t.includes("Authorization: Bearer [redacted]") &&
+    t.includes("https://[redacted]@example.com/x") && t.includes("password=[redacted] \"apiKey\": \"[redacted]\" client_secret: '[redacted]'") &&
+    t.includes("[redacted private key]") && !/AAAA|hunter2|zzzz|qqqq|s3cret/.test(t) && t.includes("tokenize or passwordless stays, and so does sk-short"), t);
+  const t2 = scrub(["see https://example.com/home/page and src/home/x.ts and (" + HS + "/q)",
+    "Basic configuration and token handling stay; Basic dXNlcjpwYXNzMTIzNDU2 goes",
+    "password=\"correct horse battery\" secret: 'two words' done",
+    "password=\"horse's battery staple\" api_key: \"don't\" end",
+    "AAAA\nBBBB\n-----END RSA PRIVATE KEY-----\nafter"].join("\n"), m);
+  ok("scrub: a home path only where a path starts, a bearer value only with a digit, and a key block cut off at its start up to its end, and a quoted value with spaces or the other quote whole (review f2 to f6)",
+    t2.includes("https://example.com/home/page and src/home/x.ts and (~/q)") && t2.includes("Basic configuration and token handling stay; Basic [redacted] goes") &&
+    t2.includes("password=\"[redacted]\" secret: '[redacted]' done") && !/horse|two words|battery|don't/.test(t2) && t2.includes("password=\"[redacted]\" api_key: \"[redacted]\" end") &&
+    t2.includes("end\n[redacted private key]\nafter") && !/AAAA|BBBB/.test(t2), t2);
+  const t0 = Date.now(); scrub("x".repeat(200000) + " " + "y".repeat(200000), m);
+  ok("scrub: a long run of one word costs one pass, not a backtracking storm (review f1)", Date.now() - t0 < 2000, String(Date.now() - t0));
+  const lines = Array.from({ length: 40 }, (_, i) => i === 3 ? "FAILED: x" : i === 10 ? "AssertionError y" : i === 12 ? "  ✓ z passed" : `line ${i}`);
+  lines.splice(20, 0, "error " + "w".repeat(300));
+  const k = keyLines(lines.join("\n"));
+  ok("key lines: the marked lines in log order, then the last five, each cut at 200 characters",
+    k.join("|") === ["FAILED: x", "AssertionError y", "  ✓ z passed", "error " + "w".repeat(193) + "…", "line 35", "line 36", "line 37", "line 38", "line 39"].join("|"), k.join("|"));
+  const many = keyLines(Array.from({ length: 30 }, (_, i) => `error ${i}`).join("\n"));
+  ok("key lines: at most twelve, the last five always among them", many.length === 12 && many[0] === "error 0" && many[11] === "error 29" && many[6] === "error 6" && many[7] === "error 25", many.join("|"));
 }
 
 // The repo policy (ADR 0108): read from the base branch, levels per path,

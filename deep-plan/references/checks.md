@@ -268,6 +268,18 @@ scenario below the threshold starts open. A video over 10 MB is left out
 with a line saying so, and a page scenario that kept no video says that
 instead.
 
+Each kept log (`.log`, `.out`, `.err` or `.txt`) shows its key lines in the
+fold: the lines that name an error, a failure, an assertion, an exception
+or a pass mark, and the last five, at most twelve, each cut at 200
+characters. The whole log, its last megabyte past that, goes into the proof
+folder for the upload, linked from the fold.
+
+Every text the proof carries, its logs included, passes through
+`lib/scrub.mjs` first: the home folder becomes `~`, the user and host names
+placeholders, and token shapes, private key blocks, secret-named
+assignments and the values of secret-named environment variables
+`[redacted]`. It does not know a repo's own internal names.
+
 A scenario whose score passed at its current wording also shows its steps
 and acceptance (or its checks): it has done its job as a sealed test. One
 that has not passed stays sealed, and an edit seals a passed one again
