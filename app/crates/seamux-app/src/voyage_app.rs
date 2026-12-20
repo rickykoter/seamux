@@ -244,6 +244,17 @@ fn sync_run(slug: &str, force_summary: bool) -> Result<Value, String> {
     }
     if landed.contains("meta/activity") {
         last.activity = activity;
+        // Rows the cap left for the next run: their move is already in the
+        // activity that landed, so the record takes their new state now and
+        // the next run sends them without telling it twice.
+        let sent: std::collections::HashSet<String> = plan.writes.iter().map(|(d, _, _)| d.path()).collect();
+        for d in change.write.iter().filter(|d| !sent.contains(&d.path())) {
+            last.docs.insert(d.path(), d.data.clone());
+        }
+        let gone: std::collections::HashSet<String> = plan.deletes.iter().map(|(p, _)| p.clone()).collect();
+        for p in change.delete.iter().filter(|p| !gone.contains(*p)) {
+            last.docs.remove(p);
+        }
     }
     let _ = last.write(&dir);
     let missing: Vec<String> = plan.writes.iter().map(|(d, _, _)| d.path()).filter(|p| !landed.contains(p)).chain(plan.deletes.iter().map(|(p, _)| p.clone()).filter(|p| !deleted.contains(p))).collect();
