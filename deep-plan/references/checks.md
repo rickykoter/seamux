@@ -241,11 +241,24 @@ or ask a person which variant to use.
 
 `deep-plan proof <slug>` builds `~/.claude/plans/<slug>.proof/` from every
 passed browser check in the plan: one captioned key frame per step of each
-run, and `proof.md`. Nothing is committed. `--attach [<pr>]` puts it in
-the PR description through `gh pr edit --attach` (gh 2.99 or newer), which
-uploads the files; running it again replaces its own section. It sends files
-off the machine, so it runs only with `--yes`, which you pass only on a
-person's ok. The plan page's "attach to PR" button asks first.
+run, and `proof.md`. Nothing is committed. `--attach [<pr>]` posts it to
+the repo's proof destinations: the PR description by default, through `gh
+pr edit --attach` (gh 2.99 or newer), which uploads the files; running it
+again replaces its own section. It sends files off the machine, so it runs
+only with `--yes`, which you pass only on a person's ok, unless the repo's
+policy sets `proof.attach` to `on-pr` (policy.md). Then ship
+posts it when it opens the PR and after each push, and the plan page's
+"attach to PR" button posts without asking.
+
+A ticket or page destination (Shortcut, Jira, Notion, or a repo command)
+gets a plain summary, each scenario's title and result with no steps or
+reasons, and a link to the PR's proof for the media. Its ticket is the
+spec's `tickets` field (`{ "shortcut": "sc-123", "jira": "KEY-1" }`), else
+the branch name's `sc-123` or `KEY-1`; a plan with neither skips that
+destination. A ticket or page gets the proof once: a later post (ship's,
+after each push) leaves it alone, and `--again` posts it anew. Where each
+post landed goes to `~/.claude/plans/<slug>.proof-landed.json`, one entry
+per destination; a failure never hides a post that worked.
 
 A check render inferred from a default recipe (one the spec did not name,
 added because its match covers the increment's files) is a guard run, not

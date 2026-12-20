@@ -295,10 +295,13 @@
       row.appendChild(pf);
       var up = el("button", "", "attach to PR");
       up.title = "upload the proof into this branch's PR description";
+      // The repo's proof setting at on-pr means its people already said yes
+      // to every post: the button posts without asking again.
+      var post = function(){ act(up, "/check/proof", li, "&attach=1", function(j){ up.textContent = "posted"; up.title = j.detail || ""; }); };
+      if (ev.proofAttach === "on-pr") up.title = "post the proof where the repo sends it (the repo's policy posts without asking)";
       up.addEventListener("click", function(){
-        inlineAsk(up, { text: "upload this check's replay and key frames to the PR's description on GitHub?", ok: "upload" }, function(){
-          act(up, "/check/proof", li, "&attach=1", function(j){ up.textContent = "on the PR"; up.title = j.detail || ""; });
-        });
+        if (ev.proofAttach === "on-pr") { post(); return; }
+        inlineAsk(up, { text: "upload this check's replay and key frames to the PR's description on GitHub, and post to the repo's other proof destinations?", ok: "upload" }, post);
       });
       row.appendChild(up);
     }

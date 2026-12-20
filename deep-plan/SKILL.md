@@ -45,7 +45,8 @@ These survive a compaction; everything below them is how.
 - **Recipe files are the developer's** to review and commit.
 - **Publishing a plan sends it off the machine:** confirm with the human every
   time, even after an earlier "share". So does `deep-plan proof --attach`,
-  which uploads a run's frames to the PR: pass `--yes` only on a person's ok.
+  which posts a run's proof: pass `--yes` only on a person's ok, unless the
+  repo's policy sets `proof.attach` to `on-pr`.
 - **Only the human closes lookout findings**, unless the plan set
   `review.agentMayClose`. Leave none untouched: address, close or
   `lookout raise` it.

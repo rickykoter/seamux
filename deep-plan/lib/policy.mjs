@@ -84,7 +84,7 @@ export const atLeast = (l, floor) => rank(l) >= rank(floor);
 export function validatePolicy(p) {
   const errs = [];
   if (!p || typeof p !== "object" || Array.isArray(p)) return ["the policy is a JSON object"];
-  for (const k of Object.keys(p)) if (!["default", "observe", "fix", "paths", "scenarios", "video", "merge", "$schema", "note"].includes(k)) errs.push(`${k}: not a policy field (default, observe, fix, paths, scenarios, video, merge)`);
+  for (const k of Object.keys(p)) if (!["default", "observe", "fix", "paths", "scenarios", "video", "merge", "proof", "$schema", "note"].includes(k)) errs.push(`${k}: not a policy field (default, observe, fix, paths, scenarios, video, merge, proof)`);
   if (!LEVELS.includes(p.default)) errs.push(`default: one of ${LEVELS.join(", ")}`);
   const fp = fixProblem("fix", p.fix);
   if (fp) errs.push(fp);
@@ -130,9 +130,43 @@ export function validatePolicy(p) {
       for (const k of Object.keys(v)) if (!["paths", "note"].includes(k)) errs.push(`video.${k}: not a video field (paths)`);
     }
   }
+  errs.push(...proofProblems(p.proof));
   if (p.merge !== undefined && (!p.merge || typeof p.merge !== "object" || (p.merge.method !== undefined && !MERGE_METHODS.includes(p.merge.method))))
     errs.push(`merge.method: one of ${MERGE_METHODS.join(", ")}`);
   return errs;
+}
+
+// Where and whether a plan's proof is posted (plan pr-proof-detail):
+// proof.attach says whether a post asks a person first (ask, the default)
+// or goes when the PR opens and on each push (on-pr); proof.destinations
+// lists where it goes, the PR alone when left out.
+export const PROOF_ATTACH = ["ask", "on-pr"];
+export const DESTINATION_KINDS = ["pr", "shortcut", "jira", "notion", "command"];
+const DEST_FIELDS = { pr: [], shortcut: [], jira: [], notion: ["parent"], command: ["run"] };
+export function proofProblems(v) {
+  if (v === undefined) return [];
+  if (!v || typeof v !== "object" || Array.isArray(v)) return ["proof: an object, { attach, destinations }"];
+  const errs = [];
+  for (const k of Object.keys(v)) if (!["attach", "destinations", "note"].includes(k)) errs.push(`proof.${k}: not a proof field (attach, destinations)`);
+  if (v.attach !== undefined && !PROOF_ATTACH.includes(v.attach)) errs.push(`proof.attach: one of ${PROOF_ATTACH.join(", ")}`);
+  if (v.destinations !== undefined) {
+    if (!Array.isArray(v.destinations) || !v.destinations.length) errs.push("proof.destinations: a list of { kind, ... }, at least one");
+    else v.destinations.forEach((d, i) => {
+      const at = `proof.destinations[${i}]`;
+      if (!d || typeof d !== "object" || !DESTINATION_KINDS.includes(d.kind)) { errs.push(`${at}.kind: one of ${DESTINATION_KINDS.join(", ")}`); return; }
+      for (const k of Object.keys(d)) if (!["kind", "note", ...DEST_FIELDS[d.kind]].includes(k)) errs.push(`${at}.${k}: not a ${d.kind} field${DEST_FIELDS[d.kind].length ? ` (${DEST_FIELDS[d.kind].join(", ")})` : ""}`);
+      for (const k of DEST_FIELDS[d.kind]) if (typeof d[k] !== "string" || !d[k].trim()) errs.push(`${at}.${k}: required text`);
+    });
+    // One of each kind: the landing record keeps an entry per kind.
+    if (Array.isArray(v.destinations)) for (const k of DESTINATION_KINDS)
+      if (v.destinations.filter(d => d && d.kind === k).length > 1) errs.push(`proof.destinations: ${k} at most once`);
+  }
+  return errs;
+}
+// The proof setting as ship and proof act on it: { attach, destinations }.
+export function proofSetting(pol) {
+  const v = (pol && pol.source === "base" && pol.policy && pol.policy.proof) || {};
+  return { attach: v.attach || "ask", destinations: v.destinations && v.destinations.length ? v.destinations : [{ kind: "pr" }] };
 }
 
 const git = (root, ...a) => spawnSync("git", ["-C", root, ...a], { encoding: "utf8", timeout: FETCH_TIMEOUT_MS });
@@ -307,6 +341,8 @@ export function describe(pol, files = []) {
     const vg = videoPaths(pol);
     if (vg) out.push(`  a video look before the delivery review for a plan touching ${vg.join(", ")}`);
     out.push(`  merges by ${mergeMethod(pol)}`);
+    const ps = proofSetting(pol);
+    out.push(`  proof ${ps.attach === "on-pr" ? "posts when the PR opens and on each push" : "asks a person before each post"}, to ${ps.destinations.map(d => d.kind).join(", ")}`);
   }
   for (const f of files) {
     const l = levelOf(pol, f);

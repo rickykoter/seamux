@@ -12771,6 +12771,31 @@ console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false
   ok("proof: a run on another commit still shows, flagged not HEAD, and the part says no full run passed at HEAD",
     later.status === 0 && /no full run passed at HEAD yet/.test(later.stdout) && md3.includes(`| s1 | Add a bag to the cart | 1.00 | ${H1} (not HEAD) | default |`) &&
     /No full judge run has passed at HEAD [0-9a-f]{8} yet\./.test(md3) && md3.includes("<pre>SECRET-STEPS</pre>"), later.stdout + later.stderr + md3.slice(0, 500));
+  // Proof destinations (the repo policy's proof field), read from the base
+  // branch: here the repo's own main. A command destination only, so no gh.
+  {
+    const LAND = path.join(ENV.DEEP_PLAN_PLANS_DIR, "pf.proof-landed.json");
+    const pol = attach => fs.writeFileSync(path.join(R, ".seamux", "policy.json"), JSON.stringify({ default: "auto-pr",
+      proof: { attach, destinations: [{ kind: "command", run: "test -s \"$PROOF_SUMMARY\" && test -s \"$PROOF_MD\" && echo \"$PROOF_SLUG\" > posted.txt && echo https://example.com/landed/$PROOF_SLUG" }] } }));
+    pol("ask");
+    execSync(`git add -A && ${G} commit -q -m policy-ask`, { cwd: R });
+    const ask = pc("proof", "pf", "--attach");
+    ok("proof destinations: at ask, --attach without --yes says where it would post and posts nothing",
+      ask.status === 2 && /would post its summary to command/.test(ask.stdout) && !/would update PR/.test(ask.stdout) && !fs.existsSync(path.join(R, "posted.txt")), ask.stdout + ask.stderr);
+    pol("on-pr");
+    execSync(`git add -A && ${G} commit -q -m policy-on-pr`, { cwd: R });
+    const go = pc("proof", "pf", "--attach");
+    const land = (() => { try { return JSON.parse(fs.readFileSync(LAND, "utf8")); } catch { return null; } })();
+    ok("proof destinations: at on-pr it posts without --yes, runs the repo's command with the proof in its environment, and records where it landed by slug",
+      go.status === 0 && fs.readFileSync(path.join(R, "posted.txt"), "utf8").trim() === "pf" && /proof posted to command: https:\/\/example\.com\/landed\/pf/.test(go.stdout) &&
+      land && land.slug === "pf" && land.destinations.length === 1 && land.destinations[0].kind === "command" && land.destinations[0].ok === true &&
+      land.destinations[0].url === "https://example.com/landed/pf" && /^[0-9a-f]{40}$/.test(land.head), go.stdout + go.stderr + JSON.stringify(land));
+    const sum = fs.readFileSync(path.join(dir, "summary.txt"), "utf8");
+    ok("proof destinations: the summary a ticket gets names the scenarios by title and result, never their steps or reasons",
+      /Scenarios: 1 of 1 passed/.test(sum) && /- s1 Add a bag to the cart: passed/.test(sum) && !/SECRET-|REASON-/.test(sum), sum);
+    fs.rmSync(path.join(R, ".seamux", "policy.json"));
+    execSync(`git add -A && ${G} commit -q -m no-policy`, { cwd: R });
+  }
   // An edit since the pass: the new wording has not passed, so it is sealed again.
   spawnSync("node", ["--input-type=module", "-e", `import * as S from ${JSON.stringify(SC)};
     const d = S.readScenarios("pf"); d.scenarios[0].body = "SECRET-EDITED"; S.saveScenarios("pf", d, { by: "person" });`], { encoding: "utf8", env: PENV });
@@ -12834,6 +12859,80 @@ if (want("proof: the scrub and key lines")) {
     k.join("|") === ["FAILED: x", "AssertionError y", "  ✓ z passed", "error " + "w".repeat(193) + "…", "line 35", "line 36", "line 37", "line 38", "line 39"].join("|"), k.join("|"));
   const many = keyLines(Array.from({ length: 30 }, (_, i) => `error ${i}`).join("\n"));
   ok("key lines: at most twelve, the last five always among them", many.length === 12 && many[0] === "error 0" && many[11] === "error 29" && many[6] === "error 6" && many[7] === "error 25", many.join("|"));
+}
+
+if (want("proof: destinations and the policy's proof field")) {
+  const POLM = await import(path.join(HERE, "lib", "policy.mjs"));
+  const D = await import(path.join(HERE, "lib", "destinations.mjs"));
+  const v = p => POLM.validatePolicy({ default: "auto-pr", proof: p });
+  ok("policy: proof takes attach (ask, on-pr) and destinations of a known kind with their fields",
+    v({ attach: "on-pr", destinations: [{ kind: "pr" }, { kind: "shortcut" }, { kind: "jira" }, { kind: "notion", parent: "abc" }, { kind: "command", run: "x" }] }).length === 0 &&
+    v({ attach: "always" }).some(e => /proof\.attach: one of ask, on-pr/.test(e)) && v({ destinations: [{ kind: "slack" }] }).some(e => /kind: one of pr, shortcut/.test(e)) &&
+    v({ destinations: [{ kind: "notion" }] }).some(e => /parent: required text/.test(e)) && v({ destinations: [{ kind: "pr", run: "x" }] }).some(e => /run: not a pr field/.test(e)) &&
+    v({ destinations: [{ kind: "pr" }, { kind: "pr" }] }).some(e => /pr at most once/.test(e)) &&
+    v({ destinations: [{ kind: "command", run: "a" }, { kind: "command", run: "b" }] }).some(e => /command at most once/.test(e)) && v({ other: 1 }).some(e => /proof\.other: not a proof field/.test(e)));
+  const set = POLM.proofSetting({ source: "base", policy: { default: "auto-pr" } });
+  ok("policy: with no proof field it asks, and the PR is the one destination",
+    set.attach === "ask" && JSON.stringify(set.destinations) === '[{"kind":"pr"}]' && POLM.proofSetting({ source: "unreadable" }).attach === "ask");
+  ok("tickets: the spec's field leads, else the branch's sc-123 or KEY-1; a bad field is refused",
+    JSON.stringify(D.ticketsFor({ tickets: { shortcut: "sc-12", jira: "AB-3" } }, "dev/sc-99-KEY-7")) === '{"shortcut":"12","jira":"AB-3"}' &&
+    JSON.stringify(D.ticketsFor({}, "dev/sc-99-thing-KEY-7")) === '{"shortcut":"99","jira":"KEY-7"}' && JSON.stringify(D.ticketsFor({}, "dev/plain")) === "{}" &&
+    JSON.stringify(D.ticketsFor({}, "dev/SHA-256-then-AB-9")) === '{"jira":"AB-9"}' && JSON.stringify(D.ticketsFor({}, "dev/UTF-8")) === "{}" &&
+    D.ticketsProblems({ shortcut: "abc" }).length === 1 && D.ticketsProblems({ jira: "lower-1" }).length === 1 && D.ticketsProblems({ shortcut: 5, jira: "KE-1" }).length === 0);
+  // A mock for Shortcut and Notion on 127.0.0.1, a child process so the
+  // synchronous curl calls get their answers; it logs each request.
+  const MOCKLOG = path.join(TMP, "dest-mock.jsonl"), PORTF = path.join(TMP, "dest-mock.port");
+  const mock = spawn("node", ["-e", `
+    const http = require("http"), fs = require("fs");
+    const s = http.createServer((q, r) => { let b = ""; q.on("data", c => b += c); q.on("end", () => {
+      fs.appendFileSync(${JSON.stringify(MOCKLOG)}, JSON.stringify({ method: q.method, url: q.url, headers: q.headers, body: b }) + "\\n");
+      if (q.url.startsWith("/sc/stories/404")) { r.writeHead(404); return r.end("{}"); }
+      r.writeHead(200, { "content-type": "application/json" });
+      r.end(q.url.startsWith("/sc/") ? JSON.stringify({ id: 1, app_url: "https://app.shortcut.com/x/story/12#activity-1" }) : JSON.stringify({ id: "pg", url: "https://www.notion.so/Proof-pg" }));
+    }); });
+    s.listen(0, "127.0.0.1", () => fs.writeFileSync(${JSON.stringify(PORTF)}, String(s.address().port)));`], { stdio: "ignore" });
+  try {
+    for (let i = 0; i < 100 && !fs.existsSync(PORTF); i++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+    const port = fs.readFileSync(PORTF, "utf8").trim();
+    const ACLI = path.join(TMP, "fake-acli");
+    fs.writeFileSync(ACLI, `#!/bin/sh\necho "$*" >> ${JSON.stringify(path.join(TMP, "acli.log"))}\nexit 0\n`, { mode: 0o755 });
+    process.env.DEEP_PLAN_SHORTCUT_API = `http://127.0.0.1:${port}/sc`; process.env.DEEP_PLAN_NOTION_API = `http://127.0.0.1:${port}/notion`; process.env.DEEP_PLAN_ACLI = ACLI;
+    const dir = fs.mkdtempSync(path.join(TMP, "dest-"));
+    const ctx = env => ({ slug: "p", root: dir, dir, title: "T", text: "Proof for T\nScenarios: 1 of 1 passed", prUrl: "", tickets: { shortcut: "12", jira: "AB-3" }, env });
+    const env = { SHORTCUT_API_TOKEN: "sc-tok-123456", NOTION_TOKEN: "nt-tok-123456", DEEP_PLAN_JIRA_SITE: "https://acme.atlassian.net", PATH: process.env.PATH };
+    const got = D.postAll([{ kind: "pr" }, { kind: "shortcut" }, { kind: "jira" }, { kind: "notion", parent: "parent-1" }], ctx(env));
+    const reqs = fs.readFileSync(MOCKLOG, "utf8").trim().split("\n").map(l => JSON.parse(l));
+    const sc = reqs.find(r => r.url === "/sc/stories/12/comments"), nt = reqs.find(r => r.url === "/notion/pages");
+    ok("destinations: Shortcut gets a story comment with its token in a header, Notion a page under the parent, Jira a comment through acli; the PR is left to the caller",
+      got.map(g => `${g.kind}:${g.ok}:${g.url}`).join(" ") === "shortcut:true:https://app.shortcut.com/x/story/12#activity-1 jira:true:https://acme.atlassian.net/browse/AB-3 notion:true:https://www.notion.so/Proof-pg" &&
+      sc && sc.headers["shortcut-token"] === "sc-tok-123456" && JSON.parse(sc.body).text.startsWith("Proof for T") &&
+      nt && nt.headers.authorization === "Bearer nt-tok-123456" && JSON.parse(nt.body).parent.page_id === "parent-1" &&
+      /jira workitem comment create --key AB-3 --body Proof for T/.test(fs.readFileSync(path.join(TMP, "acli.log"), "utf8")), JSON.stringify(got) + JSON.stringify(reqs.map(r => r.url)));
+    const bad = D.postAll([{ kind: "shortcut" }, { kind: "notion", parent: "p" }, { kind: "command", run: "exit 3" }], { ...ctx({ PATH: process.env.PATH }), tickets: {} });
+    ok("destinations: a missing ticket, a missing token or a failing command is a reported result, and the others still run",
+      bad.length === 3 && bad.every(b => !b.ok) && bad[0].skipped === true && !bad[1].skipped && /no Shortcut story/.test(bad[0].error) && /NOTION_TOKEN is not set/.test(bad[1].error) && /command: /.test(bad[2].error), JSON.stringify(bad));
+    const four = D.postAll([{ kind: "shortcut" }], { ...ctx(env), tickets: { shortcut: "404" } });
+    ok("destinations: an API's refusal is reported with its status", !four[0].ok && /Shortcut answered 404/.test(four[0].error), JSON.stringify(four));
+    const PL = fs.mkdtempSync(path.join(TMP, "landed-"));
+    D.recordLanded(PL, "p", "abc", [{ kind: "pr", ok: true, url: "https://x/1" }, { kind: "jira", ok: false, error: "e" }]);
+    D.recordLanded(PL, "p", "abc", [{ kind: "jira", ok: false, error: "e2" }]);
+    const l2 = D.recordLanded(PL, "p", "def", [{ kind: "jira", ok: true, url: "https://j" }]);
+    const before = fs.readFileSync(MOCKLOG, "utf8").split("\n").length;
+    const again = D.postAll([{ kind: "shortcut" }, { kind: "notion", parent: "p" }], { ...ctx(env), landed: { destinations: [{ kind: "shortcut", ok: true, url: "https://sc/1" }, { kind: "notion", ok: false }] } });
+    ok("destinations: a ticket that already holds the proof is kept, not posted again; one that failed before is tried again (review f3)",
+      again[0].kept === true && again[0].url === "https://sc/1" && again[1].ok === true && !again[1].kept &&
+      fs.readFileSync(MOCKLOG, "utf8").split("\n").length === before + 1, JSON.stringify(again));
+    const forced = D.postAll([{ kind: "shortcut" }], { ...ctx(env), again: true, landed: { destinations: [{ kind: "shortcut", ok: true, url: "https://sc/1" }] } });
+    ok("destinations: --again posts anew", forced[0].ok && !forced[0].kept && forced[0].url.startsWith("https://app.shortcut.com"), JSON.stringify(forced));
+    const PL0 = fs.mkdtempSync(path.join(TMP, "landed-keep-"));
+    D.recordLanded(PL0, "q", "a", [{ kind: "notion", ok: true, url: "https://n/1", at: "t1" }]);
+    const kept = D.recordLanded(PL0, "q", "b", [{ kind: "notion", ok: false, error: "boom", at: "t2" }, { kind: "pr", ok: true, url: "https://p", kept: true }]);
+    ok("landed: a failure never hides a post that worked, and a kept result writes nothing new (review f2)",
+      kept.destinations.length === 1 && kept.destinations[0].ok === true && kept.destinations[0].url === "https://n/1" && kept.destinations[0].lastError === "boom", JSON.stringify(kept));
+    ok("landed: one entry per destination, a later post replacing its kind's entry", l2.head === "def" && l2.destinations.length === 2 &&
+      l2.destinations.find(d => d.kind === "jira").url === "https://j" && l2.destinations.find(d => d.kind === "pr").url === "https://x/1" &&
+      JSON.parse(fs.readFileSync(path.join(PL, "p.proof-landed.json"), "utf8")).slug === "p");
+  } finally { mock.kill(); delete process.env.DEEP_PLAN_SHORTCUT_API; delete process.env.DEEP_PLAN_NOTION_API; delete process.env.DEEP_PLAN_ACLI; }
 }
 
 // The repo policy (ADR 0108): read from the base branch, levels per path,

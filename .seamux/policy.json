@@ -1,5 +1,6 @@
 {
   "default": "auto-pr",
+  "proof": { "attach": "on-pr", "note": "the person's choice (2026-12-19): proof posts to the PR when it opens and on each push, without asking" },
   "paths": [
     {
       "match": [
