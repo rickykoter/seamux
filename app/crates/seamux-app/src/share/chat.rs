@@ -102,6 +102,7 @@ pub fn route(cmd: &str) -> Result<Route, &'static str> {
         "chat_cancel" => Route::Relay("cancel"),
         "chat_send_now" => Route::Relay("send_now"),
         "chat_interrupt" => Route::Relay("interrupt"),
+        "chat_band" => Route::Relay("band"),
         "chat_set" => Route::Relay("set"),
         // Reads and the turn's own file actions, run by the app.
         "chat_refs" | "chat_usage" | "chat_diff" | "chat_revert" | "chat_run" | "chat_visual_put" | "chat_chart_news" | "ship_view" | "flow_plan" | "flow_review" | "flow_chart" => Route::App,
@@ -143,6 +144,17 @@ pub fn relay_body(op: &str, a: &Value) -> Result<Value, String> {
         "answer" => json!({"op": "answer", "request_id": s("requestId"), "response": s("response"), "by": s("by")}),
         "cancel" | "send_now" => json!({"op": op, "id": s("id")}),
         "interrupt" => json!({"op": "interrupt"}),
+        // A press or typing in the band a mod drew: the relay checks the
+        // fields, and claude the plugin and handle.
+        "band" => {
+            let mut b = json!({"op": "band"});
+            for k in ["action", "plugin", "handle", "key", "href", "kind", "value"] {
+                if let Some(v) = a.get(k).filter(|v| !v.is_null()) {
+                    b[k] = v.clone();
+                }
+            }
+            b
+        }
         "set" => {
             let mut b = json!({"op": "set"});
             let given: Vec<(&str, &str)> = [("model", "model"), ("permissionMode", "permission_mode"), ("effort", "effort")]
@@ -285,6 +297,10 @@ mod tests {
         assert_eq!(relay_body("set", &a).unwrap(), json!({"op": "set", "permission_mode": "plan"}));
         let a = stamp(&json!({"model": "m", "effort": "high"}), &pane(), &ann());
         assert!(relay_body("set", &a).is_err());
+        // A press in the band a mod drew: only the band's own fields go on.
+        assert_eq!(route("chat_band"), Ok(Route::Relay("band")));
+        let a = stamp(&json!({"action": "press", "plugin": "ysk", "handle": 3, "key": "dismiss", "surfaceId": "s1"}), &pane(), &ann());
+        assert_eq!(relay_body("band", &a).unwrap(), json!({"op": "band", "action": "press", "plugin": "ysk", "handle": 3, "key": "dismiss"}));
     }
 
     #[test]

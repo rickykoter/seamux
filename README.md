@@ -722,6 +722,14 @@ cards. The tour above shows the same session both ways.
   with its sources and a mark on the waypoint rail; ⌘F finds it under
   **Bosun**. Claude sees it only when you press **Send to Claude**
   ([ADR 0143](docs/adr/0143-btw-in-a-chat-pane-asks-the-bosun-and-the-relay-keeps-the-aside.md)).
+- **"You should know" notes show above the composer.** Turn on Claude
+  Code's built-in plugin with
+  `/plugin enable cc-plugin-you-should-know@builtin` in a Claude Code
+  terminal. In chats started after that, its notes (Learn more, Know this
+  already, Dismiss) appear in a band above the composer. A digit typed in the empty composer presses a choice. The
+  band takes room from the feed and never covers it. Any other mod that
+  draws above the prompt shows there too
+  ([ADR 0148](docs/adr/0148-the-chat-relay-attaches-as-a-desktop-surface-and-draws-the-band-mods-fill.md)).
 
 | | |
 |---|---|

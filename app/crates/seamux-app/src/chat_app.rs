@@ -551,6 +551,24 @@ pub async fn chat_interrupt(surface_id: String) -> Result<Value, String> {
     blocking(move || op(&surface_id, "interrupt", json!({"op": "interrupt"}))).await
 }
 
+/// A press or typing in the band above the prompt that a mod drew
+/// (crew-core chat::band): `action` is press or input; `plugin` and
+/// `handle` name the element as the tree did.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn chat_band(surface_id: String, action: String, plugin: String, handle: i64, key: Option<String>, href: Option<String>, kind: Option<String>, value: Option<String>) -> Result<Value, String> {
+    blocking(move || {
+        let mut body = json!({"op": "band", "action": action, "plugin": plugin, "handle": handle});
+        for (k, v) in [("key", key), ("href", href), ("kind", kind), ("value", value)] {
+            if let Some(v) = v {
+                body[k] = json!(v);
+            }
+        }
+        op(&surface_id, "band", body)
+    })
+    .await
+}
+
 /// Change the model, the permission mode or (chat turns) the effort, for the
 /// turns that follow.
 #[tauri::command]

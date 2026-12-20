@@ -6,6 +6,8 @@
 
 /// Agent Client Protocol (ACP) driver for non-Claude chat harnesses (`agy acp`).
 pub mod acp;
+/// The band above the prompt that mods draw into, served to the pages.
+pub mod band;
 /// A resumed session's earlier turns, read from its transcript.
 pub mod history;
 pub mod model;

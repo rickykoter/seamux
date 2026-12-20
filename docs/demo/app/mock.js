@@ -72,6 +72,11 @@ const chatSwap = params.get("chat") === "swap";
 // dozen turns whose folds hide tool output, a failed lint and test, edits
 // to two files, a thinking block and a compaction (chat_search.ts).
 const chatLong = params.get("chat") === "long";
+// ?band=1: every chat opens with a note in the band above its composer, as
+// Claude Code's "You should know" plugin draws one (chat_band.ts): Learn
+// more opens it up, Chat about it fills the composer, Dismiss and Know this
+// already close it.
+const chatBand = params.get("band") === "1";
 // The recording's times moved to now, so its lanes' elapsed times read as
 // a run that just started rather than one hours ago. Returns the offset.
 const TIME_KEYS = new Set(["at", "end", "started_at", "last_at"]);
@@ -1996,6 +2001,24 @@ function chatOf(surface, own) {
 
 // An event into the chat: numbered, kept, and sent to every attached page.
 // Ids get the turn's number, so a turn played twice never repeats one.
+/** A note as "You should know" draws one in the band; `open`: Learn more's
+ *  longer explanation, with its own choices. */
+function bandNote(open) {
+  const b = (key, label, hotkey, handle, extra = {}) => ({ type: "Button", props: { key, label, hotkey, plain: true, ...extra }, press: { plugin: "cc-plugin-you-should-know", handle } });
+  const head = { type: "Box", props: { gap: 1 }, children: [
+    { type: "Text", props: { color: "suggestion", bold: true }, children: ["You should know"] },
+    { type: "Text", props: { dimColor: true }, children: ["·"] },
+    { type: "Text", props: { bold: true }, children: ["The coupon cache is kept per folder"] },
+  ] };
+  const body = open
+    ? { type: "Markdown", props: { text: "Each folder under `coupons/` gets its **own** cache, so a code added in one folder is not seen by another until it is saved there too.\n\nThat is why the test you just ran passed in `coupons/eu` but would miss a code from `coupons/us`. If you want one cache, `CouponStore::shared()` is the switch." } }
+    : { type: "Text", props: {}, children: ["A code saved in one folder is not seen by the others, so the test that just passed only checked coupons/eu."] };
+  const choices = open
+    ? [b("ok", "Understood", "1", 4), b("chat", "Chat about it", "2", 5), b("dismiss", "Dismiss", "0", 6, { role: "dismiss" })]
+    : [b("learn", "Learn more", "1", 1), b("known", "Know this already", "2", 2), b("dismiss", "Dismiss", "0", 3, { role: "dismiss" })];
+  return { type: "Box", props: { flexDirection: "column", gap: 0 }, children: [head, body, { type: "Box", props: { gap: 2 }, children: choices }] };
+}
+
 function chatEmit(c, e) {
   const ev = { ...e, seq: c.next++ };
   for (const k of ["message_id", "request_id", "id", "tool_use_id", "parent", "task_id"]) {
@@ -2379,8 +2402,9 @@ const chatHandlers = {
     const c = chatOf(surfaceId);
     const id = chatNext++;
     const send = (m) => onEvent?.onmessage?.(m);
+    if (chatBand && c.band === undefined) c.band = bandNote(false);
     send({ op: "hello", protocol: 3, model: 1, next_seq: c.next, replay_from: 0, started: 1, session_id: c.session,
-           pending: [...c.pending.values()], queue: c.queue, running: c.running, effort: c.effort ?? null });
+           pending: [...c.pending.values()], queue: c.queue, running: c.running, effort: c.effort ?? null, band: c.band ?? null });
     const replay = c.log.filter((e) => after == null || e.seq > after);
     if (!chatSwap) {
       for (const e of replay) send({ op: "event", event: e });
@@ -2438,6 +2462,18 @@ const chatHandlers = {
     const go = c.playing;
     if (go) setTimeout(() => c.playing === go && go(), 60);
     return {};
+  },
+  // The band: a press goes to the plugin that drew it (here, the note).
+  chat_band: ({ surfaceId, action, plugin, handle, key }) => {
+    const c = chatOf(surfaceId);
+    if (action !== "press" || plugin !== "cc-plugin-you-should-know" || typeof handle !== "number") throw "no such element";
+    if (key === "learn") c.band = bandNote(true);
+    else if (key === "chat") {
+      for (const l of c.listeners.values()) l({ op: "prompt_fill", text: "Tell me more about how the coupon cache is kept per folder.", mode: "append" });
+      c.band = null;
+    } else c.band = null;
+    chatEmit(c, { kind: "band", tree: c.band });
+    return { request_id: `band-${c.next}` };
   },
   chat_interrupt: ({ surfaceId }) => {
     const c = chatOf(surfaceId);

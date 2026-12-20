@@ -179,6 +179,10 @@ pub enum Body {
     },
     /// A plugin's status line (seamux-mods' cache and context line).
     StatusLine { plugin: String, text: Option<String> },
+    /// The band above the prompt as the mods draw it now (chat::band): a
+    /// Claude Code render tree, or None when it is empty. The relay makes
+    /// it from the ui_render answers it asks for.
+    Band { tree: Option<Value> },
     MessageStart {
         message_id: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -852,7 +856,9 @@ impl Parser {
             | "session_state_changed"
             | "memory_recall"
             | "stop_hook_summary"
-            | "turn_duration" => Vec::new(),
+            | "turn_duration"
+            // The relay asks the band again (chat::band); nothing to draw.
+            | "ui_invalidate" => Vec::new(),
             "api_retry" => vec![Body::ApiRetry {
                 attempt: n(v, "attempt"),
                 max_retries: n(v, "max_retries"),

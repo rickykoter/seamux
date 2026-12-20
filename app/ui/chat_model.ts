@@ -13,9 +13,11 @@ export type Ev = { seq: number; kind: string; [k: string]: unknown };
 export type ModelOption = { id: string; name: string };
 
 export type Line =
-  | { op: "hello"; next_seq: number; protocol?: number; replay_from?: number; started?: number; session_id?: string | null; pending?: Ev[]; queue?: Queued[]; running?: boolean; effort?: string | null; models?: ModelOption[]; efforts?: string[]; remote?: Partial<Remote> | null }
+  | { op: "hello"; next_seq: number; protocol?: number; replay_from?: number; started?: number; session_id?: string | null; pending?: Ev[]; queue?: Queued[]; running?: boolean; effort?: string | null; models?: ModelOption[]; efforts?: string[]; remote?: Partial<Remote> | null; band?: unknown }
   | { op: "event"; event: Ev }
   | { op: "relay_gone" }
+  /** A mod filled the composer (chat_band): never part of a replay. */
+  | { op: "prompt_fill"; text: string; mode?: string }
   | { op: string; [k: string]: unknown };
 
 /** A message waiting for the running turn (held: a Stop holds it until
@@ -223,6 +225,9 @@ export type Chat = {
   /** Inside a resumed session's earlier turns (history bounds) that this
    *  page already shows: they are skipped. */
   skipping: boolean;
+  /** The band above the composer as a mod draws it now (Claude Code's
+   *  render tree, chat_band.ts), or null when it is empty. */
+  band: object | null;
 };
 
 export function fresh(): Chat {
@@ -231,7 +236,7 @@ export function fresh(): Chat {
     commands: [], slash: [], terminalOnly: [], running: false, status: "", retryWhy: "", apiError: null, lines: {},
     pending: new Map(), queue: [], gone: false, protocol: 0, remote: { state: "off", url: "", detail: "" }, started: 0, usage: null, background: 0, tasks: {},
     index: new Map(), open: new Set(), hookRows: new Map(), serial: 0, extHeld: new Map(),
-    turnClosed: false, turnBreaks: new Set(), skipping: false,
+    turnClosed: false, turnBreaks: new Set(), skipping: false, band: null,
   };
 }
 
@@ -250,6 +255,8 @@ export function settled(c: Chat): boolean {
 }
 
 const str = (v: unknown): string => (typeof v === "string" ? v : "");
+/** A band's render tree, or null: only an object is a tree. */
+const bandTree = (v: unknown): object | null => (v && typeof v === "object" && !Array.isArray(v) ? v : null);
 const num = (v: unknown): number => (typeof v === "number" ? v : 0);
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 
@@ -567,12 +574,15 @@ export function apply(c: Chat, line: Line): Change {
     }
     if (h.session_id) c.session = h.session_id;
     c.remote = remoteFrom(h.remote ?? null, { state: "off", url: "", detail: "" });
+    // The band a mod draws now; a replayed band event after this one is newer.
+    c.band = bandTree(h.band);
     ch.state = true;
     return ch;
   }
   if (line.op === "relay_gone") {
     c.gone = true;
     c.running = false;
+    c.band = null;
     c.status = "";
     c.retryWhy = "";
     c.apiError = null;
@@ -665,6 +675,11 @@ function event(c: Chat, e: Ev, ch: Change): void {
       c.status = str(e.status);
       c.retryWhy = "";
       if (c.status) c.running = true;
+      ch.state = true;
+      return;
+    case "band":
+      // The band above the composer a mod draws (chat_band.ts), or none.
+      c.band = bandTree(e.tree);
       ch.state = true;
       return;
     case "status_line": {
