@@ -50,15 +50,8 @@ use seamux_app::voyage_live as live;
 
 /// The voyage's page documents as a sync would build them now.
 fn built(slug: &str) -> Result<(Value, Vec<live::Doc>), String> {
-    let mut v = shown(slug)?;
-    // The page counts scenarios that pass, no more: what the judge wrote
-    // (reasons, causes, check labels) never reaches the row builder.
-    for it in v["items"].as_array_mut().into_iter().flatten() {
-        if let Some(items) = it["scenarios"]["items"].as_array() {
-            let flags: Vec<Value> = items.iter().map(|x| json!({"id": x["id"], "pass": x["pass"]})).collect();
-            it["scenarios"] = json!({"items": flags});
-        }
-    }
+    // gather keeps only each scenario's pass flag (live::pass_flags_only).
+    let v = shown(slug)?;
     let node = crew_board::act::node().unwrap_or_else(|| "node".into());
     // Without deep-plan's rows every plan would read 0 of 0 and the sync
     // would send that as news: fail instead, and the page keeps what it had.

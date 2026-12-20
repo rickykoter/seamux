@@ -460,8 +460,22 @@ pub fn plans_dir() -> PathBuf {
 /// Read what a voyage's page is built from. `v` is the voyage as
 /// voyage_show answers it; `plans` deep-plan status rows (crew's kept
 /// answer). Missing files leave their part out.
+/// A voyage's plan items keep only each scenario's id and pass flag: what
+/// the judge wrote (reasons, causes, check labels, evidence) never reaches
+/// the rows, whoever builds them (delivery review f9).
+pub fn pass_flags_only(v: &mut Value) {
+    for it in v["items"].as_array_mut().into_iter().flatten() {
+        if it.get("scenarios").is_some_and(|x| !x.is_null()) {
+            let flags: Vec<Value> = it["scenarios"]["items"].as_array().into_iter().flatten().map(|x| json!({"id": x["id"], "pass": x["pass"]})).collect();
+            it["scenarios"] = json!({"items": flags});
+        }
+    }
+}
+
 pub fn gather(v: &Value, plans: &[Value], at: &str) -> Input {
-    let mut input = Input { voyage: v.clone(), at: at.to_string(), ..Default::default() };
+    let mut voyage = v.clone();
+    pass_flags_only(&mut voyage);
+    let mut input = Input { voyage, at: at.to_string(), ..Default::default() };
     let dir = plans_dir();
     let read = |p: &Path| std::fs::read_to_string(p).ok();
     for it in v["items"].as_array().into_iter().flatten().filter(|i| i["removed_at"].is_null()) {
@@ -799,6 +813,17 @@ mod tests {
         for x in e.iter().filter(|x| x.collection == "rows") {
             assert_eq!(Some(x.hash()), d.iter().find(|y| y.id == x.id).map(Doc::hash), "{} moved", x.id);
         }
+    }
+
+    #[test]
+    fn only_pass_flags_reach_the_rows() {
+        let mut v = json!({"items": [
+            {"kind": "plan", "scenarios": {"at": "t", "full": true, "items": [{"id": "s1", "pass": false, "reason": "SEALED", "failing": [{"label": "L", "cause": "C"}],
+                "checks": [{"label": "L", "cause": "C"}], "media": ["evidence-1/s1/a.png"], "shots": 1, "video": true}]}},
+            {"kind": "chart"}]});
+        pass_flags_only(&mut v);
+        assert_eq!(v["items"][0]["scenarios"], json!({"items": [{"id": "s1", "pass": false}]}));
+        assert!(v["items"][1].get("scenarios").is_none(), "an item with none gains none");
     }
 
     #[test]
