@@ -12917,6 +12917,9 @@ if (want("proof: destinations and the policy's proof field")) {
       fs.appendFileSync(${JSON.stringify(MOCKLOG)}, JSON.stringify({ method: q.method, url: q.url, headers: q.headers, body: b }) + "\\n");
       if (q.url.startsWith("/sc/stories/404")) { r.writeHead(404); return r.end("{}"); }
       r.writeHead(200, { "content-type": "application/json" });
+      if (q.method === "GET" && /\\/children/.test(q.url)) return r.end(JSON.stringify({ results: [{ id: "b1" }, { id: "b2" }] }));
+      if (q.method === "DELETE" || q.method === "PATCH") return r.end(JSON.stringify({ results: [] }));
+      if (q.method === "PUT") return r.end(JSON.stringify({ id: 55 }));
       r.end(q.url.startsWith("/sc/") ? JSON.stringify({ id: 1, app_url: "https://app.shortcut.com/x/story/12#activity-1" }) : JSON.stringify({ id: "pg", url: "https://www.notion.so/Proof-pg" }));
     }); });
     s.listen(0, "127.0.0.1", () => fs.writeFileSync(${JSON.stringify(PORTF)}, String(s.address().port)));`], { stdio: "ignore" });
@@ -12946,13 +12949,25 @@ if (want("proof: destinations and the policy's proof field")) {
     D.recordLanded(PL, "p", "abc", [{ kind: "pr", ok: true, url: "https://x/1" }, { kind: "jira", ok: false, error: "e" }]);
     D.recordLanded(PL, "p", "abc", [{ kind: "jira", ok: false, error: "e2" }]);
     const l2 = D.recordLanded(PL, "p", "def", [{ kind: "jira", ok: true, url: "https://j" }]);
-    const before = fs.readFileSync(MOCKLOG, "utf8").split("\n").length;
-    const again = D.postAll([{ kind: "shortcut" }, { kind: "notion", parent: "p" }], { ...ctx(env), landed: { destinations: [{ kind: "shortcut", ok: true, url: "https://sc/1" }, { kind: "notion", ok: false }] } });
-    ok("destinations: a ticket that already holds the proof is kept, not posted again; one that failed before is tried again (review f3)",
-      again[0].kept === true && again[0].url === "https://sc/1" && again[1].ok === true && !again[1].kept &&
-      fs.readFileSync(MOCKLOG, "utf8").split("\n").length === before + 1, JSON.stringify(again));
-    const forced = D.postAll([{ kind: "shortcut" }], { ...ctx(env), again: true, landed: { destinations: [{ kind: "shortcut", ok: true, url: "https://sc/1" }] } });
-    ok("destinations: --again posts anew", forced[0].ok && !forced[0].kept && forced[0].url.startsWith("https://app.shortcut.com"), JSON.stringify(forced));
+    const reqsNow = () => fs.readFileSync(MOCKLOG, "utf8").trim().split("\n").map(l => JSON.parse(l));
+    const n0 = reqsNow().length, sum = D.summarySum(ctx(env).text);
+    const same = D.postAll([{ kind: "shortcut" }, { kind: "notion", parent: "p" }], { ...ctx(env), landed: { destinations: [
+      { kind: "shortcut", ok: true, url: "https://sc/1", id: "55", ticket: "12", sum }, { kind: "notion", ok: true, url: "https://n/pg", id: "pg", parent: "p", sum }] } });
+    ok("destinations: an unchanged summary leaves each ticket and page as it is, with no call made",
+      same.every(x => x.kept) && same[0].url === "https://sc/1" && reqsNow().length === n0, JSON.stringify(same));
+    const acliCalls = () => (fs.readFileSync(path.join(TMP, "acli.log"), "utf8").match(/workitem comment create/g) || []).length;
+    const acliBefore = acliCalls();
+    const changed = D.postAll([{ kind: "shortcut" }, { kind: "notion", parent: "p" }, { kind: "jira" }], { ...ctx(env), text: "Proof for T\nScenarios: 2 of 2 passed", landed: { destinations: [
+      { kind: "shortcut", ok: true, url: "https://sc/1", id: "55", ticket: "12", sum }, { kind: "notion", ok: true, url: "https://n/pg", id: "pg", parent: "p", sum },
+      { kind: "jira", ok: true, url: "", ticket: "AB-3", sum }] } });
+    const upd = reqsNow().slice(n0).map(r => `${r.method} ${r.url}`);
+    ok("destinations: a changed summary edits the Shortcut comment and replaces the Notion page's content in place, and goes to Jira as a new comment (the person's choice)",
+      changed[0].updated === true && changed[0].id === "55" && changed[1].updated === true && changed[1].url === "https://n/pg" && changed[2].ok &&
+      upd.join(",") === "PUT /sc/stories/12/comments/55,GET /notion/blocks/pg/children?page_size=100,DELETE /notion/blocks/b1,DELETE /notion/blocks/b2,PATCH /notion/blocks/pg/children" &&
+      JSON.parse(reqsNow().find(r => r.method === "PUT").body).text.includes("2 of 2") &&
+      acliCalls() === acliBefore + 1 && changed.every(x => x.sum && x.sum !== sum), JSON.stringify(changed) + upd.join(","));
+    const forced = D.postAll([{ kind: "shortcut" }], { ...ctx(env), again: true, landed: { destinations: [{ kind: "shortcut", ok: true, url: "https://sc/1", id: "55", ticket: "12", sum }] } });
+    ok("destinations: --again posts anew", forced[0].ok && !forced[0].updated && reqsNow().slice(-1)[0].method === "POST" && forced[0].url.startsWith("https://app.shortcut.com"), JSON.stringify(forced));
     const PL0 = fs.mkdtempSync(path.join(TMP, "landed-keep-"));
     D.recordLanded(PL0, "q", "a", [{ kind: "notion", ok: true, url: "https://n/1", at: "t1" }]);
     const kept = D.recordLanded(PL0, "q", "b", [{ kind: "notion", ok: false, error: "boom", at: "t2" }, { kind: "pr", ok: true, url: "https://p", kept: true }]);

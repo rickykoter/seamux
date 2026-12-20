@@ -8452,9 +8452,9 @@ function proof(slug, n, id, { attach = false, pr = "", yes = false, json = false
       landed: DEST.readLanded(PLANS_DIR, slug), again });
     for (const g of got) {
       results.push(g);
-      say(g.kept ? `proof already on ${g.kind}${g.url ? `: ${g.url}` : ""} (--again posts it anew)` : g.ok ? `proof posted to ${g.kind}${g.url ? `: ${g.url}` : ""}`
+      say(g.kept ? `proof unchanged on ${g.kind}${g.url ? `: ${g.url}` : ""} (--again posts it anew)` : g.ok ? `proof ${g.updated ? "updated on" : "posted to"} ${g.kind}${g.url ? `: ${g.url}` : ""}`
         : g.skipped ? `proof skipped ${g.kind}: ${g.error}` : `proof did not reach ${g.kind}: ${g.error}`);
-      if (!g.kept) log1(st, `proof: ${g.kind} ${g.ok ? "posted" : g.skipped ? `skipped (${g.error})` : `failed (${g.error})`}`);
+      if (!g.kept) log1(st, `proof: ${g.kind} ${g.ok ? (g.updated ? "updated" : "posted") : g.skipped ? `skipped (${g.error})` : `failed (${g.error})`}`);
     }
   }
   DEST.recordLanded(PLANS_DIR, slug, headSha(st.root), results);

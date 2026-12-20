@@ -14,6 +14,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
+import crypto from "node:crypto";
 
 export const SHORTCUT_API = () => process.env.DEEP_PLAN_SHORTCUT_API || "https://api.app.shortcut.com/api/v3";
 export const NOTION_API = () => process.env.DEEP_PLAN_NOTION_API || "https://api.notion.com/v1";
@@ -67,10 +68,16 @@ function shortcut(d, ctx) {
   if (!ctx.tickets.shortcut) return { ok: false, skipped: true, error: "no Shortcut story for this plan: set the spec's tickets.shortcut, or name sc-<id> in the branch" };
   if (!tok) return { ok: false, error: "SHORTCUT_API_TOKEN is not set" };
   const body = withJson(ctx.dir, ".shortcut-comment.json", { text: ctx.text });
-  const r = curl("POST", `${SHORTCUT_API()}/stories/${ctx.tickets.shortcut}/comments`, [`Shortcut-Token: ${tok}`, "Content-Type: application/json"], body);
+  const H = [`Shortcut-Token: ${tok}`, "Content-Type: application/json"];
+  // The plan's comment on the same story is edited in place; a new story,
+  // or --again, gets a new one.
+  const was = ctx.was && ctx.was.id && ctx.was.ticket === ctx.tickets.shortcut ? ctx.was : null;
+  let r = was ? curl("PUT", `${SHORTCUT_API()}/stories/${ctx.tickets.shortcut}/comments/${was.id}`, H, body) : null;
+  const updated = !!(r && r.ok);
+  if (!updated) r = curl("POST", `${SHORTCUT_API()}/stories/${ctx.tickets.shortcut}/comments`, H, body);
   fs.rmSync(body, { force: true });
   if (!r.ok) return { ok: false, error: r.error || `Shortcut answered ${r.code}` };
-  return { ok: true, url: httpsOr(r.json && r.json.app_url) };
+  return { ok: true, url: httpsOr(r.json && r.json.app_url) || (updated ? was.url : ""), id: String((r.json && r.json.id) || (updated ? was.id : "")), ticket: ctx.tickets.shortcut, ...(updated ? { updated: true } : {}) };
 }
 
 function jira(d, ctx) {
@@ -80,7 +87,7 @@ function jira(d, ctx) {
   if (r.error && r.error.code === "ENOENT") return { ok: false, error: `${ACLI()} is not installed (or not on PATH)` };
   if (r.error || r.status !== 0) return { ok: false, error: `acli: ${((r.stderr || r.stdout || "").trim().split("\n").pop()) || (r.error && r.error.message) || `exit ${r.status}`}` };
   const site = String(ctx.env.DEEP_PLAN_JIRA_SITE || "").replace(/\/+$/, "");
-  return { ok: true, url: site ? httpsOr(`${site}/browse/${ctx.tickets.jira}`) : "" };
+  return { ok: true, url: site ? httpsOr(`${site}/browse/${ctx.tickets.jira}`) : "", ticket: ctx.tickets.jira };
 }
 
 function notion(d, ctx) {
@@ -89,12 +96,29 @@ function notion(d, ctx) {
   // One paragraph block a line; Notion caps a text run at 2000 characters.
   const para = t => ({ object: "block", type: "paragraph", paragraph: { rich_text: [{ type: "text", text: { content: t.slice(0, 2000) } }] } });
   const lines = ctx.text.split("\n").filter(l => l.trim()).slice(0, 90);
+  const H = [`Authorization: Bearer ${tok}`, `Notion-Version: ${NOTION_VERSION}`, "Content-Type: application/json"];
+  // The plan's page under the same parent gets its content replaced: its
+  // blocks removed, the new ones appended. A page that is gone, or --again,
+  // makes a new page.
+  const was = ctx.was && ctx.was.id && ctx.was.parent === d.parent ? ctx.was : null;
+  if (was) {
+    const kids = curl("GET", `${NOTION_API()}/blocks/${was.id}/children?page_size=100`, H);
+    if (kids.ok && kids.json && Array.isArray(kids.json.results)) {
+      let gone = true;
+      for (const b of kids.json.results) if (!curl("DELETE", `${NOTION_API()}/blocks/${b.id}`, H).ok) gone = false;
+      const add = withJson(ctx.dir, ".notion-children.json", { children: lines.map(para) });
+      const r = gone ? curl("PATCH", `${NOTION_API()}/blocks/${was.id}/children`, H, add) : { ok: false };
+      fs.rmSync(add, { force: true });
+      if (r.ok) return { ok: true, url: was.url || "", id: was.id, parent: d.parent, updated: true };
+      if (!gone || r.code !== 404) return { ok: false, error: r.error || `Notion answered ${r.code || "with a block it would not remove"}` };
+    }
+  }
   const body = withJson(ctx.dir, ".notion-page.json", { parent: { page_id: d.parent },
     properties: { title: { title: [{ type: "text", text: { content: `Proof: ${ctx.title}`.slice(0, 2000) } }] } }, children: lines.map(para) });
-  const r = curl("POST", `${NOTION_API()}/pages`, [`Authorization: Bearer ${tok}`, `Notion-Version: ${NOTION_VERSION}`, "Content-Type: application/json"], body);
+  const r = curl("POST", `${NOTION_API()}/pages`, H, body);
   fs.rmSync(body, { force: true });
   if (!r.ok) return { ok: false, error: r.error || `Notion answered ${r.code}${r.json && r.json.message ? `: ${r.json.message}` : ""}` };
-  return { ok: true, url: httpsOr(r.json && r.json.url) };
+  return { ok: true, url: httpsOr(r.json && r.json.url), id: String((r.json && r.json.id) || ""), parent: d.parent };
 }
 
 // A repo command, run in the plan's root with the proof in its environment;
@@ -124,25 +148,33 @@ export function summaryText({ title, head, prUrl, scenarios, runs }) {
 }
 
 // Post to every destination but the PR (the caller's). Returns one result a
-// destination: { kind, ok, url, error, skipped, at }. A ticket or page that
-// already holds this plan's proof (an ok entry in the landing record) is
-// left alone unless ctx.again: each push would otherwise add a comment or a
-// page. The PR is the proof that follows the branch.
+// destination: { kind, ok, url, error, skipped, at, sum, ... }. Each later
+// post keeps one copy per destination, as the person chose (2026-12-20):
+// a summary that has not changed since the last good post is kept as it
+// is; a changed one edits the Shortcut comment and replaces the Notion
+// page's content in place, and goes to Jira or the command as a new post.
+// ctx.again posts anew everywhere.
+export const summarySum = t => crypto.createHash("sha256").update(String(t)).digest("hex").slice(0, 12);
 export function postAll(destinations, ctx) {
   const summaryFile = path.join(ctx.dir, "summary.txt");
   fs.writeFileSync(summaryFile, ctx.text);
   const env = ctx.env || process.env;
   const had = new Map(((ctx.landed && ctx.landed.destinations) || []).filter(e => e.ok).map(e => [e.kind, e]));
+  const sum = summarySum(ctx.text);
   return destinations.filter(d => d.kind !== "pr").map(d => {
-    if (!ctx.again && had.has(d.kind)) return { ...had.get(d.kind), kept: true };
+    const was = had.get(d.kind);
+    if (!ctx.again && was && was.sum === sum) return { ...was, kept: true };
     let r;
-    try { r = POST[d.kind](d, { ...ctx, env, summaryFile }); } catch (e) { r = { ok: false, error: e.message }; }
-    return { kind: d.kind, ok: !!r.ok, url: r.url || "", ...(r.skipped ? { skipped: true } : {}), ...(r.error ? { error: String(r.error).slice(0, 300) } : {}), at: new Date().toISOString() };
+    try { r = POST[d.kind](d, { ...ctx, env, summaryFile, was: ctx.again ? null : was }); } catch (e) { r = { ok: false, error: e.message }; }
+    const { ok, url, skipped, error, ...more } = r;
+    return { kind: d.kind, ok: !!ok, url: url || "", ...(skipped ? { skipped: true } : {}), ...(error ? { error: String(error).slice(0, 300) } : {}),
+      ...(ok ? { ...more, sum } : {}), at: new Date().toISOString() };
   });
 }
 
 // Where proof landed, by slug: ~/.claude/plans/<slug>.proof-landed.json,
-// { slug, at, head, destinations: [{ kind, ok, url, error, at }] }. A new
+// { slug, at, head, destinations: [{ kind, ok, url, error, at, ... }] }, an
+// entry also keeping what a later post needs (id, ticket, parent, sum). A new
 // result replaces that kind's entry, except that a failure never hides a
 // post that worked: the earlier entry stays, with the failure beside it.
 export const landedPath = (plansDir, slug) => path.join(plansDir, `${slug}.proof-landed.json`);

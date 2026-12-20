@@ -255,8 +255,10 @@ gets a plain summary, each scenario's title and result with no steps or
 reasons, and a link to the PR's proof for the media. Its ticket is the
 spec's `tickets` field (`{ "shortcut": "sc-123", "jira": "KEY-1" }`), else
 the branch name's `sc-123` or `KEY-1`; a plan with neither skips that
-destination. A ticket or page gets the proof once: a later post (ship's,
-after each push) leaves it alone, and `--again` posts it anew. Where each
+destination. Each destination keeps one copy: a later post (ship's, after
+each push) leaves it alone when the summary has not changed, edits the
+Shortcut comment and replaces the Notion page's content when it has, and
+sends Jira or the command a new post. `--again` posts anew everywhere. Where each
 post landed goes to `~/.claude/plans/<slug>.proof-landed.json`, one entry
 per destination; a failure never hides a post that worked.
 
