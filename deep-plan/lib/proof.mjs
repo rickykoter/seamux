@@ -149,7 +149,8 @@ export function scenariosPart(out, { head, threshold, fullAtHead, items }, files
 }
 
 // A scenario's kept logs in its fold: each one's key lines, and the whole
-// log scrubbed into the proof folder for the upload. A log past LOG_MAX
+// log scrubbed into the proof folder for the upload (to a secret gist: the
+// PR's --attach takes only images and video). A log past LOG_MAX
 // keeps its end, where a run says how it finished.
 export const LOG_MAX = 1024 * 1024;
 function logsPart(out, x, safe, files) {
@@ -168,8 +169,10 @@ function logsPart(out, x, safe, files) {
       if (size > n) { const nl = body.indexOf("\n"); body = nl >= 0 ? body.slice(nl + 1) : ""; }
       raw = (size > n ? `[the log's first ${size - Buffer.byteLength(body)} bytes are left out]\n` : "") + body;
     } catch { continue; }
-    k++;
     const text = clean(raw);
+    // An empty log has nothing to show or upload: the fold says so.
+    if (!text.trim()) { parts.push(`📜 **${mdText(path.basename(l.path))}**: empty`, ""); continue; }
+    k++;
     const name = `scenario-${safe}-log-${String(k).padStart(2, "0")}${/\.txt$/i.test(l.path) ? ".txt" : ".log"}`;
     fs.writeFileSync(path.join(out, name), text);
     files.push(name);

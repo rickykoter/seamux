@@ -288,7 +288,12 @@ Each kept log (`.log`, `.out`, `.err` or `.txt`) shows its key lines in the
 fold: the lines that name an error, a failure, an assertion, an exception
 or a pass mark, and the last five, at most twelve, each cut at 200
 characters. The whole log, its last megabyte past that, goes into the proof
-folder for the upload, linked from the fold.
+folder; an empty log is named in the fold and left out. GitHub's
+`--attach` takes only images and video, so `--attach` puts the logs in one
+secret gist (unlisted, but anyone with its link can read it), and each fold
+links its file there. The next post's gist replaces the last one, which is
+deleted. If gh can't make the gist (a token without the gist permission),
+the proof goes without the logs, and each fold says why.
 
 Every text the proof carries, its logs included, passes through
 `lib/scrub.mjs` first: the home folder becomes `~`, the user and host names

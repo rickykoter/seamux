@@ -3955,7 +3955,7 @@ exit 1
     const body1 = fs.readFileSync(BODY, "utf8");
     ok("--attach --yes edits the PR body through gh, uploading every file the markdown names",
       pr.status === 0 && /--attach 1-flow-01\.png --attach 1-flow-02\.png -R own\/repo$/.test(sent) &&
-      body1.startsWith("What this PR does.") && body1.includes("<!-- deep-plan proof -->"));
+      body1.startsWith("What this PR does.") && body1.includes("<!-- deep-plan proof -->"), pr.stdout + pr.stderr + "\n" + sent);
     {
       const dir = path.join(TMP, "md-esc"); fs.mkdirSync(path.join(dir, "ev"), { recursive: true });
       fs.writeFileSync(path.join(dir, "ev", "key-01.png"), "x");
@@ -12728,6 +12728,17 @@ console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false
     low.includes("on 11111111 (not HEAD)") && low.includes("a retry of some scenarios") && low.includes("<pre>a &lt;b&gt;\n\nb</pre>") && low.includes("- L\\*: E") &&
     (low.match(/<pre>/g) || []).length === 1 && low.includes("| s3 | New | not judged | – | default |") && !low.includes("<summary>s3") &&
     low.includes("1 of 2 passed") && low.includes("1 not judged at its current text yet"), low);
+  const emp = JSON.parse(spawnSync("node", ["--input-type=module", "-e", `
+    import fs from "node:fs"; import path from "node:path"; import { scenariosPart } from ${JSON.stringify(path.join(HERE, "lib", "proof.mjs"))};
+    const out = fs.mkdtempSync(path.join(${JSON.stringify(TMP)}, "pf-emp-")), src = path.join(out, "src"); fs.mkdirSync(src);
+    fs.writeFileSync(path.join(src, "empty.log"), ""); fs.writeFileSync(path.join(src, "real.log"), "step 1 passed\\n");
+    const run = { id: "20261219000000000", head: "1111111122", model: "m", threshold: 0.8, sha: "abcabcabcabc", full: false, atHead: false };
+    const files = [];
+    const md = scenariosPart(out, { head: "1111111122", threshold: 0.8, fullAtHead: false, items: [{ id: "s1", title: "Ok", score: 1, passed: true, run,
+      logs: [{ path: "empty.log", abs: path.join(src, "empty.log") }, { path: "real.log", abs: path.join(src, "real.log") }] }] }, files).join("\\n");
+    console.log(JSON.stringify({ md, files }));`], { encoding: "utf8" }).stdout || '{"md":"","files":[]}');
+  ok("proof: an empty log is named as empty in its fold and not uploaded; the next log takes the first file number",
+    emp.md.includes("📜 **empty.log**: empty") && JSON.stringify(emp.files) === JSON.stringify(["scenario-s1-log-01.log"]) && emp.md.includes("[scenario-s1-log-01.log](./scenario-s1-log-01.log)"), JSON.stringify(emp));
   const pj = JSON.parse(pc("proof", "pf", "--json").stdout || "{}");
   ok("proof --json: counts the scenarios and videos and lists their files for --attach",
     pj.ok && pj.scenarios === 2 && pj.videos === 1 && pj.files.filter(f => /^scenario-/.test(f)).length === 10 && pj.files.includes("scenario-s1.webm") &&
@@ -12796,11 +12807,12 @@ console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false
     fs.rmSync(path.join(R, ".seamux", "policy.json"));
     execSync(`git add -A && ${G} commit -q -m no-policy`, { cwd: R });
   }
-  // GitHub refusing the logs (--attach is documented for images and video):
-  // the proof goes without them, each fold saying its log stayed behind.
+  // GitHub takes only images and video through --attach (it refused every
+  // log on #451): the logs go to one secret gist, linked from each fold; the
+  // next post's gist replaces it; a gist gh can't make leaves the logs here.
   {
-    const FB = path.join(TMP, "pf-gh"), BODY = path.join(TMP, "pf-body.md"), GL = path.join(TMP, "pf-gh.log");
-    fs.mkdirSync(FB, { recursive: true }); fs.writeFileSync(BODY, "What it does.\n");
+    const FB = path.join(TMP, "pf-gh"), BODY = path.join(TMP, "pf-body.md"), GL = path.join(TMP, "pf-gh.log"), GN = path.join(TMP, "pf-gist-n");
+    fs.mkdirSync(FB, { recursive: true }); fs.writeFileSync(BODY, "What it does.\n"); fs.writeFileSync(GN, "0");
     fs.writeFileSync(path.join(FB, "gh"), `#!/bin/sh
 echo "$*" >> ${JSON.stringify(GL)}
 case "$*" in
@@ -12809,19 +12821,40 @@ case "$*" in
   "pr view 7 --json body -q .body") cat ${JSON.stringify(BODY)}; exit 0;;
   "pr view 7 --json url -q .url") echo https://github.com/o/r/pull/7; exit 0;;
   "repo view --json nameWithOwner -q .nameWithOwner") echo o/r; exit 0;;
+  "gist create "*) [ -n "$FAKE_GIST_FAIL" ] && { echo "HTTP 403: Resource not accessible by personal access token" >&2; exit 1; }
+    n=$(( $(cat ${JSON.stringify(GN)}) + 1 )); echo $n > ${JSON.stringify(GN)}; echo "- Creating gist" >&2; echo "https://gist.github.com/me/g$n"; exit 0;;
+  "gist delete "*) exit 0;;
   "pr edit 7 -F "*) case "$*" in *.log*|*-log-*) echo "unsupported file type" >&2; exit 1;; esac; cp "$5" ${JSON.stringify(BODY)}; exit 0;;
 esac
 exit 1
 `, { mode: 0o755 });
     fs.writeFileSync(path.join(R, ".seamux", "policy.json"), JSON.stringify({ default: "auto-pr", proof: { attach: "on-pr" } }));
     execSync(`git add -A && ${G} commit -q -m policy-pr`, { cwd: R });
-    const gr = spawnSync("node", [path.join(HERE, "deep_plan.mjs"), "proof", "pf", "--attach"], { encoding: "utf8", env: { ...PENV, PATH: FB + path.delimiter + process.env.PATH }, cwd: R });
-    const body = fs.readFileSync(BODY, "utf8"), calls = fs.readFileSync(GL, "utf8").split("\n").filter(l => l.startsWith("pr edit 7 -F"));
-    const land = JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_PLANS_DIR, "pf.proof-landed.json"), "utf8"));
-    ok("proof: when GitHub refuses the logs, the proof goes without them and each fold says its log was not uploaded; at on-pr no --yes is needed",
-      gr.status === 0 && calls.length === 2 && /-log-01\.log/.test(calls[0]) && !/-log-/.test(calls[1]) && /--attach scenario-s1-01\.png/.test(calls[1]) &&
-      body.includes("scenario-s1-log-01.log (not uploaded: GitHub refused the log)") && !body.includes("](./scenario-s1-log-01.log)") && /GitHub refused the logs/.test(gr.stdout) &&
-      land.destinations.find(d => d.kind === "pr").url === "https://github.com/o/r/pull/7#proof-pf", gr.stdout + gr.stderr + calls.join("\n") + JSON.stringify(land));
+    const post = (extra = {}) => spawnSync("node", [path.join(HERE, "deep_plan.mjs"), "proof", "pf", "--attach"], { encoding: "utf8", env: { ...PENV, PATH: FB + path.delimiter + process.env.PATH, ...extra }, cwd: R });
+    const lines = () => fs.readFileSync(GL, "utf8").split("\n").filter(Boolean);
+    const landPr = () => JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_PLANS_DIR, "pf.proof-landed.json"), "utf8")).destinations.find(d => d.kind === "pr");
+    const gr = post();
+    let body = fs.readFileSync(BODY, "utf8"), calls = lines();
+    const edits = calls.filter(l => l.startsWith("pr edit 7 -F")), gists = calls.filter(l => l.startsWith("gist create"));
+    ok("proof: the logs go to one secret gist, each fold linking its file there; the PR edit attaches only the frames, once; at on-pr no --yes is needed",
+      gr.status === 0 && edits.length === 1 && !/-log-/.test(edits[0]) && /--attach scenario-s1-01\.png/.test(edits[0]) &&
+      gists.length === 1 && /scenario-s1-log-01\.log/.test(gists[0]) && !/--public|-p /.test(gists[0]) && /--desc deep-plan proof logs: /.test(gists[0]) &&
+      body.includes("[scenario-s1-log-01.log](https://gist.github.com/me/g1#file-scenario-s1-log-01-log)") && !body.includes("](./scenario-s1-log-01.log)") &&
+      /log\(s\) in a secret gist: https:\/\/gist\.github\.com\/me\/g1/.test(gr.stdout) &&
+      landPr().url === "https://github.com/o/r/pull/7#proof-pf" && landPr().gist === "https://gist.github.com/me/g1", gr.stdout + gr.stderr + calls.join("\n") + body);
+    fs.writeFileSync(GL, "");
+    const again = post();
+    body = fs.readFileSync(BODY, "utf8"); calls = lines();
+    ok("proof: the next post's gist replaces the last one, which is deleted",
+      again.status === 0 && body.includes("](https://gist.github.com/me/g2#file-scenario-s1-log-01-log)") && !body.includes("/g1#") &&
+      calls.includes("gist delete https://gist.github.com/me/g1 --yes") && landPr().gist === "https://gist.github.com/me/g2", again.stdout + again.stderr + calls.join("\n"));
+    fs.writeFileSync(GL, "");
+    const nog = post({ FAKE_GIST_FAIL: "1" });
+    body = fs.readFileSync(BODY, "utf8"); calls = lines();
+    ok("proof: when gh can't make the gist, the proof goes without the logs, each fold saying why, and the old gist is dropped with the link to it",
+      nog.status === 0 && body.includes("scenario-s1-log-01.log (not uploaded: HTTP 403: Resource not accessible by personal access token)") &&
+      /gh could not make the gist: HTTP 403/.test(nog.stdout) && calls.includes("gist delete https://gist.github.com/me/g2 --yes") && !landPr().gist,
+      nog.stdout + nog.stderr + calls.join("\n") + body);
     fs.rmSync(path.join(R, ".seamux", "policy.json"));
     execSync(`git add -A && ${G} commit -q -m no-policy-2`, { cwd: R });
   }
