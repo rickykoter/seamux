@@ -141,6 +141,10 @@ fn pass(states: &mut HashMap<String, State>) -> Option<Instant> {
             }
         };
         match st.decide(pending, now) {
+            // Up to date: a failure the last look kept no longer holds.
+            Act::Idle if !v.sync_error.is_empty() => {
+                let _ = crew_store::voyage::synced(&v.slug, &[], &[], false);
+            }
             Act::Idle => {}
             Act::Wait(t) => soonest(t),
             Act::Sync => match crate::voyage_app::sync(&v.slug, false) {

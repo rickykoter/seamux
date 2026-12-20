@@ -3290,7 +3290,7 @@ const handlers = {
     const v = voyNeed(slug);
     if (key !== handlers.voyage_publish_preview({ slug }).key) throw "the voyage changed since you looked; press Publish again to see what would be sent";
     await new Promise((r) => setTimeout(r, 2500));
-    const first = !v.synced_at || !v.hub_url;
+    const first = !v.hub_url;
     v.hub_url ||= `https://claude.ai/artifact/demo-${slug}`;
     v.exported_at = iso(Date.now());
     // A first publish as a living page keeps itself in sync (voyage_app.rs).

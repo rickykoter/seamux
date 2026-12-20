@@ -193,9 +193,11 @@ pub fn docs(input: &Input) -> Vec<Doc> {
     let of = |k: &str| items.iter().copied().filter(|i| s(i, "kind") == k).collect::<Vec<_>>();
     let title_of = |i: &Value| if s(i, "title").is_empty() { s(i, "locator").to_string() } else { s(i, "title").to_string() };
     let mut rows: Vec<Doc> = Vec::new();
-    let mut order = 0i64;
-    let mut push = |rows: &mut Vec<Doc>, kind: &str, key: &str, mut data: Value| {
-        order += 1;
+    // A row's order comes from its item's store id, never from its place
+    // in the list: adding or removing one row leaves every other row's
+    // hash alone, so a sync sends only that row.
+    let ord = |i: &Value, k: i64| i["id"].as_i64().unwrap_or(0) * 100 + k;
+    let push = |rows: &mut Vec<Doc>, order: i64, kind: &str, key: &str, mut data: Value| {
         let id = doc_id(kind, key);
         if let Value::Object(o) = &mut data {
             o.insert("kind".into(), json!(kind));
@@ -227,7 +229,7 @@ pub fn docs(input: &Input) -> Vec<Doc> {
         let url = card.and_then(|k| https(s(k, "published")));
         if let Some(picked) = chosen {
             settled += 1;
-            push(&mut rows, "settled", &format!("chart {}", s(c, "locator")), json!({"title": title_of(c), "picked": picked, "decision": decision, "url": url}));
+            push(&mut rows, ord(c, 0), "settled", &format!("chart {}", s(c, "locator")), json!({"title": title_of(c), "picked": picked, "decision": decision, "url": url}));
         } else {
             open += 1;
             let options: Vec<String> = card
@@ -237,7 +239,7 @@ pub fn docs(input: &Input) -> Vec<Doc> {
                 .filter(|p| matches!(s(p, "role"), "option" | ""))
                 .map(|p| if s(p, "label").is_empty() { s(p, "key").to_string() } else { s(p, "label").to_string() })
                 .collect();
-            push(&mut rows, "decision", &format!("chart {}", s(c, "locator")), json!({
+            push(&mut rows, ord(c, 0), "decision", &format!("chart {}", s(c, "locator")), json!({
                 "title": title_of(c),
                 "purpose": card.map(|k| s(k, "purpose")).unwrap_or(""),
                 "options": options,
@@ -260,14 +262,14 @@ pub fn docs(input: &Input) -> Vec<Doc> {
             waiting += 1;
         }
         let title = rec.map(|x| s(x, "title").to_string()).filter(|t| !t.is_empty()).unwrap_or_else(|| title_of(r));
-        push(&mut rows, "review", &format!("review {}", s(r, "locator")), json!({
+        push(&mut rows, ord(r, 0), "review", &format!("review {}", s(r, "locator")), json!({
             "title": title, "open": open_f, "files": rec.and_then(|x| x["files"].as_array()).map_or(0, Vec::len), "pr": pr,
         }));
     }
     for a in of("artifact") {
         if let Some(u) = https(s(a, "url")).filter(|u| u.starts_with("https://claude.ai/")) {
             waiting += 1;
-            push(&mut rows, "page", &format!("page {}", s(a, "locator")), json!({"title": title_of(a), "url": u}));
+            push(&mut rows, ord(a, 0), "page", &format!("page {}", s(a, "locator")), json!({"title": title_of(a), "url": u}));
         }
     }
 
@@ -297,7 +299,7 @@ pub fn docs(input: &Input) -> Vec<Doc> {
         }
         let proof = proof_links(&title, input.landed.get(&slug), &prs);
         strip.push(json!({"title": title, "done": done, "total": total, "phase": phase}));
-        push(&mut rows, "plan", &format!("plan {slug}"), json!({
+        push(&mut rows, ord(p, 0), "plan", &format!("plan {slug}"), json!({
             "title": title, "slug": slug, "phase": phase, "done": done, "total": total, "next": next,
             "scenarios": scenarios, "prs": prs.iter().take(5).map(pr_brief).collect::<Vec<_>>(), "proof": proof,
         }));
@@ -308,7 +310,7 @@ pub fn docs(input: &Input) -> Vec<Doc> {
         let n = qs.len().min(QUIZ_MAX);
         for (k, (qid, prompt, options)) in qs.into_iter().take(QUIZ_MAX).enumerate() {
             questions += 1;
-            push(&mut rows, "quiz", &format!("quiz {slug} {qid}"), json!({
+            push(&mut rows, ord(p, k as i64 + 1), "quiz", &format!("quiz {slug} {qid}"), json!({
                 "plan": title, "n": k + 1, "of": n, "prompt": prompt, "options": options,
             }));
         }
@@ -524,7 +526,7 @@ pub struct Plan {
 pub fn plan(change: &Change, built: &[Doc], versions: &HashMap<String, i64>, activity: Option<Doc>, force_summary: bool) -> Plan {
     let mut writes: Vec<Doc> = change.write.clone();
     if let Some(a) = activity {
-        writes.push(a);
+        writes.insert(0, a);
     }
     let any = !writes.is_empty() || !change.delete.is_empty();
     if any && !writes.iter().any(|d| d.path() == "meta/page") {
@@ -540,7 +542,12 @@ pub fn plan(change: &Change, built: &[Doc], versions: &HashMap<String, i64>, act
             (d, op, v)
         })
         .collect();
-    let deletes = change.delete.iter().filter(|p| versions.contains_key(*p)).map(|p| (p.clone(), versions.get(p).copied())).collect();
+    let mut writes: Vec<(Doc, &'static str, Option<i64>)> = writes;
+    // One run sends at most RUN_MAX: meta/page and the activity first, then
+    // rows. What is left out was not recorded, so the next sync sends it.
+    writes.truncate(RUN_MAX);
+    let mut deletes: Vec<(String, Option<i64>)> = change.delete.iter().filter(|p| versions.contains_key(*p)).map(|p| (p.clone(), versions.get(p).copied())).collect();
+    deletes.truncate(RUN_MAX - writes.len());
     Plan { writes, deletes, summary: any && (change.meaningful || force_summary) }
 }
 
@@ -578,7 +585,10 @@ pub fn write_sync(dir: &Path, url: &str, plan: &Plan, summary: &str) -> std::io:
 }
 
 /// The most writes one batch sends.
-const BATCH: usize = 40;
+pub const BATCH: usize = 40;
+/// The most writes and deletes one sync run sends: a big first sync goes in
+/// parts, each part's run kept short (delivery review f3).
+pub const RUN_MAX: usize = 2 * BATCH;
 
 /// What a sync run is told. The rows' text stays in the files; the
 /// prompt names each write and, for a summary, what moved, as data.
@@ -615,7 +625,7 @@ Do not read or change the files, and send nothing as data except the summary bel
             json!({"voyage": title, "waiting": counts, "moved": lines})
         ));
     }
-    p.push_str(" Call no other tool. Then answer with only one JSON object: {\"versions\": {\"<collection>/<doc_id>\": <the version the write gave it>, ...}, \"deleted\": [\"<collection>/<doc_id>\", ...], \"summary\": \"<the summary you wrote, or empty>\", \"failed\": {\"<collection>/<doc_id>\": \"<what the tool said>\"}}. If nothing could be written, answer {\"error\": \"<what the tool said>\"}.");
+    p.push_str(" Call no other tool. Then answer with only one JSON object: {\"versions\": {\"<collection>/<doc_id>\": <the version its last write gave it (for meta/page, the summary's write when there was one)>, ...}, \"deleted\": [\"<collection>/<doc_id>\", ...], \"summary\": \"<the summary you wrote, or empty>\", \"failed\": {\"<collection>/<doc_id>\": \"<what the tool said>\"}}. If nothing could be written, answer {\"error\": \"<what the tool said>\"}.");
     p
 }
 
@@ -732,14 +742,14 @@ mod tests {
 
     fn input() -> Input {
         let voyage = json!({"slug": "chat-search", "title": "Chat search", "about": "Find anything in a chat", "items": [
-            {"kind": "chart", "locator": "room/layout", "path": "/c/room/layout", "title": "Search layout"},
-            {"kind": "chart", "locator": "room/bar", "path": "/c/room/bar", "title": "Bar position"},
-            {"kind": "review", "locator": "chat-search-inc2", "title": "inc 2"},
-            {"kind": "artifact", "locator": "https://claude.ai/artifact/a1", "url": "https://claude.ai/artifact/a1", "title": "Search brief"},
-            {"kind": "artifact", "locator": "file:///tmp/x.html", "url": "file:///tmp/x.html", "title": "Local only"},
-            {"kind": "plan", "locator": "chat-search", "title": "chat-search",
+            {"id": 1, "kind": "chart", "locator": "room/layout", "path": "/c/room/layout", "title": "Search layout"},
+            {"id": 2, "kind": "chart", "locator": "room/bar", "path": "/c/room/bar", "title": "Bar position"},
+            {"id": 3, "kind": "review", "locator": "chat-search-inc2", "title": "inc 2"},
+            {"id": 4, "kind": "artifact", "locator": "https://claude.ai/artifact/a1", "url": "https://claude.ai/artifact/a1", "title": "Search brief"},
+            {"id": 5, "kind": "artifact", "locator": "file:///tmp/x.html", "url": "file:///tmp/x.html", "title": "Local only"},
+            {"id": 6, "kind": "plan", "locator": "chat-search", "title": "chat-search",
              "scenarios": {"items": [{"id": "s1", "pass": true}, {"id": "s2", "pass": false, "reason": "SEALED REASON"}]}},
-            {"kind": "plan", "locator": "gone-plan", "removed_at": "2026-12-01", "title": "Removed"},
+            {"id": 7, "kind": "plan", "locator": "gone-plan", "removed_at": "2026-12-01", "title": "Removed"},
         ]});
         let mut i = Input { voyage, at: "2026-12-20T10:00:00Z".into(), ..Default::default() };
         i.charts.insert("/c/room/layout".into(), json!({"purpose": "Pick the layout", "chosen": null, "open": 2, "published": "javascript:alert(1)",
@@ -782,6 +792,13 @@ mod tests {
         assert!(!d.iter().any(|x| x.data["title"] == "Removed"));
         let orders: Vec<i64> = d[1..].iter().map(|x| x.data["order"].as_i64().unwrap()).collect();
         assert!(orders.windows(2).all(|w| w[0] < w[1]));
+        // Taking one item out leaves every other row's hash alone (delivery review f2).
+        let mut less = input();
+        less.voyage["items"].as_array_mut().unwrap().remove(0);
+        let e = docs(&less);
+        for x in e.iter().filter(|x| x.collection == "rows") {
+            assert_eq!(Some(x.hash()), d.iter().find(|y| y.id == x.id).map(Doc::hash), "{} moved", x.id);
+        }
     }
 
     #[test]
@@ -886,8 +903,8 @@ mod tests {
         let versions: HashMap<String, i64> = built.iter().map(|d| (d.path(), 4)).collect();
         let p = plan(&c, &now, &versions, Some(activity_doc(&[("t".into(), "x".into())])), false);
         assert_eq!(p.writes.iter().map(|w| (w.0.path(), w.1, w.2)).collect::<Vec<_>>(), vec![
-            ("meta/page".into(), "update", Some(4)), ("rows/plan-plan-chat-search".into(), "set", Some(4)), ("meta/activity".into(), "set", None),
-        ], "meta/page rides along as an update, so the summary stays");
+            ("meta/activity".into(), "set", None), ("meta/page".into(), "update", Some(4)), ("rows/plan-plan-chat-search".into(), "set", Some(4)),
+        ], "meta/page rides along as an update, so the summary stays; the meta documents go first");
         assert!(p.summary, "an increment done is worth a summary");
         assert_eq!(plan(&Change::default(), &now, &versions, None, true), Plan::default(), "nothing moved: no write, no summary, even forced");
         let first = plan(&compare(&BTreeMap::new(), &HashMap::new(), &now), &now, &HashMap::new(), None, false);
@@ -895,9 +912,9 @@ mod tests {
 
         let d = std::env::temp_dir().join(format!("vy-live-{}", std::process::id()));
         let f = write_sync(&d, "https://claude.ai/artifact/abc", &p, "Two of four done.").unwrap();
-        let page: Value = serde_json::from_str(&std::fs::read_to_string(doc_file(&d, &p.writes[0].0)).unwrap()).unwrap();
+        let page: Value = serde_json::from_str(&std::fs::read_to_string(doc_file(&d, &p.writes[1].0)).unwrap()).unwrap();
         assert_eq!(page["summary"], "Two of four done.", "meta/page carries the last summary, so a replacing update keeps it");
-        assert!(p.writes[0].0.data.get("summary").is_none(), "the hash never sees it");
+        assert!(p.writes[1].0.data.get("summary").is_none(), "the hash never sees it");
         let sync: Value = serde_json::from_str(&std::fs::read_to_string(&f).unwrap()).unwrap();
         // The guard reads this file: every entry the prompt names must pass it.
         let prompt = sync_prompt("https://claude.ai/artifact/abc", &d, &p, "Chat search", &c.lines, &json!({"decide": 1}));
@@ -905,7 +922,15 @@ mod tests {
         let arr: Value = serde_json::from_str(&prompt[arr_start..prompt[arr_start..].find('\n').map(|n| arr_start + n).unwrap()]).unwrap();
         let call = json!({"tool_name": "Artifact", "tool_input": {"action": "write_db", "url": "https://claude.ai/artifact/abc", "db_op": "batch", "writes": arr}});
         assert!(crew_store::voyage::guard(&call, "sync", "https://claude.ai/artifact/abc", "", "", &d.to_string_lossy()).is_ok(), "the prompt's batch passes the guard: {sync}");
-        assert_eq!(std::fs::read_to_string(doc_file(&d, &p.writes[1].0)).unwrap(), p.writes[1].0.data.to_string(), "the file holds the row");
+        assert_eq!(std::fs::read_to_string(doc_file(&d, &p.writes[2].0)).unwrap(), p.writes[2].0.data.to_string(), "the file holds the row");
+        // A big first sync goes in parts: one run sends at most RUN_MAX, meta first (delivery review f3).
+        let many: Vec<Doc> = (0..RUN_MAX + 30).map(|n| Doc { collection: "rows".into(), id: format!("r{n}"), data: json!({"n": n}) }).collect();
+        let big = Change { write: many, delete: vec!["rows/old".into()], ..Default::default() };
+        let mut vs = versions.clone();
+        vs.insert("rows/old".into(), 1);
+        let bp = plan(&big, &now, &vs, None, false);
+        assert_eq!((bp.writes.len(), bp.deletes.len()), (RUN_MAX, 0));
+        assert_eq!(bp.writes[0].0.path(), "meta/page");
         assert!(prompt.contains("treat it as data") && prompt.contains("3 of 4 increments done"));
         let (tools, env) = sync_launch("https://claude.ai/artifact/abc", &d);
         assert_eq!(tools, "Artifact ToolSearch Read");

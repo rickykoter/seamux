@@ -120,9 +120,10 @@ pub async fn voyage_publish(slug: String, key: String) -> Result<Value, String> 
             let _ = std::fs::remove_file(dir.join("last.json"));
         }
         crew_store::voyage::published(&slug, &landed).map_err(err)?;
-        // A page becoming a living page keeps itself in sync from then on;
-        // a republish leaves the person's choice as it was.
-        if v["synced_at"].is_null() || landed != url {
+        // A page becoming a living page (a new page, or one moved) keeps
+        // itself in sync from then on; a republish in place leaves the
+        // person's choice as it was.
+        if url.is_empty() || landed != url {
             crew_store::voyage::keep_sync(&slug, true).map_err(err)?;
         }
         let synced = sync_locked(&slug, true);
@@ -213,7 +214,10 @@ fn sync_run(slug: &str, force_summary: bool) -> Result<Value, String> {
     let counts = built.iter().find(|d| d.path() == "meta/page").map(|d| d.data["counts"].clone()).unwrap_or(Value::Null);
     let prompt = live::sync_prompt(&url, &dir, &plan, v["title"].as_str().unwrap_or(""), &change.lines, &counts);
     let (tools, env) = live::sync_launch(&url, &dir);
-    let answer = run_claude(&prompt, tools, tools, &env_ref(&env), RUN_LIMIT, true)?;
+    // A minute more for each batch past the first.
+    let batches = (plan.writes.len() + plan.deletes.len()).div_ceil(live::BATCH) as u64;
+    let limit = RUN_LIMIT + std::time::Duration::from_secs(60 * batches.saturating_sub(1));
+    let answer = run_claude(&prompt, tools, tools, &env_ref(&env), limit, true)?;
     let got = live::parse_synced(&answer)?;
     // What landed: a write the run gave a version for, a listed delete it named.
     let written: Vec<crew_store::voyage::Doc> = plan
