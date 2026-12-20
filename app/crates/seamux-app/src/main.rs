@@ -238,6 +238,7 @@ mod sync_watch;
 mod tuck_app;
 mod views_app;
 mod voyage_app;
+mod voyage_sync;
 mod wake_app;
 mod wall_app;
 
@@ -374,6 +375,8 @@ fn start_background(app: &rt::AppHandle) {
     update_watch::start(app.clone());
     // Parked worktrees, closed once their turns end.
     park_watch::start(app.clone());
+    // Voyages' living pages, kept in sync (plan voyage-living-page).
+    voyage_sync::start();
 }
 
 fn main() {

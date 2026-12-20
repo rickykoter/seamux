@@ -149,18 +149,49 @@ fn sync_locked(slug: &str, force_summary: bool) -> Result<Value, String> {
     r
 }
 
-fn sync_run(slug: &str, force_summary: bool) -> Result<Value, String> {
+/// What a sync of a voyage starts from: its documents now, the record of
+/// the last sync, the versions the store kept, and what moved.
+struct Prep {
+    v: Value,
+    built: Vec<live::Doc>,
+    url: String,
+    dir: std::path::PathBuf,
+    last: live::Last,
+    versions: std::collections::HashMap<String, i64>,
+    change: live::Change,
+}
+
+fn prepare(slug: &str) -> Result<Prep, String> {
     let (v, built) = built(slug)?;
     let url = v["hub_url"].as_str().unwrap_or("").to_string();
     if !url.starts_with("https://claude.ai/") {
         return Err("this voyage has no page on claude.ai yet: publish it first".into());
     }
     let dir = crew_store::voyage::hub_dir(slug);
-    let mut last = live::Last::read(&dir);
+    let last = live::Last::read(&dir);
     let stored = crew_store::voyage::docs(slug).map_err(err)?;
     let hashes: std::collections::HashMap<String, String> = stored.iter().map(|d| (d.path.clone(), d.hash.clone())).collect();
     let versions: std::collections::HashMap<String, i64> = stored.iter().map(|d| (d.path.clone(), d.version)).collect();
     let change = live::compare(&last.docs, &hashes, &built);
+    Ok(Prep { v, built, url, dir, last, versions, change })
+}
+
+/// What a sync would send now, without sending it, for the scheduler:
+/// None when the page is up to date, else a fingerprint of the change (a
+/// new one means it moved again) and whether it should go now.
+pub fn pending(slug: &str) -> Result<Option<(String, bool)>, String> {
+    let p = prepare(slug)?;
+    if p.change.write.is_empty() && p.change.delete.is_empty() {
+        return Ok(None);
+    }
+    let mut parts: Vec<String> = p.change.write.iter().map(|d| format!("{}={}", d.path(), d.hash())).collect();
+    parts.extend(p.change.delete.iter().map(|d| format!("-{d}")));
+    let print = live::Doc { collection: "c".into(), id: "c".into(), data: json!(parts) }.hash();
+    Ok(Some((print, p.change.now)))
+}
+
+fn sync_run(slug: &str, force_summary: bool) -> Result<Value, String> {
+    let Prep { v, built, url, dir, mut last, versions, change } = prepare(slug)?;
     let at = crew_store::voyage::clock();
     let mut activity = last.activity.clone();
     for l in change.lines.iter().rev() {
@@ -218,13 +249,26 @@ fn sync_run(slug: &str, force_summary: bool) -> Result<Value, String> {
 /// Sync the voyage's page now, from the tab's Sync now.
 #[tauri::command]
 pub async fn voyage_sync_now(slug: String) -> Result<Value, String> {
-    blocking(move || sync(&slug, false)).await
+    blocking(move || {
+        let r = sync(&slug, false);
+        // The scheduler learns the page is up to date, or tries again later.
+        crate::voyage_sync::poke();
+        r
+    })
+    .await
 }
 
 /// Turn Keep in sync on or off for a voyage; answers the voyage.
 #[tauri::command]
 pub async fn voyage_keep_sync(slug: String, on: bool) -> Result<Value, String> {
-    blocking(move || Ok(crew_store::voyage::keep_sync(&slug, on).map_err(err)?.to_json())).await
+    blocking(move || {
+        let v = crew_store::voyage::keep_sync(&slug, on).map_err(err)?;
+        if on {
+            crate::voyage_sync::poke();
+        }
+        Ok(v.to_json())
+    })
+    .await
 }
 
 fn err(e: crew_store::voyage::Refused) -> String {

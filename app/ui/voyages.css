@@ -145,18 +145,17 @@
 .vy-pick-new .vy-input { flex: 1 1 auto; min-width: 0; }
 #voyages :is(.vy-rm, .vy-new):focus-visible, .vy-pick :is(.vy-btn):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
-/* Export: the box's buttons, and the ask before anything leaves. */
+/* Living page: the box's buttons, Keep in sync, and the ask before anything leaves. */
 .vy-export { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
 .vy-export > p { margin: 0; }
+.vy-export > .vy-form-bar { flex-wrap: wrap; }
+.vy-keep { display: inline-flex; align-items: center; gap: 8px; min-height: var(--tap); cursor: pointer; }
+.vy-keep input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+.vy-keep input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.vy-export > .vy-keep-note { font-size: var(--fs-1); margin-top: -4px; }
 .vy-ask { align-self: stretch; border-top: 1px solid var(--line); padding: 10px 0 0; margin-top: 4px; scroll-margin-top: 12px; }
 .vy-ask h4 { margin: 0 0 6px; font-size: 15px; }
 .vy-ask p { margin: 0 0 6px; }
-.vy-ask-list { margin: 0 0 8px; padding: 0; list-style: none; max-width: 100%; display: flex; flex-direction: column; gap: 6px; }
-/* A scenario's title in full, its count under it: the rail is too narrow for both on a line. */
-.vy-ask-list li { display: flex; flex-direction: column; min-width: 0; }
-.vy-ask-list .vy-ask-n { overflow-wrap: anywhere; }
-.vy-ask-list .vy-ask-c { color: var(--muted); font-size: var(--fs-1); }
-.vy-ask-list .vy-ask-g { font-weight: 600; margin-top: 4px; }
 .vy-ask .vy-form-bar { flex-wrap: nowrap; }
 .vy-ask .vy-btn { white-space: nowrap; }
 
@@ -198,8 +197,3 @@
 .vy-pick.up { transform-origin: bottom left; animation-name: menu-rise-up; }
 /* The row focus starts on shows it, by mouse too: it is what Enter adds to. */
 .vy-pick-v:focus { background: var(--card); }
-/* What stays on the machine, file by file, folded under its summary line. */
-.vy-kept { margin: 0 0 8px; }
-.vy-kept > summary { cursor: pointer; color: var(--muted); font-size: var(--fs-2); min-height: var(--tap); display: flex; align-items: center; }
-.vy-kept > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.vy-kept .vy-ask-list { margin-top: 4px; }

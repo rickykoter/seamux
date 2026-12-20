@@ -14,6 +14,11 @@ export type Listed = {
   hub_url: string;
   exported_at: string | null;
   pulled_at?: string | null;
+  /** The living page (crew_store::voyage): Keep in sync, the last sync
+   *  that landed, and the last failure ("" when the last one landed). */
+  keep_sync?: boolean;
+  synced_at?: string | null;
+  sync_error?: string;
   items: number;
   feeds: number;
 };
@@ -283,72 +288,57 @@ export function feedSaid(title: string, made: boolean, fresh: boolean): string {
   return fresh ? `This chat's session now feeds ${title}.` : `This chat's session already feeds ${title}.`;
 }
 
-/** What an export would send (voyage_app.rs voyage_export_preview). */
-export type ExportPreview = {
+/** What a publish would send (voyage_app.rs voyage_publish_preview). */
+export type PublishPreview = {
   title: string;
+  /** The page it updates in place; "" for a new page. */
   url: string;
-  items: number;
-  media: { name: string; bytes: number; video: boolean }[];
-  kept: string[];
-  /** How many of `kept` are recordings, which never go. */
-  recordings?: number;
-  bytes: number;
-  /** This page and media set: Send passes it back, so what leaves is what was shown. */
+  /** The page's rows by kind (plan, decision, settled, review, page, quiz). */
+  rows: Record<string, number>;
+  /** These rows on this page: Send passes it back, so what leaves is what was shown. */
   key: string;
 };
 
-/** A size as the hub page writes it: KB under a megabyte, else MB. */
-export function sizeOf(b: number): string {
-  return b >= 1024 * 1024 ? `${(b / (1024 * 1024)).toFixed(1)} MB` : `${Math.ceil(b / 1024)} KB`;
-}
+const ROW_NAMES: [string, string, string][] = [
+  ["plan", "plan", "plans"], ["decision", "open decision", "open decisions"], ["settled", "settled decision", "settled decisions"],
+  ["review", "review", "reviews"], ["page", "page", "pages"], ["quiz", "quiz question", "quiz questions"],
+];
 
-/** The ask before an export: where it goes, what leaves, what stays. */
-export function exportAsk(p: ExportPreview): { lead: string; going: string; kept: string; after: string } {
-  const n = (k: number, one: string, many = `${one}s`) => `${k} ${k === 1 ? one : many}`;
-  const shots = p.media.filter((m) => !m.video).length;
-  const clips = p.media.length - shots;
+/** The ask before a publish: where it goes, what leaves, what stays. */
+export function publishAsk(p: PublishPreview): { lead: string; going: string; stays: string; after: string } {
+  const n = (k: number, one: string, many: string) => `${k} ${k === 1 ? one : many}`;
+  const total = Object.values(p.rows).reduce((a, b) => a + b, 0);
   const lead = p.url
-    ? `This sends ${n(p.items, "item")} to claude.ai and updates the page at ${p.url}.`
-    : `This sends ${n(p.items, "item")} to claude.ai as a new page.`;
-  const parts = [shots ? n(shots, "screenshot") : "", clips ? n(clips, "recording") : ""].filter(Boolean);
-  const going = `Going with it: the page${parts.length ? `, ${parts.join(" and ")}` : ""} (${sizeOf(p.bytes)} in all).`;
-  // Recordings never go: Claude publishes only what it has looked at.
-  const recs = Math.min(p.recordings ?? 0, p.kept.length);
-  const big = p.kept.length - recs;
-  const stay = [recs ? `${n(recs, "recording")}, which Claude can't look at` : "", big ? `${n(big, "file")} too large to send` : ""].filter(Boolean);
-  const kept = stay.length ? `Staying on this machine: ${stay.join("; ")}.` : "";
-  const after = "Only you can see it on claude.ai until you share it there. Claude looks at each screenshot first, then publishes in the background; it can take a few minutes.";
-  return { lead, going, kept, after };
+    ? `This updates the page at ${p.url} in place, as a living page with ${n(total, "row", "rows")}.`
+    : `This publishes a living page with ${n(total, "row", "rows")} to claude.ai.`;
+  const parts = ROW_NAMES.filter(([k]) => p.rows[k]).map(([k, one, many]) => n(p.rows[k], one, many));
+  const going = parts.length ? `Going: ${parts.join(", ")}, and the voyage's title and summary.` : "Going: the voyage's title and summary; it has no rows yet.";
+  const stays = "Staying here: screenshots, recordings and scenario text. A plan's proof is a link to its PR.";
+  const after = "Only you can see it on claude.ai until you share it there. Claude publishes in the background, then writes the rows; it can take a few minutes.";
+  return { lead, going, stays, after };
 }
 
-/** The Export box's line: never sent, sent and waiting for its link, or its page. */
-export function exportLine(v: { hub_url: string; exported_at: string | null }, now: number): string {
-  if (v.hub_url) return `On claude.ai${v.exported_at ? `, last sent ${ago(v.exported_at, now)}` : ""}.`;
-  if (v.exported_at) return `Sent ${ago(v.exported_at, now)}; its link shows here once the publish finishes.`;
-  return "Not exported. It stays on this machine.";
+/** The Living page box's line: not published, published and never synced
+ *  (an export from before), or when the last sync landed. */
+export function livingLine(v: { hub_url: string; synced_at?: string | null }, now: number): string {
+  if (!v.hub_url) return "Not published. It stays on this machine.";
+  if (!v.synced_at) return "On claude.ai, not synced yet: Sync now writes its rows.";
+  return `On claude.ai, synced ${ago(v.synced_at, now)}.`;
 }
 
-/** The ask's media grouped by plan, for a list a person can scan: each
- *  plan once, then a row a scenario with its count. */
-export function mediaByPlan(media: ExportPreview["media"], items: Pick<Item, "kind" | "locator" | "title" | "scenarios">[] = []): { plan: string; rows: { sc: string; count: string }[] }[] {
-  // The page names a plan and its scenarios by title: so does the ask.
-  const plan = (slug: string) => items.find((i) => i.kind === "plan" && i.locator === slug);
-  const scTitle = (slug: string, id: string) => plan(slug)?.scenarios?.items.find((s) => s.id === id)?.title || id;
-  const plans = new Map<string, Map<string, { shots: number; clips: number }>>();
-  for (const m of media) {
-    const [plan = "", sc = ""] = m.name.split("/");
-    const p = plans.get(plan) ?? new Map();
-    const g = p.get(sc) ?? { shots: 0, clips: 0 };
-    if (m.video) g.clips++;
-    else g.shots++;
-    p.set(sc, g);
-    plans.set(plan, p);
-  }
-  const n = (k: number, one: string) => `${k} ${one}${k === 1 ? "" : "s"}`;
-  return [...plans].map(([slug, p]) => ({
-    plan: plan(slug)?.title || slug,
-    rows: [...p].map(([sc, g]) => ({ sc: sc ? scTitle(slug, sc) : plan(slug)?.title || slug, count: [g.shots ? n(g.shots, "screenshot") : "", g.clips ? n(g.clips, "recording") : ""].filter(Boolean).join(", ") })),
-  }));
+/** What Keep in sync does, said under its switch. */
+export function keepLine(on: boolean): string {
+  return on
+    ? "The page follows on its own: a finished increment or a pick goes at once, anything else two minutes after it settles."
+    : "Off: the page changes only when you press Sync now.";
+}
+
+/** What a sync says when it is done (voyage_sync_now's answer). */
+export function syncedSaid(r: { written: number; deleted: number; error?: string | null }): string {
+  if (r.error) return `Synced in part: ${r.error}`;
+  const n = r.written + r.deleted;
+  if (!n) return "The page was up to date";
+  return `Synced ${n} ${n === 1 ? "change" : "changes"} to the page`;
 }
 
 /** A thread pulled from the hub page (crew_store::voyage::Thread). Its

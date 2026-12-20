@@ -198,6 +198,11 @@ pub fn start(app: AppHandle) {
             if wake.keys.contains("chart-rooms") {
                 chart_rooms_watch(&w);
             }
+            // What a voyage's living page reads may have moved (the sweep
+            // included): its scheduler looks, and syncs what it must.
+            if wake.full.is_some() || ["plans", "charts", "reviews", "prs"].iter().any(|k| wake.keys.contains(*k)) {
+                crate::voyage_sync::poke();
+            }
             // A tool use, a PR list or a chart alone changes nothing the hub
             // shows: told to the page above, and the deadline already set stands.
             if wake.full.is_none() && wake.keys.iter().all(|k| page_only(k)) {
