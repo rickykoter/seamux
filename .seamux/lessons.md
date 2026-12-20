@@ -4,7 +4,7 @@ Rules this repo's plans learned from their misses. `deep-plan retro` adds,
 merges and retires them, at most 30. Each names the paths it applies to;
 a plan that touches them says how it heeds the rule (cite its id).
 
-<!-- next: L34 -->
+<!-- next: L35 -->
 
 ## L1
 applies: **
@@ -173,3 +173,9 @@ applies: app/ui/**
 from: chat-share inc 2 (retry c7a43684c), 2026-12-14
 
 When a page check fails on main too, read the built bundle for the value the code parses before changing the runtime: minifiers shorten colors and numbers (Vite 8 writes #fff for #ffffff).
+
+## L34
+applies: **
+from: voyage-living-page (correction c8e24d5c1), 2026-12-20
+
+When main moves under a plan branch, bring it in with a rebase onto origin/main, not a merge commit: the person wants a linear branch, and a merge leaves the plan's start sha and review base behind main's commits.
