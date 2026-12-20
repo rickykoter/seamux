@@ -168,7 +168,7 @@
 /* A question to the Bosun and its answer (chat_cards.ts BosunCard). */
 .flow-bosun-q { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
 .flow-bosun-q[hidden] { display: none; }
-.flow-bosun-a { font-size: var(--fs-2); overflow-wrap: anywhere; }
+.flow-bosun-a { font-size: var(--fs-2); overflow-wrap: anywhere; min-width: 0; }
 .flow-bosun-a > :first-child { margin-top: 0; }
 .flow-bosun-a > :last-child { margin-bottom: 0; }
 .flow-bosun-src { margin: 0; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; font-size: var(--fs-1); color: var(--ef-text-dim); }
