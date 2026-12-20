@@ -8423,7 +8423,18 @@ function proof(slug, n, id, { attach = false, pr = "", yes = false, json = false
     // gh runs in the proof folder so each --attach names the file as the
     // markdown does (./name); that folder is no git repo, so the repo is named.
     const repo = gh(["repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"], { cwd });
-    const r = gh(["pr", "edit", num, "-F", next, ...built.files.flatMap(f => ["--attach", f]), ...(repo.ok && repo.out ? ["-R", repo.out] : [])], { cwd: built.dir });
+    const edit = files => gh(["pr", "edit", num, "-F", next, ...files.flatMap(f => ["--attach", f]), ...(repo.ok && repo.out ? ["-R", repo.out] : [])], { cwd: built.dir });
+    let r = edit(built.files);
+    // GitHub documents --attach for images and video; if it refuses the
+    // logs, the rest still goes, each fold saying its log stayed here.
+    const logs = built.files.filter(f => /-log-\d+\.(log|txt)$/.test(f));
+    if (!r.ok && logs.length) {
+      let md = built.md;
+      for (const f of logs) md = md.split(`[${f}](./${f})`).join(`${f} (not uploaded: GitHub refused the log)`);
+      fs.writeFileSync(next, withProof(body.out, md));
+      r = edit(built.files.filter(f => !logs.includes(f)));
+      if (r.ok) say(`   GitHub refused the logs; the proof went without them (${logs.length} log(s) left in ${built.dir})`);
+    }
     results.push({ kind: "pr", ok: r.ok, url: r.ok && /^https:\/\//.test(prUrl) ? prUrl + anchor : "", ...(r.ok ? {} : { error: (r.err || r.out).split("\n").slice(-1)[0] }), at: new Date().toISOString() });
     if (r.ok) {
       log1(st, `proof: attached ${built.files.length} file(s) to PR ${num}`);
@@ -8433,8 +8444,11 @@ function proof(slug, n, id, { attach = false, pr = "", yes = false, json = false
   if (others.length) {
     const spec = planSpec(slug);
     const branch = (() => { try { return execFileSync("git", ["-C", cwd, "rev-parse", "--abbrev-ref", "HEAD"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim(); } catch { return ""; } })();
-    const text = scrub(DEST.summaryText({ title: st.title || slug, head: headSha(st.root), prUrl: prUrl && /^https:\/\//.test(prUrl) ? prUrl + anchor : "", scenarios: scen && scen.items ? scen : null, runs: runs.filter(r => !r.inferred) }));
-    const got = DEST.postAll(others, { slug, root: cwd, dir: built.dir, title: scrub(st.title || slug), text, prUrl, tickets: DEST.ticketsFor(spec, branch),
+    // The PR's proof is linked only when it is there: posted now, or before.
+    const prOk = toPr ? results[0] && results[0].ok : !!prUrl;
+    const link = prOk && /^https:\/\//.test(prUrl) ? prUrl + (toPr ? anchor : "") : "";
+    const text = scrub(DEST.summaryText({ title: st.title || slug, head: headSha(st.root), prUrl: link, scenarios: scen && scen.items ? scen : null, runs: runs.filter(r => !r.inferred) }));
+    const got = DEST.postAll(others, { slug, root: cwd, dir: built.dir, title: scrub(st.title || slug), text, prUrl: link, tickets: DEST.ticketsFor(spec, branch),
       landed: DEST.readLanded(PLANS_DIR, slug), again });
     for (const g of got) {
       results.push(g);

@@ -12796,6 +12796,35 @@ console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false
     fs.rmSync(path.join(R, ".seamux", "policy.json"));
     execSync(`git add -A && ${G} commit -q -m no-policy`, { cwd: R });
   }
+  // GitHub refusing the logs (--attach is documented for images and video):
+  // the proof goes without them, each fold saying its log stayed behind.
+  {
+    const FB = path.join(TMP, "pf-gh"), BODY = path.join(TMP, "pf-body.md"), GL = path.join(TMP, "pf-gh.log");
+    fs.mkdirSync(FB, { recursive: true }); fs.writeFileSync(BODY, "What it does.\n");
+    fs.writeFileSync(path.join(FB, "gh"), `#!/bin/sh
+echo "$*" >> ${JSON.stringify(GL)}
+case "$*" in
+  "pr edit --help") echo "  --attach file"; exit 0;;
+  "pr view --json number -q .number") echo 7; exit 0;;
+  "pr view 7 --json body -q .body") cat ${JSON.stringify(BODY)}; exit 0;;
+  "pr view 7 --json url -q .url") echo https://github.com/o/r/pull/7; exit 0;;
+  "repo view --json nameWithOwner -q .nameWithOwner") echo o/r; exit 0;;
+  "pr edit 7 -F "*) case "$*" in *.log*|*-log-*) echo "unsupported file type" >&2; exit 1;; esac; cp "$5" ${JSON.stringify(BODY)}; exit 0;;
+esac
+exit 1
+`, { mode: 0o755 });
+    fs.writeFileSync(path.join(R, ".seamux", "policy.json"), JSON.stringify({ default: "auto-pr", proof: { attach: "on-pr" } }));
+    execSync(`git add -A && ${G} commit -q -m policy-pr`, { cwd: R });
+    const gr = spawnSync("node", [path.join(HERE, "deep_plan.mjs"), "proof", "pf", "--attach"], { encoding: "utf8", env: { ...PENV, PATH: FB + path.delimiter + process.env.PATH }, cwd: R });
+    const body = fs.readFileSync(BODY, "utf8"), calls = fs.readFileSync(GL, "utf8").split("\n").filter(l => l.startsWith("pr edit 7 -F"));
+    const land = JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_PLANS_DIR, "pf.proof-landed.json"), "utf8"));
+    ok("proof: when GitHub refuses the logs, the proof goes without them and each fold says its log was not uploaded; at on-pr no --yes is needed",
+      gr.status === 0 && calls.length === 2 && /-log-01\.log/.test(calls[0]) && !/-log-/.test(calls[1]) && /--attach scenario-s1-01\.png/.test(calls[1]) &&
+      body.includes("scenario-s1-log-01.log (not uploaded: GitHub refused the log)") && !body.includes("](./scenario-s1-log-01.log)") && /GitHub refused the logs/.test(gr.stdout) &&
+      land.destinations.find(d => d.kind === "pr").url === "https://github.com/o/r/pull/7#proof-pf", gr.stdout + gr.stderr + calls.join("\n") + JSON.stringify(land));
+    fs.rmSync(path.join(R, ".seamux", "policy.json"));
+    execSync(`git add -A && ${G} commit -q -m no-policy-2`, { cwd: R });
+  }
   // An edit since the pass: the new wording has not passed, so it is sealed again.
   spawnSync("node", ["--input-type=module", "-e", `import * as S from ${JSON.stringify(SC)};
     const d = S.readScenarios("pf"); d.scenarios[0].body = "SECRET-EDITED"; S.saveScenarios("pf", d, { by: "person" });`], { encoding: "utf8", env: PENV });
