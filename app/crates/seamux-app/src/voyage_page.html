@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Voyage</title>
+<style>
+:root{color-scheme:light dark;--bg:#f7f5f0;--card:#fffdf8;--fg:#1f2328;--dim:#5f6670;--line:#d9d4c7;--soft:#efece4;--ok:#2f7d4f;--okbg:#e5efe8;--bad:#b4442c;--warn:#8a5a00;--warnbg:#f4ecda;--acc:#2b6f8a;--r:10px}
+@media (prefers-color-scheme:dark){:root{--bg:#1d2125;--card:#252a2f;--fg:#e8e6e1;--dim:#a3a9b0;--line:#3a4047;--soft:#2b3035;--ok:#6cc08d;--okbg:#22352a;--bad:#ee8a72;--warn:#e0b25c;--warnbg:#3a3222;--acc:#7cc0db}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 -apple-system,system-ui,sans-serif}
+main{max-width:1000px;margin:0 auto;padding:26px 28px 56px}
+a{color:var(--acc)}
+.top{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+h1{font-size:28px;margin:0;overflow-wrap:anywhere}
+.live{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--ok);background:var(--okbg);padding:2px 10px;border-radius:99px}
+.live i{width:7px;height:7px;border-radius:50%;background:var(--ok)}
+.live.off{color:var(--dim);background:var(--soft)}.live.off i{background:var(--dim)}
+.about{color:var(--dim);margin:4px 0 0}
+.summary{font-size:17px;margin:12px 0 4px;max-width:72ch}
+.by{color:var(--dim);font-size:13px;margin:0 0 14px}
+.strip{display:flex;gap:18px;flex-wrap:wrap;align-items:center;font-size:13px;color:var(--dim);background:var(--soft);border-radius:var(--r);padding:8px 14px;margin-bottom:18px}
+.strip b{color:var(--fg);font-weight:600}
+.mini{width:90px;height:5px;border-radius:3px;background:var(--line);display:inline-block;vertical-align:middle;overflow:hidden;margin-left:6px}
+.mini i{display:block;height:100%;background:var(--ok)}
+.you{font-size:13px;margin:0 0 8px;color:var(--warn);font-weight:600}
+.grid{display:grid;grid-template-columns:1.5fr 1fr;gap:18px;align-items:start}
+@media (max-width:760px){.grid{grid-template-columns:1fr}main{padding:18px 14px 40px}}
+.stack{display:grid;gap:18px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:14px 16px}
+h2{font-size:16px;margin:0 0 2px;display:flex;align-items:center;gap:8px}
+h2 .n{font-size:12px;color:var(--dim);font-weight:500}
+.lede{color:var(--dim);font-size:13px;margin:0 0 10px}
+.item{border-top:1px solid var(--line);padding:10px 0}
+.item:first-of-type{border-top:0}
+.hd{display:flex;gap:8px;align-items:baseline;justify-content:space-between}
+.t{font-weight:600;overflow-wrap:anywhere}
+.m{color:var(--dim);font-size:13px;overflow-wrap:anywhere}
+.tag{font-size:12px;padding:1px 8px;border-radius:4px;background:var(--soft);color:var(--dim);white-space:nowrap}
+.tag.warn{background:var(--warnbg);color:var(--warn)}.tag.ok{background:var(--okbg);color:var(--ok)}
+.opts{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px;margin:8px 0 6px}
+.opt{border:1px solid var(--line);border-radius:8px;padding:6px 8px;font-size:13px;overflow-wrap:anywhere}
+.q{border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin-top:8px}
+.q p{margin:0 0 6px;font-size:14px}
+.q ol{margin:0;padding-left:22px;font-size:14px}
+.links{display:flex;gap:10px;flex-wrap:wrap;margin-top:4px;font-size:13px}
+.feed{list-style:none;margin:0;padding:0;font-size:14px}
+.feed li{padding:5px 0;border-top:1px solid var(--line)}.feed li:first-child{border-top:0}
+.feed small{color:var(--dim);display:block;font-size:12px}
+.state{margin:40px 0;padding:18px;border:1px dashed var(--line);border-radius:var(--r);color:var(--dim);text-align:center}
+.sync{margin-top:26px;padding:10px 14px;border:1px dashed var(--line);border-radius:var(--r);color:var(--dim);font-size:13px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+  <div class="top">
+    <h1 id="title">Voyage</h1>
+    <span class="live off" id="live"><i></i> <span id="live-text">Connecting</span></span>
+  </div>
+  <p class="about" id="about" hidden></p>
+  <p class="state" id="state">Reading this voyage…</p>
+  <div id="body" hidden>
+    <p class="summary" id="summary" hidden></p>
+    <p class="by" id="summary-by" hidden>Claude rewrites this summary when something moves.</p>
+    <div class="strip" id="strip"></div>
+    <p class="you" id="for-you"></p>
+    <div class="grid">
+      <div class="stack">
+        <section class="card" id="decide"><h2>Decide <span class="n"></span></h2>
+          <p class="lede">Open decisions and their options. Say what you'd pick and why in a comment here; the owner makes the call in the app and it shows here.</p>
+          <div class="list"></div></section>
+        <section class="card" id="review"><h2>Review <span class="n"></span></h2>
+          <p class="lede">Code under review and pages to read. Comment on the PR or the page itself.</p>
+          <div class="list"></div></section>
+        <section class="card" id="check"><h2>Check your understanding <span class="n"></span></h2>
+          <p class="lede">The plan's own quiz, without its answers. If you would answer differently from the plan, say so in a comment: it means the plan isn't clear yet.</p>
+          <div class="list"></div></section>
+      </div>
+      <div class="stack">
+        <section class="card" id="plans"><h2>Plans <span class="n"></span></h2>
+          <p class="lede">Progress, scenarios passing, and where the proof is.</p>
+          <div class="list"></div></section>
+        <section class="card" id="settled"><h2>Settled <span class="n"></span></h2>
+          <div class="list"></div></section>
+        <section class="card" id="activity"><h2>Activity</h2>
+          <ul class="feed"></ul></section>
+      </div>
+    </div>
+  </div>
+  <p class="sync">Synced from the owner's regatta app: titles, states, the open decisions, what's up for review, the plan's quiz and a short summary. Comments on this page go back to the owner's app. Screenshots and recordings stay with each plan's proof, linked from its row.</p>
+</main>
+<script>
+(function () {
+  "use strict";
+  var SHAPE = 1;
+  var WAIT = Number(window.VOYAGE_PAGE_WAIT_MS) || 10000;
+  var page = null, rows = [], activity = [];
+  var heard = { page: false, rows: false };
+  var timer = null;
+
+  function $(id) { return document.getElementById(id); }
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = String(text);
+    return e;
+  }
+  function str(x) { return typeof x === "string" ? x : x == null ? "" : String(x); }
+  function num(x) { var n = Number(x); return isFinite(n) ? n : 0; }
+  // Other people's links: https only, opened away from this page.
+  function link(href, text) {
+    href = str(href);
+    if (!/^https:\/\//i.test(href)) return el("span", null, text);
+    var a = el("a", null, text);
+    a.href = href; a.target = "_blank"; a.rel = "noopener noreferrer";
+    return a;
+  }
+  function ago(iso) {
+    var t = Date.parse(str(iso));
+    if (!isFinite(t)) return "";
+    var s = Math.max(0, (Date.now() - t) / 1000);
+    if (s < 90) return "just now";
+    if (s < 5400) return Math.round(s / 60) + " min ago";
+    if (s < 129600) return Math.round(s / 3600) + " h ago";
+    return Math.round(s / 86400) + " d ago";
+  }
+  function plural(n, one, many) { return n + " " + (n === 1 ? one : (many || one + "s")); }
+  function item(title, tag, tagCls) {
+    var it = el("div", "item"), hd = el("div", "hd");
+    hd.appendChild(el("span", "t", title));
+    if (tag) hd.appendChild(el("span", "tag" + (tagCls ? " " + tagCls : ""), tag));
+    it.appendChild(hd);
+    return it;
+  }
+  function section(id, list, count) {
+    var s = $(id), box = s.querySelector(".list");
+    box.replaceChildren.apply(box, list);
+    s.querySelector(".n") && (s.querySelector(".n").textContent = count);
+    s.hidden = list.length === 0 && id !== "plans";
+  }
+  function setState(text) {
+    var st = $("state");
+    st.textContent = text;
+    st.hidden = !text;
+  }
+
+  function render() {
+    var meta = page || {};
+    if (num(meta.shape) > SHAPE) {
+      setState("This page is older than the data its owner's app sends. Ask the owner to publish it again.");
+      $("body").hidden = true;
+      return;
+    }
+    var title = str(meta.title) || "Voyage";
+    $("title").textContent = title;
+    document.title = title;
+    var about = $("about");
+    about.textContent = str(meta.about);
+    about.hidden = !str(meta.about);
+    if (!page && rows.length === 0) {
+      if (heard.page && heard.rows) setState("Nothing synced yet. The owner's app fills this page on its next sync.");
+      $("body").hidden = true;
+      return;
+    }
+    setState("");
+    $("body").hidden = false;
+    var sum = str(meta.summary);
+    $("summary").textContent = sum;
+    $("summary").hidden = !sum;
+    $("summary-by").hidden = !sum;
+    liveLine();
+
+    // The owner's progress, read-only.
+    var strip = $("strip"), parts = [el("span")];
+    parts[0].appendChild(el("b", null, "The owner is building"));
+    var sp = (meta.strip && Array.isArray(meta.strip.plans)) ? meta.strip.plans : [];
+    sp.slice(0, 6).forEach(function (p) {
+      var s = el("span", null, str(p.title) + (str(p.phase) ? ": " + str(p.phase) : ""));
+      var total = num(p.total), done = num(p.done);
+      if (total > 0) {
+        var bar = el("span", "mini"), fill = el("i");
+        fill.style.width = Math.min(100, Math.round(100 * done / total)) + "%";
+        bar.appendChild(fill); bar.title = done + " of " + total + " done";
+        s.appendChild(bar);
+      }
+      parts.push(s);
+    });
+    var prs = (meta.strip && meta.strip.prs) || {};
+    var open = Array.isArray(prs.open) ? prs.open : [], merged = Array.isArray(prs.merged) ? prs.merged : [];
+    if (open.length) parts.push(el("span", null, open.map(function (n) { return "#" + num(n); }).join(", ") + " open"));
+    if (merged.length) parts.push(el("span", null, merged.map(function (n) { return "#" + num(n); }).join(", ") + " merged"));
+    strip.replaceChildren.apply(strip, parts);
+
+    var by = {};
+    rows.slice().sort(function (a, b) { return num(a.order) - num(b.order); }).forEach(function (r) {
+      var k = str(r.kind); (by[k] = by[k] || []).push(r);
+    });
+    var decide = (by.decision || []).map(function (r) {
+      var it = item(str(r.title), "open", "warn");
+      if (str(r.purpose)) it.appendChild(el("div", "m", r.purpose));
+      var opts = Array.isArray(r.options) ? r.options : [];
+      if (opts.length) {
+        var g = el("div", "opts");
+        opts.slice(0, 12).forEach(function (o) { g.appendChild(el("div", "opt", o)); });
+        it.appendChild(g);
+      }
+      var m = el("div", "m", num(r.threads) ? plural(num(r.threads), "open thread") + " in the chart" : "");
+      if (str(r.url)) { if (m.textContent) m.appendChild(document.createTextNode(" · ")); m.appendChild(link(r.url, "See the options")); }
+      if (m.childNodes.length) it.appendChild(m);
+      return it;
+    });
+    section("decide", decide, plural(decide.length, "open"));
+
+    var review = (by.review || []).map(function (r) {
+      var pr = r.pr || null, state = pr ? str(pr.state) : "";
+      var it = item(str(r.title), state === "merged" ? "merged" : num(r.open) ? plural(num(r.open), "open note") : "code", state === "merged" ? "ok" : "");
+      var m = el("div", "m", r.files ? plural(num(r.files), "file") : "");
+      if (pr && str(pr.url)) {
+        if (m.textContent) m.appendChild(document.createTextNode(" · "));
+        m.appendChild(link(pr.url, "#" + num(pr.number) + (state ? " (" + state + ")" : "")));
+      }
+      it.appendChild(m);
+      return it;
+    }).concat((by.page || []).map(function (r) {
+      var it = item(str(r.title), "page");
+      var m = el("div", "m"); m.appendChild(link(r.url, "Read and comment")); it.appendChild(m);
+      return it;
+    }));
+    section("review", review, review.length + " waiting");
+
+    var quiz = (by.quiz || []).map(function (r) {
+      var q = el("div", "q"), p = el("p");
+      p.appendChild(el("b", null, num(r.n) + " of " + num(r.of) + ". "));
+      p.appendChild(document.createTextNode(str(r.prompt)));
+      q.appendChild(el("div", "m", r.plan));
+      q.appendChild(p);
+      var ol = el("ol");
+      ol.type = "a";
+      (Array.isArray(r.options) ? r.options : []).forEach(function (o) { ol.appendChild(el("li", null, o)); });
+      q.appendChild(ol);
+      return q;
+    });
+    section("check", quiz, plural(quiz.length, "question"));
+
+    var plans = (by.plan || []).map(function (r) {
+      var total = num(r.total), done = num(r.done);
+      var it = item(str(r.title), total ? done + " of " + total : str(r.phase), done && done === total ? "ok" : "");
+      var bits = [];
+      if (str(r.phase)) bits.push(str(r.phase));
+      if (str(r.next)) bits.push("next: " + str(r.next));
+      if (r.scenarios && num(r.scenarios.total)) bits.push(num(r.scenarios.pass) + " of " + num(r.scenarios.total) + " scenarios passing");
+      it.appendChild(el("div", "m", bits.join(" · ")));
+      var ls = el("div", "links");
+      (Array.isArray(r.prs) ? r.prs : []).forEach(function (p) { ls.appendChild(link(p.url, "#" + num(p.number) + (str(p.state) ? " " + str(p.state) : ""))); });
+      (Array.isArray(r.proof) ? r.proof : []).forEach(function (p) { ls.appendChild(link(p.url, "Proof on " + str(p.label))); });
+      if (ls.childNodes.length) it.appendChild(ls);
+      return it;
+    });
+    section("plans", plans, plans.length ? String(plans.length) : "none yet");
+
+    var settled = (by.settled || []).map(function (r) {
+      var it = item(str(r.title), "settled", "ok");
+      it.appendChild(el("div", "m", "Picked: " + str(r.picked) + (str(r.decision) ? ". " + str(r.decision) : "")));
+      if (str(r.url)) { var m = el("div", "m"); m.appendChild(link(r.url, "See the chart")); it.appendChild(m); }
+      return it;
+    });
+    section("settled", settled, String(settled.length));
+
+    var feed = $("activity").querySelector(".feed");
+    var lis = activity.slice(0, 20).map(function (a) {
+      var li = el("li", null, str(a.text));
+      li.appendChild(el("small", null, ago(a.at)));
+      return li;
+    });
+    feed.replaceChildren.apply(feed, lis);
+    $("activity").hidden = lis.length === 0;
+
+    var n = decide.length + review.length + quiz.length;
+    $("for-you").textContent = n ? "For you: " + [decide.length ? plural(decide.length, "decision") : "", review.length ? plural(review.length, "thing") + " to review" : "", quiz.length ? plural(quiz.length, "question") + " to check" : ""].filter(Boolean).join(", ") : "";
+  }
+
+  function liveLine() {
+    var at = page && str(page.at);
+    var live = $("live");
+    live.classList.toggle("off", !at);
+    $("live-text").textContent = at ? "Live · synced " + ago(at) : "Waiting for a sync";
+  }
+
+  function answered(which) {
+    heard[which] = true;
+    if (timer && heard.page && heard.rows) { clearTimeout(timer); timer = null; }
+  }
+  function failed(e) {
+    if (timer) { clearTimeout(timer); timer = null; }
+    setState("This page's data could not be read" + (e && e.message ? ": " + str(e.message) : "") + ". Reload to try again.");
+  }
+
+  async function start() {
+    timer = setTimeout(function () {
+      timer = null;
+      if (!heard.page || !heard.rows) setState("This page's data hasn't arrived yet. Reload in a moment; if it stays empty, the owner's app hasn't synced it.");
+    }, WAIT);
+    var db = null;
+    try {
+      var c = window.claude;
+      db = c && typeof c.use === "function" ? await c.use("db") : null;
+    } catch (e) { db = null; }
+    if (!db) {
+      if (timer) { clearTimeout(timer); timer = null; }
+      setState("Live data isn't available in this view. Open the page on claude.ai, signed in, to see the voyage.");
+      return;
+    }
+    db.doc("meta/page").onSnapshot(function (snap) {
+      page = snap && snap.exists ? Object.assign({}, snap.data()) : null;
+      answered("page"); render();
+    }, failed);
+    db.collection("rows").onSnapshot(function (snap) {
+      rows = (snap && snap.docs ? snap.docs : []).map(function (d) { var x = Object.assign({}, d.data()); x.id = str(d.id || x.id); return x; });
+      answered("rows"); render();
+    }, failed);
+    db.doc("meta/activity").onSnapshot(function (snap) {
+      var d = snap && snap.exists ? snap.data() : null;
+      activity = d && Array.isArray(d.items) ? d.items : [];
+      render();
+    }, function () {});
+  }
+
+  setInterval(liveLine, 30000);
+  start();
+})();
+</script>
+</body>
+</html>
