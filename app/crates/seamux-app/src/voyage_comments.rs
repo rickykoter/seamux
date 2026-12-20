@@ -1,4 +1,4 @@
-//! Comments on a voyage's hub page (plan voyages, increment 5): what a
+//! Comments on a voyage's living page (plan voyages, increment 5): what a
 //! background claude run is told and what is made of its answer.
 //!
 //! A pull runs `claude -p` with only the ArtifactComments tool (and
@@ -155,8 +155,8 @@ pub fn outcome(stdout: &str) -> Result<String, String> {
     outcome_in(stdout, true)
 }
 
-/// A publish run's answer: a call the guard refused along the way does not
-/// fail it by itself, since the answer says whether the page landed.
+/// A publish or sync run's answer: a call the guard refused along the way
+/// does not fail it by itself, since the answer says what landed.
 pub fn answer(stdout: &str) -> Result<String, String> {
     outcome_in(stdout, false)
 }
