@@ -9,8 +9,8 @@ type Options = { repos: Repo[]; prefix: string; remote: boolean; sandbox: boolea
 type StepMsg = { step: string; phase: "start" | "done" | "warn" | "failed"; detail: string };
 type Made = { path: string; branch: string; workspaceRef: string; workspaceId: string | null };
 /** One choice in the Model row (newws_app.rs ModelRow). */
-type ModelRow = { value: string; label: string; slots: string | null; claude: boolean; routed: boolean };
-const CLAUDE: ModelRow = { value: "", label: "Claude Opus (your login)", slots: null, claude: true, routed: false };
+type ModelRow = { value: string; label: string; slots: string | null; claude: boolean; chat: boolean; routed: boolean };
+const CLAUDE: ModelRow = { value: "", label: "Claude Opus (your login)", slots: null, claude: true, chat: true, routed: false };
 
 const STEPS: Record<string, string> = {
   fetch: "Fetch origin",
@@ -620,7 +620,7 @@ export class NewWorkspace {
     // A chat runs Claude headless: no sandbox yet. Its relay turns Remote
     // Control on as a terminal's flag does.
     const sandboxedNow = this.sandbox.value !== "";
-    this.chat.disabled = !m.claude || sandboxedNow || this.busy;
+    this.chat.disabled = !m.chat || sandboxedNow || this.busy;
     const asChat = this.chat.checked && !this.chat.disabled;
     this.modeRow.hidden = !asChat;
     this.mode.disabled = this.busy;

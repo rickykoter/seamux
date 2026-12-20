@@ -717,10 +717,14 @@ impl Pick<'_> {
         format!("{}{cmd}", self.exports())
     }
 
+    /// Whether this harness can run as a chat pane (Claude stream-json or agy ACP).
+    pub fn supports_chat(&self) -> bool {
+        matches!(self.harness.kind, Kind::Claude | Kind::Agy)
+    }
+
     /// A chat pane's line: the profile's exports, then `seamux chat-relay`
-    /// running `claude -p` with stream-json both ways, partial messages and
-    /// permission prompts on stdio. `resume` brings a session back. Only
-    /// Claude has the stream-json protocol, so another harness is refused.
+    /// running `claude -p` (stream-json) or `agy acp` (ACP). `resume` brings
+    /// a session back. Harnesses without a chat protocol are refused.
     pub fn chat_line(&self, resume: Option<&str>, model: Option<&str>) -> Result<Launch, String> {
         self.chat_line_with(resume, model, None)
     }
@@ -731,20 +735,48 @@ impl Pick<'_> {
     }
 
     /// `chat_line_with`, Remote Control turned on as `remote` when given (a
-    /// routed profile drops it and says why), starting in permission mode
-    /// `mode`. Not given, a new chat starts in auto, and a resumed one (a
-    /// restart, a hand-back from a terminal) in whatever claude resumes it
-    /// in: forcing auto there would widen a chat the person had narrowed.
-    /// The relay asks for both once claude runs, so a refusal is a note in
-    /// the chat, not a chat that won't start.
+    /// routed profile or non-Claude harness drops it and says why), starting
+    /// in permission mode `mode`. Not given, a new chat starts in auto, and a
+    /// resumed one (a restart, a hand-back from a terminal) in whatever the
+    /// agent resumes it in: forcing auto there would widen a chat the person
+    /// had narrowed. The relay asks for both once the agent runs, so a refusal
+    /// is a note in the chat, not a chat that won't start.
     pub fn chat_line_full(&self, resume: Option<&str>, model: Option<&str>, prompt: Option<&str>, remote: Option<&str>, mode: Option<&str>) -> Result<Launch, String> {
-        if self.harness.kind != Kind::Claude {
-            return Err(format!("{} can't run as a chat: only Claude Code speaks the chat protocol", self.harness.name));
+        if !self.supports_chat() {
+            return Err(format!("{} can't run as a chat: only Claude Code and agy speak a chat protocol", self.harness.name));
         }
         let mut notes = Vec::new();
         let resuming = resume.map(str::trim).is_some_and(|r| !r.is_empty());
         let mode = mode.map(str::trim).filter(|m| !m.is_empty()).or((!resuming).then_some("auto"));
         let mut first = mode.map(|m| format!(" --mode {}", sh_quote(m))).unwrap_or_default();
+
+        if self.harness.kind == Kind::Agy {
+            if remote.map(str::trim).is_some_and(|n| !n.is_empty()) {
+                notes.push("Remote Control is off: only Claude Code supports it".into());
+            }
+            first.push_str(" --protocol acp");
+            if let Some(id) = resume.map(str::trim).filter(|s| !s.is_empty()) {
+                if !session_ok(Kind::Agy, id) {
+                    return Err(format!("not a session id: {id:?}"));
+                }
+                first.push_str(&format!(" --resume {}", sh_quote(id)));
+            }
+            if let Some(m) = model.map(str::trim).filter(|m| !m.is_empty()) {
+                first.push_str(&format!(" --model {}", sh_quote(m)));
+            }
+            if let Some(p) = prompt.map(str::trim).filter(|p| !p.is_empty()) {
+                first.push_str(&format!(" --prompt {}", sh_quote(p)));
+            }
+            let cmd = format!(
+                "{} chat-relay{first} -- {} acp",
+                sh_quote(&crate::bosun::launch::seamux_bin()),
+                sh_quote(&self.harness.command),
+            );
+            let mut l = self.launch(cmd, self.model(model), notes);
+            l.view = Some("chat".into());
+            return Ok(l);
+        }
+
         match remote.map(str::trim).filter(|n| !n.is_empty()) {
             Some(_) if self.routed() => notes.push("Remote Control is off: Claude Code refuses it when ANTHROPIC_BASE_URL isn't Anthropic's".into()),
             Some(n) => first.push_str(&format!(" --remote {}", sh_quote(n))),
@@ -1133,11 +1165,15 @@ pub fn chat_launch_full(dir: &Path, harness: Option<&str>, profile: Option<&str>
     // on, unless others are named.
     let was = resume.filter(|_| harness.is_none() && profile.is_none()).and_then(|id| pane_of_session(&crate::status::pane_dir(), id));
     let (h, p) = ran(was.as_ref());
+    let ungated = was.as_ref().is_some_and(|pane| pane.ungated);
     let pick = pick_for(&reg, harness.or(h.as_deref()), profile.or(p.as_deref()))?;
+    if let Some(e) = refusal(&pick, false, dir, guarding_plan(dir).as_deref(), ungated) {
+        return Err(e);
+    }
     // The mark links a configDir profile's settings in, and marks the pane
     // ungated when it can't, as for a terminal launch.
     let l = pick.chat_line_full(resume, model, prompt, remote, mode)?;
-    Ok((l.mark_first(false), l.notes))
+    Ok((l.mark_first(ungated), l.notes))
 }
 
 /// The environment a chat pane's `claude -p` needs: prompt suggestions
@@ -1214,10 +1250,13 @@ pub fn chat_for_new_full(dir: &Path, harness: Option<&str>, profile: Option<&str
     chat_launch_full(dir, harness, profile, model, None, prompt, remote, mode)
 }
 
-/// The harness and profile a pane file names, blanks as none.
+/// The harness and profile a pane file names, falling back to `pane.agent`
+/// when `pane.harness` is unset (blanks as none).
 fn ran(pane: Option<&crate::status::Pane>) -> (Option<String>, Option<String>) {
     let clean = |x: Option<&String>| x.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
-    (pane.and_then(|p| clean(p.harness.as_ref())), pane.and_then(|p| clean(p.profile.as_ref())))
+    let harness = pane.and_then(|p| clean(p.harness.as_ref()).or_else(|| clean(p.agent.as_ref())));
+    let profile = pane.and_then(|p| clean(p.profile.as_ref()));
+    (harness, profile)
 }
 
 /// `resume_for` on a loaded registry.
@@ -2000,6 +2039,9 @@ mod tests {
         let pane = |h: Option<&str>, p: Option<&str>| crate::status::Pane { harness: h.map(str::to_string), profile: p.map(str::to_string), ..crate::status::Pane::new("w", "p") };
         assert_eq!(program_of(None, None).as_deref(), Some("claude"));
         assert_eq!(program_of(Some(&pane(Some("agy"), None)), None).as_deref(), Some("agy"));
+        let agy_only_agent = crate::status::Pane { agent: Some("agy".into()), ..crate::status::Pane::new("w", "p") };
+        assert_eq!(program_of(Some(&agy_only_agent), None).as_deref(), Some("agy"), "agent fallback when harness is unset");
+        assert!(resume_as(Some(&agy_only_agent), Some("ses-1"), None, true).unwrap().contains("--protocol acp --resume ses-1 -- agy acp"));
         assert_eq!(program_of(Some(&pane(None, Some("local"))), None).as_deref(), Some("claude"), "a profile runs claude");
         assert_eq!(program_of(Some(&pane(Some("no-such-harness"), None)), None), None, "unknown: nobody can tell");
         assert!(keeps_claude_transcripts(Some(&pane(None, Some("local")))));
@@ -2371,9 +2413,15 @@ export CLAUDE_CONFIG_DIR=/tmp/claude-router; export ANTHROPIC_MODEL=qwen3; expor
         let term = resume_in(&reg, None, Some(id)).unwrap();
         assert!(!term.contains("--view") && !term.contains("chat-relay"), "{term}");
         assert!(!term.contains("--mcp-config") && !term.contains("regatta_visual"), "a terminal resume has no visual server: {term}");
-        // Only Claude speaks the chat protocol.
-        let agy = Registry::load_from(None, None).unwrap();
-        assert!(agy.pick(Some("agy")).unwrap().chat_line(None, None).unwrap_err().contains("only Claude Code"));
+        // agy speaks ACP as a chat; OpenCode does not.
+        let built = Registry::load_from(None, None).unwrap();
+        let agy_chat = built.pick(Some("agy")).unwrap().chat_line_full(None, Some("gemini-4-neon"), Some("hi"), Some("app/x"), Some("plan")).unwrap();
+        assert_eq!(agy_chat.view.as_deref(), Some("chat"));
+        assert!(agy_chat.line.contains(" chat-relay --mode plan --protocol acp --model gemini-4-neon --prompt hi -- agy acp"), "{}", agy_chat.line);
+        assert_eq!(agy_chat.notes.len(), 1, "Remote Control is noted off for agy");
+        let agy_res = built.pick(Some("agy")).unwrap().chat_line(Some(id), None).unwrap();
+        assert!(agy_res.line.contains(&format!(" chat-relay --protocol acp --resume {id} -- agy acp")), "{}", agy_res.line);
+        assert!(built.pick(Some("opencode")).unwrap().chat_line(None, None).unwrap_err().contains("only Claude Code and agy"));
     }
 
     #[test]

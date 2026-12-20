@@ -12,7 +12,7 @@ import "./chat.css";
 import {
   stableCut, textEdit, keyedDiff, toolShape, cardShape, nextPinned, REPIN_GAP, type CardShape, type Question,
   apply, contextGauge, oldRelay, settled, clipOutput, composerKey, endText, infoTone, infoLabel, tokens, permissionChoices, denyResponse, oldestWaiting, pinnedWaiting, waitingPosition, answeredCount, questionsOf, questionResponse,
-  hookParts, hookGroups, answerWords, answerPicks, refusedHook, slashMatches, slashRoute, BTW, VOYAGE, modeName, modelName, pillModes, PILL_MODELS, type Choice, type SlashItem, fresh, heldLine, queueCount, noteText, toolDiff, toolState, toolSummary,
+  hookParts, hookGroups, answerWords, answerPicks, refusedHook, slashMatches, slashRoute, BTW, VOYAGE, modeName, modelLabel, pillModes, pillModels, type Choice, type SlashItem, fresh, heldLine, queueCount, noteText, toolDiff, toolState, toolSummary,
   groupTurns, activitySummary, isEmptyThinking, busyWord, rawName, type ActivitySummary, type Turn,
   type Chat, type Ev, type ExtItem, type Item, type Line, type Tool,
 } from "./chat_model";
@@ -3138,7 +3138,7 @@ export class ChatView {
     const off = c.gone || !this.surface;
     this.stopBtn.hidden = !c.running || off;
     // Rebuilt only when what they show changed: an open dropdown stays open.
-    const sig = JSON.stringify([c.model, c.mode, off, c.remote, !!this.remotePop]);
+    const sig = JSON.stringify([c.model, c.models, c.mode, off, c.remote, !!this.remotePop]);
     if (sig === this.pillSig && this.pills.childElementCount) return;
     this.pillSig = sig;
     const pill = (label: string, title: string, now: string, values: string[], name: (v: string) => string, set: (v: string) => void) => {
@@ -3155,7 +3155,7 @@ export class ChatView {
       s.addEventListener("change", () => set(s.value));
       return s;
     };
-    const model = pill("Model", "The model this chat's next turns use", c.model, PILL_MODELS, modelName, (v) => void this.setting({ model: v }, () => (c.model = v)));
+    const model = pill("Model", "The model this chat's next turns use", c.model, pillModels(c), (v) => modelLabel(c, v), (v) => void this.setting({ model: v }, () => (c.model = v)));
     const mode = pill("Permission mode", "What Claude may do without asking", c.mode || "default", pillModes(c.firstMode), modeName, (v) => void this.setting({ permissionMode: v }, () => (c.mode = v)));
     this.pills.replaceChildren(model, mode, ...(this.ext.pills?.(c) ?? []), this.remoteBtn(off));
     // An open popover is drawn again from the state now: a link that came

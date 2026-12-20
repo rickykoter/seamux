@@ -38,6 +38,8 @@ pub struct ModelRow {
     /// It runs Claude Code (plain or a profile), so hooks and the
     /// sandbox's rules are Claude's.
     claude: bool,
+    /// This pick can open as a chat pane (Claude, profiles, and agy).
+    chat: bool,
     /// A profile pointed at a router: Remote Control is off.
     routed: bool,
 }
@@ -49,19 +51,20 @@ pub const CLAUDE_MODEL: &str = "opus";
 /// The Model row's choices for a repo: Claude on your login, then each
 /// profile, then each other harness that is installed (D7).
 pub fn model_rows(reg: &crew_core::harness::Registry, installed: &dyn Fn(&crew_core::harness::Harness) -> bool) -> Vec<ModelRow> {
-    let mut rows = vec![ModelRow { value: String::new(), label: "Claude Opus (your login)".into(), slots: None, claude: true, routed: false }];
+    let mut rows = vec![ModelRow { value: String::new(), label: "Claude Opus (your login)".into(), slots: None, claude: true, chat: true, routed: false }];
     for p in &reg.profiles {
         let pick = crew_core::harness::Pick { harness: reg.harness("claude").unwrap_or(&reg.harnesses[0]), profile: Some(p) };
         let slots = p.slots.iter().map(|(s, m)| format!("{s} → {m}")).collect::<Vec<_>>().join(", ");
-        rows.push(ModelRow { value: format!("profile:{}", p.name), label: format!("{} (profile)", p.name), slots: (!slots.is_empty()).then_some(slots), claude: true, routed: pick.routed() });
+        rows.push(ModelRow { value: format!("profile:{}", p.name), label: format!("{} (profile)", p.name), slots: (!slots.is_empty()).then_some(slots), claude: true, chat: true, routed: pick.routed() });
     }
     for h in reg.harnesses.iter().filter(|h| h.kind != crew_core::harness::Kind::Claude && installed(h)) {
+        let pick = crew_core::harness::Pick { harness: h, profile: None };
         let label = match h.kind {
             crew_core::harness::Kind::OpenCode => "OpenCode".to_string(),
             crew_core::harness::Kind::Agy => "Antigravity (agy)".to_string(),
             _ => h.name.clone(),
         };
-        rows.push(ModelRow { value: format!("harness:{}", h.name), label, slots: None, claude: false, routed: false });
+        rows.push(ModelRow { value: format!("harness:{}", h.name), label, slots: None, claude: false, chat: pick.supports_chat(), routed: false });
     }
     rows
 }
@@ -266,7 +269,10 @@ mod tests {
         let lab = &rows[1];
         assert_eq!((lab.slots.as_deref(), lab.claude, lab.routed), (Some("haiku → q, opus → g"), true, true));
         assert_eq!((rows[2].slots.clone(), rows[2].routed), (None, false), "a profile with no router keeps Remote Control");
-        assert_eq!((rows[3].label.as_str(), rows[3].claude), ("OpenCode", false));
+        assert_eq!((rows[3].label.as_str(), rows[3].claude, rows[3].chat), ("OpenCode", false, false));
+        let with_agy = model_rows(&reg, &|h| h.name == "agy");
+        let agy_row = with_agy.iter().find(|r| r.value == "harness:agy").unwrap();
+        assert_eq!((agy_row.claude, agy_row.chat), (false, true));
         let _ = std::fs::remove_dir_all(&d);
     }
 }
