@@ -8444,9 +8444,10 @@ function proof(slug, n, id, { attach = false, pr = "", yes = false, json = false
   if (others.length) {
     const spec = planSpec(slug);
     const branch = (() => { try { return execFileSync("git", ["-C", cwd, "rev-parse", "--abbrev-ref", "HEAD"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim(); } catch { return ""; } })();
-    // The PR's proof is linked only when it is there: posted now, or before.
-    const prOk = toPr ? results[0] && results[0].ok : !!prUrl;
-    const link = prOk && /^https:\/\//.test(prUrl) ? prUrl + (toPr ? anchor : "") : "";
+    // The PR's proof is linked only when this post put it there: with no
+    // PR destination nothing was uploaded to it, so the summary names none.
+    const prOk = toPr && results[0] && results[0].ok;
+    const link = prOk && /^https:\/\//.test(prUrl) ? prUrl + anchor : "";
     const text = scrub(DEST.summaryText({ title: st.title || slug, head: headSha(st.root), prUrl: link, scenarios: scen && scen.items ? scen : null, runs: runs.filter(r => !r.inferred) }));
     const got = DEST.postAll(others, { slug, root: cwd, dir: built.dir, title: scrub(st.title || slug), text, prUrl: link, tickets: DEST.ticketsFor(spec, branch),
       landed: DEST.readLanded(PLANS_DIR, slug), again });

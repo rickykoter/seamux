@@ -12916,6 +12916,8 @@ if (want("proof: destinations and the policy's proof field")) {
     const s = http.createServer((q, r) => { let b = ""; q.on("data", c => b += c); q.on("end", () => {
       fs.appendFileSync(${JSON.stringify(MOCKLOG)}, JSON.stringify({ method: q.method, url: q.url, headers: q.headers, body: b }) + "\\n");
       if (q.url.startsWith("/sc/stories/404")) { r.writeHead(404); return r.end("{}"); }
+      if (q.url.startsWith("/sc/stories/500")) { r.writeHead(q.method === "PUT" ? 500 : 200); return r.end("{}"); }
+      if (q.url.startsWith("/notion/blocks/arch")) { r.writeHead(400); return r.end(JSON.stringify({ message: "Can't edit block that is archived." })); }
       r.writeHead(200, { "content-type": "application/json" });
       if (q.method === "GET" && /\\/children/.test(q.url)) return r.end(JSON.stringify({ results: [{ id: "b1" }, { id: "b2" }] }));
       if (q.method === "DELETE" || q.method === "PATCH") return r.end(JSON.stringify({ results: [] }));
@@ -12966,6 +12968,13 @@ if (want("proof: destinations and the policy's proof field")) {
       upd.join(",") === "PUT /sc/stories/12/comments/55,GET /notion/blocks/pg/children?page_size=100,DELETE /notion/blocks/b1,DELETE /notion/blocks/b2,PATCH /notion/blocks/pg/children" &&
       JSON.parse(reqsNow().find(r => r.method === "PUT").body).text.includes("2 of 2") &&
       acliCalls() === acliBefore + 1 && changed.every(x => x.sum && x.sum !== sum), JSON.stringify(changed) + upd.join(","));
+    const n1 = reqsNow().length;
+    const five = D.postAll([{ kind: "shortcut" }], { ...ctx(env), text: "x changed", tickets: { shortcut: "500" }, landed: { destinations: [{ kind: "shortcut", ok: true, id: "9", ticket: "500", sum }] } });
+    ok("destinations: a failed Shortcut edit other than a 404 is reported, with no second comment (review f4)",
+      !five[0].ok && /500 to the edit/.test(five[0].error) && reqsNow().slice(n1).map(r => r.method).join(",") === "PUT", JSON.stringify(five));
+    const arch = D.postAll([{ kind: "notion", parent: "p" }], { ...ctx(env), text: "y changed", landed: { destinations: [{ kind: "notion", ok: true, id: "arch", parent: "p", url: "https://n/old", sum }] } });
+    ok("destinations: an archived Notion page (a 400 naming it) gives way to a new page (review f5)",
+      arch[0].ok && !arch[0].updated && arch[0].url === "https://www.notion.so/Proof-pg" && reqsNow().slice(-1)[0].url === "/notion/pages", JSON.stringify(arch));
     const forced = D.postAll([{ kind: "shortcut" }], { ...ctx(env), again: true, landed: { destinations: [{ kind: "shortcut", ok: true, url: "https://sc/1", id: "55", ticket: "12", sum }] } });
     ok("destinations: --again posts anew", forced[0].ok && !forced[0].updated && reqsNow().slice(-1)[0].method === "POST" && forced[0].url.startsWith("https://app.shortcut.com"), JSON.stringify(forced));
     const PL0 = fs.mkdtempSync(path.join(TMP, "landed-keep-"));

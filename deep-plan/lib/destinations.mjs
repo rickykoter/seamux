@@ -74,6 +74,9 @@ function shortcut(d, ctx) {
   const was = ctx.was && ctx.was.id && ctx.was.ticket === ctx.tickets.shortcut ? ctx.was : null;
   let r = was ? curl("PUT", `${SHORTCUT_API()}/stories/${ctx.tickets.shortcut}/comments/${was.id}`, H, body) : null;
   const updated = !!(r && r.ok);
+  // Only a comment that is gone (404) gets a new one: after a timeout or a
+  // 500 the edit may have landed, and a second comment would double it.
+  if (r && !r.ok && r.code !== 404) { fs.rmSync(body, { force: true }); return { ok: false, error: r.error || `Shortcut answered ${r.code} to the edit` }; }
   if (!updated) r = curl("POST", `${SHORTCUT_API()}/stories/${ctx.tickets.shortcut}/comments`, H, body);
   fs.rmSync(body, { force: true });
   if (!r.ok) return { ok: false, error: r.error || `Shortcut answered ${r.code}` };
@@ -101,8 +104,12 @@ function notion(d, ctx) {
   // blocks removed, the new ones appended. A page that is gone, or --again,
   // makes a new page.
   const was = ctx.was && ctx.was.id && ctx.was.parent === d.parent ? ctx.was : null;
+  // A page that is gone: deleted (404), or archived, which Notion refuses
+  // with a 400 naming it. Either way a new page takes its place.
+  const gonePage = r => r.code === 404 || (r.code === 400 && /archiv/i.test(String((r.json && r.json.message) || r.text || "")));
   if (was) {
     const kids = curl("GET", `${NOTION_API()}/blocks/${was.id}/children?page_size=100`, H);
+    if (!kids.ok && !gonePage(kids)) return { ok: false, error: kids.error || `Notion answered ${kids.code} reading the page` };
     if (kids.ok && kids.json && Array.isArray(kids.json.results)) {
       let gone = true;
       for (const b of kids.json.results) if (!curl("DELETE", `${NOTION_API()}/blocks/${b.id}`, H).ok) gone = false;
@@ -110,7 +117,7 @@ function notion(d, ctx) {
       const r = gone ? curl("PATCH", `${NOTION_API()}/blocks/${was.id}/children`, H, add) : { ok: false };
       fs.rmSync(add, { force: true });
       if (r.ok) return { ok: true, url: was.url || "", id: was.id, parent: d.parent, updated: true };
-      if (!gone || r.code !== 404) return { ok: false, error: r.error || `Notion answered ${r.code || "with a block it would not remove"}` };
+      if (!gone || !gonePage(r)) return { ok: false, error: r.error || `Notion answered ${r.code || "with a block it would not remove"}` };
     }
   }
   const body = withJson(ctx.dir, ".notion-page.json", { parent: { page_id: d.parent },
@@ -143,7 +150,8 @@ export function summaryText({ title, head, prUrl, scenarios, runs }) {
     L.push(`Scenarios: ${j.filter(x => x.passed).length} of ${j.length} passed${scenarios.fullAtHead ? ", a full run passed at HEAD" : ""}`);
     for (const x of scenarios.items) L.push(`- ${x.id} ${x.title}: ${x.unjudged ? "not judged yet" : x.passed ? "passed" : "not passed"}`);
   }
-  L.push(prUrl ? `Screenshots, video and logs: ${prUrl}` : "Screenshots, video and logs are in the PR's proof section.");
+  // The media's link only when the PR carries them.
+  if (prUrl) L.push(`Screenshots, video and logs: ${prUrl}`);
   return L.join("\n");
 }
 

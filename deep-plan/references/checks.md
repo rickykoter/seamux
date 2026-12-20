@@ -252,7 +252,8 @@ posts it when it opens the PR and after each push, and the plan page's
 
 A ticket or page destination (Shortcut, Jira, Notion, or a repo command)
 gets a plain summary, each scenario's title and result with no steps or
-reasons, and a link to the PR's proof for the media. Its ticket is the
+reasons, and, when the PR is a destination and its post worked, a link to
+the PR's proof for the media. Its ticket is the
 spec's `tickets` field (`{ "shortcut": "sc-123", "jira": "KEY-1" }`), else
 the branch name's `sc-123` or `KEY-1`; a plan with neither skips that
 destination. Each destination keeps one copy: a later post (ship's, after
