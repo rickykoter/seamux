@@ -12650,7 +12650,8 @@ const save = (rel, text) => { fs.mkdirSync(path.dirname(path.join(ev, rel)), { r
 const s1 = [1, 2, 3, 4, 5, 6, 7, 8].map(i => "s1/0" + i + "-step.png");
 for (const f of s1) save(f, "PNG " + f);
 save("s1/video.webm", "WEBM s1");
-save("s1/run.log", "LOG s1"); save("s1/notes.txt", "NOTES s1");
+save("s1/run.log", ["LOG s1 start", "GH_TOKEN=ghp_" + "a".repeat(36) + " wrote " + process.env.HOME + "/cart.json", "step 2 fine",
+  "Error: the bag count was 0", "step 4", "step 5", "step 6", "step 7", "done"].join("\\n")); save("s1/notes.txt", "NOTES s1");
 save("s2/01-home.png", "PNG s2");
 // s2's video is past the proof's 10 MB cap, unless the probe says none.
 const noVid = fs.existsSync(${JSON.stringify(path.join(TMP, "pf-novideo"))});
@@ -12678,14 +12679,19 @@ console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false
     { encoding: "utf8", env: PENV });
   const before = pc("proof", "pf");
   ok("proof: before any judge run, a plan with only scenarios is refused and says why",
-    before.status !== 0 && /no passed browser check and no scenarios run to show \(no full judge run yet\)/.test(before.stderr), before.stderr);
+    before.status !== 0 && /no passed browser check and no scenarios run to show \(no judge run yet\)/.test(before.stderr), before.stderr);
   const j = spawnSync("node", [path.join(HERE, "lib", "judge.mjs"), "run", "pf"], { encoding: "utf8", env: PENV, cwd: R });
   const r = pc("proof", "pf");
   const dir = path.join(ENV.DEEP_PLAN_PLANS_DIR, "pf.proof");
   const md = (() => { try { return fs.readFileSync(path.join(dir, "proof.md"), "utf8"); } catch { return ""; } })();
-  ok("proof: a full passing run at HEAD gives a Scenarios part, with no browser check needed",
-    j.status === 0 && r.status === 0 && /2 scenario\(s\) from the full run on [0-9a-f]{8}/.test(r.stdout) && /#### Scenarios/.test(md) &&
-    /\| s1 \| Add a bag to the cart \| 1\.00 \| default \|/.test(md) && /\| s2 \| Open the home page \| 0\.90 \| default \|/.test(md), j.stdout + r.stdout + r.stderr + md.slice(0, 300));
+  const H1 = execSync("git rev-parse HEAD", { cwd: R, encoding: "utf8" }).trim().slice(0, 8);
+  ok("proof: a full passing run at HEAD gives a Scenarios part, with no browser check needed, each row naming its run's commit",
+    j.status === 0 && r.status === 0 && /2 scenario\(s\), 2 passed and shown with their text, a full run passed at HEAD/.test(r.stdout) && /#### Scenarios/.test(md) &&
+    md.includes(`A full judge run passed at HEAD ${H1}.`) && md.includes(`| s1 | Add a bag to the cart | 1.00 | ${H1} | default |`) &&
+    md.includes(`| s2 | Open the home page | 0.90 | ${H1} | default |`), j.stdout + r.stdout + r.stderr + md.slice(0, 600));
+  ok("proof: each fold opens with its run's provenance: run id, commit, judge, scenario revision, threshold, time, a full run",
+    new RegExp(`<sub>Run \\d{17} · on ${H1} · judge [^·]+ · (deep-plan [0-9a-f]{8}[^·]* · )?scenario revision [0-9a-f]{12} · threshold 0\\.80 · [0-9T:.Z-]+ · took \\d+s · a full run</sub>`).test(md) &&
+    md.indexOf("<sub>Run") > md.indexOf("<summary>s1:") && md.indexOf("<sub>Run") < md.indexOf("REASON-S1") && !/\/Users\/|\/home\//.test(md), md.slice(md.indexOf("<summary>s1:"), md.indexOf("<summary>s1:") + 400));
   ok("proof: each scenario carries the judge's reason and its screenshots in step order: past six, the first five and the last",
     md.includes("REASON-S1") && md.includes("REASON-S2") &&
     [1, 2, 3, 4, 5, 6].every(i => fs.existsSync(path.join(dir, `scenario-s1-0${i}.png`)) && md.includes(`](./scenario-s1-0${i}.png)`)) &&
@@ -12698,8 +12704,10 @@ console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false
     md.indexOf("![](./scenario-s1.webm)") < md.indexOf("](./scenario-s1-01.png)") && !fs.existsSync(path.join(dir, "scenario-s2.webm")) &&
     /The video of this session \(11\.0 MB\) is left out: a PR takes a video of at most 10\.0 MB\./.test(md) && /1\. home/.test(md) && !/\(0:00\) home/.test(md) &&
     /with 1 video\(s\)/.test(r.stdout), md + r.stdout);
-  ok("proof: the scenarios' steps, acceptance and hint stay out of it, and the command's own output names no reason",
-    !/SECRET-/.test(md + r.stdout + r.stderr) && !/REASON-/.test(r.stdout + r.stderr), r.stdout);
+  ok("proof: a scenario that passed at its wording shows its steps and acceptance in its fold, never its hint; the command's own output names no text or reason",
+    md.includes("**Steps**\n\n<pre>SECRET-STEPS</pre>") && md.includes("**Acceptance**\n\n<pre>SECRET-ACCEPT</pre>") && md.includes("<pre>SECRET-STEPS-2</pre>") &&
+    md.indexOf("SECRET-STEPS") > md.indexOf("<summary>s1:") && !/SECRET-HINT/.test(md) &&
+    !/SECRET-|REASON-/.test(r.stdout + r.stderr), md.slice(md.indexOf("<summary>s1:"), md.indexOf("<summary>s1:") + 700) + r.stdout);
   ok("proof: each scenario folds under its id, title and score, marked with what the judge kept by kind and count (a kind it kept none of is left out), closed when it passed, with its evidence inside the fold",
     (md.match(/<details>\n<summary>/g) || []).length === 2 && !/<details open>/.test(md) &&
     md.includes("<details>\n<summary>s1: Add a bag to the cart (1.00) 🎬 1 🖼️ 8 📜 1 📝 1</summary>") && md.includes("<summary>s2: Open the home page (0.90) 🎬 1 🖼️ 1</summary>") &&
@@ -12708,14 +12716,31 @@ console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false
   const low = JSON.parse(spawnSync("node", ["--input-type=module", "-e", `
     import fs from "node:fs"; import path from "node:path"; import { scenariosPart } from ${JSON.stringify(path.join(HERE, "lib", "proof.mjs"))};
     const out = fs.mkdtempSync(path.join(${JSON.stringify(TMP)}, "pf-low-"));
-    console.log(JSON.stringify(scenariosPart(out, { v: { head: "abcdef12", model: "m", threshold: 0.8 }, threshold: 0.8,
-      items: [{ id: "s1", title: "Ok", score: 1, passed: true, kinds: { video: 0, image: 2, log: 0, text: 3 } }, { id: "s2", title: "A <b> & c", score: 0.4, passed: false }] }, []).join("\\n")));`],
+    const run = { id: "20261219000000000", head: "1111111122", model: "m", threshold: 0.8, sha: "abcabcabcabc", full: false, atHead: false };
+    console.log(JSON.stringify(scenariosPart(out, { head: "abcdef1299", threshold: 0.8, fullAtHead: false,
+      items: [{ id: "s1", title: "Ok", score: 1, passed: true, kinds: { video: 0, image: 2, log: 0, text: 3 }, run, text: { body: "a <b>\\n\\nb", checks: [{ id: "c1", label: "L*", expect: "E" }] } },
+        { id: "s2", title: "A <b> & c", score: 0.4, passed: false, run }, { id: "s3", title: "New", unjudged: true, passed: false }] }, []).join("\\n")));`],
     { encoding: "utf8" }).stdout || '""');
   ok("proof: a scenario below the threshold starts open and says so; its title is html-escaped in the summary",
     low.includes("<details>\n<summary>s1: Ok (1.00) 🖼️ 2 📝 3</summary>") && low.includes("<details open>\n<summary>s2: A &lt;b&gt; &amp; c (0.40, below 0.80)</summary>"), low);
+  ok("proof: a run from another commit is flagged not HEAD, a failing scenario keeps its text sealed, and one not judged at its text has a row and no fold",
+    low.includes("No full judge run has passed at HEAD abcdef12 yet.") && low.includes("| s1 | Ok | 1.00 | 11111111 (not HEAD) | default |") &&
+    low.includes("on 11111111 (not HEAD)") && low.includes("a retry of some scenarios") && low.includes("<pre>a &lt;b&gt;\n\nb</pre>") && low.includes("- L\\*: E") &&
+    (low.match(/<pre>/g) || []).length === 1 && low.includes("| s3 | New | not judged | – | default |") && !low.includes("<summary>s3") &&
+    low.includes("1 of 2 passed") && low.includes("1 not judged at its current text yet"), low);
   const pj = JSON.parse(pc("proof", "pf", "--json").stdout || "{}");
   ok("proof --json: counts the scenarios and videos and lists their files for --attach",
-    pj.ok && pj.scenarios === 2 && pj.videos === 1 && pj.files.filter(f => /^scenario-/.test(f)).length === 8 && pj.files.includes("scenario-s1.webm"), JSON.stringify(pj));
+    pj.ok && pj.scenarios === 2 && pj.videos === 1 && pj.files.filter(f => /^scenario-/.test(f)).length === 10 && pj.files.includes("scenario-s1.webm") &&
+    pj.files.includes("scenario-s1-log-01.log") && pj.files.includes("scenario-s1-log-02.txt"), JSON.stringify(pj));
+  {
+    const log = fs.readFileSync(path.join(dir, "scenario-s1-log-01.log"), "utf8");
+    const s1f = md.slice(md.indexOf("<summary>s1:"), md.indexOf("<summary>s2:"));
+    ok("proof: each kept log shows its key lines in the fold, and its whole log is copied scrubbed for the upload, linked from the fold",
+      log.includes("GH_TOKEN=[redacted]") && log.includes("~/cart.json") && !/ghp_a|\/Users\/|\/home\//.test(log) && log.includes("step 2 fine") &&
+      s1f.includes("📜 **run.log**: key lines; the whole log, scrubbed: [scenario-s1-log-01.log](./scenario-s1-log-01.log)") &&
+      s1f.includes("<pre>Error: the bag count was 0\nstep 4\nstep 5\nstep 6\nstep 7\ndone</pre>") && !s1f.includes("step 2 fine") &&
+      !/ghp_a/.test(md), s1f.slice(s1f.indexOf("📜 **run"), s1f.indexOf("📜 **run") + 300) + log);
+  }
   // A run where s2 kept no video: the proof says so, and its still has no time.
   fs.writeFileSync(path.join(TMP, "pf-novideo"), "");
   const j2 = spawnSync("node", [path.join(HERE, "lib", "judge.mjs"), "run", "pf"], { encoding: "utf8", env: PENV, cwd: R });
@@ -12737,13 +12762,230 @@ console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false
   const rm = pc("proof", "pf");
   const md2 = (() => { try { return fs.readFileSync(path.join(dir, "proof.md"), "utf8"); } catch { return ""; } })();
   ok("proof: a scenario removed since the run is left out of the table and the count",
-    rm.status === 0 && /: 1 of 1 at or above 0\.80\./.test(md2) && !/\| s2 \|/.test(md2) && !md2.includes("REASON-S2"), rm.stdout + rm.stderr + md2.slice(0, 400));
+    rm.status === 0 && / 1 of 1 passed \(a free expectation at or above 0\.80\)\./.test(md2) && !/\| s2 \|/.test(md2) && !md2.includes("REASON-S2"), rm.stdout + rm.stderr + md2.slice(0, 400));
   // A commit since: the run no longer proves HEAD, and the proof says so.
   fs.writeFileSync(path.join(R, "app.txt"), "v2\n");
   execSync(`git add -A && ${G} commit -q -m v2`, { cwd: R });
   const later = pc("proof", "pf");
-  ok("proof: a full run on another commit is left out, with the reason",
-    later.status !== 0 && /no scenarios run to show \(the last full judge run passed on [0-9a-f]{8}, not HEAD [0-9a-f]{8}\)/.test(later.stderr), later.stderr);
+  const md3 = (() => { try { return fs.readFileSync(path.join(dir, "proof.md"), "utf8"); } catch { return ""; } })();
+  ok("proof: a run on another commit still shows, flagged not HEAD, and the part says no full run passed at HEAD",
+    later.status === 0 && /no full run passed at HEAD yet/.test(later.stdout) && md3.includes(`| s1 | Add a bag to the cart | 1.00 | ${H1} (not HEAD) | default |`) &&
+    /No full judge run has passed at HEAD [0-9a-f]{8} yet\./.test(md3) && md3.includes("<pre>SECRET-STEPS</pre>"), later.stdout + later.stderr + md3.slice(0, 500));
+  // Proof destinations (the repo policy's proof field), read from the base
+  // branch: here the repo's own main. A command destination only, so no gh.
+  {
+    const LAND = path.join(ENV.DEEP_PLAN_PLANS_DIR, "pf.proof-landed.json");
+    const pol = attach => fs.writeFileSync(path.join(R, ".seamux", "policy.json"), JSON.stringify({ default: "auto-pr",
+      proof: { attach, destinations: [{ kind: "command", run: "test -s \"$PROOF_SUMMARY\" && test -s \"$PROOF_MD\" && echo \"$PROOF_SLUG\" > posted.txt && echo https://example.com/landed/$PROOF_SLUG" }] } }));
+    pol("ask");
+    execSync(`git add -A && ${G} commit -q -m policy-ask`, { cwd: R });
+    const ask = pc("proof", "pf", "--attach");
+    ok("proof destinations: at ask, --attach without --yes says where it would post and posts nothing",
+      ask.status === 2 && /would post its summary to command/.test(ask.stdout) && !/would update PR/.test(ask.stdout) && !fs.existsSync(path.join(R, "posted.txt")), ask.stdout + ask.stderr);
+    pol("on-pr");
+    execSync(`git add -A && ${G} commit -q -m policy-on-pr`, { cwd: R });
+    const go = pc("proof", "pf", "--attach");
+    const land = (() => { try { return JSON.parse(fs.readFileSync(LAND, "utf8")); } catch { return null; } })();
+    ok("proof destinations: at on-pr it posts without --yes, runs the repo's command with the proof in its environment, and records where it landed by slug",
+      go.status === 0 && fs.readFileSync(path.join(R, "posted.txt"), "utf8").trim() === "pf" && /proof posted to command: https:\/\/example\.com\/landed\/pf/.test(go.stdout) &&
+      land && land.slug === "pf" && land.destinations.length === 1 && land.destinations[0].kind === "command" && land.destinations[0].ok === true &&
+      land.destinations[0].url === "https://example.com/landed/pf" && /^[0-9a-f]{40}$/.test(land.head), go.stdout + go.stderr + JSON.stringify(land));
+    const sum = fs.readFileSync(path.join(dir, "summary.txt"), "utf8");
+    ok("proof destinations: the summary a ticket gets names the scenarios by title and result, never their steps or reasons",
+      /Scenarios: 1 of 1 passed/.test(sum) && /- s1 Add a bag to the cart: passed/.test(sum) && !/SECRET-|REASON-/.test(sum), sum);
+    fs.rmSync(path.join(R, ".seamux", "policy.json"));
+    execSync(`git add -A && ${G} commit -q -m no-policy`, { cwd: R });
+  }
+  // GitHub refusing the logs (--attach is documented for images and video):
+  // the proof goes without them, each fold saying its log stayed behind.
+  {
+    const FB = path.join(TMP, "pf-gh"), BODY = path.join(TMP, "pf-body.md"), GL = path.join(TMP, "pf-gh.log");
+    fs.mkdirSync(FB, { recursive: true }); fs.writeFileSync(BODY, "What it does.\n");
+    fs.writeFileSync(path.join(FB, "gh"), `#!/bin/sh
+echo "$*" >> ${JSON.stringify(GL)}
+case "$*" in
+  "pr edit --help") echo "  --attach file"; exit 0;;
+  "pr view --json number -q .number") echo 7; exit 0;;
+  "pr view 7 --json body -q .body") cat ${JSON.stringify(BODY)}; exit 0;;
+  "pr view 7 --json url -q .url") echo https://github.com/o/r/pull/7; exit 0;;
+  "repo view --json nameWithOwner -q .nameWithOwner") echo o/r; exit 0;;
+  "pr edit 7 -F "*) case "$*" in *.log*|*-log-*) echo "unsupported file type" >&2; exit 1;; esac; cp "$5" ${JSON.stringify(BODY)}; exit 0;;
+esac
+exit 1
+`, { mode: 0o755 });
+    fs.writeFileSync(path.join(R, ".seamux", "policy.json"), JSON.stringify({ default: "auto-pr", proof: { attach: "on-pr" } }));
+    execSync(`git add -A && ${G} commit -q -m policy-pr`, { cwd: R });
+    const gr = spawnSync("node", [path.join(HERE, "deep_plan.mjs"), "proof", "pf", "--attach"], { encoding: "utf8", env: { ...PENV, PATH: FB + path.delimiter + process.env.PATH }, cwd: R });
+    const body = fs.readFileSync(BODY, "utf8"), calls = fs.readFileSync(GL, "utf8").split("\n").filter(l => l.startsWith("pr edit 7 -F"));
+    const land = JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_PLANS_DIR, "pf.proof-landed.json"), "utf8"));
+    ok("proof: when GitHub refuses the logs, the proof goes without them and each fold says its log was not uploaded; at on-pr no --yes is needed",
+      gr.status === 0 && calls.length === 2 && /-log-01\.log/.test(calls[0]) && !/-log-/.test(calls[1]) && /--attach scenario-s1-01\.png/.test(calls[1]) &&
+      body.includes("scenario-s1-log-01.log (not uploaded: GitHub refused the log)") && !body.includes("](./scenario-s1-log-01.log)") && /GitHub refused the logs/.test(gr.stdout) &&
+      land.destinations.find(d => d.kind === "pr").url === "https://github.com/o/r/pull/7#proof-pf", gr.stdout + gr.stderr + calls.join("\n") + JSON.stringify(land));
+    fs.rmSync(path.join(R, ".seamux", "policy.json"));
+    execSync(`git add -A && ${G} commit -q -m no-policy-2`, { cwd: R });
+  }
+  // An edit since the pass: the new wording has not passed, so it is sealed again.
+  spawnSync("node", ["--input-type=module", "-e", `import * as S from ${JSON.stringify(SC)};
+    const d = S.readScenarios("pf"); d.scenarios[0].body = "SECRET-EDITED"; S.saveScenarios("pf", d, { by: "person" });`], { encoding: "utf8", env: PENV });
+  const ed = pc("proof", "pf");
+  ok("proof: once its steps are edited, a scenario that passed is sealed again and reads as not judged",
+    ed.status !== 0 && /no judge run has scored the scenarios as they read now/.test(ed.stderr), ed.stdout + ed.stderr);
+  {
+    // PR #442: a default recipe render inferred led the proof. It goes in a
+    // closed also-ran fold, a line each, its frames left out.
+    const { buildProof } = await import(path.join(HERE, "lib", "proof.mjs"));
+    const ev = path.join(TMP, "pf-also"); fs.mkdirSync(ev, { recursive: true });
+    fs.writeFileSync(path.join(ev, "k1.png"), "x"); fs.writeFileSync(path.join(ev, "k2.png"), "y");
+    const b = buildProof("x", path.join(TMP, "pf-also-out"), [
+      { n: 3, id: "guest", name: "app-guest-chat-browser", dir: ev, ev: { steps: [{ label: "join", key: "k2.png", status: "pass" }] },
+        inferred: true, recipe: "app-guest-chat-browser", matched: "app/ui/chat.ts", source: ".seamux/verify.json" },
+      { n: 1, id: "flow", name: "the voyage flow", dir: ev, ev: { steps: [{ label: "open", key: "k1.png", status: "pass" }] } }]);
+    ok("proof: a named browser check leads with its frames; an inferred one sits in a closed also-ran fold, one line, no frames",
+      b.files.join(",") === "1-flow-01.png" && b.md.indexOf("the voyage flow") < b.md.indexOf("<summary>Also ran: 1 default browser check(s)") &&
+      b.md.includes("- app-guest-chat-browser, increment 3: recipe app-guest-chat-browser, matched by app/ui/chat.ts (a default in .seamux/verify.json)") &&
+      !/#### app-guest-chat-browser/.test(b.md) && !/<details open>/.test(b.md), b.md);
+  }
+}
+
+if (want("proof: the scrub and key lines")) {
+  const { scrub, keyLines } = await import(path.join(HERE, "lib", "scrub.mjs"));
+  // Home paths built at run time: tools/scrub_check.py refuses one written out.
+  const UP = ["", "Users", "pat"].join("/"), HS = ["", "home", "sam"].join("/");
+  const m = { homes: [UP, "/private/var/pat"], user: "pat", host: "pats-mac.local", env: { MY_API_KEY: "s3cretvalue-123", PATH: "/usr/bin:/bin" } };
+  const t = scrub([
+    `home ${UP}/code/x and /private/var/pat/y, other ${HS}/z`,
+    "user pat on pats-mac.local and pats-mac; patio stays",
+    "env value s3cretvalue-123 in a line; /usr/bin stays",
+    "gh ghp_" + "A".repeat(36) + " pat github_pat_" + "B".repeat(30),
+    "anthropic sk-ant-api03-" + "c".repeat(20) + " aws AKIA" + "D".repeat(16) + " slack xoxb-" + "1".repeat(12),
+    "Authorization: Bearer abc.def-ghi_jkl123", "https://bob:hunter2@example.com/x",
+    "password=hunter22 \"apiKey\": \"zzzzzzzz\" client_secret: 'qqqqqqqq'",
+    "-----BEGIN OPENSSH PRIVATE KEY-----\nAAAA\nBBBB\n-----END OPENSSH PRIVATE KEY-----",
+    "a word like tokenize or passwordless stays, and so does sk-short"].join("\n"), m);
+  ok("scrub: home folders as ~, any home path too, user and host names as placeholders, whole words only",
+    t.includes("home ~/code/x and ~/y, other ~/z") && t.includes("user <user> on <host> and <host>; patio stays"), t);
+  ok("scrub: a secret-named variable's value, token shapes, bearer, URL credentials, secret-named assignments and key blocks are redacted",
+    t.includes("env value [redacted] in a line; /usr/bin stays") && t.includes("gh [redacted] <user> [redacted]") &&
+    t.includes("anthropic [redacted] aws [redacted] slack [redacted]") && t.includes("Authorization: Bearer [redacted]") &&
+    t.includes("https://[redacted]@example.com/x") && t.includes("password=[redacted] \"apiKey\": \"[redacted]\" client_secret: '[redacted]'") &&
+    t.includes("[redacted private key]") && !/AAAA|hunter2|zzzz|qqqq|s3cret/.test(t) && t.includes("tokenize or passwordless stays, and so does sk-short"), t);
+  const t2 = scrub(["see https://example.com/home/page and src/home/x.ts and (" + HS + "/q)",
+    "Basic configuration and token handling stay; Basic dXNlcjpwYXNzMTIzNDU2 goes",
+    "password=\"correct horse battery\" secret: 'two words' done",
+    "password=\"horse's battery staple\" api_key: \"don't\" end",
+    "AAAA\nBBBB\n-----END RSA PRIVATE KEY-----\nafter"].join("\n"), m);
+  ok("scrub: a home path only where a path starts, a bearer value only with a digit, and a key block cut off at its start up to its end, and a quoted value with spaces or the other quote whole (review f2 to f6)",
+    t2.includes("https://example.com/home/page and src/home/x.ts and (~/q)") && t2.includes("Basic configuration and token handling stay; Basic [redacted] goes") &&
+    t2.includes("password=\"[redacted]\" secret: '[redacted]' done") && !/horse|two words|battery|don't/.test(t2) && t2.includes("password=\"[redacted]\" api_key: \"[redacted]\" end") &&
+    t2.includes("end\n[redacted private key]\nafter") && !/AAAA|BBBB/.test(t2), t2);
+  const t0 = Date.now(); scrub("x".repeat(200000) + " " + "y".repeat(200000), m);
+  ok("scrub: a long run of one word costs one pass, not a backtracking storm (review f1)", Date.now() - t0 < 2000, String(Date.now() - t0));
+  const lines = Array.from({ length: 40 }, (_, i) => i === 3 ? "FAILED: x" : i === 10 ? "AssertionError y" : i === 12 ? "  ✓ z passed" : `line ${i}`);
+  lines.splice(20, 0, "error " + "w".repeat(300));
+  const k = keyLines(lines.join("\n"));
+  ok("key lines: the marked lines in log order, then the last five, each cut at 200 characters",
+    k.join("|") === ["FAILED: x", "AssertionError y", "  ✓ z passed", "error " + "w".repeat(193) + "…", "line 35", "line 36", "line 37", "line 38", "line 39"].join("|"), k.join("|"));
+  const many = keyLines(Array.from({ length: 30 }, (_, i) => `error ${i}`).join("\n"));
+  ok("key lines: at most twelve, the last five always among them", many.length === 12 && many[0] === "error 0" && many[11] === "error 29" && many[6] === "error 6" && many[7] === "error 25", many.join("|"));
+}
+
+if (want("proof: destinations and the policy's proof field")) {
+  const POLM = await import(path.join(HERE, "lib", "policy.mjs"));
+  const D = await import(path.join(HERE, "lib", "destinations.mjs"));
+  const v = p => POLM.validatePolicy({ default: "auto-pr", proof: p });
+  ok("policy: proof takes attach (ask, on-pr) and destinations of a known kind with their fields",
+    v({ attach: "on-pr", destinations: [{ kind: "pr" }, { kind: "shortcut" }, { kind: "jira" }, { kind: "notion", parent: "abc" }, { kind: "command", run: "x" }] }).length === 0 &&
+    v({ attach: "always" }).some(e => /proof\.attach: one of ask, on-pr/.test(e)) && v({ destinations: [{ kind: "slack" }] }).some(e => /kind: one of pr, shortcut/.test(e)) &&
+    v({ destinations: [{ kind: "notion" }] }).some(e => /parent: required text/.test(e)) && v({ destinations: [{ kind: "pr", run: "x" }] }).some(e => /run: not a pr field/.test(e)) &&
+    v({ destinations: [{ kind: "pr" }, { kind: "pr" }] }).some(e => /pr at most once/.test(e)) &&
+    v({ destinations: [{ kind: "command", run: "a" }, { kind: "command", run: "b" }] }).some(e => /command at most once/.test(e)) && v({ other: 1 }).some(e => /proof\.other: not a proof field/.test(e)));
+  const set = POLM.proofSetting({ source: "base", policy: { default: "auto-pr" } });
+  ok("policy: with no proof field it asks, and the PR is the one destination",
+    set.attach === "ask" && JSON.stringify(set.destinations) === '[{"kind":"pr"}]' && POLM.proofSetting({ source: "unreadable" }).attach === "ask");
+  ok("tickets: the spec's field leads, else the branch's sc-123 or KEY-1; a bad field is refused",
+    JSON.stringify(D.ticketsFor({ tickets: { shortcut: "sc-12", jira: "AB-3" } }, "dev/sc-99-KEY-7")) === '{"shortcut":"12","jira":"AB-3"}' &&
+    JSON.stringify(D.ticketsFor({}, "dev/sc-99-thing-KEY-7")) === '{"shortcut":"99","jira":"KEY-7"}' && JSON.stringify(D.ticketsFor({}, "dev/plain")) === "{}" &&
+    JSON.stringify(D.ticketsFor({}, "dev/SHA-256-then-AB-9")) === '{"jira":"AB-9"}' && JSON.stringify(D.ticketsFor({}, "dev/UTF-8")) === "{}" &&
+    D.ticketsProblems({ shortcut: "abc" }).length === 1 && D.ticketsProblems({ jira: "lower-1" }).length === 1 && D.ticketsProblems({ shortcut: 5, jira: "KE-1" }).length === 0);
+  // A mock for Shortcut and Notion on 127.0.0.1, a child process so the
+  // synchronous curl calls get their answers; it logs each request.
+  const MOCKLOG = path.join(TMP, "dest-mock.jsonl"), PORTF = path.join(TMP, "dest-mock.port");
+  const mock = spawn("node", ["-e", `
+    const http = require("http"), fs = require("fs");
+    const s = http.createServer((q, r) => { let b = ""; q.on("data", c => b += c); q.on("end", () => {
+      fs.appendFileSync(${JSON.stringify(MOCKLOG)}, JSON.stringify({ method: q.method, url: q.url, headers: q.headers, body: b }) + "\\n");
+      if (q.url.startsWith("/sc/stories/404")) { r.writeHead(404); return r.end("{}"); }
+      if (q.url.startsWith("/sc/stories/500")) { r.writeHead(q.method === "PUT" ? 500 : 200); return r.end("{}"); }
+      if (q.url.startsWith("/notion/blocks/arch")) { r.writeHead(400); return r.end(JSON.stringify({ message: "Can't edit block that is archived." })); }
+      r.writeHead(200, { "content-type": "application/json" });
+      if (q.method === "GET" && /\\/children/.test(q.url)) return r.end(JSON.stringify({ results: [{ id: "b1" }, { id: "b2" }] }));
+      if (q.method === "DELETE" || q.method === "PATCH") return r.end(JSON.stringify({ results: [] }));
+      if (q.method === "PUT") return r.end(JSON.stringify({ id: 55 }));
+      r.end(q.url.startsWith("/sc/") ? JSON.stringify({ id: 1, app_url: "https://app.shortcut.com/x/story/12#activity-1" }) : JSON.stringify({ id: "pg", url: "https://www.notion.so/Proof-pg" }));
+    }); });
+    s.listen(0, "127.0.0.1", () => fs.writeFileSync(${JSON.stringify(PORTF)}, String(s.address().port)));`], { stdio: "ignore" });
+  try {
+    for (let i = 0; i < 100 && !fs.existsSync(PORTF); i++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+    const port = fs.readFileSync(PORTF, "utf8").trim();
+    const ACLI = path.join(TMP, "fake-acli");
+    fs.writeFileSync(ACLI, `#!/bin/sh\necho "$*" >> ${JSON.stringify(path.join(TMP, "acli.log"))}\nexit 0\n`, { mode: 0o755 });
+    process.env.DEEP_PLAN_SHORTCUT_API = `http://127.0.0.1:${port}/sc`; process.env.DEEP_PLAN_NOTION_API = `http://127.0.0.1:${port}/notion`; process.env.DEEP_PLAN_ACLI = ACLI;
+    const dir = fs.mkdtempSync(path.join(TMP, "dest-"));
+    const ctx = env => ({ slug: "p", root: dir, dir, title: "T", text: "Proof for T\nScenarios: 1 of 1 passed", prUrl: "", tickets: { shortcut: "12", jira: "AB-3" }, env });
+    const env = { SHORTCUT_API_TOKEN: "sc-tok-123456", NOTION_TOKEN: "nt-tok-123456", DEEP_PLAN_JIRA_SITE: "https://acme.atlassian.net", PATH: process.env.PATH };
+    const got = D.postAll([{ kind: "pr" }, { kind: "shortcut" }, { kind: "jira" }, { kind: "notion", parent: "parent-1" }], ctx(env));
+    const reqs = fs.readFileSync(MOCKLOG, "utf8").trim().split("\n").map(l => JSON.parse(l));
+    const sc = reqs.find(r => r.url === "/sc/stories/12/comments"), nt = reqs.find(r => r.url === "/notion/pages");
+    ok("destinations: Shortcut gets a story comment with its token in a header, Notion a page under the parent, Jira a comment through acli; the PR is left to the caller",
+      got.map(g => `${g.kind}:${g.ok}:${g.url}`).join(" ") === "shortcut:true:https://app.shortcut.com/x/story/12#activity-1 jira:true:https://acme.atlassian.net/browse/AB-3 notion:true:https://www.notion.so/Proof-pg" &&
+      sc && sc.headers["shortcut-token"] === "sc-tok-123456" && JSON.parse(sc.body).text.startsWith("Proof for T") &&
+      nt && nt.headers.authorization === "Bearer nt-tok-123456" && JSON.parse(nt.body).parent.page_id === "parent-1" &&
+      /jira workitem comment create --key AB-3 --body Proof for T/.test(fs.readFileSync(path.join(TMP, "acli.log"), "utf8")), JSON.stringify(got) + JSON.stringify(reqs.map(r => r.url)));
+    const bad = D.postAll([{ kind: "shortcut" }, { kind: "notion", parent: "p" }, { kind: "command", run: "exit 3" }], { ...ctx({ PATH: process.env.PATH }), tickets: {} });
+    ok("destinations: a missing ticket, a missing token or a failing command is a reported result, and the others still run",
+      bad.length === 3 && bad.every(b => !b.ok) && bad[0].skipped === true && !bad[1].skipped && /no Shortcut story/.test(bad[0].error) && /NOTION_TOKEN is not set/.test(bad[1].error) && /command: /.test(bad[2].error), JSON.stringify(bad));
+    const four = D.postAll([{ kind: "shortcut" }], { ...ctx(env), tickets: { shortcut: "404" } });
+    ok("destinations: an API's refusal is reported with its status", !four[0].ok && /Shortcut answered 404/.test(four[0].error), JSON.stringify(four));
+    const PL = fs.mkdtempSync(path.join(TMP, "landed-"));
+    D.recordLanded(PL, "p", "abc", [{ kind: "pr", ok: true, url: "https://x/1" }, { kind: "jira", ok: false, error: "e" }]);
+    D.recordLanded(PL, "p", "abc", [{ kind: "jira", ok: false, error: "e2" }]);
+    const l2 = D.recordLanded(PL, "p", "def", [{ kind: "jira", ok: true, url: "https://j" }]);
+    const reqsNow = () => fs.readFileSync(MOCKLOG, "utf8").trim().split("\n").map(l => JSON.parse(l));
+    const n0 = reqsNow().length, sum = D.summarySum(ctx(env).text);
+    const same = D.postAll([{ kind: "shortcut" }, { kind: "notion", parent: "p" }], { ...ctx(env), landed: { destinations: [
+      { kind: "shortcut", ok: true, url: "https://sc/1", id: "55", ticket: "12", sum }, { kind: "notion", ok: true, url: "https://n/pg", id: "pg", parent: "p", sum }] } });
+    ok("destinations: an unchanged summary leaves each ticket and page as it is, with no call made",
+      same.every(x => x.kept) && same[0].url === "https://sc/1" && reqsNow().length === n0, JSON.stringify(same));
+    const acliCalls = () => (fs.readFileSync(path.join(TMP, "acli.log"), "utf8").match(/workitem comment create/g) || []).length;
+    const acliBefore = acliCalls();
+    const changed = D.postAll([{ kind: "shortcut" }, { kind: "notion", parent: "p" }, { kind: "jira" }], { ...ctx(env), text: "Proof for T\nScenarios: 2 of 2 passed", landed: { destinations: [
+      { kind: "shortcut", ok: true, url: "https://sc/1", id: "55", ticket: "12", sum }, { kind: "notion", ok: true, url: "https://n/pg", id: "pg", parent: "p", sum },
+      { kind: "jira", ok: true, url: "", ticket: "AB-3", sum }] } });
+    const upd = reqsNow().slice(n0).map(r => `${r.method} ${r.url}`);
+    ok("destinations: a changed summary edits the Shortcut comment and replaces the Notion page's content in place, and goes to Jira as a new comment (the person's choice)",
+      changed[0].updated === true && changed[0].id === "55" && changed[1].updated === true && changed[1].url === "https://n/pg" && changed[2].ok &&
+      upd.join(",") === "PUT /sc/stories/12/comments/55,GET /notion/blocks/pg/children?page_size=100,DELETE /notion/blocks/b1,DELETE /notion/blocks/b2,PATCH /notion/blocks/pg/children" &&
+      JSON.parse(reqsNow().find(r => r.method === "PUT").body).text.includes("2 of 2") &&
+      acliCalls() === acliBefore + 1 && changed.every(x => x.sum && x.sum !== sum), JSON.stringify(changed) + upd.join(","));
+    const n1 = reqsNow().length;
+    const five = D.postAll([{ kind: "shortcut" }], { ...ctx(env), text: "x changed", tickets: { shortcut: "500" }, landed: { destinations: [{ kind: "shortcut", ok: true, id: "9", ticket: "500", sum }] } });
+    ok("destinations: a failed Shortcut edit other than a 404 is reported, with no second comment (review f4)",
+      !five[0].ok && /500 to the edit/.test(five[0].error) && reqsNow().slice(n1).map(r => r.method).join(",") === "PUT", JSON.stringify(five));
+    const arch = D.postAll([{ kind: "notion", parent: "p" }], { ...ctx(env), text: "y changed", landed: { destinations: [{ kind: "notion", ok: true, id: "arch", parent: "p", url: "https://n/old", sum }] } });
+    ok("destinations: an archived Notion page (a 400 naming it) gives way to a new page (review f5)",
+      arch[0].ok && !arch[0].updated && arch[0].url === "https://www.notion.so/Proof-pg" && reqsNow().slice(-1)[0].url === "/notion/pages", JSON.stringify(arch));
+    const forced = D.postAll([{ kind: "shortcut" }], { ...ctx(env), again: true, landed: { destinations: [{ kind: "shortcut", ok: true, url: "https://sc/1", id: "55", ticket: "12", sum }] } });
+    ok("destinations: --again posts anew", forced[0].ok && !forced[0].updated && reqsNow().slice(-1)[0].method === "POST" && forced[0].url.startsWith("https://app.shortcut.com"), JSON.stringify(forced));
+    const PL0 = fs.mkdtempSync(path.join(TMP, "landed-keep-"));
+    D.recordLanded(PL0, "q", "a", [{ kind: "notion", ok: true, url: "https://n/1", at: "t1" }]);
+    const kept = D.recordLanded(PL0, "q", "b", [{ kind: "notion", ok: false, error: "boom", at: "t2" }, { kind: "pr", ok: true, url: "https://p", kept: true }]);
+    ok("landed: a failure never hides a post that worked, and a kept result writes nothing new (review f2)",
+      kept.destinations.length === 1 && kept.destinations[0].ok === true && kept.destinations[0].url === "https://n/1" && kept.destinations[0].lastError === "boom", JSON.stringify(kept));
+    ok("landed: one entry per destination, a later post replacing its kind's entry", l2.head === "def" && l2.destinations.length === 2 &&
+      l2.destinations.find(d => d.kind === "jira").url === "https://j" && l2.destinations.find(d => d.kind === "pr").url === "https://x/1" &&
+      JSON.parse(fs.readFileSync(path.join(PL, "p.proof-landed.json"), "utf8")).slug === "p");
+  } finally { mock.kill(); delete process.env.DEEP_PLAN_SHORTCUT_API; delete process.env.DEEP_PLAN_NOTION_API; delete process.env.DEEP_PLAN_ACLI; }
 }
 
 // The repo policy (ADR 0108): read from the base branch, levels per path,

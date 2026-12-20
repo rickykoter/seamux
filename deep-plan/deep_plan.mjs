@@ -30,6 +30,8 @@ import { resolveFiles, resolver, matchesGlob } from "./lib/verify.mjs";
 import { runExec, acquireSteps, alive, sleep, tail } from "./lib/runner.mjs";
 import { releaseClaims } from "./lib/claims.mjs";
 import { buildProof, withProof, ghCanAttach, gh, PROOF_VIDEO_MAX } from "./lib/proof.mjs";
+import * as DEST from "./lib/destinations.mjs";
+import { scrub } from "./lib/scrub.mjs";
 import { readEvidence, evidenceSummary, newEvidenceDir, pruneEvidence, browserDriver } from "./lib/browser.mjs";
 import { detect, draftFile } from "./lib/detect.mjs";
 import { detectHost, hostLine, sessionIds, resolveSeamux } from "./lib/host.mjs";
@@ -484,6 +486,8 @@ function validate(spec, force) {
   errs.push(...SYNC.shareProblems(spec.share));
   // The bead a plan started from, which go and done mark (lib/beads.mjs).
   errs.push(...BEADS.specProblems(spec.beads));
+  // The plan's tickets, where proof destinations post (lib/destinations.mjs).
+  errs.push(...DEST.ticketsProblems(spec.tickets));
   // How far the watch on the plan's PR may go (ship-watch), under the
   // policy's fix cap: { "watch": off | diagnose | fix | fix+reviews }.
   errs.push(...shipSpecProblems(spec.ship));
@@ -6618,6 +6622,21 @@ function shipCmd(args, flags) {
 }
 
 // Do the verdict's one act; {ok, note}.
+// Ship's own post of the plan's proof, when the repo's proof setting is
+// on-pr (plan pr-proof-detail): after it opens the PR and after each push
+// to it. A child run of deep-plan proof, so its refusals (no passed check,
+// no scenarios run) end that run, not ship. Best effort: a proof that does
+// not post is a line in ship's note and the plan log, never a stop.
+function shipProof(slug, root, pr) {
+  if (POL.proofSetting(POL.readPolicy(root, { fetch: false })).attach !== "on-pr") return "";
+  const r = spawnSync(process.execPath, [fileURLToPath(import.meta.url), "proof", slug, "--attach", ...(pr ? [String(pr)] : []), "--yes"],
+    { cwd: root, encoding: "utf8", env: process.env, timeout: 600000 });
+  const why = ((r.stdout || "") + (r.stderr || "")).trim().split("\n").filter(Boolean);
+  const note = r.status === 0 ? "proof posted (proof.attach is on-pr)" : `proof not posted: ${(why.find(l => /^deep-plan: |did not reach/.test(l)) || why.pop() || `exit ${r.status}`).replace(/^deep-plan: /, "")}`;
+  const s = readState(slug); if (s) { log1(s, `ship: ${note}`); writeState(s); }
+  return note;
+}
+
 function shipAct(st, root, v) {
   const slug = st.slug;
   const log = note => { const s = readState(slug); if (s) { log1(s, `ship: ${note}`); writeState(s); } };
@@ -6639,7 +6658,8 @@ function shipAct(st, root, v) {
     log(`pushed ${v.branch} to origin at ${v.head.slice(0, 8)}`);
     // Ship's own push, after the plan's gates: not one the watch must review.
     if (v.pr) WATCH.coverShip(slug, v.pr.number, v.remote, v.head);
-    return { ok: true, note: `pushed ${v.branch} to origin at ${v.head.slice(0, 8)} (fast-forward)` };
+    const posted = v.pr ? shipProof(slug, root, v.pr.number) : "";
+    return { ok: true, note: `pushed ${v.branch} to origin at ${v.head.slice(0, 8)} (fast-forward)${posted ? `; ${posted}` : ""}` };
   }
   if (v.action === "open") {
     const spec = planSpec(slug);
@@ -6648,7 +6668,9 @@ function shipAct(st, root, v) {
     if (!r.ok) return { ok: false, note: `gh pr create failed: ${r.out}` };
     log(`opened ${r.out.split("\n").pop()} at ${v.level}`);
     writeShip(slug, { status: "opened", level: v.level, head: v.head, note: r.out.split("\n").pop() });
-    return { ok: true, note: `opened ${r.out.split("\n").pop()}; ship again${v.level === "auto-merge" ? " to merge it once its checks run" : ""}` };
+    const num = (/\/pull\/(\d+)/.exec(r.out) || [])[1];
+    const posted = shipProof(slug, root, num);
+    return { ok: true, note: `opened ${r.out.split("\n").pop()}${posted ? `; ${posted}` : ""}; ship again${v.level === "auto-merge" ? " to merge it once its checks run" : ""}` };
   }
   if (v.action === "ready") {
     const r = CI.ghAct(["pr", "ready", n], root);
@@ -8294,7 +8316,10 @@ function checkEvidenceCmd(slug, n, id, json) {
       ...(v.claims && v.claims.length ? { claims: v.claims.map(({ env, ...c }) => c) } : {}),
       // Not while a run goes on: the page polls every second and the scripts
       // do not change under a run; it reads them once the run is over.
-      changed: v.status === "running" ? [] : scriptsChanged(st, inc, v), ...(v.exec && v.exec.brief ? { brief: v.exec.brief } : {}) };
+      changed: v.status === "running" ? [] : scriptsChanged(st, inc, v), ...(v.exec && v.exec.brief ? { brief: v.exec.brief } : {}),
+      // Whether the page's attach button asks first: the repo's proof setting,
+      // read once a run has passed (the page polls during one).
+      ...(v.status === "pass" ? { proofAttach: POL.proofSetting(POL.readPolicy(st.root || process.cwd(), { fetch: false })).attach } : {}) };
     process.stdout.write(JSON.stringify(ev ? { ...extra, ...ev } : { ...extra, frames: 0 }, null, 2) + "\n");
     return;
   }
@@ -8310,7 +8335,7 @@ function checkEvidenceCmd(slug, n, id, json) {
 // --attach puts it in the PR description through gh 2.99+'s --attach, and
 // only with --yes: it sends files off the machine, so a person says ok each
 // time (the Dock's button asks, then passes --yes).
-function proof(slug, n, id, { attach = false, pr = "", yes = false, json = false } = {}) {
+function proof(slug, n, id, { attach = false, pr = "", yes = false, json = false, again = false } = {}) {
   const st = readState(slug) || die("no plan " + slug);
   // The proof (its directory and the PR's section) always covers every
   // passed browser check in the plan: proving one never drops the others'.
@@ -8332,15 +8357,22 @@ function proof(slug, n, id, { attach = false, pr = "", yes = false, json = false
       if (v.retired || !hasBrowserStep(v.exec) || v.status !== "pass" || !v.evidence || !v.evidence.dir) continue;
       if (stale.has(`${inc.n}/${cid}`)) continue;
       const ev = readEvidence(runsDir(slug), v.evidence.dir);
-      if (ev) runs.push({ n: inc.n, id: cid, name: v.name || cid, dir: path.join(runsDir(slug), v.evidence.dir), ev });
+      if (!ev) continue;
+      // A check render inferred from a default recipe goes in the proof's
+      // also-ran fold, with the first of the increment's files its recipe
+      // matched (plan pr-proof-detail; PR #442 led with one).
+      const also = v.inferred ? { inferred: true, recipe: v.recipe || cid, ...(v.source ? { source: v.source } : {}),
+        ...(() => { const d = (planSpec(slug).deliverables || [])[inc.n - 1]; const f = d && planPaths(d).find(p => (v.scope || []).some(g => p === g || matchesGlob(p, g)));
+          return f ? { matched: f } : {}; })() } : {};
+      runs.push({ n: inc.n, id: cid, name: v.name || cid, dir: path.join(runsDir(slug), v.evidence.dir), ev, ...also });
     }
   }
-  // The scenarios' part: the newest full run, when it passed at HEAD. The
-  // building agent runs this, so it says only how many, never what.
+  // The scenarios' part: each scenario's newest judged run at its current
+  // text. The building agent runs this, so it says only how many, never what.
   const hasScenarios = (st.increments || []).some(i => Object.values(checksOf(i)).some(c => c.kind === "scenarios" && !c.retired));
   const scen = hasScenarios ? SCN.proofScenarios(slug, headSha(st.root), scenariosThreshold(st)) : null;
   const videos = scen && scen.items ? scen.items.filter(x => x.video && x.video.bytes <= PROOF_VIDEO_MAX).length : 0;
-  const scenSays = !scen ? "" : scen.items ? `${scen.items.length} scenario(s) from the full run on ${String(scen.v.head || "").slice(0, 8)}, with ${videos} video(s)`
+  const scenSays = !scen ? "" : scen.items ? `${scen.items.length} scenario(s), ${scen.items.filter(x => x.passed).length} passed and shown with their text, ${scen.fullAtHead ? "a full run passed at HEAD" : "no full run passed at HEAD yet"}, with ${videos} video(s)`
     : `scenarios left out: ${scen.why}`;
   if (!runs.length && !(scen && scen.items)) die(`${slug} has no passed browser check${scen ? ` and no scenarios run to show (${scen.why})` : ""} to prove`);
   const out = path.join(PLANS_DIR, slug + ".proof");
@@ -8351,34 +8383,85 @@ function proof(slug, n, id, { attach = false, pr = "", yes = false, json = false
       const what = [runs.length ? runs.map(r => `${r.n} ${r.id}`).join(", ") : "", scen && scen.items ? scenSays : ""].filter(Boolean).join("; ");
       say(`proof for ${what}: ${path.join(built.dir, "proof.md")} (${built.files.length} file(s))`);
       if (scen && scen.why) say(`   ${scenSays}`);
-      if (scen && scen.items) say("   the scenarios part carries their titles, scores, reasons and screenshots: the person reads it before it goes on the PR");
+      if (scen && scen.items) say("   the scenarios part carries their titles, scores, provenance, reasons, screenshots and the text of those that passed: the person reads it before it goes on the PR");
       say(`   put it on the PR (uploads the files; asks first): deep-plan proof ${slug}${n ? ` ${n} ${id}` : ""} --attach [<pr>]`);
     }
     return 0;
   }
-  if (!built.files.length) die(`the proof has no replay or key frames to upload (${built.dir}) — re-run the check so its run records them`);
-  if (!ghCanAttach()) die("this gh cannot upload files to a PR (gh pr edit --attach arrived in 2.99) — upgrade gh, or drag the files into the PR from " + built.dir);
+  // Where and whether it goes: the repo policy's proof setting (plan
+  // pr-proof-detail). ask (the default) posts only with --yes, a person's
+  // ok; on-pr posts without one. The PR alone when no destinations are set.
+  const setting = POL.proofSetting(POL.readPolicy(st.root || process.cwd(), { fetch: false }));
+  const toPr = setting.destinations.some(d => d.kind === "pr");
+  const others = setting.destinations.filter(d => d.kind !== "pr");
   const cwd = st.root || process.cwd();
-  const num = pr || gh(["pr", "view", "--json", "number", "-q", ".number"], { cwd }).out;
-  if (!num) die("no PR for this branch — pass one: deep-plan proof " + slug + " --attach <pr>");
-  const body = gh(["pr", "view", num, "--json", "body", "-q", ".body"], { cwd });
-  if (!body.ok) die(`gh could not read PR ${num}: ${body.err.split("\n")[0]}`);
-  if (!yes) {
-    say(`would update PR ${num}'s description with ${built.files.length} file(s) from ${built.dir}: ${built.files.join(", ")}`);
-    say("   it uploads them to GitHub. Once a person has said ok: re-run with --yes");
+  // A proof with nothing to upload still has text to put on the PR (the
+  // also-ran fold, the scenarios' table); only an empty one is refused.
+  if (toPr && !built.files.length && !runs.some(r => r.inferred) && !(scen && scen.items))
+    die(`the proof has no replay or key frames to upload (${built.dir}) — re-run the check so its run records them`);
+  if (toPr && !ghCanAttach()) die("this gh cannot upload files to a PR (gh pr edit --attach arrived in 2.99) — upgrade gh, or drag the files into the PR from " + built.dir);
+  // The branch's PR, asked of gh only when the PR is a destination; a plan
+  // posting elsewhere alone links the PR it is given, if any.
+  const num = pr || (toPr ? gh(["pr", "view", "--json", "number", "-q", ".number"], { cwd }).out : "");
+  if (toPr && !num) die("no PR for this branch — pass one: deep-plan proof " + slug + " --attach <pr>");
+  const body = toPr ? gh(["pr", "view", num, "--json", "body", "-q", ".body"], { cwd }) : null;
+  if (body && !body.ok) die(`gh could not read PR ${num}: ${body.err.split("\n")[0]}`);
+  if (!yes && setting.attach !== "on-pr") {
+    if (toPr) say(`would update PR ${num}'s description with ${built.files.length} file(s) from ${built.dir}: ${built.files.join(", ")}`);
+    if (others.length) say(`would post its summary to ${others.map(d => d.kind).join(", ")}`);
+    say("   it sends them off this machine. Once a person has said ok: re-run with --yes (or set proof.attach to on-pr in the repo's policy)");
     return 2;
   }
-  const next = path.join(built.dir, "pr-body.md");
-  fs.writeFileSync(next, withProof(body.out, built.md));
-  // gh runs in the proof folder so each --attach names the file as the
-  // markdown does (./name); that folder is no git repo, so the repo is named.
-  const repo = gh(["repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"], { cwd });
-  const r = gh(["pr", "edit", num, "-F", next, ...built.files.flatMap(f => ["--attach", f]), ...(repo.ok && repo.out ? ["-R", repo.out] : [])], { cwd: built.dir });
-  if (!r.ok) die(`gh pr edit failed: ${(r.err || r.out).split("\n").slice(-1)[0]}`);
-  log1(st, `proof: attached ${built.files.length} file(s) to PR ${num}`);
+  const results = [];
+  // The PR's address and its proof heading, for the tickets' link and the
+  // landing record; GitHub's anchor for "### Proof: <title>".
+  const prUrl = num ? gh(["pr", "view", num, "--json", "url", "-q", ".url"], { cwd }).out : "";
+  const anchor = "#" + ("proof: " + (st.title || slug)).toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, "").trim().replace(/\s/g, "-");
+  if (toPr) {
+    const next = path.join(built.dir, "pr-body.md");
+    fs.writeFileSync(next, withProof(body.out, built.md));
+    // gh runs in the proof folder so each --attach names the file as the
+    // markdown does (./name); that folder is no git repo, so the repo is named.
+    const repo = gh(["repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"], { cwd });
+    const edit = files => gh(["pr", "edit", num, "-F", next, ...files.flatMap(f => ["--attach", f]), ...(repo.ok && repo.out ? ["-R", repo.out] : [])], { cwd: built.dir });
+    let r = edit(built.files);
+    // GitHub documents --attach for images and video; if it refuses the
+    // logs, the rest still goes, each fold saying its log stayed here.
+    const logs = built.files.filter(f => /-log-\d+\.(log|txt)$/.test(f));
+    if (!r.ok && logs.length) {
+      let md = built.md;
+      for (const f of logs) md = md.split(`[${f}](./${f})`).join(`${f} (not uploaded: GitHub refused the log)`);
+      fs.writeFileSync(next, withProof(body.out, md));
+      r = edit(built.files.filter(f => !logs.includes(f)));
+      if (r.ok) say(`   GitHub refused the logs; the proof went without them (${logs.length} log(s) left in ${built.dir})`);
+    }
+    results.push({ kind: "pr", ok: r.ok, url: r.ok && /^https:\/\//.test(prUrl) ? prUrl + anchor : "", ...(r.ok ? {} : { error: (r.err || r.out).split("\n").slice(-1)[0] }), at: new Date().toISOString() });
+    if (r.ok) {
+      log1(st, `proof: attached ${built.files.length} file(s) to PR ${num}`);
+      say(`proof is on PR ${num}: ${built.files.length} file(s) uploaded, its proof section ${body.out.includes("<!-- deep-plan proof -->") ? "replaced" : "added"}`);
+    } else say(`proof did not reach PR ${num}: ${results[0].error}`);
+  }
+  if (others.length) {
+    const spec = planSpec(slug);
+    const branch = (() => { try { return execFileSync("git", ["-C", cwd, "rev-parse", "--abbrev-ref", "HEAD"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim(); } catch { return ""; } })();
+    // The PR's proof is linked only when this post put it there: with no
+    // PR destination nothing was uploaded to it, so the summary names none.
+    const prOk = toPr && results[0] && results[0].ok;
+    const link = prOk && /^https:\/\//.test(prUrl) ? prUrl + anchor : "";
+    const text = scrub(DEST.summaryText({ title: st.title || slug, head: headSha(st.root), prUrl: link, scenarios: scen && scen.items ? scen : null, runs: runs.filter(r => !r.inferred) }));
+    const got = DEST.postAll(others, { slug, root: cwd, dir: built.dir, title: scrub(st.title || slug), text, prUrl: link, tickets: DEST.ticketsFor(spec, branch),
+      landed: DEST.readLanded(PLANS_DIR, slug), again });
+    for (const g of got) {
+      results.push(g);
+      say(g.kept ? `proof unchanged on ${g.kind}${g.url ? `: ${g.url}` : ""} (--again posts it anew)` : g.ok ? `proof ${g.updated ? "updated on" : "posted to"} ${g.kind}${g.url ? `: ${g.url}` : ""}`
+        : g.skipped ? `proof skipped ${g.kind}: ${g.error}` : `proof did not reach ${g.kind}: ${g.error}`);
+      if (!g.kept) log1(st, `proof: ${g.kind} ${g.ok ? (g.updated ? "updated" : "posted") : g.skipped ? `skipped (${g.error})` : `failed (${g.error})`}`);
+    }
+  }
+  DEST.recordLanded(PLANS_DIR, slug, headSha(st.root), results);
   writeState(st);
-  say(`proof is on PR ${num}: ${built.files.length} file(s) uploaded, its proof section ${body.out.includes("<!-- deep-plan proof -->") ? "replaced" : "added"}`);
-  return 0;
+  say(`   where it landed: ${DEST.landedPath(PLANS_DIR, slug)}`);
+  return results.every(r => r.ok || r.skipped) ? 0 : 1;
 }
 
 // Where to watch a check's browser run: the frames page (serve/check.js),
@@ -9173,6 +9256,7 @@ for (let i = 0; i < rest.length; i++) {
   else if (rest[i] === "--terminated") flags.terminated = true;
   else if (rest[i] === "--detach") flags.detach = true;
   else if (rest[i] === "--yes") flags.yes = true;
+  else if (rest[i] === "--again") flags.again = true;
   else if (rest[i] === "--post") flags.post = rest[++i] || die("--post needs a Jira key, e.g. --post ABC-123");
   else if (rest[i] === "--export") flags.export = rest[++i] || die("--export needs a folder");
   else if (rest[i] === "--import") flags.import = rest[++i] || die("--import needs a folder");
@@ -9386,8 +9470,8 @@ switch (cmd) {
   case "grade": await grade(args[0] || die("grade <slug> [q1=a …]"), args.slice(1)); break;
   case "status": status(flags.json); break;
   case "proof": {
-    const use = "proof <slug> [<n> <id>] [--attach [<pr>]] [--yes]";
-    process.exitCode = proof(args[0] || die(use), args[1], args[2], { attach: flags.attach, pr: flags.pr, yes: flags.yes, json: flags.json });
+    const use = "proof <slug> [<n> <id>] [--attach [<pr>]] [--yes] [--again]";
+    process.exitCode = proof(args[0] || die(use), args[1], args[2], { attach: flags.attach, pr: flags.pr, yes: flags.yes, json: flags.json, again: flags.again });
     break;
   }
   case "go": {

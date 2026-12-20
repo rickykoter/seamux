@@ -67,6 +67,23 @@ default. A change's level is the lowest of its files'.
   reads a policy that sets it as invalid and falls to supervised, so add it
   in the same change as the engine, or after.
 - `merge.method`: `merge`, `squash` (the default) or `rebase`.
+- `proof.attach`: `ask` (the default) or `on-pr`. At `ask`, `deep-plan
+  proof --attach` posts only with `--yes`, a person's ok. At `on-pr`, ship
+  posts the proof when it opens the PR and after each push, `--attach`
+  needs no `--yes`, and the plan page's button does not ask. Every session
+  in the repo then posts without asking, and the scrub
+  (checks.md, "PR proof") is the only check before an upload. The setting
+  holds only while this file on the base branch is the person's own commit.
+- `proof.destinations`: where proof goes, `[{ "kind": "pr" }]` when left
+  out, each kind at most once. Each entry's `kind` is `pr`, `shortcut` (a story comment, with
+  `SHORTCUT_API_TOKEN`), `jira` (an issue comment through `acli`;
+  `DEEP_PLAN_JIRA_SITE` gives its link), `notion` (a page under `parent`,
+  a page id, with `NOTION_TOKEN`), or `command` (`run`, a shell command
+  run in the plan's root with `PROOF_DIR`, `PROOF_MD`, `PROOF_SUMMARY`,
+  `PROOF_SLUG` and `PROOF_PR_URL` set; its last output line, an https
+  URL, is where it landed). A failed destination is reported and recorded
+  and never stops the others or ship. An engine older than this field reads
+  a policy that sets `proof` as invalid, so add it with the engine, or after.
 - `observe`, on the policy or on an entry: a level above its `default` or
   `level`, to watch before raising it (see [Observe](#observe)).
 

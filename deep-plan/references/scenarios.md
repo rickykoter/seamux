@@ -386,12 +386,15 @@ text files whether its score listed them or not. The building session sees
 only how many files back each score.
 
 The evidence can go on the PR too. `deep-plan proof <slug>` adds a
-Scenarios part from the newest full run that passed at HEAD: each
-scenario's title, score, harness and reason, and up to six screenshots.
-Its steps, acceptance and hint fields stay out, but a reason is written
-from them and may say what they asked. `--attach --yes` uploads it on the
-person's ok (PR proof in checks.md). Once on the PR, the reasons are
-readable by anyone who can read the PR, the building agent included.
+Scenarios part: each scenario's newest judged score at its current text,
+from any commit, with its run's provenance, its reason and up to six
+screenshots. A scenario that passed at its current wording also shows its
+steps and acceptance; one that has not stays sealed, and the hint never
+shows. A reason is written from the sealed text and may say what it asked.
+`--attach --yes` uploads it on the person's ok (PR proof in checks.md).
+Once on the PR, all of it is readable by anyone who can read the PR, the
+building agent included, so a passed scenario judged again later tests
+less than a sealed one would.
 
 ### Promoting a walk-through to a test
 

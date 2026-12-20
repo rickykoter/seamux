@@ -677,43 +677,68 @@ export const PROOF_SHOTS = 6;
 // for the judge, the page and the PR proof (delivery review f3).
 export const VIDEO_EXT_RE = /\.(webm|mp4)$/i;
 export const clock = sec => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, "0")}`;
-// What the PR proof says of the scenarios (deep-plan proof): the newest full
-// run when it passed at HEAD, as each current scenario's title, score,
-// harness, the judge's reason and its screenshots in step order. Never the
-// steps, acceptance or hint fields, though the judge's reason, written from
-// them, may describe what they asked. { why } when there is no such run.
+// A log the judge kept for a scenario: the commands it ran with their output.
+export const LOG_RE = /\.(log|out|err|txt)$/i;
+// What the PR proof says of the scenarios (deep-plan proof, plan
+// pr-proof-detail): for each current scenario, the newest score the judge
+// itself gave at the scenario's current text, from any run and any commit,
+// with that run's provenance. A scenario whose score passed shows its text
+// (body, expect, checks; never the hint): it has done its job as a sealed
+// test. One that has not stays sealed: title, score, reason and evidence.
+// An edit seals it again, since the newest score of the new text has not
+// passed. fullAtHead says whether the merge gate's full run holds at HEAD.
+// { why } when no run has judged any current scenario.
 export function proofScenarios(slug, head, threshold = DEFAULT_THRESHOLD) {
-  const f = fullPassAt(slug, head, threshold);
-  if (!f.ok) return { why: f.why };
+  const all = readSealedJson(slug, "verdicts.json");
+  if (!all) return { why: "no judge run yet" };
   const doc = readScenarios(slug);
-  const byId = new Map(((doc && doc.scenarios) || []).map(s => [s.id, s]));
-  // Only the scenarios as they stand: one removed since the run is not shown.
-  const items = (f.v.scores || []).filter(sc => byId.has(sc.id)).map(sc => {
-    const s = byId.get(sc.id);
-    const all = (sc.evidence || [])
-      .filter(e => IMAGE_RE.test(e.path) && sc.evidenceRun && evidenceKept(slug, sc.evidenceRun, e.path))
-      .sort((a, b) => a.path.localeCompare(b.path, "en", { numeric: true }));
-    // Past the cap, the first steps and the last: the last shows the end
-    // state the judge scored.
-    const abs = p => path.join(sealedDir(slug), `evidence-${sc.evidenceRun}`, ...p.split("/"));
+  const runs = [...(all.history || [])];
+  // lastFull outlives the history's 20; it is older than all of them then.
+  if (all.lastFull && !runs.some(v => v.at === all.lastFull.at)) runs.push(all.lastFull);
+  runs.sort((a, b) => String(b.at || "").localeCompare(String(a.at || "")));
+  const abs = (sc, p) => path.join(sealedDir(slug), `evidence-${sc.evidenceRun}`, ...p.split("/"));
+  const items = [];
+  for (const s of (doc && doc.scenarios) || []) {
+    const sha = scenarioSha(s);
+    let v = null, sc = null;
+    // A carried pass is a copy of an older run's score: its own run is the
+    // one that judged it, further down the list.
+    for (const r of runs) { const x = (r.scores || []).find(y => y.id === s.id && y.sha === sha && judged(y)); if (x) { v = r; sc = x; break; } }
+    if (!sc) { items.push({ id: s.id, title: s.title || s.id, harness: s.harness || "", unjudged: true, passed: false }); continue; }
+    const kept = (sc.evidence || []).filter(e => sc.evidenceRun && evidenceKept(slug, sc.evidenceRun, e.path));
+    const all = kept.filter(e => IMAGE_RE.test(e.path)).sort((a, b) => a.path.localeCompare(b.path, "en", { numeric: true }));
     // The session's video, the first one listed that is still kept; its
     // stills keep their moments in it.
-    const v = (sc.evidence || []).find(e => VIDEO_EXT_RE.test(e.path) && sc.evidenceRun && evidenceKept(slug, sc.evidenceRun, e.path));
+    const vid = kept.find(e => VIDEO_EXT_RE.test(e.path));
     let video = null;
-    if (v) { try { video = { path: v.path, note: v.note || "", abs: abs(v.path), bytes: fs.statSync(abs(v.path)).size }; } catch { video = null; } }
+    if (vid) { try { video = { path: vid.path, note: vid.note || "", abs: abs(sc, vid.path), bytes: fs.statSync(abs(sc, vid.path)).size }; } catch { video = null; } }
     const timed = e => typeof e.at === "number" && video && (!e.video || e.video === video.path);
+    // Past the cap, the first steps and the last: the last shows the end
+    // state the judge scored.
     const shots = (all.length > PROOF_SHOTS ? [...all.slice(0, PROOF_SHOTS - 1), all[all.length - 1]] : all)
-      .map(e => ({ path: e.path, note: e.note || "", abs: abs(e.path), ...(timed(e) ? { at: e.at } : {}) }));
+      .map(e => ({ path: e.path, note: e.note || "", abs: abs(sc, e.path), ...(timed(e) ? { at: e.at } : {}) }));
     // What the judge kept, by kind, for the fold's title: every kept file,
     // not only what the proof uploads.
-    const kept = (sc.evidence || []).filter(e => sc.evidenceRun && evidenceKept(slug, sc.evidenceRun, e.path));
     const kinds = { video: 0, image: 0, log: 0, text: 0 };
     for (const e of kept) kinds[VIDEO_EXT_RE.test(e.path) ? "video" : IMAGE_RE.test(e.path) ? "image" : /\.log$/i.test(e.path) ? "log" : "text"]++;
-    return { id: sc.id, title: s.title || sc.title || sc.id, score: sc.score, ...(Array.isArray(sc.checks) ? { met: sc.met, of: sc.of } : {}), harness: s.harness || "", reason: sc.reason || "", shots, kinds,
+    const logs = kept.filter(e => LOG_RE.test(e.path)).map(e => ({ path: e.path, abs: abs(sc, e.path) }));
+    const passed = passAt(sc, threshold);
+    items.push({ id: s.id, title: s.title || sc.title || s.id, score: sc.score, ...(Array.isArray(sc.checks) ? { met: sc.met, of: sc.of } : {}),
+      harness: s.harness || "", reason: sc.reason || "", shots, kinds, logs,
       // A video listed but no longer kept reads as none kept.
-      video, ...(sc.noVideo || (!video && (sc.evidence || []).some(e => VIDEO_EXT_RE.test(e.path))) ? { noVideo: true } : {}), passed: passAt(sc, threshold) };
-  });
-  return { v: f.v, threshold, items };
+      video, ...(sc.noVideo || (!video && (sc.evidence || []).some(e => VIDEO_EXT_RE.test(e.path))) ? { noVideo: true } : {}), passed,
+      run: { id: verdictStamp(v.at), at: v.at || "", head: v.head || "", model: v.model || "", ...(v.profile ? { profile: v.profile } : {}),
+        // The engine by its commit, never its folder (a home path).
+        ...(v.engine && v.engine.commit ? { engine: `deep-plan ${String(v.engine.commit).slice(0, 8)}${v.engine.dirty ? " with uncommitted edits" : ""}${v.engine.own ? " (the branch's own)" : ""}` } : {}),
+        threshold: v.threshold,
+        // took is the judge's phases with their total in seconds; an older verdict's a number.
+        ...(typeof v.took === "number" ? { took: v.took } : v.took && typeof v.took.total === "number" ? { took: v.took.total } : {}), full: isFull(v), sha, atHead: !!head && v.head === head },
+      ...(passed ? { text: { body: s.body || "", ...(s.expect ? { expect: s.expect } : {}),
+        ...(hasChecks(s) ? { checks: s.checks.map(c => ({ id: c.id, label: c.label, expect: c.expect || "" })) } : {}) } } : {}) });
+  }
+  if (!items.some(x => !x.unjudged)) return { why: "no judge run has scored the scenarios as they read now" };
+  const f = fullPassAt(slug, head, threshold);
+  return { head: head || "", threshold, fullAtHead: f.ok, fullWhy: f.why, items };
 }
 // Each scenario's scores from the newest verdicts that scored its current
 // text, newest first: { id: [0.8, 0.6, 0.95] }. A run with no verdict (no
