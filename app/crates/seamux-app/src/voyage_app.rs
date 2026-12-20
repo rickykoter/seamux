@@ -46,70 +46,252 @@ fn shown(slug: &str) -> Result<Value, String> {
     Ok(v)
 }
 
-/// The voyage's hub page, built as an export would send it.
-fn hub_of(slug: &str) -> Result<(Value, seamux_app::voyage_hub::Hub), String> {
+use seamux_app::voyage_live as live;
+
+/// The voyage's page documents as a sync would build them now.
+fn built(slug: &str) -> Result<(Value, Vec<live::Doc>), String> {
+    // gather keeps only each scenario's pass flag (live::pass_flags_only).
     let v = shown(slug)?;
-    let home = crew_core::py::home().to_string_lossy().trim_end_matches('/').to_string();
-    let real = std::fs::canonicalize(&home).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
-    let hub = seamux_app::voyage_hub::build(&v, &crew_board::scenarios::sealed_dir(), &[&real, &home]);
-    Ok((v, hub))
+    let node = crew_board::act::node().unwrap_or_else(|| "node".into());
+    // Without deep-plan's rows every plan would read 0 of 0 and the sync
+    // would send that as news: fail instead, and the page keeps what it had.
+    let rows = crew_core::plan_rows::rows(&node).map_err(|e| format!("deep-plan's plans could not be read: {e}"))?;
+    let input = live::gather(&v, &rows, &crew_store::voyage::clock());
+    Ok((v, live::docs(&input)))
 }
 
-/// What an export would send, for the ask before it: the item count, each
-/// picture and recording with its size, what stays behind past the caps,
-/// the total, and the page it would update (hub_url) if any. Sends nothing.
+/// What leaves with a publish, as a key the ask carries: the documents'
+/// paths (which rows go), not their text, which moves all day.
+fn publish_key(url: &str, docs: &[live::Doc]) -> String {
+    let mut paths: Vec<String> = docs.iter().map(|d| d.path()).collect();
+    paths.sort();
+    live::Doc { collection: "key".into(), id: "key".into(), data: json!({"url": url, "paths": paths}) }.hash()
+}
+
+/// What a publish would send, for the ask before it: the page it updates
+/// (url, empty for a new page), how many rows of each kind, and the key the
+/// publish must be given back. Sends nothing.
 #[tauri::command]
-pub async fn voyage_export_preview(slug: String) -> Result<Value, String> {
+pub async fn voyage_publish_preview(slug: String) -> Result<Value, String> {
     blocking(move || {
-        let (v, hub) = hub_of(&slug)?;
-        Ok(json!({
-            "title": v["title"], "url": v["hub_url"], "items": hub.items,
-            "media": hub.media.iter().map(|m| json!({
-                "name": m.published.trim_start_matches("media/"), "bytes": m.bytes, "video": m.video,
-            })).collect::<Vec<_>>(),
-            "kept": hub.kept, "recordings": hub.recordings, "bytes": hub.bytes(), "key": hub.key(),
-        }))
+        let (v, docs) = built(&slug)?;
+        let url = v["hub_url"].as_str().unwrap_or("").to_string();
+        let mut kinds: std::collections::BTreeMap<String, u64> = Default::default();
+        for d in docs.iter().filter(|d| d.collection == "rows") {
+            *kinds.entry(d.data["kind"].as_str().unwrap_or("").to_string()).or_default() += 1;
+        }
+        Ok(json!({"title": v["title"], "url": url, "rows": kinds, "key": publish_key(&url, &docs), "keep": v["keep_sync"]}))
     })
     .await
 }
 
-/// Export after the person said yes to the ask whose `key` they saw: write
-/// the hub page to the voyage's hub folder, then publish it with a
-/// background claude -p limited to Artifact and Read, which the guard holds
-/// to that page, its files map and the pictures it names (in place when the
-/// voyage has a URL). Answers once the page has landed, with its URL.
+/// Publish after the person said yes to the ask whose `key` they saw: the
+/// living page, alone, with its database declared (in place when the
+/// voyage has a page, and taking an export's pictures off it), then a sync
+/// that writes every document. A first publish as a living page turns
+/// Keep in sync on. Answers {url, synced, error}: a page that
+/// landed and a first sync that did not still answers the URL.
 #[tauri::command]
-pub async fn voyage_export(slug: String, key: String) -> Result<Value, String> {
+pub async fn voyage_publish(slug: String, key: String) -> Result<Value, String> {
     blocking(move || {
-        let (v, hub) = hub_of(&slug)?;
-        // What leaves is what the ask showed: a voyage that changed since asks again.
-        if hub.key() != key {
-            return Err("the voyage changed since you looked; press Export again to see what would be sent".into());
-        }
-        let dir = crew_store::voyage::hub_dir(&slug);
-        let index = seamux_app::voyage_hub::write(&hub, &dir).map_err(|e| format!("the hub page could not be written: {e}"))?;
+        let (v, docs) = built(&slug)?;
         let url = v["hub_url"].as_str().unwrap_or("").to_string();
         let to = if url.starts_with("https://claude.ai/") { url.clone() } else { String::new() };
-        let prompt = seamux_app::voyage_hub::publish_prompt(&index, hub.media.len(), &to);
-        let dirs = dir.to_string_lossy().into_owned();
-        let ran = run_claude(&prompt, PUBLISH_TOOLS, PUBLISH_TOOLS, &[("VOYAGE_GUARD", "publish"), ("VOYAGE_URL", &to), ("VOYAGE_DIR", &dirs)], PUBLISH_LIMIT, true)
-            .and_then(|answer| seamux_app::voyage_hub::published_url(&answer, &to));
-        let landed = match ran {
-            Ok(u) => u,
-            Err(why) => {
-                let _ = std::fs::remove_file(&index);
-                let _ = std::fs::remove_file(dir.join("files.json"));
-                return Err(format!("not published: {why}"));
-            }
-        };
+        if publish_key(&url, &docs) != key {
+            return Err("the voyage changed since you looked; press Publish again to see what would be sent".into());
+        }
+        let _guard = SYNCING.lock().map_err(|_| "a sync broke; restart the app".to_string())?;
+        let dir = crew_store::voyage::hub_dir(&slug);
+        std::fs::create_dir_all(&dir).map_err(|e| format!("the page could not be written: {e}"))?;
+        let index = dir.join("index.html");
+        std::fs::write(&index, live::PAGE).map_err(|e| format!("the page could not be written: {e}"))?;
+        // An export's map of pictures: the publish takes them off the page.
+        let old: Vec<String> = std::fs::read_to_string(dir.join("files.json"))
+            .ok()
+            .and_then(|t| serde_json::from_str::<serde_json::Map<String, Value>>(&t).ok())
+            .map(|m| m.keys().cloned().collect())
+            .unwrap_or_default();
+        let (tools, env) = live::publish_launch(&to, &dir);
+        let ran = run_claude(&live::publish_prompt(&index, &to, &old), tools, tools, &env_ref(&env), PUBLISH_LIMIT, true)
+            .and_then(|answer| live::published_url(&answer, &to));
+        let landed = ran.map_err(|why| format!("not published: {why}"))?;
+        let _ = std::fs::remove_file(dir.join("files.json"));
+        if landed != url {
+            // A new page holds no documents: the next sync writes them all.
+            let _ = std::fs::remove_file(dir.join("last.json"));
+        }
         crew_store::voyage::published(&slug, &landed).map_err(err)?;
-        Ok(json!({"url": landed, "media": hub.media.len(), "kept": hub.kept.len()}))
+        // A page becoming a living page (a new page, or one moved) keeps
+        // itself in sync from then on; a republish in place leaves the
+        // person's choice as it was.
+        if url.is_empty() || landed != url {
+            crew_store::voyage::keep_sync(&slug, true).map_err(err)?;
+        }
+        let synced = sync_locked(&slug, true);
+        Ok(json!({"url": landed, "synced": synced.is_ok(), "error": synced.err()}))
     })
     .await
 }
 
-/// The tools a publish run has, all of them allowed: the guard holds each.
-const PUBLISH_TOOLS: &str = "Artifact Read";
+/// One sync at a time, app-wide: two would race on the same versions.
+static SYNCING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// The env pairs as run_claude takes them.
+fn env_ref<'a>(env: &'a [(&'static str, String)]) -> Vec<(&'static str, &'a str)> {
+    env.iter().map(|(k, v)| (*k, v.as_str())).collect()
+}
+
+/// Sync a voyage's page now: what changed since the last sync is written
+/// in one guarded run. Answers {written, deleted, summary, failed}; a
+/// failure is kept on the voyage for the tab.
+pub fn sync(slug: &str, force_summary: bool) -> Result<Value, String> {
+    let _guard = SYNCING.lock().map_err(|_| "a sync broke; restart the app".to_string())?;
+    sync_locked(slug, force_summary)
+}
+
+fn sync_locked(slug: &str, force_summary: bool) -> Result<Value, String> {
+    let r = sync_run(slug, force_summary);
+    if let Err(why) = &r {
+        let _ = crew_store::voyage::sync_failed(slug, why);
+    }
+    r
+}
+
+/// What a sync of a voyage starts from: its documents now, the record of
+/// the last sync, the versions the store kept, and what moved.
+struct Prep {
+    v: Value,
+    built: Vec<live::Doc>,
+    url: String,
+    dir: std::path::PathBuf,
+    last: live::Last,
+    versions: std::collections::HashMap<String, i64>,
+    change: live::Change,
+}
+
+fn prepare(slug: &str) -> Result<Prep, String> {
+    let (v, built) = built(slug)?;
+    let url = v["hub_url"].as_str().unwrap_or("").to_string();
+    if !url.starts_with("https://claude.ai/") {
+        return Err("this voyage has no page on claude.ai yet: publish it first".into());
+    }
+    let dir = crew_store::voyage::hub_dir(slug);
+    let last = live::Last::read(&dir);
+    let stored = crew_store::voyage::docs(slug).map_err(err)?;
+    let hashes: std::collections::HashMap<String, String> = stored.iter().map(|d| (d.path.clone(), d.hash.clone())).collect();
+    let versions: std::collections::HashMap<String, i64> = stored.iter().map(|d| (d.path.clone(), d.version)).collect();
+    let change = live::compare(&last.docs, &hashes, &built);
+    Ok(Prep { v, built, url, dir, last, versions, change })
+}
+
+/// What a sync would send now, without sending it, for the scheduler:
+/// None when the page is up to date, else a fingerprint of the change (a
+/// new one means it moved again) and whether it should go now.
+pub fn pending(slug: &str) -> Result<Option<(String, bool)>, String> {
+    let p = prepare(slug)?;
+    if p.change.write.is_empty() && p.change.delete.is_empty() {
+        return Ok(None);
+    }
+    let mut parts: Vec<String> = p.change.write.iter().map(|d| format!("{}={}", d.path(), d.hash())).collect();
+    parts.extend(p.change.delete.iter().map(|d| format!("-{d}")));
+    let print = live::Doc { collection: "c".into(), id: "c".into(), data: json!(parts) }.hash();
+    Ok(Some((print, p.change.now)))
+}
+
+fn sync_run(slug: &str, force_summary: bool) -> Result<Value, String> {
+    let Prep { v, built, url, dir, mut last, versions, change } = prepare(slug)?;
+    let at = crew_store::voyage::clock();
+    let mut activity = last.activity.clone();
+    for l in change.lines.iter().rev() {
+        activity.insert(0, (at.clone(), l.clone()));
+    }
+    activity.truncate(live::ACTIVITY_MAX);
+    let act = (!change.lines.is_empty()).then(|| live::activity_doc(&activity));
+    let plan = live::plan(&change, &built, &versions, act, force_summary);
+    if plan.writes.is_empty() && plan.deletes.is_empty() {
+        return Ok(json!({"written": 0, "deleted": 0, "summary": false, "failed": []}));
+    }
+    live::write_sync(&dir, &url, &plan, &last.summary).map_err(|e| format!("the sync's files could not be written: {e}"))?;
+    let counts = built.iter().find(|d| d.path() == "meta/page").map(|d| d.data["counts"].clone()).unwrap_or(Value::Null);
+    let prompt = live::sync_prompt(&url, &dir, &plan, v["title"].as_str().unwrap_or(""), &change.lines, &counts);
+    let (tools, env) = live::sync_launch(&url, &dir);
+    // A minute more for each batch past the first.
+    let batches = (plan.writes.len() + plan.deletes.len()).div_ceil(live::BATCH) as u64;
+    let limit = RUN_LIMIT + std::time::Duration::from_secs(60 * batches.saturating_sub(1));
+    let answer = run_claude(&prompt, tools, tools, &env_ref(&env), limit, true)?;
+    let got = live::parse_synced(&answer)?;
+    // What landed: a write the run gave a version for, a listed delete it named.
+    let written: Vec<crew_store::voyage::Doc> = plan
+        .writes
+        .iter()
+        .filter_map(|(d, _, _)| got.versions.get(&d.path()).map(|n| crew_store::voyage::Doc { path: d.path(), hash: d.hash(), version: *n }))
+        .collect();
+    let deleted: Vec<String> = plan.deletes.iter().map(|(p, _)| p.clone()).filter(|p| got.deleted.contains(p)).collect();
+    let summary = plan.summary && !got.summary.is_empty();
+    crew_store::voyage::synced(slug, &written, &deleted, summary).map_err(err)?;
+    // The record of what the page holds: a write that did not land keeps
+    // its old data, so the next sync tells its move again.
+    let landed: std::collections::HashSet<String> = written.iter().map(|d| d.path.clone()).collect();
+    for (d, _, _) in &plan.writes {
+        if landed.contains(&d.path()) {
+            last.docs.insert(d.path(), d.data.clone());
+        }
+    }
+    for p in &deleted {
+        last.docs.remove(p);
+    }
+    if summary {
+        last.summary = got.summary.clone();
+    }
+    if landed.contains("meta/activity") {
+        last.activity = activity;
+        // Rows the cap left for the next run: their move is already in the
+        // activity that landed, so the record takes their new state now and
+        // the next run sends them without telling it twice.
+        let sent: std::collections::HashSet<String> = plan.writes.iter().map(|(d, _, _)| d.path()).collect();
+        for d in change.write.iter().filter(|d| !sent.contains(&d.path())) {
+            last.docs.insert(d.path(), d.data.clone());
+        }
+        let gone: std::collections::HashSet<String> = plan.deletes.iter().map(|(p, _)| p.clone()).collect();
+        for p in change.delete.iter().filter(|p| !gone.contains(*p)) {
+            last.docs.remove(p);
+        }
+    }
+    let _ = last.write(&dir);
+    let missing: Vec<String> = plan.writes.iter().map(|(d, _, _)| d.path()).filter(|p| !landed.contains(p)).chain(plan.deletes.iter().map(|(p, _)| p.clone()).filter(|p| !deleted.contains(p))).collect();
+    if !missing.is_empty() {
+        let why = got.failed.first().map(|(p, w)| format!("{p}: {w}")).unwrap_or_else(|| format!("{} not written", missing.join(", ")));
+        let why = format!("{} of {} writes did not land ({why})", missing.len(), plan.writes.len() + plan.deletes.len());
+        let _ = crew_store::voyage::sync_failed(slug, &why);
+        return Ok(json!({"written": written.len(), "deleted": deleted.len(), "summary": summary, "failed": missing, "error": why}));
+    }
+    Ok(json!({"written": written.len(), "deleted": deleted.len(), "summary": summary, "failed": []}))
+}
+
+/// Sync the voyage's page now, from the tab's Sync now.
+#[tauri::command]
+pub async fn voyage_sync_now(slug: String) -> Result<Value, String> {
+    blocking(move || {
+        let r = sync(&slug, false);
+        // The scheduler learns the page is up to date, or tries again later.
+        crate::voyage_sync::poke();
+        r
+    })
+    .await
+}
+
+/// Turn Keep in sync on or off for a voyage; answers the voyage.
+#[tauri::command]
+pub async fn voyage_keep_sync(slug: String, on: bool) -> Result<Value, String> {
+    blocking(move || {
+        let v = crew_store::voyage::keep_sync(&slug, on).map_err(err)?;
+        if on {
+            crate::voyage_sync::poke();
+        }
+        Ok(v.to_json())
+    })
+    .await
+}
 
 fn err(e: crew_store::voyage::Refused) -> String {
     e.to_string()
@@ -228,8 +410,8 @@ pub async fn voyage_threads(slug: String) -> Result<Value, String> {
 
 /// How long a pull or reply run of claude may take before it is stopped.
 const RUN_LIMIT: std::time::Duration = std::time::Duration::from_secs(240);
-/// How long a publish may take: it reads every picture before it sends.
-const PUBLISH_LIMIT: std::time::Duration = std::time::Duration::from_secs(900);
+/// How long a publish may take.
+const PUBLISH_LIMIT: std::time::Duration = std::time::Duration::from_secs(600);
 
 /// A pull or reply: claude -p limited to the comment tool.
 fn run_guarded(prompt: &str, env: &[(&str, &str)]) -> Result<String, String> {
@@ -296,7 +478,7 @@ pub async fn voyage_pull(slug: String) -> Result<Value, String> {
     blocking(move || {
         let v = crew_store::voyage::show(&slug, false).map_err(err)?.voyage;
         if !v.hub_url.starts_with("https://claude.ai/") {
-            return Err("this voyage has no page on claude.ai yet: export it first".into());
+            return Err("this voyage has no page on claude.ai yet: publish it first".into());
         }
         let answer = run_guarded(&seamux_app::voyage_comments::pull_prompt(&v.hub_url), &[("VOYAGE_GUARD", "read"), ("VOYAGE_URL", &v.hub_url)])?;
         let pulled = seamux_app::voyage_comments::parse_pulled(&answer)?;

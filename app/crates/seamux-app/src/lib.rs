@@ -23,7 +23,8 @@ pub mod tmux_feed;
 pub mod tuck;
 pub mod views;
 // A voyage's hub page for claude.ai (plan voyages).
-pub mod voyage_hub;
 // Comments on that page, pulled and answered through a guarded claude run.
 pub mod voyage_comments;
+// The voyage's living page: its database documents and what moved (plan voyage-living-page).
+pub mod voyage_live;
 pub mod wall;

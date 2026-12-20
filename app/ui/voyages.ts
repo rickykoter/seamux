@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { say } from "./tuck";
 import {
   ago, addSaid, recent, addsLine, descLine, failingLine, fedCounts, feedLabel, itemMeta, KIND_WORD, mediaLine, pick, pills,
-  sections, verdictLine, findVoyage, exportAsk, exportLine, mediaByPlan, feedLine, blockedNote, pullLine, wantsPull, pulledSaid, replyBlocked, threadTags, type ExportPreview, type Thread, type Item, type Listed, type SectionId, type Shown,
+  sections, verdictLine, findVoyage, publishAsk, livingLine, keepLine, syncedSaid, feedLine, blockedNote, pullLine, wantsPull, pulledSaid, replyBlocked, threadTags, type PublishPreview, type Thread, type Item, type Listed, type SectionId, type Shown,
 } from "./voyages_model";
 
 // The Voyages tab (⌘2): named groups of what sessions made, across sessions
@@ -271,12 +271,14 @@ export class VoyagesView {
   private failed = "";
   /** The list has been read once (or failed): an empty rail is then the answer, not a wait. */
   private loaded = false;
-  /** An export asked about and not yet answered: what it would send. */
-  private ask: { slug: string; p: ExportPreview } | null = null;
+  /** A publish asked about and not yet answered: what it would send. */
+  private ask: { slug: string; p: PublishPreview } | null = null;
   /** The slug a publish runs for, "" when none. */
   private sending = "";
-  /** The export preview is being read: the button says so and waits. */
+  /** The publish preview is being read: the button says so and waits. */
   private previewing = false;
+  /** The slug a Sync now runs for, "" when none. */
+  private syncing = "";
   /** The last pull's failure, kept in Came back until the next pull. */
   private pullErr: { slug: string; text: string } | null = null;
   /** The open voyage's threads from its page, as last read. */
@@ -284,7 +286,7 @@ export class VoyagesView {
   /** A pull running (by its voyage), and the voyages pulled on their own once this run. */
   private pulling: string | null = null;
   private autoPulled = new Set<string>();
-  /** The last export's failure, kept in its box until the next try. */
+  /** The last publish's failure, kept in its box until the next try. */
   private exportErr: { slug: string; text: string } | null = null;
   /** A read other than the timer's asked since the last draw. */
   private full = false;
@@ -720,7 +722,7 @@ export class VoyagesView {
     }
     const adds = addsLine(v.items);
     if (adds) feeds.append(h("p", "vy-quiet", adds));
-    this.side.replaceChildren(feeds, this.exportBox(v));
+    this.side.replaceChildren(feeds, this.livingBox(v));
     if (v.hub_url) this.side.append(this.cameBack(v));
   }
 
@@ -888,67 +890,53 @@ export class VoyagesView {
     }
   }
 
-  /** The Export box: where the voyage stands, and the ask before anything
-   *  leaves. Nothing is sent until the person presses Send in the ask. */
-  private exportBox(v: Shown): HTMLElement {
+  /** The Living page box: where the page stands, Keep in sync, Sync now,
+   *  and the ask before a publish. Nothing leaves until the person presses
+   *  Send in the ask, or turns Keep in sync on, or presses Sync now. */
+  private livingBox(v: Shown): HTMLElement {
     const ex = h("section", "vy-box vy-export");
-    ex.setAttribute("aria-label", "Export");
-    ex.append(h("h3", "", "Export"), h("p", "vy-quiet", this.sending === v.slug ? "Publishing: Claude is looking at each screenshot, then sending the page." : exportLine(v, Date.now())));
-    // The last export's failure stays until the next try, as the run said it.
+    ex.setAttribute("aria-label", "Living page");
+    const busy = this.sending === v.slug ? "Publishing: Claude sends the page, then writes its rows." : this.syncing === v.slug ? "Syncing: Claude writes what changed." : "";
+    ex.append(h("h3", "", "Living page"), h("p", "vy-quiet", busy || livingLine(v, Date.now())));
+    // A publish's failure stays until the next try; a sync's stays on the voyage until one lands.
     if (this.exportErr?.slug === v.slug) ex.append(h("p", "vy-bad", sentence(this.exportErr.text)));
+    else if (v.hub_url && v.sync_error) ex.append(h("p", "vy-bad", `Last sync failed: ${sentence(v.sync_error)}`));
     if (v.hub_url) {
+      const row = h("div", "vy-form-bar");
       const o = btn("vy-btn", "Open the page", () => void invoke("open_url", { url: v.hub_url }).catch((e) => say(String(e), undefined, true)), v.hub_url);
       o.dataset.fk = "x:open";
-      ex.append(o);
+      const sync = btn("vy-btn", this.syncing === v.slug ? "Syncing…" : "Sync now", () => void this.syncNow(v.slug), "write what changed to the page now");
+      sync.dataset.fk = "x:sync";
+      sync.disabled = !!this.syncing || !!this.sending;
+      row.append(o, sync);
+      ex.append(row);
+      const keep = h("label", "vy-keep");
+      const box = document.createElement("input");
+      box.type = "checkbox";
+      box.setAttribute("role", "switch");
+      box.checked = !!v.keep_sync;
+      box.dataset.fk = "x:keep";
+      box.addEventListener("change", () => void this.keepSync(v.slug, box.checked));
+      keep.append(box, h("span", "", "Keep in sync"));
+      ex.append(keep, h("p", "vy-quiet vy-keep-note", keepLine(!!v.keep_sync)));
     }
     const ask = this.ask?.slug === v.slug ? this.ask.p : null;
     if (!ask) {
-      const b = btn("vy-btn", this.sending === v.slug ? "Publishing…" : this.previewing ? "Reading what goes…" : v.hub_url ? "Export again…" : "Export to claude.ai…", () => void this.askExport(v.slug), "see what would be sent before anything leaves");
+      const b = btn("vy-btn", this.sending === v.slug ? "Publishing…" : this.previewing ? "Reading what goes…" : v.hub_url ? "Publish again…" : "Publish to claude.ai…", () => void this.askPublish(v.slug), "see what would be sent before anything leaves");
       b.dataset.fk = "x:ask";
-      b.disabled = !!this.sending || this.previewing;
+      b.disabled = !!this.sending || this.previewing || !!this.syncing;
       ex.append(b);
       return ex;
     }
-    const a = exportAsk(ask);
+    const a = publishAsk(ask);
     const box = h("div", "vy-ask");
     box.setAttribute("role", "group");
-    box.setAttribute("aria-label", "Send this voyage to claude.ai?");
-    box.append(h("h4", "", "Send to claude.ai?"), h("p", "", a.lead), h("p", "", a.going));
-    if (ask.media.length) {
-      const ul = h("ul", "vy-ask-list");
-      let shown = 0, total = 0;
-      for (const g of mediaByPlan(ask.media, v.items)) {
-        total += g.rows.length;
-        if (shown >= 8) continue;
-        ul.append(h("li", "vy-ask-g", g.plan));
-        for (const r of g.rows) {
-          if (shown >= 8) break;
-          const li = h("li");
-          const n = h("span", "vy-ask-n", r.sc);
-          n.title = `${g.plan} ${r.sc}`;
-          li.append(n, h("span", "vy-ask-c", r.count));
-          ul.append(li);
-          shown++;
-        }
-      }
-      if (total > shown) ul.append(h("li", "vy-quiet", `and ${total - shown} more scenarios`));
-      box.append(ul);
-    }
-    if (a.kept) {
-      box.append(h("p", "", a.kept));
-      // The line above says what stays and why; each file is one click away.
-      const more = h("details", "vy-kept");
-      more.append(h("summary", "", ask.kept.length === 1 ? "Which file" : `Which ${ask.kept.length} files`));
-      const ul = h("ul", "vy-ask-list");
-      for (const k of ask.kept) ul.append(h("li", "vy-quiet", k));
-      more.append(ul);
-      box.append(more);
-    }
-    box.append(h("p", "vy-quiet", a.after));
+    box.setAttribute("aria-label", "Publish this voyage to claude.ai?");
+    box.append(h("h4", "", "Publish to claude.ai?"), h("p", "", a.lead), h("p", "", a.going), h("p", "", a.stays), h("p", "vy-quiet", a.after));
     const bar = h("div", "vy-form-bar");
-    const send = btn("vy-btn vy-pri", "Send to claude.ai", () => void this.sendExport(v.slug, ask.key));
+    const send = btn("vy-btn vy-pri", "Send to claude.ai", () => void this.sendPublish(v.slug, ask.key));
     send.dataset.fk = "x:send";
-    const cancel = btn("vy-btn", "Cancel", () => this.cancelExport());
+    const cancel = btn("vy-btn", "Cancel", () => this.cancelPublish());
     cancel.dataset.fk = "x:cancel";
     bar.append(send, cancel);
     box.append(bar);
@@ -956,19 +944,19 @@ export class VoyagesView {
       if (e.key !== "Escape") return;
       e.preventDefault();
       e.stopPropagation();
-      this.cancelExport();
+      this.cancelPublish();
     });
     ex.append(box);
     return ex;
   }
 
-  /** Read what an export would send and ask about it; Cancel takes focus. */
-  private async askExport(slug: string): Promise<void> {
+  /** Read what a publish would send and ask about it; Cancel takes focus. */
+  private async askPublish(slug: string): Promise<void> {
     if (this.previewing) return;
     this.previewing = true;
     if (this.shownV) this.drawSide(this.shownV);
     try {
-      const p = await invoke<ExportPreview>("voyage_export_preview", { slug });
+      const p = await invoke<PublishPreview>("voyage_publish_preview", { slug });
       if (this.slug !== slug || !this.shownV) return;
       this.ask = { slug, p };
       this.exportErr = null;
@@ -990,28 +978,61 @@ export class VoyagesView {
     }
   }
 
-  private cancelExport(): void {
+  private cancelPublish(): void {
     this.ask = null;
     if (this.shownV) this.drawSide(this.shownV);
     this.refocus("x:ask");
   }
 
-  /** The person said Send: the page is written and a terminal publishes it. */
-  private async sendExport(slug: string, key: string): Promise<void> {
+  /** The person said Send: the page is published, then its rows written. */
+  private async sendPublish(slug: string, key: string): Promise<void> {
     this.ask = null;
     this.sending = slug;
     if (this.shownV) this.drawSide(this.shownV);
     this.refocus("x:ask");
     try {
-      // A background claude -p publishes; this answers once the page landed.
-      const r = await invoke<{ url: string }>("voyage_export", { slug, key });
-      say("Published to claude.ai", { label: "Open", run: () => void invoke("open_url", { url: r.url }).catch((e) => say(String(e), undefined, true)) });
+      // Background claude -p runs publish, then sync; this answers once both are done.
+      const r = await invoke<{ url: string; synced: boolean; error?: string | null }>("voyage_publish", { slug, key });
+      const open = { label: "Open", run: () => void invoke("open_url", { url: r.url }).catch((e) => say(String(e), undefined, true)) };
+      if (r.synced) say("Published to claude.ai", open);
+      else say(`Published, but its rows did not sync: ${sentence(r.error || "")}`, open, true);
     } catch (e) {
       this.exportErr = { slug, text: String(e) };
       say(sentence(String(e)), undefined, true);
     } finally {
       this.sending = "";
       await this.read();
+    }
+  }
+
+  /** Sync now: what changed goes to the page in one guarded run. */
+  private async syncNow(slug: string): Promise<void> {
+    if (this.syncing) return;
+    this.syncing = slug;
+    this.exportErr = null;
+    if (this.shownV) this.drawSide(this.shownV);
+    try {
+      const r = await invoke<{ written: number; deleted: number; error?: string | null }>("voyage_sync_now", { slug });
+      say(syncedSaid(r), undefined, !!r.error);
+    } catch (e) {
+      say(`Not synced: ${sentence(String(e))}`, undefined, true);
+    } finally {
+      this.syncing = "";
+      await this.read();
+      if (this.slug === slug) this.refocus("x:sync");
+    }
+  }
+
+  /** Keep in sync on or off; on syncs what changed soon after. */
+  private async keepSync(slug: string, on: boolean): Promise<void> {
+    try {
+      await invoke("voyage_keep_sync", { slug, on });
+      say(on ? "Keeping the page in sync" : "Keep in sync is off");
+    } catch (e) {
+      say(String(e), undefined, true);
+    } finally {
+      await this.read();
+      if (this.slug === slug) this.refocus("x:keep");
     }
   }
 

@@ -8,7 +8,7 @@ use rusqlite::{Connection, OptionalExtension};
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::time::Duration;
 
-pub const VERSION: i64 = 6;
+pub const VERSION: i64 = 7;
 
 pub const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS artifacts(
@@ -49,7 +49,9 @@ CREATE TABLE IF NOT EXISTS voyages(
   slug TEXT NOT NULL UNIQUE, title TEXT NOT NULL,
   about TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL DEFAULT '',
-  hub_url TEXT NOT NULL DEFAULT '', exported_at TEXT, pulled_at TEXT);
+  hub_url TEXT NOT NULL DEFAULT '', exported_at TEXT, pulled_at TEXT,
+  keep_sync INTEGER NOT NULL DEFAULT 0, synced_at TEXT,
+  sync_error TEXT NOT NULL DEFAULT '', summary_at TEXT);
 CREATE TABLE IF NOT EXISTS voyage_feeds(
   id INTEGER PRIMARY KEY,
   voyage_id INTEGER NOT NULL REFERENCES voyages(id) ON DELETE CASCADE,
@@ -75,6 +77,11 @@ CREATE TABLE IF NOT EXISTS voyage_threads(
   reply TEXT NOT NULL DEFAULT '', reply_sent_at TEXT,
   activated INTEGER NOT NULL DEFAULT 0, resolved INTEGER NOT NULL DEFAULT 0,
   UNIQUE(voyage_id, comment_id));
+CREATE TABLE IF NOT EXISTS voyage_docs(
+  voyage_id INTEGER NOT NULL REFERENCES voyages(id) ON DELETE CASCADE,
+  path TEXT NOT NULL, hash TEXT NOT NULL DEFAULT '',
+  version INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY(voyage_id, path));
 ";
 
 /// The row columns an upsert writes, in the Python's FIELDS order, then
@@ -189,6 +196,10 @@ fn version(db: &Connection) -> i64 {
 ///    (transcripts, origins.json, or chart.json session), never every chart in
 ///    a shared room folder. Old chart rows and cursors are dropped so the next
 ///    index rebuilds them from transcripts and origins.
+/// 7  a voyage's living page: whether it keeps in sync, when it last synced
+///    or failed, when Claude last wrote its summary (four columns on
+///    voyages), and voyage_docs, each page document's hash and version as
+///    the last sync left it. Only added columns and a new table.
 pub fn migrate(db: &Connection) -> Result<()> {
     if version(db) >= VERSION {
         return Ok(());
@@ -211,6 +222,18 @@ pub fn migrate(db: &Connection) -> Result<()> {
             ] {
                 if !has_column(db, table, col)? {
                     db.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {col} {ty}"))?;
+                }
+            }
+        }
+        if (1..7).contains(&have) {
+            for (col, ty) in [
+                ("keep_sync", "INTEGER NOT NULL DEFAULT 0"),
+                ("synced_at", "TEXT"),
+                ("sync_error", "TEXT NOT NULL DEFAULT ''"),
+                ("summary_at", "TEXT"),
+            ] {
+                if !has_column(db, "voyages", col)? {
+                    db.execute_batch(&format!("ALTER TABLE voyages ADD COLUMN {col} {ty}"))?;
                 }
             }
         }

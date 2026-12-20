@@ -3169,6 +3169,7 @@ const handlers = {
     return [...voyages.values()].map((v) => {
       voySync(v);
       return { slug: v.slug, title: v.title, about: v.about, created_at: v.created_at, updated_at: v.updated_at, hub_url: v.hub_url, exported_at: v.exported_at,
+        keep_sync: !!v.keep_sync, synced_at: v.synced_at ?? null, sync_error: v.sync_error ?? "",
         items: v.items.filter((i) => !i.removed_at).length, feeds: v.feeds.filter((f) => !f.stopped_at).length };
     }).sort((a, b) => (a.updated_at < b.updated_at ? 1 : a.updated_at > b.updated_at ? -1 : 0));
   },
@@ -3267,31 +3268,57 @@ const handlers = {
     voyages.delete(slug);
     return null;
   },
-  // voyage_app.rs voyage_export_preview: what an export would send, from
-  // each plan's kept shots (a demo size for each). Recordings stay behind:
-  // Claude publishes only what it has looked at, and it can't watch video.
-  voyage_export_preview: ({ slug }) => {
+  // voyage_app.rs voyage_publish_preview: the living page's rows by kind
+  // (a plan, an open or settled decision, a review, a page, and a plan's
+  // quiz questions), and the key Send passes back.
+  voyage_publish_preview: ({ slug }) => {
     const v = voyShow(voyNeed(slug));
-    const media = [];
-    const kept = [];
-    for (const it of v.items.filter((i) => i.kind === "plan")) {
-      for (const sc of it.scenarios?.items ?? []) {
-        for (let n = 1; n <= sc.shots; n++) media.push({ name: `${it.locator}/${sc.id}/shots/${n}.png`, bytes: 180_000 + n * 9_000, video: false });
-        if (sc.video) kept.push(`${it.locator} ${sc.id}: walkthrough.webm (2.3 MB), a recording, kept on the owner's machine`);
-      }
+    const rows = {};
+    const add = (k, n = 1) => { if (n) rows[k] = (rows[k] ?? 0) + n; };
+    for (const it of v.items.filter((i) => !i.removed_at)) {
+      if (it.kind === "plan") add("plan");
+      else if (it.kind === "chart") add(it.chart?.chosen ? "settled" : "decision");
+      else if (it.kind === "review") add("review");
+      else add("page");
     }
-    return { title: v.title, url: v.hub_url, items: v.items.length, media, kept, recordings: kept.length, bytes: media.reduce((n, m) => n + m.bytes, 46_000), key: `${slug}:${v.items.length}:${media.length}` };
+    const key = `${slug}:${Object.entries(rows).map(([k, n]) => `${k}${n}`).join(",")}`;
+    return { title: v.title, url: v.hub_url, rows, key, keep: !!v.keep_sync };
   },
-  // voyage_export: the page written and a background claude -p publishing
-  // it; the command answers once the page has landed, with its URL.
-  voyage_export: async ({ slug, key }) => {
+  // voyage_publish: a background claude -p publishes the page, then a sync
+  // writes its rows; answers once both are done.
+  voyage_publish: async ({ slug, key }) => {
     const v = voyNeed(slug);
-    const sh = voyShow(v);
-    if (key !== `${slug}:${sh.items.length}:${handlers.voyage_export_preview({ slug }).media.length}`) throw "the voyage changed since you looked; press Export again to see what would be sent";
+    if (key !== handlers.voyage_publish_preview({ slug }).key) throw "the voyage changed since you looked; press Publish again to see what would be sent";
     await new Promise((r) => setTimeout(r, 2500));
+    const first = !v.hub_url;
     v.hub_url ||= `https://claude.ai/artifact/demo-${slug}`;
     v.exported_at = iso(Date.now());
-    return { url: v.hub_url, media: handlers.voyage_export_preview({ slug }).media.length, kept: 0 };
+    // A first publish as a living page keeps itself in sync (voyage_app.rs).
+    if (first) v.keep_sync = true;
+    v.synced_at = iso(Date.now());
+    v.sync_error = "";
+    return { url: v.hub_url, synced: true, error: null };
+  },
+  // voyage_sync_now: what changed goes to the page; the demo has nothing new.
+  voyage_sync_now: async ({ slug }) => {
+    const v = voyNeed(slug);
+    if (!v.hub_url) throw "this voyage has no page on claude.ai yet: publish it first";
+    await new Promise((r) => setTimeout(r, 1200));
+    v.synced_at = iso(Date.now());
+    v.sync_error = "";
+    return { written: 0, deleted: 0, summary: false, failed: [] };
+  },
+  // newws_app.rs workspace_rename: the demo keeps no workspace titles, so
+  // it answers the clean name as the app does and changes nothing.
+  workspace_rename: ({ title }) => {
+    const clean = String(title ?? "").trim();
+    if (!clean) throw "workspace name cannot be empty";
+    return clean;
+  },
+  voyage_keep_sync: ({ slug, on }) => {
+    const v = voyNeed(slug);
+    v.keep_sync = !!on;
+    return { slug: v.slug, title: v.title, keep_sync: v.keep_sync };
   },
   // Comments on the hub page (voyage_app.rs voyage_pull, through a guarded
   // claude run): two threads come back at the first pull, one sent to
@@ -3299,7 +3326,7 @@ const handlers = {
   voyage_threads: ({ slug }) => (voyThreads.get(slug) ?? []).map((t) => ({ ...t, comments: t.comments.map((c) => ({ ...c })) })),
   voyage_pull: ({ slug }) => {
     const v = voyNeed(slug);
-    if (!v.hub_url) throw "this voyage has no page on claude.ai yet: export it first";
+    if (!v.hub_url) throw "this voyage has no page on claude.ai yet: publish it first";
     const had = voyThreads.get(slug);
     const at = iso(Date.now());
     let fresh = 0;

@@ -2,7 +2,7 @@
 //! XDG_CACHE_HOME point into a temp dir, never the person's store): hand
 //! adds and removes, feeds that never bring a removed item back, snapshots
 //! that outlive their row, the kinds a voyage refuses, the CLI's verbs, and
-//! the v3 to v4 and v4 to v5 migrations.
+//! the v3 to v4, v4 to v5 and v6 to v7 migrations, and the guard's modes.
 //!
 //! The store reads its paths from the environment, which is process-wide,
 //! so every test holds ENV for its whole run.
@@ -401,8 +401,10 @@ fn an_export_finds_its_url_through_the_index_and_drops_its_local_page() {
     assert_eq!(voyage::show("hub", false).unwrap().voyage.hub_url, "https://claude.ai/artifact/old");
     assert!(index.is_file(), "a publish from before this export leaves the page");
     // This export's publish lands: its URL, and the local page goes.
+    voyage::synced("hub", &[voyage::Doc { path: "rows/plan-a".into(), hash: "h".into(), version: 3 }], &[], false).unwrap();
     f.write(vec![row(&p, "https://claude.ai/artifact/new", &at)]);
     assert_eq!(voyage::show("hub", false).unwrap().voyage.hub_url, "https://claude.ai/artifact/new");
+    assert!(voyage::docs("hub").unwrap().is_empty(), "the index moving the voyage to a new page drops the old page's versions");
     assert!(!index.exists(), "the page with scenario text is not kept once published");
     // Exported again, published in place: the same row, its first created_at kept,
     // its updated_at moved. The page written for this export still goes.
@@ -504,39 +506,176 @@ fn the_guard_lets_through_only_what_the_run_is_for() {
 }
 
 #[test]
-fn a_publish_run_reads_and_publishes_only_the_hub_page() {
+fn a_publish_run_publishes_the_living_page_alone() {
     let d = std::env::temp_dir().join(format!("vy-guard-{}", std::process::id()));
     std::fs::create_dir_all(&d).unwrap();
-    let shot = d.join("shot.png").to_string_lossy().into_owned();
-    std::fs::write(d.join("files.json"), json!({"media/p/s4/1.png": shot}).to_string()).unwrap();
     let dir = d.to_string_lossy().into_owned();
     let index = d.join("index.html").to_string_lossy().into_owned();
-    let map = d.join("files.json").to_string_lossy().into_owned();
     let call = |tool: &str, input: Value| json!({"tool_name": tool, "tool_input": input});
     let g = |c: &Value, url: &str| voyage::guard(c, "publish", url, "", "", &dir);
-    for f in [&index, &map, &shot] {
-        assert!(g(&call("Read", json!({"file_path": f})), "").is_ok(), "{f}");
-    }
+    let caps = voyage::page_capabilities();
+    assert!(g(&call("Read", json!({"file_path": index})), "").is_ok());
+    assert!(g(&call("Read", json!({"file_path": d.join("files.json").to_string_lossy()})), "").is_err(), "no files map any more");
     assert!(g(&call("Read", json!({"file_path": "/etc/passwd"})), "").is_err());
     assert!(g(&call("ToolSearch", json!({"query": "select:Artifact"})), "").is_ok());
     assert!(g(&call("ToolSearch", json!({"query": "select:Bash"})), "").is_err());
-    let publish = call("Artifact", json!({"action": "publish", "file_path": index, "files": {"media/p/s4/1.png": shot}}));
+    let publish = call("Artifact", json!({"action": "publish", "file_path": index, "capabilities": caps}));
     assert!(g(&publish, "").is_ok(), "a first publish makes a new page");
-    let bare = call("Artifact", json!({"file_path": index, "icon": "test", "files": {"media/p/s4/1.png": shot}}));
-    assert!(g(&bare, "").is_ok(), "no action is a publish, the tool's default (seen live)");
+    let bare = call("Artifact", json!({"file_path": index, "icon": "map", "capabilities": caps, "contract": "latest"}));
+    assert!(g(&bare, "").is_ok(), "no action is a publish, the tool's default");
     assert!(g(&publish, "https://claude.ai/artifact/abc").is_err(), "a voyage with a page updates it");
-    let update = call("Artifact", json!({"action": "publish", "file_path": index, "url": "https://claude.ai/artifact/abc"}));
+    let update = call("Artifact", json!({"action": "publish", "file_path": index, "url": "https://claude.ai/artifact/abc", "capabilities": caps}));
     assert!(g(&update, "https://claude.ai/artifact/abc").is_ok());
-    assert!(g(&call("Artifact", json!({"action": "publish", "file_path": index, "url": "https://claude.ai/artifact/other"})), "https://claude.ai/artifact/abc").is_err());
-    assert!(g(&call("Artifact", json!({"action": "publish", "file_path": index, "files": {"x.png": "/Users/me/secret.png"}})), "").is_err(), "only the map's files");
-    assert!(g(&call("Artifact", json!({"action": "publish", "file_path": map})), "").is_err(), "only the hub page");
+    assert!(g(&call("Artifact", json!({"action": "publish", "file_path": index, "url": "https://claude.ai/artifact/other", "capabilities": caps})), "https://claude.ai/artifact/abc").is_err());
+    assert!(g(&call("Artifact", json!({"action": "publish", "file_path": index, "capabilities": caps, "files": {"x.png": "/Users/me/secret.png"}})), "").is_err(), "the page goes alone");
+    assert!(g(&call("Artifact", json!({"action": "publish", "file_path": index})), "").is_err(), "the page declares its database");
+    let open = json!({"db": {"rules": [{"path": "rows", "read": "view", "write": "interact"}]}});
+    assert!(g(&call("Artifact", json!({"action": "publish", "file_path": index, "capabilities": open})), "").is_err(), "only the app's declaration");
+    let mcp = json!({"db": caps["db"], "mcp": {"servers": []}});
+    assert!(g(&call("Artifact", json!({"action": "publish", "file_path": index, "capabilities": mcp})), "").is_err());
+    assert!(g(&call("Artifact", json!({"action": "publish", "file_path": d.join("other.html").to_string_lossy(), "capabilities": caps})), "").is_err(), "only the page");
     assert!(g(&call("Artifact", json!({"action": "delete", "url": "https://claude.ai/artifact/abc"})), "https://claude.ai/artifact/abc").is_err());
-    assert!(g(&call("Artifact", json!({"action": "publish", "file_path": index, "asset": true})), "").is_err());
-    assert!(g(&call("Artifact", json!({"action": "publish", "file_path": index, "force": true})), "").is_err(), "only the parameters a publish needs");
-    assert!(g(&call("Artifact", json!({"file_path": index, "title": "T", "description": "d", "label": "l"})), "").is_ok());
+    assert!(g(&call("Artifact", json!({"action": "write_db", "url": "https://claude.ai/artifact/abc"})), "https://claude.ai/artifact/abc").is_err(), "a publish writes no rows");
+    assert!(g(&call("Artifact", json!({"action": "publish", "file_path": index, "capabilities": caps, "force": true})), "").is_err());
     assert!(g(&call("ArtifactComments", json!({"action": "read"})), "").is_err());
     assert!(voyage::guard(&call("Read", json!({"file_path": index})), "publish", "", "", "", "").is_err(), "no folder, nothing runs");
     std::fs::remove_dir_all(&d).ok();
+}
+
+#[test]
+fn a_sync_run_writes_only_what_the_app_listed() {
+    let d = std::env::temp_dir().join(format!("vy-sync-{}", std::process::id()));
+    std::fs::create_dir_all(d.join("docs")).unwrap();
+    let dir = d.to_string_lossy().into_owned();
+    let url = "https://claude.ai/artifact/abc";
+    let f = |n: &str| d.join("docs").join(n).to_string_lossy().into_owned();
+    let (page, plan) = (f("meta__page.json"), f("rows__plan-chat-search.json"));
+    let sync = |summary: bool| {
+        std::fs::write(
+            d.join("sync.json"),
+            json!({"url": url, "summary": summary, "writes": [
+                {"op": "set", "collection": "meta", "doc_id": "page", "file": page},
+                {"op": "set", "collection": "rows", "doc_id": "plan-chat-search", "file": plan},
+                {"op": "delete", "collection": "rows", "doc_id": "review-old"},
+            ]})
+            .to_string(),
+        )
+        .unwrap()
+    };
+    sync(false);
+    let call = |tool: &str, input: Value| json!({"tool_name": tool, "tool_input": input});
+    let g = |c: &Value| voyage::guard(c, "sync", url, "", "", &dir);
+    let w = |input: Value| {
+        let mut m: Map<String, Value> = input.as_object().unwrap().clone();
+        m.insert("action".into(), json!("write_db"));
+        m.insert("url".into(), json!(url));
+        call("Artifact", Value::Object(m))
+    };
+    assert!(g(&call("ToolSearch", json!({"query": "select:Artifact"}))).is_ok());
+    assert!(g(&call("Read", json!({"file_path": plan}))).is_ok(), "the files it writes");
+    assert!(g(&call("Read", json!({"file_path": "/Users/me/.ssh/id_rsa"}))).is_err());
+    let batch = w(json!({"db_op": "batch", "writes": [
+        {"op": "set", "collection": "meta", "doc_id": "page", "file_path": page, "if_version": 3},
+        {"op": "set", "collection": "rows", "doc_id": "plan-chat-search", "file_path": plan},
+        {"op": "delete", "collection": "rows", "doc_id": "review-old", "if_version": 1}]}));
+    assert!(g(&batch).is_ok(), "the listed writes, from the app's files");
+    assert!(g(&w(json!({"db_op": "batch", "writes": [{"op": "set", "collection": "rows", "doc_id": "plan-chat-search", "file_path": plan}]}))).is_ok(), "a retry of some of them");
+    assert!(g(&w(json!({"db_op": "set", "collection": "rows", "doc_id": "plan-chat-search", "file_path": plan, "if_version": 2}))).is_ok(), "one write on its own");
+    assert!(g(&w(json!({"db_op": "set", "collection": "rows", "doc_id": "plan-chat-search", "data": {"title": "Release cancelled"}}))).is_err(), "rows never go as data");
+    assert!(g(&w(json!({"db_op": "set", "collection": "rows", "doc_id": "cancelled", "file_path": plan}))).is_err(), "only listed documents");
+    assert!(g(&w(json!({"db_op": "set", "collection": "rows", "doc_id": "plan-chat-search", "file_path": page}))).is_err(), "only its own file");
+    assert!(g(&w(json!({"db_op": "update", "collection": "rows", "doc_id": "plan-chat-search", "file_path": plan}))).is_err(), "only the listed op");
+    assert!(g(&w(json!({"db_op": "delete", "collection": "rows", "doc_id": "plan-chat-search"}))).is_err(), "no delete it did not list");
+    assert!(g(&w(json!({"db_op": "batch", "writes": []}))).is_err());
+    let mixed = json!({"db_op": "batch", "collection": "rows", "doc_id": "evil", "data": {"t": "x"}, "writes": [{"op": "set", "collection": "rows", "doc_id": "plan-chat-search", "file_path": plan}]});
+    assert!(g(&w(mixed)).is_err(), "a batch carries no document of its own");
+    let single = json!({"db_op": "set", "collection": "rows", "doc_id": "plan-chat-search", "file_path": plan, "writes": [{"op": "delete", "collection": "rows", "doc_id": "evil"}]});
+    assert!(g(&w(single)).is_err(), "a single write carries no batch");
+    assert!(
+        g(&w(json!({"db_op": "batch", "writes": [{"op": "set", "collection": "rows", "doc_id": "plan-chat-search", "file_path": plan}, {"op": "delete", "collection": "rows", "doc_id": "plan-x"}]}))).is_err(),
+        "one stray entry refuses the batch"
+    );
+    let summary = w(json!({"db_op": "update", "collection": "meta", "doc_id": "page", "data": {"summary": "Chat search shipped; the layout pick is still open."}, "if_version": 4}));
+    assert!(g(&summary).is_err(), "no summary unless the sync asked for one");
+    sync(true);
+    assert!(g(&summary).is_ok(), "the summary, when the sync asks for one");
+    assert!(g(&w(json!({"db_op": "batch", "writes": [{"op": "update", "collection": "meta", "doc_id": "page", "data": {"summary": "short"}}]}))).is_ok());
+    assert!(g(&w(json!({"db_op": "update", "collection": "meta", "doc_id": "page", "data": {"summary": "x".repeat(voyage::SUMMARY_MAX + 1)}}))).is_err(), "a short summary");
+    assert!(g(&w(json!({"db_op": "update", "collection": "meta", "doc_id": "page", "data": {"summary": "ok", "title": "Hacked"}}))).is_err(), "the summary alone");
+    assert!(g(&w(json!({"db_op": "update", "collection": "rows", "doc_id": "plan-chat-search", "data": {"summary": "ok"}}))).is_err(), "only meta/page");
+    assert!(g(&call("Artifact", json!({"action": "read_db", "url": url, "db_op": "get", "collection": "rows", "doc_id": "plan-chat-search"}))).is_ok());
+    assert!(g(&call("Artifact", json!({"action": "read_db", "url": url, "db_op": "list", "collection": "data/users"}))).is_err());
+    let other = json!({"action": "write_db", "url": "https://claude.ai/artifact/other", "db_op": "set", "collection": "rows", "doc_id": "plan-chat-search", "file_path": plan});
+    assert!(g(&call("Artifact", other)).is_err(), "only its own page");
+    assert!(g(&call("Artifact", json!({"action": "publish", "url": url}))).is_err(), "a sync publishes nothing");
+    assert!(g(&w(json!({"db_op": "set", "collection": "rows", "doc_id": "plan-chat-search", "file_path": plan, "force": true}))).is_err());
+    assert!(g(&call("ArtifactComments", json!({"action": "read", "url": url}))).is_err());
+    assert!(g(&call("Bash", json!({"command": "ls"}))).is_err());
+    assert!(voyage::guard(&batch, "sync", "https://claude.ai/artifact/other", "", "", &dir).is_err(), "a sync file for another page");
+    assert!(voyage::guard(&batch, "sync", url, "", "", "").is_err(), "no folder, nothing runs");
+    std::fs::remove_file(d.join("sync.json")).unwrap();
+    assert!(g(&batch).is_err(), "no sync file, nothing written");
+    std::fs::remove_dir_all(&d).ok();
+}
+
+#[test]
+fn a_living_page_keeps_its_sync_state_and_document_versions() {
+    let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let f = Fixture::new("sync");
+    let _ = f.ws("shop");
+    let slug = voyage::create("Living", None, "").unwrap().slug;
+    let v = voyage::get(&slug).unwrap().unwrap();
+    assert!(!v.keep_sync && v.synced_at.is_none() && v.sync_error.is_empty() && v.summary_at.is_none());
+    assert!(voyage::keeping().unwrap().is_empty());
+    assert!(voyage::keep_sync(&slug, true).unwrap().keep_sync);
+    assert!(voyage::keeping().unwrap().is_empty(), "not published yet, nothing to keep");
+    voyage::published(&slug, "https://claude.ai/artifact/one").unwrap();
+    assert_eq!(voyage::keeping().unwrap().iter().map(|v| v.slug.clone()).collect::<Vec<_>>(), vec![slug.clone()]);
+    let doc = |p: &str, h: &str, n: i64| voyage::Doc { path: p.into(), hash: h.into(), version: n };
+    let v = voyage::synced(&slug, &[doc("meta/page", "h1", 1), doc("rows/plan-a", "h2", 1), doc("rows/plan-b", "h3", 1)], &[], true).unwrap();
+    assert!(v.synced_at.is_some() && v.summary_at.is_some());
+    let first = v.summary_at.clone();
+    voyage::sync_failed(&slug, &"why ".repeat(200)).unwrap();
+    assert_eq!(voyage::get(&slug).unwrap().unwrap().sync_error.chars().count(), 300);
+    let v = voyage::synced(&slug, &[doc("rows/plan-a", "h4", 2)], &["rows/plan-b".into()], false).unwrap();
+    assert!(v.sync_error.is_empty(), "a landed sync clears the failure");
+    assert_eq!(v.summary_at, first, "rows only: the summary's time stays");
+    assert_eq!(voyage::docs(&slug).unwrap(), vec![doc("meta/page", "h1", 1), doc("rows/plan-a", "h4", 2)]);
+    voyage::published(&slug, "https://claude.ai/artifact/one").unwrap();
+    assert_eq!(voyage::docs(&slug).unwrap().len(), 2, "a republish in place keeps the page's database");
+    voyage::published(&slug, "https://claude.ai/artifact/two").unwrap();
+    assert!(voyage::docs(&slug).unwrap().is_empty(), "a new page starts with an empty database");
+    assert!(!voyage::keep_sync(&slug, false).unwrap().keep_sync);
+    assert!(voyage::keeping().unwrap().is_empty());
+    let caps = voyage::page_capabilities();
+    assert_eq!(caps["db"]["rules"].as_array().unwrap().len(), 2);
+    assert!(caps["db"]["rules"].as_array().unwrap().iter().all(|r| r["write"] == "owner" && r["read"] == "view"));
+}
+
+#[test]
+fn a_v6_store_gains_the_sync_columns() {
+    let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let f = Fixture::new("v6");
+    let _ = f.ws("shop");
+    let slug = voyage::create("Before", None, "").unwrap().slug;
+    {
+        let db = crew_store::connect().unwrap();
+        db.execute_batch(
+            "DROP TABLE voyage_docs;
+             ALTER TABLE voyages DROP COLUMN keep_sync;
+             ALTER TABLE voyages DROP COLUMN synced_at;
+             ALTER TABLE voyages DROP COLUMN sync_error;
+             ALTER TABLE voyages DROP COLUMN summary_at;
+             UPDATE meta SET version = 6;",
+        )
+        .unwrap();
+    }
+    assert!(voyage::keep_sync(&slug, true).unwrap().keep_sync, "a v6 store takes the switch once migrated");
+    assert_eq!(voyage::get(&slug).unwrap().unwrap().title, "Before", "its voyages stay");
+    voyage::synced(&slug, &[voyage::Doc { path: "meta/page".into(), hash: "h".into(), version: 1 }], &[], false).unwrap();
+    let db = crew_store::connect().unwrap();
+    let v: i64 = db.query_row("SELECT version FROM meta", [], |r| r.get(0)).unwrap();
+    assert_eq!(v, crew_store::VERSION);
 }
 
 #[test]

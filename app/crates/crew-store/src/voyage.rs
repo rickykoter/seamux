@@ -37,6 +37,14 @@ pub struct Voyage {
     pub exported_at: Option<String>,
     /// When the hub page's comments were last pulled.
     pub pulled_at: Option<String>,
+    /// Whether the app keeps the living page in sync.
+    pub keep_sync: bool,
+    /// When a sync last landed.
+    pub synced_at: Option<String>,
+    /// Why the last sync failed; empty once one lands.
+    pub sync_error: String,
+    /// When Claude last wrote the page's summary.
+    pub summary_at: Option<String>,
 }
 
 impl Voyage {
@@ -51,6 +59,10 @@ impl Voyage {
             hub_url: r.get(6)?,
             exported_at: r.get(7)?,
             pulled_at: r.get(8)?,
+            keep_sync: r.get::<_, i64>(9)? != 0,
+            synced_at: r.get(10)?,
+            sync_error: r.get(11)?,
+            summary_at: r.get(12)?,
         })
     }
 
@@ -59,11 +71,17 @@ impl Voyage {
             "slug": self.slug, "title": self.title, "about": self.about,
             "created_at": self.created_at, "updated_at": self.updated_at,
             "hub_url": self.hub_url, "exported_at": self.exported_at, "pulled_at": self.pulled_at,
+            "keep_sync": self.keep_sync, "synced_at": self.synced_at, "sync_error": self.sync_error,
+            "summary_at": self.summary_at,
         })
     }
 }
 
-const VOYAGE_COLS: &str = "id, slug, title, about, created_at, updated_at, hub_url, exported_at, pulled_at";
+const VOYAGE_COLS: &str =
+    "id, slug, title, about, created_at, updated_at, hub_url, exported_at, pulled_at, keep_sync, synced_at, sync_error, summary_at";
+/// How many columns VOYAGE_COLS names: a query that reads more after them
+/// starts there.
+const VOYAGE_N: usize = 13;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Feed {
@@ -338,7 +356,7 @@ pub fn list() -> Result<Vec<Listed>> {
          FROM voyages v ORDER BY updated_at DESC, id DESC"
     ))?;
     let v = st
-        .query_map([], |r| Ok(Listed { voyage: Voyage::from_sql(r)?, items: r.get(9)?, feeds: r.get(10)? }))?
+        .query_map([], |r| Ok(Listed { voyage: Voyage::from_sql(r)?, items: r.get(VOYAGE_N)?, feeds: r.get(VOYAGE_N + 1)? }))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(v)
 }
@@ -487,6 +505,8 @@ fn sync_hub(db: &Connection, v: &Voyage) -> Res<()> {
     let Some((url, at)) = found else { return Ok(()) };
     if url != v.hub_url {
         db.execute("UPDATE voyages SET hub_url = ? WHERE id = ?", (&url, v.id))?;
+        // Another page, another database: the last page's versions go.
+        db.execute("DELETE FROM voyage_docs WHERE voyage_id = ?", [v.id])?;
     }
     if v.exported_at.as_deref().is_some_and(|e| at.as_str() >= e) {
         let _ = std::fs::remove_file(&index);
@@ -503,6 +523,11 @@ pub fn published(slug: &str, url: &str) -> Res<Voyage> {
     let v = tx(&db, || {
         let v = need(&db, slug)?;
         db.execute("UPDATE voyages SET hub_url = ?, exported_at = ? WHERE id = ?", (url, now(), v.id))?;
+        // A page at another URL has a database of its own, empty: nothing
+        // the last page held is there to update.
+        if url != v.hub_url {
+            db.execute("DELETE FROM voyage_docs WHERE voyage_id = ?", [v.id])?;
+        }
         need(&db, slug)
     })?;
     let dir = hub_dir(slug);
@@ -768,13 +793,103 @@ pub fn delete(slug: &str) -> Res<()> {
     let db = connect()?;
     tx(&db, || {
         let v = need(&db, slug)?;
-        for t in ["voyage_threads", "voyage_items", "voyage_feeds"] {
+        for t in ["voyage_docs", "voyage_threads", "voyage_items", "voyage_feeds"] {
             db.execute(&format!("DELETE FROM {t} WHERE voyage_id = ?"), [v.id])?;
         }
         db.execute("DELETE FROM voyages WHERE id = ?", [v.id])?;
         Ok(())
     })
 }
+
+/// One document of a voyage's living page as the last sync left it: its
+/// path ("meta/page", "rows/<id>"), the hash of what was written, and the
+/// version the page's database gave it, which the next write names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Doc {
+    pub path: String,
+    pub hash: String,
+    pub version: i64,
+}
+
+/// Turn the living page's sync on or off. Off stops syncing and leaves the
+/// page as it is.
+pub fn keep_sync(slug: &str, on: bool) -> Res<Voyage> {
+    let db = connect()?;
+    tx(&db, || {
+        let v = need(&db, slug)?;
+        db.execute("UPDATE voyages SET keep_sync = ? WHERE id = ?", (on as i64, v.id))?;
+        need(&db, slug)
+    })
+}
+
+/// The voyages whose page the app keeps in sync: switched on and published.
+pub fn keeping() -> Res<Vec<Voyage>> {
+    let db = connect()?;
+    let mut st = db.prepare(&format!(
+        "SELECT {VOYAGE_COLS} FROM voyages WHERE keep_sync = 1 AND hub_url LIKE 'https://claude.ai/%' ORDER BY slug"
+    ))?;
+    let out = st.query_map([], Voyage::from_sql)?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(out)
+}
+
+/// The page's documents as the last sync left them, by path.
+pub fn docs(slug: &str) -> Res<Vec<Doc>> {
+    let db = connect()?;
+    let v = need(&db, slug)?;
+    let mut st = db.prepare("SELECT path, hash, version FROM voyage_docs WHERE voyage_id = ? ORDER BY path")?;
+    let out = st
+        .query_map([v.id], |r| Ok(Doc { path: r.get(0)?, hash: r.get(1)?, version: r.get(2)? }))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(out)
+}
+
+/// A sync landed: keep each written document's hash and new version, forget
+/// the deleted ones, clear the last failure, and stamp the time (and the
+/// summary's, when Claude wrote it). A partial write records what landed.
+pub fn synced(slug: &str, written: &[Doc], deleted: &[String], summary: bool) -> Res<Voyage> {
+    let db = connect()?;
+    tx(&db, || {
+        let v = need(&db, slug)?;
+        for d in written {
+            db.execute(
+                "INSERT INTO voyage_docs(voyage_id, path, hash, version) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(voyage_id, path) DO UPDATE SET hash = excluded.hash, version = excluded.version",
+                rusqlite::params![v.id, d.path, d.hash, d.version],
+            )?;
+        }
+        for p in deleted {
+            db.execute("DELETE FROM voyage_docs WHERE voyage_id = ? AND path = ?", (v.id, p))?;
+        }
+        let t = now();
+        db.execute("UPDATE voyages SET synced_at = ?, sync_error = '' WHERE id = ?", (&t, v.id))?;
+        if summary {
+            db.execute("UPDATE voyages SET summary_at = ? WHERE id = ?", (&t, v.id))?;
+        }
+        need(&db, slug)
+    })
+}
+
+/// A sync failed: keep why, for the tab, until one lands.
+pub fn sync_failed(slug: &str, why: &str) -> Res<Voyage> {
+    let db = connect()?;
+    tx(&db, || {
+        let v = need(&db, slug)?;
+        let why: String = why.chars().take(300).collect();
+        db.execute("UPDATE voyages SET sync_error = ? WHERE id = ?", (why, v.id))?;
+        need(&db, slug)
+    })
+}
+
+/// The capabilities the living page declares: its database, which signed-in
+/// viewers read and only the owner writes. The publish guard admits this
+/// declaration and no other, and the app publishes it.
+pub fn page_capabilities() -> Value {
+    let rule = |p: &str| json!({"path": p, "read": "view", "write": "owner"});
+    json!({"db": {"rules": [rule("meta"), rule("rows")]}})
+}
+
+/// The collections a living page's documents live in.
+pub const PAGE_COLLECTIONS: [&str; 2] = ["meta", "rows"];
 
 /// One comment of a thread pulled from the hub page.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -929,17 +1044,21 @@ pub fn replied(slug: &str, tid: &str, text: &str) -> Res<()> {
     })
 }
 
-/// The PreToolUse guard a pull or reply run of claude carries (`seamux
-/// voyage guard`), as a verdict on one tool call: the hook refuses anything
-/// else before it runs, whatever the model was told by a comment. `mode`
-/// "read": only ArtifactComments read on `url` (and loading that tool). Mode
-/// "reply": only ArtifactComments reply on `url`, to `thread`, with `text`
-/// exactly as the person wrote it.
+/// The PreToolUse guard a run of claude carries (`seamux voyage guard`), as
+/// a verdict on one tool call: the hook refuses anything else before it
+/// runs, whatever the model was told by a comment. `mode` "read": only
+/// ArtifactComments read on `url` (and loading that tool). Mode "reply":
+/// only ArtifactComments reply on `url`, to `thread`, with `text` exactly as
+/// the person wrote it. Mode "publish": the living page in `dir`, alone.
+/// Mode "sync": the writes `dir`/sync.json lists, and the summary.
 pub fn guard(call: &Value, mode: &str, url: &str, thread: &str, text: &str, dir: &str) -> std::result::Result<(), String> {
     let tool = call["tool_name"].as_str().unwrap_or("");
     let inp = &call["tool_input"];
     if mode == "publish" {
         return guard_publish(tool, inp, url, dir);
+    }
+    if mode == "sync" {
+        return guard_sync(tool, inp, url, dir);
     }
     if tool == "ToolSearch" {
         return if inp["query"].as_str().map(str::trim) == Some("select:ArtifactComments") {
@@ -972,30 +1091,21 @@ pub fn guard(call: &Value, mode: &str, url: &str, thread: &str, text: &str, dir:
     }
 }
 
-/// A publish run (mode "publish") may read the hub page, its files map and
-/// the pictures that map names, and publish that page: to `url` when the
-/// voyage has one, as a new artifact when not. Nothing else.
+/// A publish run (mode "publish") may read the living page and publish it,
+/// alone, with the page's one capabilities declaration: to `url` when the
+/// voyage has a page, as a new artifact when not. No files go with it, and
+/// nothing else is read.
 fn guard_publish(tool: &str, inp: &Value, url: &str, dir: &str) -> std::result::Result<(), String> {
     if dir.is_empty() {
         return Err("no hub folder".into());
     }
     let dir = std::path::Path::new(dir);
     let index = dir.join("index.html");
-    let map = dir.join("files.json");
-    // published path -> source, from the files map the app wrote.
-    let files: Map<String, Value> = std::fs::read_to_string(&map).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
-    let sources: Vec<String> = files.values().filter_map(Value::as_str).map(str::to_string).collect();
     let same = |a: &str, b: &std::path::Path| std::path::Path::new(a) == b;
     match tool {
         "ToolSearch" if inp["query"].as_str().map(str::trim) == Some("select:Artifact") => Ok(()),
-        "Read" => {
-            let f = inp["file_path"].as_str().unwrap_or("");
-            if same(f, &index) || same(f, &map) || sources.iter().any(|s| s == f) {
-                Ok(())
-            } else {
-                Err("this run may only read the hub page, its files map and the pictures it names".into())
-            }
-        }
+        "Read" if same(inp["file_path"].as_str().unwrap_or(""), &index) => Ok(()),
+        "Read" => Err("this run may only read the voyage's page".into()),
         "Artifact" => {
             // No action is a publish: the tool's default.
             match inp["action"].as_str().unwrap_or("") {
@@ -1004,30 +1114,20 @@ fn guard_publish(tool: &str, inp: &Value, url: &str, dir: &str) -> std::result::
                 _ => return Err("this run only publishes the voyage's page".into()),
             }
             if !same(inp["file_path"].as_str().unwrap_or(""), &index) {
-                return Err("this run only publishes the voyage's hub page".into());
+                return Err("this run only publishes the voyage's page".into());
             }
             let to = inp["url"].as_str().unwrap_or("");
             if to != url {
                 return Err(if url.is_empty() { "this voyage has no page yet: publish a new one".into() } else { "this run only updates the voyage's own page".into() });
             }
             // Only the parameters a publish of this page needs; any other
-            // (assets, copies, types, force) is refused.
-            const OK: [&str; 10] = ["action", "file_path", "files", "url", "overwrite_unread", "root", "title", "description", "icon", "label"];
+            // (files, assets, copies, types, force) is refused.
+            const OK: [&str; 10] = ["action", "file_path", "url", "overwrite_unread", "title", "description", "icon", "label", "capabilities", "contract"];
             if let Some(k) = inp.as_object().and_then(|o| o.keys().find(|k| !OK.contains(&k.as_str()))) {
                 return Err(format!("this run does not use {k}"));
             }
-            if let Some(r) = inp["root"].as_str().filter(|r| !r.is_empty()) {
-                if !same(r, dir) {
-                    return Err("files come from the hub folder only".into());
-                }
-            }
-            let mut named = Vec::new();
-            leaves(&inp["files"], &mut named);
-            for n in named {
-                let n = n.trim_start_matches("./");
-                if !files.contains_key(n) && !sources.iter().any(|s| s == n) {
-                    return Err(format!("{n} is not in the files map"));
-                }
+            if inp["capabilities"] != page_capabilities() {
+                return Err("the page declares its database, as the app built it, and nothing else".into());
             }
             Ok(())
         }
@@ -1035,15 +1135,135 @@ fn guard_publish(tool: &str, inp: &Value, url: &str, dir: &str) -> std::result::
     }
 }
 
-fn leaves(v: &Value, out: &mut Vec<String>) {
-    match v {
-        Value::String(s) => out.push(s.clone()),
-        Value::Array(a) => a.iter().for_each(|x| leaves(x, out)),
-        Value::Object(o) => o.iter().for_each(|(k, x)| {
-            out.push(k.clone());
-            leaves(x, out)
-        }),
-        _ => {}
+/// One write the app put in sync.json: a document set from a file it wrote,
+/// or deleted.
+fn listed(sync: &Value) -> Vec<(String, String, String, String)> {
+    sync["writes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|w| {
+            let s = |k: &str| w[k].as_str().unwrap_or("").to_string();
+            (s("op"), s("collection"), s("doc_id"), s("file"))
+        })
+        .collect()
+}
+
+/// The most characters Claude's summary may hold.
+pub const SUMMARY_MAX: usize = 600;
+
+/// A sync run (mode "sync") may load the Artifact tool, read the listed
+/// files and the page's own documents, and write to the voyage's page only
+/// what `dir`/sync.json lists: each entry's op, collection and doc_id, a set
+/// or update from exactly the file the app wrote, a delete by name. The one
+/// free write is the summary, an update of meta/page with only a summary of
+/// up to SUMMARY_MAX characters, when sync.json says Claude writes it.
+fn guard_sync(tool: &str, inp: &Value, url: &str, dir: &str) -> std::result::Result<(), String> {
+    if dir.is_empty() || !url.starts_with("https://claude.ai/") {
+        return Err("no voyage page to sync".into());
+    }
+    let sync: Value = std::fs::read_to_string(std::path::Path::new(dir).join("sync.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .ok_or("no sync file")?;
+    if sync["url"].as_str() != Some(url) {
+        return Err("the sync file is for another page".into());
+    }
+    let writes = listed(&sync);
+    match tool {
+        "ToolSearch" if inp["query"].as_str().map(str::trim) == Some("select:Artifact") => Ok(()),
+        "Read" => {
+            let f = inp["file_path"].as_str().unwrap_or("");
+            if !f.is_empty() && writes.iter().any(|w| w.3 == f) {
+                Ok(())
+            } else {
+                Err("this run may only read the files it writes".into())
+            }
+        }
+        "Artifact" => {
+            if inp["url"].as_str() != Some(url) {
+                return Err("this run only touches the voyage's own page".into());
+            }
+            const OK: [&str; 9] = ["action", "url", "db_op", "collection", "doc_id", "data", "file_path", "if_version", "writes"];
+            if let Some(k) = inp.as_object().and_then(|o| o.keys().find(|k| !OK.contains(&k.as_str()))) {
+                return Err(format!("this run does not use {k}"));
+            }
+            match inp["action"].as_str().unwrap_or("") {
+                "read_db" => {
+                    let c = inp["collection"].as_str().unwrap_or("");
+                    if PAGE_COLLECTIONS.contains(&c) {
+                        Ok(())
+                    } else {
+                        Err("this run reads only the page's own documents".into())
+                    }
+                }
+                "write_db" => {
+                    let summary = sync["summary"] == Value::Bool(true);
+                    let batch = inp["db_op"].as_str() == Some("batch");
+                    // A batch carries its documents in its writes, a single
+                    // write in its own fields: nothing on the other side.
+                    let other: &[&str] = if batch { &["collection", "doc_id", "data", "file_path", "if_version"] } else { &["writes"] };
+                    if let Some(k) = other.iter().find(|k| !inp[**k].is_null()) {
+                        return Err(format!("this write does not use {k}"));
+                    }
+                    let entries: Vec<&Value> = if batch {
+                        let w = inp["writes"].as_array().ok_or("a batch needs its writes")?;
+                        w.iter().collect()
+                    } else {
+                        vec![inp]
+                    };
+                    if entries.is_empty() {
+                        return Err("a batch needs its writes".into());
+                    }
+                    for e in entries {
+                        sync_entry(e, &writes, summary, inp["db_op"].as_str() == Some("batch"))?;
+                    }
+                    Ok(())
+                }
+                _ => Err("this run only reads and writes the page's database".into()),
+            }
+        }
+        _ => Err(format!("this run may not use {tool}")),
+    }
+}
+
+/// One write of a sync, against what the app listed. In a batch the op is
+/// `op`; a single write names it as `db_op`.
+fn sync_entry(e: &Value, writes: &[(String, String, String, String)], summary: bool, batch: bool) -> std::result::Result<(), String> {
+    let s = |k: &str| e[k].as_str().unwrap_or("");
+    let op = if batch { s("op") } else { s("db_op") };
+    let (c, id) = (s("collection"), s("doc_id"));
+    const KEYS: [&str; 10] = ["action", "url", "db_op", "op", "collection", "doc_id", "data", "file_path", "if_version", "writes"];
+    if let Some(k) = e.as_object().and_then(|o| o.keys().find(|k| !KEYS.contains(&k.as_str()))) {
+        return Err(format!("this run does not use {k}"));
+    }
+    // The summary: meta/page's summary field alone, as text, short.
+    if summary && op == "update" && c == "meta" && id == "page" && e["file_path"].is_null() {
+        let fields = e["data"].as_object().ok_or("the summary goes as data")?;
+        return match (fields.len(), fields.get("summary").and_then(Value::as_str)) {
+            (1, Some(t)) if t.chars().count() <= SUMMARY_MAX => Ok(()),
+            (1, Some(_)) => Err(format!("the summary is at most {SUMMARY_MAX} characters")),
+            _ => Err("only the summary is Claude's to write".into()),
+        };
+    }
+    if !e["data"].is_null() {
+        return Err("rows go from the files the app wrote, never as data".into());
+    }
+    let file = s("file_path");
+    let ok = writes.iter().any(|(wop, wc, wid, wf)| {
+        wop == op
+            && wc == c
+            && wid == id
+            && match op {
+                "set" | "update" => !wf.is_empty() && wf == file,
+                "delete" => file.is_empty(),
+                _ => false,
+            }
+    });
+    if ok {
+        Ok(())
+    } else {
+        Err(format!("{op} {c}/{id} is not a write this sync makes"))
     }
 }
 
