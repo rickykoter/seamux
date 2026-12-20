@@ -1225,6 +1225,7 @@ fn band_ask(st: &mut State, stdin: &Mutex<ChildStdin>, log: &dyn Fn(&str)) {
         Ok(()) => {
             st.sent_requests.insert(id.clone(), "ui_render".into());
             st.band.asking = Some(id);
+            st.band.asked_at = Some(std::time::Instant::now());
             st.band.again = false;
             st.band.working = running;
         }
@@ -1266,9 +1267,11 @@ fn band_acked(st: &mut State, id: &str, ok: bool, error: Option<&str>, line: &st
                 st.band.asking = None;
             }
             if !ok {
-                // A refused ask is not asked again until something changes.
+                // A refused ask is not asked again until something changes,
+                // and the band it would have redrawn goes: a stale note must
+                // not stay up with buttons claude no longer answers.
                 log(&format!("{} band: ui_render refused ({})", clock(), error.unwrap_or("")));
-                return None;
+                return st.band.answered(None).map(|tree| Body::Band { tree });
             }
             let v: Value = serde_json::from_str(line).ok()?;
             st.band.answered(super::band::response_of(&v)).map(|tree| Body::Band { tree })

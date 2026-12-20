@@ -1955,7 +1955,7 @@ export class ChatView {
     if (sig === this.bandSig) return;
     this.bandSig = sig;
     const focused = this.bandEl.contains(document.activeElement) ? (document.activeElement as HTMLElement) : null;
-    const again = focused?.dataset.hotkey ?? null;
+    const again = focused?.dataset.key ?? null;
     if (!t) {
       this.bandEl.hidden = true;
       this.bandEl.replaceChildren();
@@ -1971,10 +1971,12 @@ export class ChatView {
     this.bandEl.replaceChildren(drawBand(t, acts));
     this.bandEl.setAttribute("aria-label", `From a plugin: ${bandText(t).slice(0, 200)}`);
     this.bandEl.hidden = false;
-    // A press that redrew the band keeps the focus on its like, else the box.
+    // A redraw keeps the focus on the element with the same key (a Button
+    // or an Input, its caret at the end), else it goes to the composer.
     if (focused) {
-      const like = again ? this.bandEl.querySelector<HTMLElement>(`button[data-hotkey="${CSS.escape(again)}"]`) : null;
+      const like = again ? this.bandEl.querySelector<HTMLElement>(`[data-key="${CSS.escape(again)}"]`) : null;
       (like ?? this.box).focus();
+      if (like instanceof HTMLInputElement) like.setSelectionRange(like.value.length, like.value.length);
     }
   }
 

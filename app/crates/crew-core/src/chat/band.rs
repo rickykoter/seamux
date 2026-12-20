@@ -37,6 +37,9 @@ const MAX_ROWS: u64 = 12;
 /// column's, give or take; windows differ, and the band wraps.
 const COLUMNS: u64 = 96;
 const ROWS: u64 = 40;
+/// How long an ask may go unanswered before the relay takes it as lost and
+/// asks again: claude answers a ui_render in milliseconds.
+pub const ASK_LOST: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// The band's state in the relay.
 #[derive(Default, Debug)]
@@ -46,8 +49,9 @@ pub struct Band {
     /// claude refused ui_attach (an older Claude Code), or the protocol
     /// broke: no more asks.
     pub off: bool,
-    /// The ui_render still unanswered, by request id.
+    /// The ui_render still unanswered, by request id, and when it went.
     pub asking: Option<String>,
+    pub asked_at: Option<std::time::Instant>,
     /// Something changed while an ask was out: ask again when it lands.
     pub again: bool,
     /// Whether a turn ran when the last ask went: a change asks again.
@@ -57,10 +61,12 @@ pub struct Band {
 }
 
 impl Band {
-    /// Whether an ask should go now: attached, none out, and either
+    /// Whether an ask should go now: attached, none out (or the one out is
+    /// past ASK_LOST, so a lost answer never freezes the band), and either
     /// something changed or the turn's state moved since the last one.
     pub fn due(&self, running: bool) -> bool {
-        self.attached && !self.off && self.asking.is_none() && (self.again || self.working != running)
+        let free = self.asking.is_none() || self.asked_at.is_some_and(|t| t.elapsed() >= ASK_LOST);
+        self.attached && !self.off && free && (self.again || self.working != running)
     }
 
     /// A ui_render answer: the tree to draw, if it changed. `Some(None)`
@@ -217,7 +223,10 @@ mod tests {
         b.again = true;
         assert!(b.due(false));
         b.asking = Some("r".into());
+        b.asked_at = Some(std::time::Instant::now());
         assert!(!b.due(false));
+        b.asked_at = std::time::Instant::now().checked_sub(ASK_LOST);
+        assert!(b.due(false), "an answer that never came does not hold the band");
         b.asking = None;
         b.off = true;
         assert!(!b.due(false));

@@ -287,6 +287,7 @@ export function drawBand(tree: unknown, acts: BandActs): HTMLElement {
           if (hk) b.title = `${label} (${hk})`;
         }
         b.dataset.hotkey = hk;
+        b.dataset.key = str(p.key) || label;
         b.addEventListener("click", () => acts.press(pr, str(p.key) || label));
         return b;
       }
@@ -298,6 +299,7 @@ export function drawBand(tree: unknown, acts: BandActs): HTMLElement {
         if (str(p.label)) wrap.append(el("span", "band-input-l", str(p.label)));
         const i = el("input");
         i.type = "text";
+        i.dataset.key = key;
         i.placeholder = str(p.placeholder);
         i.value = str(p.value);
         let timer = 0;
