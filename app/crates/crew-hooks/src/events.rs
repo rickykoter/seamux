@@ -711,6 +711,13 @@ pub fn chat(h: &mut Hook) {
                 p.bg_only = false;
             });
         }
+        "needs_input" => {
+            h.history("needs_input", "chat-permission");
+            h.settle(|p| {
+                p.state = "needs_input".into();
+                p.question = detail.clone().map(Value::String);
+            });
+        }
         "idle" | "failed" => {
             h.history("idle", if state == "idle" { "chat-stopped" } else { "chat-failed" });
             h.settle(|p| {

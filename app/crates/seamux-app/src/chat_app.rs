@@ -143,11 +143,12 @@ pub async fn chat_resume(surface_id: String, cwd: String) -> Result<(), String> 
             return Err("the chat is still running".into());
         }
         let t = seamux_app::backend::get()?.target(&surface_id)?.ok_or("the chat's tmux session is gone")?;
-        if crew_core::backend::tmux::runs_claude(&t) {
-            return Err("a claude still runs in that pane".into());
+        let dir = (!cwd.is_empty()).then(|| Path::new(&cwd));
+        let prog = crew_core::harness::program_of(Some(&pane), dir).unwrap_or_else(|| "claude".into());
+        if crew_core::backend::tmux::program_on(&t, &prog).unwrap_or(false) {
+            return Err(format!("{prog} still runs in that pane"));
         }
         let session = Some(pane.session.as_str()).filter(|s| !s.is_empty());
-        let dir = (!cwd.is_empty()).then(|| Path::new(&cwd));
         let line = crew_core::harness::resume_for(Some(&pane), session, dir)?;
         type_at_shell(&surface_id, &line)
     })
@@ -169,8 +170,9 @@ fn terminal_runs(session: &str) -> Result<(), String> {
         if p.is_chat() {
             return Err("a chat runs that session now: it is open in its own pane".into());
         }
+        let prog = crew_core::harness::program_of(Some(&p), None).unwrap_or_else(|| "claude".into());
         let runs = match be.target(&p.surface) {
-            Ok(Some(t)) => crew_core::backend::tmux::claude_on(&t) != Some(false),
+            Ok(Some(t)) => crew_core::backend::tmux::program_on(&t, &prog) != Some(false),
             Ok(None) => false,
             // Could not tell: counts as running.
             Err(_) => true,
@@ -202,25 +204,31 @@ fn handover_warning(hello: &Value) -> Option<String> {
 
 /// Why a terminal pane can't become a chat now, if it can't: what it runs,
 /// read from its file and its screen (the last lines, read now). A chat can
-/// only take over at Claude's idle prompt.
+/// only take over at the agent's idle prompt.
 fn reopen_refusal(pane: &crew_core::status::Pane, screen: &str) -> Option<String> {
     if pane.is_chat() {
         return Some("this pane is already a chat".into());
     }
-    if pane.agent.as_deref().unwrap_or("claude") != "claude" {
-        return Some("only a Claude pane can become a chat".into());
+    let agent = pane.agent.as_deref().unwrap_or("claude");
+    if !matches!(agent, "claude" | "agy") {
+        return Some("only a Claude or agy pane can become a chat".into());
     }
+    let who = if agent == "agy" { "agy" } else { "Claude" };
     if pane.session.trim().is_empty() {
-        return Some("this pane has no Claude session to bring back yet".into());
+        return Some(format!("this pane has no {who} session to bring back yet"));
     }
     if !pane.background.is_empty() {
         return Some("background tasks still run here: reopen as chat once they finish".into());
     }
-    if pane.question.is_some() || crew_core::status::screen_asks(screen) {
-        return Some("Claude is asking something in the terminal: answer it there first".into());
+    let asks = pane.question.is_some()
+        || pane.state == "needs_input"
+        || (agent == "claude" && crew_core::status::screen_asks(screen));
+    if asks {
+        return Some(format!("{who} is asking something in the terminal: answer it there first"));
     }
-    if pane.state == "working" || crew_core::status::screen_busy(screen) {
-        return Some("Claude is mid-turn: reopen as chat once it is idle".into());
+    let busy = pane.state == "working" || (agent == "claude" && crew_core::status::screen_busy(screen));
+    if busy {
+        return Some(format!("{who} is mid-turn: reopen as chat once it is idle"));
     }
     None
 }
@@ -266,23 +274,23 @@ fn wait_for(secs: u64, gone: impl Fn() -> bool) -> bool {
     gone()
 }
 
-/// Whether no claude runs on pane `t`'s terminal: only a clear no. A ps or
-/// tmux that did not answer is "could not tell", never "none" (claude_on).
-fn no_claude(t: Option<&crew_core::backend::Target>) -> bool {
-    t.is_none_or(|t| crew_core::backend::tmux::claude_on(t) == Some(false))
+/// Whether `prog` does not run on pane `t`'s terminal: only a clear no. A ps
+/// or tmux that did not answer is "could not tell", never "none".
+fn no_agent(t: Option<&crew_core::backend::Target>, prog: &str) -> bool {
+    t.is_none_or(|t| crew_core::backend::tmux::program_on(t, prog) == Some(false))
 }
 
-/// Ask chat pane `surface`'s relay to quit, and wait for it and claude to
-/// go. `hello` is its hello, None when it did not answer: then nothing is
-/// asked, and the pane goes on only when no claude runs there (a relay that
-/// died leaves at most its socket file, which goes).
-fn quit_relay(surface: &str, hello: Option<&Value>) -> Result<(), String> {
+/// Ask chat pane `surface`'s relay to quit, and wait for it and its agent
+/// (`prog`) to go. `hello` is its hello, None when it did not answer: then
+/// nothing is asked, and the pane goes on only when `prog` does not run there
+/// (a relay that died leaves at most its socket file, which goes).
+fn quit_relay(surface: &str, prog: &str, hello: Option<&Value>) -> Result<(), String> {
     use crew_core::backend::tmux;
     let sock = socket(surface)?;
     let t = seamux_app::backend::get()?.target(surface)?;
     if hello.is_none() {
-        if !no_claude(t.as_ref()) {
-            return Err("the chat's relay does not answer, and claude may still run in its pane: try again, or close the pane".into());
+        if !no_agent(t.as_ref(), prog) {
+            return Err(format!("the chat's relay does not answer, and {prog} may still run in its pane: try again, or close the pane"));
         }
         let _ = std::fs::remove_file(&sock);
         return Ok(());
@@ -290,16 +298,16 @@ fn quit_relay(surface: &str, hello: Option<&Value>) -> Result<(), String> {
     match Conn::open(&sock, "app").and_then(|mut c| c.call("quit", json!({"op": "quit"}))) {
         Ok(_) => {}
         // A relay older than the quit op: Ctrl-C on its terminal stops it
-        // (it stops claude on an interrupt, as on a hangup).
+        // (it stops its child on an interrupt, as on a hangup).
         Err(e) if e.starts_with("unknown op") => {
             let t = t.as_ref().ok_or(e)?;
             let _ = tmux::tmux(&t.socket, &["send-keys", "-t", &relay_pane(t), "C-c"]);
         }
-        // The ok can lose the race with claude's exit closing the socket:
+        // The ok can lose the race with the child's exit closing the socket:
         // the wait below says whether it stopped.
         Err(_) => {}
     }
-    if wait_for(10, || !sock.exists() && no_claude(t.as_ref())) {
+    if wait_for(10, || !sock.exists() && no_agent(t.as_ref(), prog)) {
         Ok(())
     } else {
         Err("the chat did not stop within 10 seconds: try again, or close the pane".into())
@@ -335,7 +343,8 @@ pub async fn chat_to_terminal(surface_id: String, cwd: String, force: bool, comm
             Some(c) => with_first_command(&line, c)?,
             None => line,
         };
-        quit_relay(&surface_id, hello.as_ref())?;
+        let prog = crew_core::harness::program_of(Some(&pane), dir).unwrap_or_else(|| "claude".into());
+        quit_relay(&surface_id, &prog, hello.as_ref())?;
         type_at_shell(&surface_id, &line)
     })
     .await
@@ -371,8 +380,9 @@ pub async fn chat_from_terminal(surface_id: String, cwd: String) -> Result<(), S
         // Claude running in the terminal.
         let dir = (!cwd.is_empty()).then(|| Path::new(&cwd));
         let line = crew_core::harness::resume_as(Some(&pane), Some(&pane.session), dir, true)?;
-        match tmux::claude_on(&t) {
-            None => return Err("could not tell whether Claude runs in that pane: try again".into()),
+        let prog = crew_core::harness::program_of(Some(&pane), dir).unwrap_or_else(|| "claude".into());
+        match tmux::program_on(&t, &prog) {
+            None => return Err(format!("could not tell whether {prog} runs in that pane: try again")),
             Some(true) => {
                 // A fresh look right before /exit: it must reach the idle
                 // prompt, not a question that came up since.
@@ -381,8 +391,8 @@ pub async fn chat_from_terminal(surface_id: String, cwd: String) -> Result<(), S
                     return Err(e);
                 }
                 type_line(&surface_id, "/exit")?;
-                if !wait_for(15, || tmux::claude_on(&t) == Some(false)) {
-                    return Err("claude did not exit within 15 seconds: it stays in the terminal".into());
+                if !wait_for(15, || tmux::program_on(&t, &prog) == Some(false)) {
+                    return Err(format!("{prog} did not exit within 15 seconds: it stays in the terminal"));
                 }
             }
             Some(false) => {}
@@ -407,7 +417,8 @@ pub async fn chat_restart(surface_id: String, cwd: String) -> Result<(), String>
         let session = session_of(&pane, Some(&hello));
         let dir = (!cwd.is_empty()).then(|| Path::new(&cwd));
         let line = crew_core::harness::resume_as(Some(&pane), session.as_deref(), dir, true)?;
-        quit_relay(&surface_id, Some(&hello))?;
+        let prog = crew_core::harness::program_of(Some(&pane), dir).unwrap_or_else(|| "claude".into());
+        quit_relay(&surface_id, &prog, Some(&hello))?;
         type_at_shell(&surface_id, &line)
     })
     .await
@@ -773,7 +784,9 @@ mod tests {
         let bg = Pane { background: vec![crew_core::status::Background { id: "b1".into(), ..Default::default() }], ..idle.clone() };
         assert!(reopen_refusal(&bg, "").unwrap().contains("background"));
         assert!(reopen_refusal(&Pane { session: "".into(), ..idle.clone() }, "").unwrap().contains("no Claude session"));
-        assert!(reopen_refusal(&Pane { agent: Some("agy".into()), ..idle.clone() }, "").unwrap().contains("only a Claude"));
+        assert!(reopen_refusal(&Pane { agent: Some("agy".into()), ..idle.clone() }, "").is_none(), "idle agy pane can become a chat");
+        assert!(reopen_refusal(&Pane { agent: Some("agy".into()), state: "needs_input".into(), ..idle.clone() }, "").unwrap().contains("asking"));
+        assert!(reopen_refusal(&Pane { agent: Some("opencode".into()), ..idle.clone() }, "").unwrap().contains("only a Claude or agy"));
         assert!(reopen_refusal(&Pane { view: Some("chat".into()), ..idle }, "").unwrap().contains("already a chat"));
     }
 

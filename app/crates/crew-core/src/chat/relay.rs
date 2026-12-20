@@ -65,6 +65,17 @@ pub fn socket_path(pane: &str) -> PathBuf {
     crate::backend::tmux::state_dir().join("chat").join(format!("{short}.sock"))
 }
 
+/// Which protocol `chat-relay` speaks to its child process.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Protocol {
+    #[default]
+    Claude,
+    Acp {
+        resume: Option<String>,
+        model: Option<String>,
+    },
+}
+
 /// What a relay runs and where it listens.
 #[derive(Clone, Debug)]
 pub struct Opts {
@@ -306,6 +317,8 @@ struct State {
     remote_asked: Option<(String, bool)>,
     /// The permission-mode change still unanswered: its id and the mode.
     mode_asked: Option<(String, String)>,
+    /// Present when this relay drives an ACP agent (`agy acp`) instead of Claude.
+    acp: Option<super::acp::Acp>,
 }
 
 /// Remote Control's state, for hello: "off" until asked.
@@ -578,6 +591,32 @@ impl State {
     }
 }
 
+/// Stop a child whose startup handshake failed or timed out, and wait for its
+/// stdout reader thread to reap it and finish before removing the socket.
+fn reap_failed_start(pid: i32, stopping: &std::sync::atomic::AtomicBool, ended: &(Mutex<Option<i32>>, Condvar), sock: &Path) {
+    stopping.store(true, std::sync::atomic::Ordering::SeqCst);
+    unsafe { libc::kill(-pid, libc::SIGTERM) };
+    let (m, cv) = ended;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    let mut g = m.lock().unwrap();
+    while g.is_none() {
+        let Some(rem) = deadline.checked_duration_since(std::time::Instant::now()) else {
+            break;
+        };
+        let (ng, _) = cv.wait_timeout(g, rem).unwrap();
+        g = ng;
+    }
+    if g.is_none() {
+        drop(g);
+        unsafe { libc::kill(-pid, libc::SIGKILL) };
+        let mut g = m.lock().unwrap();
+        while g.is_none() {
+            g = cv.wait(g).unwrap();
+        }
+    }
+    let _ = std::fs::remove_file(sock);
+}
+
 fn write_claude(stdin: &Mutex<ChildStdin>, v: &Value) -> Result<(), String> {
     let mut w = stdin.lock().map_err(|_| "claude's stdin is poisoned".to_string())?;
     writeln!(w, "{v}").and_then(|_| w.flush()).map_err(|e| format!("claude's stdin: {e}"))
@@ -587,6 +626,11 @@ impl Relay {
     /// Start claude and the socket. Refuses when another relay answers on
     /// the socket; removes a stale one.
     pub fn start(opts: Opts) -> Result<Relay, String> {
+        Self::start_with(opts, Protocol::Claude)
+    }
+
+    /// Start the child process under `protocol` and serve its chat socket.
+    pub fn start_with(opts: Opts, protocol: Protocol) -> Result<Relay, String> {
         if opts.argv.is_empty() {
             return Err("chat-relay: no claude command line after --".into());
         }
@@ -654,10 +698,26 @@ impl Relay {
         // (main gives a pane's own); off otherwise (tests).
         let snaps = opts.cwd.clone();
         let mut turns = super::turns::Turns::new(snaps);
-        turns.effort = super::turns::effort_of(&opts.argv);
-        let state = Arc::new(Mutex::new(State { crew: opts.crew.clone(), pid, started, turns, ..State::default() }));
+        let acp_state = match &protocol {
+            Protocol::Claude => {
+                turns.effort = super::turns::effort_of(&opts.argv);
+                None
+            }
+            Protocol::Acp { resume, model } => {
+                let cwd_str = opts
+                    .cwd
+                    .clone()
+                    .or_else(|| std::env::current_dir().ok())
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| ".".into());
+                Some(super::acp::Acp::new(cwd_str, resume.clone(), model.clone()))
+            }
+        };
+        let is_acp = acp_state.is_some();
+        let state = Arc::new(Mutex::new(State { crew: opts.crew.clone(), pid, started, turns, acp: acp_state, ..State::default() }));
         let stopping = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let ended = Arc::new((Mutex::new(None), Condvar::new()));
+        let acp_ready = Arc::new((Mutex::new(None::<Result<(), String>>), Condvar::new()));
         // A chat in a workspace pane keeps the Mac awake while it works.
         if opts.crew.is_some() {
             if let Some(mut awake) = KeepAwake::caffeinate() {
@@ -691,9 +751,10 @@ impl Relay {
         };
         log(&format!("{} chat-relay: this pane is a chat; open it in the Dock. socket {}", clock(), sock.display()));
 
-        // A resumed session: its earlier turns, from its transcript, before
-        // claude's first line, so every window's replay starts with them.
-        {
+        // A resumed Claude session: its earlier turns, from its transcript,
+        // before claude's first line, so every window's replay starts with them.
+        // (ACP sessions replay their history natively during session/load.)
+        if !is_acp {
             let earlier = super::history::for_argv(&opts.argv, opts.cwd.as_deref());
             if !earlier.is_empty() {
                 let mut st = state.lock().unwrap();
@@ -710,29 +771,36 @@ impl Relay {
             }
         }
 
-        // claude's stderr: onto the readable log, as it comes.
+        // Child stderr: onto the readable log, as it comes.
         {
             let log = log.clone();
+            let who = if is_acp { "acp" } else { "claude" };
             std::thread::spawn(move || {
                 for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-                    log(&format!("{} claude: {}", clock(), printable(&line)));
+                    log(&format!("{} {who}: {}", clock(), printable(&line)));
                 }
             });
         }
 
-        // Ask claude for its setup; the answer lands as a control_ack.
-        let init_id = uuid();
-        state.lock().unwrap().sent_requests.insert(init_id.clone(), "initialize".into());
-        if let Err(e) = write_claude(&stdin, &json!({"type": "control_request", "request_id": init_id, "request": {"subtype": "initialize"}})) {
+        // Send the opening handshake message.
+        let init_msg = if is_acp {
+            state.lock().unwrap().acp.as_mut().unwrap().initialize_request()
+        } else {
+            let init_id = uuid();
+            state.lock().unwrap().sent_requests.insert(init_id.clone(), "initialize".into());
+            json!({"type": "control_request", "request_id": init_id, "request": {"subtype": "initialize"}})
+        };
+        if let Err(e) = write_claude(&stdin, &init_msg) {
             unsafe { libc::kill(pid, libc::SIGKILL) };
             let _ = child.lock().unwrap().wait();
             let _ = std::fs::remove_file(sock);
-            return Err(format!("chat-relay: claude did not take its first message ({e})"));
+            return Err(format!("chat-relay: child did not take its first message ({e})"));
         }
 
-        // claude's stdout: events.
+        // Child stdout: events.
         {
-            let (state, stdin, ended, child, log, sock, stopping) = (state.clone(), stdin.clone(), ended.clone(), child.clone(), log.clone(), sock.clone(), stopping.clone());
+            let (state, stdin, ended, child, log, sock, stopping, acp_ready) =
+                (state.clone(), stdin.clone(), ended.clone(), child.clone(), log.clone(), sock.clone(), stopping.clone(), acp_ready.clone());
             let through = opts.stdio;
             std::thread::spawn(move || {
                 for line in BufReader::new(stdout).lines().map_while(Result::ok) {
@@ -742,6 +810,49 @@ impl Relay {
                         let _ = o.flush();
                     }
                     let mut st = state.lock().unwrap();
+                    if st.acp.is_some() {
+                        let step = st.acp.as_mut().unwrap().handle_line(&line);
+                        if let Some(effort) = st.acp.as_ref().and_then(|a| a.effort.clone()) {
+                            st.turns.effort = Some(effort);
+                        }
+                        for b in step.bodies {
+                            let e = st.stamp(b);
+                            if let Some(l) = log_line(&e) {
+                                log(&l);
+                            }
+                        }
+                        for out in step.send {
+                            if let Err(e) = write_claude(&stdin, &out) {
+                                log(&format!("{} chat-relay: could not write to acp: {e}", clock()));
+                            }
+                        }
+                        if let Some((crew_s, detail)) = step.crew_state {
+                            if let Some(c) = &st.crew {
+                                c.tell(&st.session_id, crew_s, &detail);
+                            }
+                        }
+                        if step.ready || step.init_error.is_some() {
+                            let res = match step.init_error {
+                                Some(e) => Err(e),
+                                None => Ok(()),
+                            };
+                            let (m, cv) = &*acp_ready;
+                            let mut g = m.lock().unwrap();
+                            if g.is_none() {
+                                *g = Some(res);
+                                cv.notify_all();
+                            }
+                        }
+                        if let Some((status, detail)) = step.turn_end {
+                            tell_turn(&st, status, &detail);
+                            let settle = st.turns.ended();
+                            after_turn(&mut st, status, &stdin, &*log);
+                            if let Some((cwd, turn)) = settle {
+                                turn_settle(state.clone(), stdin.clone(), log.clone(), cwd, turn, status == TurnStatus::Completed);
+                            }
+                        }
+                        continue;
+                    }
                     let events = st.parser.line(&line);
                     for e in events {
                         if let Some(l) = log_line(&e) {
@@ -907,10 +1018,48 @@ impl Relay {
                     }
                 }
                 let _ = std::fs::remove_file(&sock);
+                {
+                    let (m, cv) = &*acp_ready;
+                    let mut g = m.lock().unwrap();
+                    if g.is_none() {
+                        *g = Some(Err(format!("ACP agent exited before ready ({how})")));
+                        cv.notify_all();
+                    }
+                }
                 let (m, cv) = &*ended;
                 *m.lock().unwrap() = Some(code);
                 cv.notify_all();
             });
+        }
+
+        // Wait for the ACP handshake (initialize + session/new or session/load)
+        // so session_id, models, efforts and replayed history are ready before
+        // run_first sends --mode / --prompt or clients attach.
+        if is_acp {
+            let (m, cv) = &*acp_ready;
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+            let mut g = m.lock().unwrap();
+            while g.is_none() {
+                let Some(rem) = deadline.checked_duration_since(std::time::Instant::now()) else {
+                    break;
+                };
+                let (ng, _) = cv.wait_timeout(g, rem).unwrap();
+                g = ng;
+            }
+            match g.as_ref() {
+                Some(Ok(())) => {}
+                Some(Err(e)) => {
+                    let err = e.clone();
+                    drop(g);
+                    reap_failed_start(pid, &stopping, &ended, sock);
+                    return Err(format!("chat-relay: {err}"));
+                }
+                None => {
+                    drop(g);
+                    reap_failed_start(pid, &stopping, &ended, sock);
+                    return Err("chat-relay: ACP agent did not finish handshake within 30s".into());
+                }
+            }
         }
 
         // Clients.
@@ -997,11 +1146,13 @@ impl Relay {
     }
 }
 
-/// Tell crew how a turn ended where Claude Code fires no hook: a stopped,
-/// failed or limited turn. A completed turn is the Stop hook's.
+/// Tell crew how a turn ended where the agent fires no Stop hook: a stopped,
+/// failed or limited turn for Claude, and every turn end for ACP (which has no
+/// Claude Stop hook).
 fn tell_turn(st: &State, status: TurnStatus, detail: &str) {
     let Some(c) = &st.crew else { return };
     let state = match status {
+        TurnStatus::Completed if st.acp.is_some() => "idle",
         TurnStatus::Completed => return,
         TurnStatus::Interrupted => "idle",
         TurnStatus::Failed => "failed",
@@ -1037,6 +1188,9 @@ fn applied_effort(line: &str) -> Option<String> {
 /// the queue when it was stopped.
 fn after_turn(st: &mut State, status: TurnStatus, stdin: &Mutex<ChildStdin>, log: &dyn Fn(&str)) {
     st.running = false;
+    if let Some(acp) = st.acp.as_mut() {
+        acp.clear_pending_perms();
+    }
     if status != TurnStatus::Completed {
         // A stopped or failed turn: claude's waiting steers hold nothing more.
         st.turns.steers.clear();
@@ -1158,8 +1312,13 @@ fn turn_settle(state: Arc<Mutex<State>>, stdin: Arc<Mutex<ChildStdin>>, log: Arc
 }
 
 fn send_now(st: &mut State, q: Queued, stdin: &Mutex<ChildStdin>, log: &dyn Fn(&str)) -> bool {
-    if write_claude(stdin, &super::turns::user_line(&q.text, &q.images, None)).is_err() {
-        log(&format!("{} chat-relay: could not write to claude", clock()));
+    let payload = if let Some(acp) = st.acp.as_mut() {
+        acp.prompt_request(&q.text, &q.images)
+    } else {
+        super::turns::user_line(&q.text, &q.images, None)
+    };
+    if write_claude(stdin, &payload).is_err() {
+        log(&format!("{} chat-relay: could not write to child", clock()));
         return false;
     }
     if q.id.starts_with('q') {
@@ -1229,10 +1388,19 @@ fn serve(conn: UnixStream, state: Arc<Mutex<State>>, stdin: Arc<Mutex<ChildStdin
             let mine = Client { id, tx: tx.clone(), backlog: backlog.clone(), conn: conn2 };
             let pending: Vec<Value> = st.pending_list().into_iter().map(|e| json!(e)).collect();
             let queue: Vec<Value> = st.queue.iter().map(|q| json!({"id": q.id, "text": q.text, "held": q.held, "sender": q.sender, "images": q.metas()})).collect();
-            mine.push(json!({"op": "hello", "protocol": PROTOCOL, "model": VERSION, "next_seq": st.parser.next_seq(),
+            let mut hello = json!({"op": "hello", "protocol": PROTOCOL, "model": VERSION, "next_seq": st.parser.next_seq(),
                 "replay_from": st.log_from, "started": st.started, "session_id": st.session_id, "pending": pending, "queue": queue, "running": st.running,
                 "effort": st.turns.effort,
-                "remote": {"state": st.remote.state, "url": st.remote.url, "detail": st.remote.detail}}).to_string().into());
+                "remote": {"state": st.remote.state, "url": st.remote.url, "detail": st.remote.detail}});
+            if let Some(acp) = &st.acp {
+                if !acp.models.is_empty() {
+                    hello["models"] = json!(acp.models);
+                }
+                if !acp.efforts.is_empty() {
+                    hello["efforts"] = json!(acp.efforts);
+                }
+            }
+            mine.push(hello.to_string().into());
             // Replay and registration under one lock, so no event falls
             // between them; the lines only go into the client's channel here.
             // The lines were encoded when each event came: shared here.
@@ -1315,6 +1483,9 @@ fn handle(op: &str, v: &Value, state: &Mutex<State>, stdin: &Mutex<ChildStdin>, 
         // chat turns: a message into the running turn, which claude takes at
         // its next step; the queue and the turn's snapshots are untouched.
         "steer" => {
+            if st.acp.is_some() {
+                return Err("this chat does not support steering mid-turn; queue the message instead".into());
+            }
             let images = super::turns::images(v.get("images"))?;
             let text = s("text").filter(|t| !t.trim().is_empty() || !images.is_empty()).ok_or("steer needs text")?;
             if !st.running {
@@ -1360,7 +1531,15 @@ fn handle(op: &str, v: &Value, state: &Mutex<State>, stdin: &Mutex<ChildStdin>, 
                 return Err("no such request".into());
             }
             let response = v.get("response").cloned().ok_or("answer needs response")?;
-            write_claude(stdin, &json!({"type": "control_response", "response": {"subtype": "success", "request_id": id, "response": response}}))?;
+            if let Some(acp) = st.acp.as_mut() {
+                let rpc = acp.permission_response(&id, &response)?;
+                write_claude(stdin, &rpc)?;
+                if let Some(c) = &st.crew {
+                    c.tell(&st.session_id, "working", "");
+                }
+            } else {
+                write_claude(stdin, &json!({"type": "control_response", "response": {"subtype": "success", "request_id": id, "response": response}}))?;
+            }
             let by = s("by");
             let e = st.stamp(Body::Answered { request_id: id, by, answer: Some(answer_kept(&response)) });
             if let Some(l) = log_line(&e) {
@@ -1395,6 +1574,9 @@ fn handle(op: &str, v: &Value, state: &Mutex<State>, stdin: &Mutex<ChildStdin>, 
             Ok(None)
         }
         "remote" => {
+            if st.acp.is_some() {
+                return Err("Remote Control is only available for Claude Code".into());
+            }
             let on = v.get("enabled").and_then(Value::as_bool).ok_or("remote needs enabled: true or false")?;
             let mut request = json!({"subtype": "remote_control", "enabled": on});
             if let Some(n) = s("name").filter(|n| !n.trim().is_empty()) {
@@ -1411,13 +1593,37 @@ fn handle(op: &str, v: &Value, state: &Mutex<State>, stdin: &Mutex<ChildStdin>, 
             Ok(Some(json!({"request_id": id})))
         }
         "interrupt" => {
-            let id = uuid();
-            st.sent_requests.insert(id.clone(), "interrupt".into());
-            write_claude(stdin, &json!({"type": "control_request", "request_id": id, "request": {"subtype": "interrupt"}}))?;
+            if let Some(acp) = &st.acp {
+                write_claude(stdin, &acp.cancel_notification())?;
+            } else {
+                let id = uuid();
+                st.sent_requests.insert(id.clone(), "interrupt".into());
+                write_claude(stdin, &json!({"type": "control_request", "request_id": id, "request": {"subtype": "interrupt"}}))?;
+            }
             log(&format!("{} interrupt sent", clock()));
             Ok(None)
         }
         "set" => {
+            if let Some(acp) = st.acp.as_mut() {
+                if let Some(m) = s("model") {
+                    let req = acp.set_config_request("model", &m);
+                    write_claude(stdin, &req)?;
+                    log(&format!("{} set_model {m}", clock()));
+                    return Ok(None);
+                } else if let Some(m) = s("permission_mode") {
+                    let req = acp.set_mode_request(&m);
+                    write_claude(stdin, &req)?;
+                    log(&format!("{} set_permission_mode {m}", clock()));
+                    return Ok(None);
+                } else if let Some(level) = s("effort") {
+                    let req = acp.set_config_request("thought_level", &level);
+                    write_claude(stdin, &req)?;
+                    log(&format!("{} effort {level}", clock()));
+                    return Ok(None);
+                } else {
+                    return Err("set needs model, permission_mode or effort".into());
+                }
+            }
             let (sub, key, val) = if let Some(m) = s("model") {
                 ("set_model", "model", m)
             } else if let Some(m) = s("permission_mode") {
@@ -1506,6 +1712,11 @@ pub fn run_with(opts: Opts, prompt: Option<String>) -> i32 {
 /// `run_with`, first asking for permission mode `mode` (none for claude's
 /// own) and turning Remote Control on, named `remote`, when given.
 pub fn run_first(opts: Opts, prompt: Option<String>, remote: Option<String>, mode: Option<String>) -> i32 {
+    run_first_with(opts, Protocol::Claude, prompt, remote, mode)
+}
+
+/// `run_first`, choosing `protocol` (Claude stream-json or ACP).
+pub fn run_first_with(opts: Opts, protocol: Protocol, prompt: Option<String>, remote: Option<String>, mode: Option<String>) -> i32 {
     let stdio = opts.stdio;
     // Hangups and kills go to one thread, so the relay stops claude and
     // removes its socket instead of dying mid-write.
@@ -1523,7 +1734,7 @@ pub fn run_first(opts: Opts, prompt: Option<String>, remote: Option<String>, mod
             libc::signal(s, note_signal as extern "C" fn(libc::c_int) as libc::sighandler_t);
         }
     }
-    let relay = match Relay::start(opts) {
+    let relay = match Relay::start_with(opts, protocol) {
         Ok(r) => Arc::new(r),
         Err(e) => {
             eprintln!("{e}");
@@ -1586,13 +1797,16 @@ pub fn run_first(opts: Opts, prompt: Option<String>, remote: Option<String>, mod
     }
 }
 
-/// `seamux chat-relay [--socket PATH | --pane ID] [--cwd DIR] [--quiet] [--prompt TEXT] [--remote NAME] [--mode MODE] -- claude ARGS..`
+/// `seamux chat-relay [--socket PATH | --pane ID] [--cwd DIR] [--quiet] [--protocol claude|acp] [--resume ID] [--model MODEL] [--prompt TEXT] [--remote NAME] [--mode MODE] -- CMD ARGS..`
 pub fn main(args: &[String]) -> i32 {
     let mut socket = None;
     let mut prompt = None;
     let mut remote = None;
     let mut mode = None;
     let mut cwd = None;
+    let mut protocol_name = None;
+    let mut resume = None;
+    let mut model = None;
     let mut quiet = false;
     let mut log_to_stderr = false;
     let mut stdio = false;
@@ -1611,6 +1825,18 @@ pub fn main(args: &[String]) -> i32 {
                 i += 1;
                 cwd = args.get(i).map(PathBuf::from);
             }
+            "--protocol" => {
+                i += 1;
+                protocol_name = args.get(i).cloned();
+            }
+            "--resume" => {
+                i += 1;
+                resume = args.get(i).cloned();
+            }
+            "--model" => {
+                i += 1;
+                model = args.get(i).cloned();
+            }
             "--prompt" => {
                 i += 1;
                 prompt = args.get(i).cloned();
@@ -1627,7 +1853,7 @@ pub fn main(args: &[String]) -> i32 {
             "--stdio" => stdio = true,
             "--log-stderr" => log_to_stderr = true,
             "-h" | "--help" => {
-                println!("usage: seamux chat-relay [--socket PATH | --pane ID] [--cwd DIR] [--quiet] [--log-stderr] [--stdio] [--prompt TEXT] [--remote NAME] [--mode MODE] -- claude ARGS..");
+                println!("usage: seamux chat-relay [--socket PATH | --pane ID] [--cwd DIR] [--quiet] [--log-stderr] [--stdio] [--protocol claude|acp] [--resume ID] [--model MODEL] [--prompt TEXT] [--remote NAME] [--mode MODE] -- CMD ARGS..");
                 return 0;
             }
             "--" => {
@@ -1641,6 +1867,14 @@ pub fn main(args: &[String]) -> i32 {
         }
         i += 1;
     }
+    let protocol = match protocol_name.as_deref() {
+        None | Some("claude") => Protocol::Claude,
+        Some("acp") => Protocol::Acp { resume, model },
+        Some(other) => {
+            eprintln!("chat-relay: unknown --protocol {other:?} (expected claude or acp)");
+            return 2;
+        }
+    };
     let argv = args[i.min(args.len())..].to_vec();
     let socket = socket.or_else(|| crate::py::env_or("SEAMUX_PANE_ID").map(|p| socket_path(&p)))
         // Out of a pane, --stdio needs no name: a socket of its own.
@@ -1652,7 +1886,7 @@ pub fn main(args: &[String]) -> i32 {
     // chat turns: a relay in a pane snapshots its turns in the pane's folder.
     let crew = Crew::from_env();
     let cwd = cwd.or_else(|| crew.as_ref().and_then(|_| std::env::current_dir().ok()));
-    run_first(Opts { socket, argv, cwd, log_to_stderr: log_to_stderr || stdio, quiet, stdio, crew }, prompt, remote, mode)
+    run_first_with(Opts { socket, argv, cwd, log_to_stderr: log_to_stderr || stdio, quiet, stdio, crew }, protocol, prompt, remote, mode)
 }
 
 /// Bind `sock` so no other user can connect before it is private: in a

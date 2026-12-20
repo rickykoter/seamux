@@ -4,6 +4,8 @@
 //! `model` turns claude's stream-json into the versioned events every chat
 //! reader uses.
 
+/// Agent Client Protocol (ACP) driver for non-Claude chat harnesses (`agy acp`).
+pub mod acp;
 /// A resumed session's earlier turns, read from its transcript.
 pub mod history;
 pub mod model;

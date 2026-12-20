@@ -685,8 +685,9 @@ export function chatTurns(host: ChatHost): ChatExt {
 
   const drawEffort = (c: Chat) => {
     const now = c.effort;
+    const levels = c.efforts.length ? c.efforts : EFFORTS;
     effortSel.replaceChildren(
-      ...(now ? [] : [""]).concat(EFFORTS).map((v) => {
+      ...(now ? [] : [""]).concat(levels).map((v) => {
         const o = el("option", "", effortName(v));
         o.value = v;
         o.selected = v === now;

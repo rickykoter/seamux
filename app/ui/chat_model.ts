@@ -10,8 +10,10 @@
 export type Ev = { seq: number; kind: string; [k: string]: unknown };
 
 /** A line from the relay. */
+export type ModelOption = { id: string; name: string };
+
 export type Line =
-  | { op: "hello"; next_seq: number; protocol?: number; replay_from?: number; started?: number; session_id?: string | null; pending?: Ev[]; queue?: Queued[]; running?: boolean; effort?: string | null; remote?: Partial<Remote> | null }
+  | { op: "hello"; next_seq: number; protocol?: number; replay_from?: number; started?: number; session_id?: string | null; pending?: Ev[]; queue?: Queued[]; running?: boolean; effort?: string | null; models?: ModelOption[]; efforts?: string[]; remote?: Partial<Remote> | null }
   | { op: "event"; event: Ev }
   | { op: "relay_gone" }
   | { op: string; [k: string]: unknown };
@@ -160,6 +162,10 @@ export type Chat = {
   firstMode: string;
   /** The effort level claude runs at, from the relay's hello (chat turns); "" unknown. */
   effort: string;
+  /** Models advertised by an ACP relay (hello.models); empty for Claude (uses PILL_MODELS). */
+  models: ModelOption[];
+  /** Effort levels advertised by an ACP relay (hello.efforts); empty for Claude (uses EFFORTS). */
+  efforts: string[];
   cwd: string;
   version: string;
   commands: Command[];
@@ -221,7 +227,7 @@ export type Chat = {
 
 export function fresh(): Chat {
   return {
-    items: [], last: -1, session: "", model: "", mode: "", firstMode: "", effort: "", cwd: "", version: "",
+    items: [], last: -1, session: "", model: "", mode: "", firstMode: "", effort: "", models: [], efforts: [], cwd: "", version: "",
     commands: [], slash: [], terminalOnly: [], running: false, status: "", retryWhy: "", apiError: null, lines: {},
     pending: new Map(), queue: [], gone: false, protocol: 0, remote: { state: "off", url: "", detail: "" }, started: 0, usage: null, background: 0, tasks: {},
     index: new Map(), open: new Set(), hookRows: new Map(), serial: 0, extHeld: new Map(),
@@ -544,6 +550,12 @@ export function apply(c: Chat, line: Line): Change {
     c.gone = false;
     c.running = !!h.running;
     c.effort = typeof h.effort === "string" ? h.effort : "";
+    if (Array.isArray(h.models)) {
+      c.models = h.models.filter((m): m is ModelOption => !!m && typeof m.id === "string" && typeof m.name === "string");
+    }
+    if (Array.isArray(h.efforts)) {
+      c.efforts = h.efforts.filter((e): e is string => typeof e === "string");
+    }
     c.queue = (h.queue ?? []).map((q) => ({ ...q }));
     c.pending = new Map((h.pending ?? []).map((e) => [str(e.request_id), e]));
     // A card still waiting whose event the replay no longer holds: draw it.
@@ -1262,6 +1274,19 @@ export function pillModes(_first: string): string[] {
 
 /** The models the pill offers, by Claude Code's aliases. */
 export const PILL_MODELS = ["opus", "sonnet", "haiku"];
+
+/** The model ids a chat's model pill offers: the relay's advertised list
+ *  when present (ACP / agy), else Claude's aliases. */
+export function pillModels(c: Chat): string[] {
+  return c.models.length ? c.models.map((m) => m.id) : PILL_MODELS;
+}
+
+/** A model's display label for chat `c`: its advertised name when present,
+ *  else `modelName(id)`. */
+export function modelLabel(c: Chat, id: string): string {
+  const hit = c.models.find((m) => m.id === id);
+  return hit ? hit.name : modelName(id);
+}
 
 /** A model as the pill names it: "Haiku 5.5" for claude-haiku-5-5, "Opus"
  *  for the alias. An id in another shape stays as it is. */
