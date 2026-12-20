@@ -314,7 +314,7 @@ export function publishAsk(p: PublishPreview): { lead: string; going: string; st
   const parts = ROW_NAMES.filter(([k]) => p.rows[k]).map(([k, one, many]) => n(p.rows[k], one, many));
   const going = parts.length ? `Going: ${parts.join(", ")}, and the voyage's title and summary.` : "Going: the voyage's title and summary; it has no rows yet.";
   const stays = "Staying here: screenshots, recordings and scenario text. A plan's proof is a link to its PR.";
-  const after = "Only you can see it on claude.ai until you share it there. Claude publishes in the background, then writes the rows; it can take a few minutes.";
+  const after = "Only you can see it on claude.ai until you share it there. Claude publishes in the background, then writes the rows; it can take a few minutes. Keep in sync turns on, so the page follows the voyage.";
   return { lead, going, stays, after };
 }
 

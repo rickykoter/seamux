@@ -87,7 +87,8 @@ pub async fn voyage_publish_preview(slug: String) -> Result<Value, String> {
 /// Publish after the person said yes to the ask whose `key` they saw: the
 /// living page, alone, with its database declared (in place when the
 /// voyage has a page, and taking an export's pictures off it), then a sync
-/// that writes every document. Answers {url, synced, error}: a page that
+/// that writes every document. A first publish as a living page turns
+/// Keep in sync on. Answers {url, synced, error}: a page that
 /// landed and a first sync that did not still answers the URL.
 #[tauri::command]
 pub async fn voyage_publish(slug: String, key: String) -> Result<Value, String> {
@@ -119,6 +120,11 @@ pub async fn voyage_publish(slug: String, key: String) -> Result<Value, String> 
             let _ = std::fs::remove_file(dir.join("last.json"));
         }
         crew_store::voyage::published(&slug, &landed).map_err(err)?;
+        // A page becoming a living page keeps itself in sync from then on;
+        // a republish leaves the person's choice as it was.
+        if v["synced_at"].is_null() || landed != url {
+            crew_store::voyage::keep_sync(&slug, true).map_err(err)?;
+        }
         let synced = sync_locked(&slug, true);
         Ok(json!({"url": landed, "synced": synced.is_ok(), "error": synced.err()}))
     })

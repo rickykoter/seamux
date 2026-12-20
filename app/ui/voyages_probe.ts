@@ -134,6 +134,7 @@ ok("ago: steps", [ago("2026-12-18T11:59:30Z", NOW), ago("2026-12-18T11:55:00Z", 
   ok("ask: rows by kind", a.going === "Going: 2 plans, 1 open decision, 1 review, and the voyage's title and summary.", a.going);
   ok("ask: pictures stay, proof is a link", a.stays === "Staying here: screenshots, recordings and scenario text. A plan's proof is a link to its PR.");
   ok("ask: private until shared", a.after.startsWith("Only you can see it on claude.ai until you share it there."));
+  ok("ask: says Keep in sync turns on", a.after.endsWith("Keep in sync turns on, so the page follows the voyage."));
   const m = publishAsk(P({ url: "https://claude.ai/artifact/abc", rows: { settled: 1 } }));
   ok("ask: update names the page", m.lead === "This updates the page at https://claude.ai/artifact/abc in place, as a living page with 1 row.", m.lead);
   ok("ask: no rows yet", publishAsk(P({ rows: {} })).going === "Going: the voyage's title and summary; it has no rows yet.");
