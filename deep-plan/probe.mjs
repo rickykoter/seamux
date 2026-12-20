@@ -12820,7 +12820,11 @@ case "$*" in
   "pr view --json number -q .number") echo 7; exit 0;;
   "pr view 7 --json body -q .body") cat ${JSON.stringify(BODY)}; exit 0;;
   "pr view 7 --json url -q .url") echo https://github.com/o/r/pull/7; exit 0;;
+  "pr view 8 --json body -q .body") echo "PR eight."; exit 0;;
+  "pr view 8 --json url -q .url") echo https://github.com/o/r/pull/8; exit 0;;
+  "pr edit 8 -F "*) exit 0;;
   "repo view --json nameWithOwner -q .nameWithOwner") echo o/r; exit 0;;
+  "repo view --json visibility -q .visibility") echo "\${FAKE_VIS:-PUBLIC}"; exit 0;;
   "gist create "*) [ -n "$FAKE_GIST_FAIL" ] && { echo "HTTP 403: Resource not accessible by personal access token" >&2; exit 1; }
     n=$(( $(cat ${JSON.stringify(GN)}) + 1 )); echo $n > ${JSON.stringify(GN)}; echo "- Creating gist" >&2; echo "https://gist.github.com/me/g$n"; exit 0;;
   "gist delete "*) exit 0;;
@@ -12830,7 +12834,7 @@ exit 1
 `, { mode: 0o755 });
     fs.writeFileSync(path.join(R, ".seamux", "policy.json"), JSON.stringify({ default: "auto-pr", proof: { attach: "on-pr" } }));
     execSync(`git add -A && ${G} commit -q -m policy-pr`, { cwd: R });
-    const post = (extra = {}) => spawnSync("node", [path.join(HERE, "deep_plan.mjs"), "proof", "pf", "--attach"], { encoding: "utf8", env: { ...PENV, PATH: FB + path.delimiter + process.env.PATH, ...extra }, cwd: R });
+    const post = (extra = {}, ...more) => spawnSync("node", [path.join(HERE, "deep_plan.mjs"), "proof", "pf", "--attach", ...more], { encoding: "utf8", env: { ...PENV, PATH: FB + path.delimiter + process.env.PATH, ...extra }, cwd: R });
     const lines = () => fs.readFileSync(GL, "utf8").split("\n").filter(Boolean);
     const landPr = () => JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_PLANS_DIR, "pf.proof-landed.json"), "utf8")).destinations.find(d => d.kind === "pr");
     const gr = post();
@@ -12855,6 +12859,24 @@ exit 1
       nog.status === 0 && body.includes("scenario-s1-log-01.log (not uploaded: HTTP 403: Resource not accessible by personal access token)") &&
       /gh could not make the gist: HTTP 403/.test(nog.stdout) && calls.includes("gist delete https://gist.github.com/me/g2 --yes") && !landPr().gist,
       nog.stdout + nog.stderr + calls.join("\n") + body);
+    fs.writeFileSync(GL, "");
+    const priv = post({ FAKE_VIS: "PRIVATE" });
+    body = fs.readFileSync(BODY, "utf8"); calls = lines();
+    ok("proof: a repo not known to be public keeps its logs off a gist at on-pr alone, each fold saying why",
+      priv.status === 0 && !calls.some(l => l.startsWith("gist create")) && body.includes("scenario-s1-log-01.log (not uploaded: the repo is not public, and a gist is readable by anyone with its link)") &&
+      /the repo is not public/.test(priv.stdout), priv.stdout + priv.stderr + calls.join("\n"));
+    fs.writeFileSync(GL, "");
+    const privYes = post({ FAKE_VIS: "PRIVATE" }, "--yes");
+    body = fs.readFileSync(BODY, "utf8"); calls = lines();
+    ok("…and a person's --yes sends them to a secret gist there, recorded with the PR it belongs to",
+      privYes.status === 0 && calls.some(l => l.startsWith("gist create")) && /\]\(https:\/\/gist\.github\.com\/me\/g\d+#file-scenario-s1-log-01-log\)/.test(body) && landPr().gistPr === "7",
+      privYes.stdout + privYes.stderr + calls.join("\n"));
+    fs.writeFileSync(GL, "");
+    const other = post({}, "8");
+    calls = lines();
+    ok("proof: a post to another PR leaves the gist the first PR still links",
+      other.status === 0 && calls.some(l => l.startsWith("pr edit 8 -F")) && calls.some(l => l.startsWith("gist create")) && !calls.some(l => l.startsWith("gist delete")) &&
+      landPr().gistPr === "8", other.stdout + other.stderr + calls.join("\n"));
     fs.rmSync(path.join(R, ".seamux", "policy.json"));
     execSync(`git add -A && ${G} commit -q -m no-policy-2`, { cwd: R });
   }

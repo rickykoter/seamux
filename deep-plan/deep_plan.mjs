@@ -6626,10 +6626,12 @@ function shipCmd(args, flags) {
 // on-pr (plan pr-proof-detail): after it opens the PR and after each push
 // to it. A child run of deep-plan proof, so its refusals (no passed check,
 // no scenarios run) end that run, not ship. Best effort: a proof that does
-// not post is a line in ship's note and the plan log, never a stop.
+// not post is a line in ship's note and the plan log, never a stop. No
+// --yes: on-pr needs none, and --yes stays a person's word (a private
+// repo's logs go to a gist only on it).
 function shipProof(slug, root, pr) {
   if (POL.proofSetting(POL.readPolicy(root, { fetch: false })).attach !== "on-pr") return "";
-  const r = spawnSync(process.execPath, [fileURLToPath(import.meta.url), "proof", slug, "--attach", ...(pr ? [String(pr)] : []), "--yes"],
+  const r = spawnSync(process.execPath, [fileURLToPath(import.meta.url), "proof", slug, "--attach", ...(pr ? [String(pr)] : [])],
     { cwd: root, encoding: "utf8", env: process.env, timeout: 600000 });
   const why = ((r.stdout || "") + (r.stderr || "")).trim().split("\n").filter(Boolean);
   const note = r.status === 0 ? "proof posted (proof.attach is on-pr)" : `proof not posted: ${(why.find(l => /^deep-plan: |did not reach/.test(l)) || why.pop() || `exit ${r.status}`).replace(/^deep-plan: /, "")}`;
@@ -8431,8 +8433,16 @@ function proof(slug, n, id, { attach = false, pr = "", yes = false, json = false
     const logs = built.files.filter(f => /-log-\d+\.(log|txt)$/.test(f));
     const media = built.files.filter(f => !logs.includes(f));
     const wasPr = ((DEST.readLanded(PLANS_DIR, slug) || {}).destinations || []).find(d => d.kind === "pr") || {};
+    // A secret gist is readable by anyone with its link: a repo not known to
+    // be public sends its logs there only on a person's --yes, never by on-pr
+    // alone.
+    const vis = gh(["repo", "view", "--json", "visibility", "-q", ".visibility"], { cwd });
+    const open = vis.ok && /^public$/i.test(vis.out);
     let md = built.md, gist = "";
-    if (logs.length) {
+    if (logs.length && !open && !yes) {
+      for (const f of logs) md = md.split(`[${f}](./${f})`).join(`${f} (not uploaded: the repo is not public, and a gist is readable by anyone with its link)`);
+      say(`   the logs stayed here (${built.dir}): the repo is not public; a person's --yes sends them to a secret gist`);
+    } else if (logs.length) {
       const g = gh(["gist", "create", "--desc", scrub(`deep-plan proof logs: ${st.title || slug}${repo.ok && repo.out ? ` (${repo.out}#${num})` : ""}`), ...logs], { cwd: built.dir });
       gist = g.ok ? (String(g.out).split("\n").map(l => l.trim()).filter(l => /^https:\/\//.test(l)).pop() || "") : "";
       const why = gist ? "" : ((g.err || g.out || "gh gist create failed").trim().split("\n").pop()).slice(0, 160);
@@ -8443,10 +8453,11 @@ function proof(slug, n, id, { attach = false, pr = "", yes = false, json = false
     const r = edit(media);
     // One gist per proof: the new one replaces the last post's, and a post
     // that failed takes its own gist back with it.
-    const drop = id => id && gh(["gist", "delete", id, "--yes"], { cwd });
-    if (r.ok && wasPr.gist && wasPr.gist !== gist) drop(wasPr.gist);
+    // The last gist is this PR's only: a post to another PR leaves it.
+    const drop = id => { const d = gh(["gist", "delete", id, "--yes"], { cwd }); if (!d.ok) say(`   could not delete the gist ${id}: ${(d.err || d.out).split("\n").pop()}`); };
+    if (r.ok && wasPr.gist && wasPr.gist !== gist && String(wasPr.gistPr || "") === String(num)) drop(wasPr.gist);
     if (!r.ok && gist) { drop(gist); gist = ""; }
-    results.push({ kind: "pr", ok: r.ok, url: r.ok && /^https:\/\//.test(prUrl) ? prUrl + anchor : "", ...(gist ? { gist } : {}), ...(r.ok ? {} : { error: (r.err || r.out).trim().split("\n").slice(-1)[0] }), at: new Date().toISOString() });
+    results.push({ kind: "pr", ok: r.ok, url: r.ok && /^https:\/\//.test(prUrl) ? prUrl + anchor : "", ...(gist ? { gist, gistPr: String(num) } : {}), ...(r.ok ? {} : { error: (r.err || r.out).trim().split("\n").slice(-1)[0] }), at: new Date().toISOString() });
     if (r.ok) {
       log1(st, `proof: attached ${media.length} file(s) to PR ${num}${gist ? `, ${logs.length} log(s) in ${gist}` : ""}`);
       say(`proof is on PR ${num}: ${media.length} file(s) uploaded, its proof section ${body.out.includes("<!-- deep-plan proof -->") ? "replaced" : "added"}`);
