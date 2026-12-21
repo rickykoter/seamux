@@ -1093,8 +1093,11 @@ pub fn guard(call: &Value, mode: &str, url: &str, thread: &str, text: &str, dir:
 
 /// A publish run (mode "publish") may read the living page and publish it,
 /// alone, with the page's one capabilities declaration: to `url` when the
-/// voyage has a page, as a new artifact when not. No files go with it, and
-/// nothing else is read.
+/// voyage has a page, as a new artifact when not. Updating in place, it may
+/// first read that page (the Artifact tool refuses a publish to a page the
+/// run has not read), and its `files` may only take an old export's
+/// pictures off the page (each media/ path mapped to null). Nothing else
+/// is read or sent.
 fn guard_publish(tool: &str, inp: &Value, url: &str, dir: &str) -> std::result::Result<(), String> {
     if dir.is_empty() {
         return Err("no hub folder".into());
@@ -1110,6 +1113,16 @@ fn guard_publish(tool: &str, inp: &Value, url: &str, dir: &str) -> std::result::
             // No action is a publish: the tool's default.
             match inp["action"].as_str().unwrap_or("") {
                 "quickstart" => return Ok(()),
+                "read" => {
+                    if url.is_empty() || inp["url"].as_str() != Some(url) {
+                        return Err("this run reads only the voyage's own page".into());
+                    }
+                    // The page itself: no files saved, no other paths.
+                    if let Some(k) = inp.as_object().and_then(|o| o.keys().find(|k| !["action", "url", "page"].contains(&k.as_str()))) {
+                        return Err(format!("this read does not use {k}"));
+                    }
+                    return Ok(());
+                }
                 "publish" | "" => {}
                 _ => return Err("this run only publishes the voyage's page".into()),
             }
@@ -1122,9 +1135,18 @@ fn guard_publish(tool: &str, inp: &Value, url: &str, dir: &str) -> std::result::
             }
             // Only the parameters a publish of this page needs; any other
             // (files, assets, copies, types, force) is refused.
-            const OK: [&str; 10] = ["action", "file_path", "url", "overwrite_unread", "title", "description", "icon", "label", "capabilities", "contract"];
+            const OK: [&str; 11] = ["action", "file_path", "url", "overwrite_unread", "title", "description", "icon", "label", "capabilities", "contract", "files"];
             if let Some(k) = inp.as_object().and_then(|o| o.keys().find(|k| !OK.contains(&k.as_str()))) {
                 return Err(format!("this run does not use {k}"));
+            }
+            if !inp["files"].is_null() {
+                let only_removes = !url.is_empty()
+                    && inp["files"].as_object().is_some_and(|m| {
+                        !m.is_empty() && m.iter().all(|(k, v)| v.is_null() && k.starts_with("media/") && !k.split('/').any(|p| p.is_empty() || p == "." || p == ".."))
+                    });
+                if !only_removes {
+                    return Err("this run sends no files; it may only take an old export's pictures off the page".into());
+                }
             }
             if inp["capabilities"] != page_capabilities() {
                 return Err("the page declares its database, as the app built it, and nothing else".into());
@@ -1152,12 +1174,14 @@ fn listed(sync: &Value) -> Vec<(String, String, String, String)> {
 /// The most characters Claude's summary may hold.
 pub const SUMMARY_MAX: usize = 600;
 
-/// A sync run (mode "sync") may load the Artifact tool, read the listed
+/// A sync run (mode "sync") may load the ArtifactData tool, read the listed
 /// files and the page's own documents, and write to the voyage's page only
 /// what `dir`/sync.json lists: each entry's op, collection and doc_id, a set
 /// or update from exactly the file the app wrote, a delete by name. The one
 /// free write is the summary, an update of meta/page with only a summary of
 /// up to SUMMARY_MAX characters, when sync.json says Claude writes it.
+/// ArtifactData's actions are the ops themselves (get, list, query, set,
+/// update, delete, batch); the Artifact tool itself is refused.
 fn guard_sync(tool: &str, inp: &Value, url: &str, dir: &str) -> std::result::Result<(), String> {
     if dir.is_empty() || !url.starts_with("https://claude.ai/") {
         return Err("no voyage page to sync".into());
@@ -1171,7 +1195,7 @@ fn guard_sync(tool: &str, inp: &Value, url: &str, dir: &str) -> std::result::Res
     }
     let writes = listed(&sync);
     match tool {
-        "ToolSearch" if inp["query"].as_str().map(str::trim) == Some("select:Artifact") => Ok(()),
+        "ToolSearch" if inp["query"].as_str().map(str::trim) == Some("select:ArtifactData") => Ok(()),
         "Read" => {
             let f = inp["file_path"].as_str().unwrap_or("");
             if !f.is_empty() && writes.iter().any(|w| w.3 == f) {
@@ -1180,29 +1204,31 @@ fn guard_sync(tool: &str, inp: &Value, url: &str, dir: &str) -> std::result::Res
                 Err("this run may only read the files it writes".into())
             }
         }
-        "Artifact" => {
+        "ArtifactData" => {
             if inp["url"].as_str() != Some(url) {
                 return Err("this run only touches the voyage's own page".into());
             }
-            const OK: [&str; 9] = ["action", "url", "db_op", "collection", "doc_id", "data", "file_path", "if_version", "writes"];
+            // No as_level, out_dir (files saved), str_replace or profiles.
+            const OK: [&str; 9] = ["action", "url", "collection", "doc_id", "data", "file_path", "if_version", "writes", "query"];
             if let Some(k) = inp.as_object().and_then(|o| o.keys().find(|k| !OK.contains(&k.as_str()))) {
                 return Err(format!("this run does not use {k}"));
             }
-            match inp["action"].as_str().unwrap_or("") {
-                "read_db" => {
+            let action = inp["action"].as_str().unwrap_or("");
+            match action {
+                "get" | "list" | "query" => {
                     let c = inp["collection"].as_str().unwrap_or("");
-                    if PAGE_COLLECTIONS.contains(&c) {
+                    if PAGE_COLLECTIONS.contains(&c) && ["data", "file_path", "writes", "if_version"].iter().all(|k| inp[*k].is_null()) {
                         Ok(())
                     } else {
                         Err("this run reads only the page's own documents".into())
                     }
                 }
-                "write_db" => {
+                "set" | "update" | "delete" | "batch" => {
                     let summary = sync["summary"] == Value::Bool(true);
-                    let batch = inp["db_op"].as_str() == Some("batch");
+                    let batch = action == "batch";
                     // A batch carries its documents in its writes, a single
                     // write in its own fields: nothing on the other side.
-                    let other: &[&str] = if batch { &["collection", "doc_id", "data", "file_path", "if_version"] } else { &["writes"] };
+                    let other: &[&str] = if batch { &["collection", "doc_id", "data", "file_path", "if_version", "query"] } else { &["writes", "query"] };
                     if let Some(k) = other.iter().find(|k| !inp[**k].is_null()) {
                         return Err(format!("this write does not use {k}"));
                     }
@@ -1216,11 +1242,11 @@ fn guard_sync(tool: &str, inp: &Value, url: &str, dir: &str) -> std::result::Res
                         return Err("a batch needs its writes".into());
                     }
                     for e in entries {
-                        sync_entry(e, &writes, summary, inp["db_op"].as_str() == Some("batch"))?;
+                        sync_entry(e, &writes, summary, batch)?;
                     }
                     Ok(())
                 }
-                _ => Err("this run only reads and writes the page's database".into()),
+                _ => Err("this run only reads and writes the page's documents".into()),
             }
         }
         _ => Err(format!("this run may not use {tool}")),
@@ -1228,13 +1254,13 @@ fn guard_sync(tool: &str, inp: &Value, url: &str, dir: &str) -> std::result::Res
 }
 
 /// One write of a sync, against what the app listed. In a batch the op is
-/// `op`; a single write names it as `db_op`.
+/// the entry's `op`; a single write's op is its action.
 fn sync_entry(e: &Value, writes: &[(String, String, String, String)], summary: bool, batch: bool) -> std::result::Result<(), String> {
     let s = |k: &str| e[k].as_str().unwrap_or("");
-    let op = if batch { s("op") } else { s("db_op") };
+    let op = if batch { s("op") } else { s("action") };
     let (c, id) = (s("collection"), s("doc_id"));
-    const KEYS: [&str; 10] = ["action", "url", "db_op", "op", "collection", "doc_id", "data", "file_path", "if_version", "writes"];
-    if let Some(k) = e.as_object().and_then(|o| o.keys().find(|k| !KEYS.contains(&k.as_str()))) {
+    let keys: &[&str] = if batch { &["op", "collection", "doc_id", "data", "file_path", "if_version"] } else { &["action", "url", "collection", "doc_id", "data", "file_path", "if_version"] };
+    if let Some(k) = e.as_object().and_then(|o| o.keys().find(|k| !keys.contains(&k.as_str()))) {
         return Err(format!("this run does not use {k}"));
     }
     // The summary: meta/page's summary field alone, as text, short.
