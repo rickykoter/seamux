@@ -536,6 +536,20 @@ fn a_publish_run_publishes_the_living_page_alone() {
     assert!(g(&call("Artifact", json!({"action": "publish", "file_path": d.join("other.html").to_string_lossy(), "capabilities": caps})), "").is_err(), "only the page");
     assert!(g(&call("Artifact", json!({"action": "delete", "url": "https://claude.ai/artifact/abc"})), "https://claude.ai/artifact/abc").is_err());
     assert!(g(&call("Artifact", json!({"action": "write_db", "url": "https://claude.ai/artifact/abc"})), "https://claude.ai/artifact/abc").is_err(), "a publish writes no rows");
+    assert!(g(&call("ArtifactData", json!({"action": "set", "url": "https://claude.ai/artifact/abc"})), "https://claude.ai/artifact/abc").is_err(), "nor through the database tool");
+    // In place, the tool wants the page read first: that read, and only it.
+    let abc = "https://claude.ai/artifact/abc";
+    assert!(g(&call("Artifact", json!({"action": "read", "url": abc})), abc).is_ok(), "reading the page before updating it");
+    assert!(g(&call("Artifact", json!({"action": "read", "url": "https://claude.ai/artifact/other"})), abc).is_err());
+    assert!(g(&call("Artifact", json!({"action": "read", "url": abc, "path": "media/x.png", "out_dir": "/tmp"})), abc).is_err(), "the page, not its files");
+    assert!(g(&call("Artifact", json!({"action": "read", "url": abc})), "").is_err(), "a new page has nothing to read");
+    // An old export's pictures come off the page; nothing goes on.
+    let drop = call("Artifact", json!({"action": "publish", "file_path": index, "url": abc, "capabilities": caps,
+        "files": {"media/evidence-1/s1/a.png": null}, "overwrite_unread": ["media/evidence-1/s1/a.png"]}));
+    assert!(g(&drop, abc).is_ok(), "media paths mapped to null take the export's pictures off");
+    assert!(g(&call("Artifact", json!({"action": "publish", "file_path": index, "url": abc, "capabilities": caps, "files": {"media/a.png": "/Users/me/a.png"}})), abc).is_err(), "nothing sent");
+    assert!(g(&call("Artifact", json!({"action": "publish", "file_path": index, "url": abc, "capabilities": caps, "files": {"index.html": null}})), abc).is_err(), "only pictures under media/");
+    assert!(g(&call("Artifact", json!({"action": "publish", "file_path": index, "url": abc, "capabilities": caps, "files": {"media/../x": null}})), abc).is_err());
     assert!(g(&call("Artifact", json!({"action": "publish", "file_path": index, "capabilities": caps, "force": true})), "").is_err());
     assert!(g(&call("ArtifactComments", json!({"action": "read"})), "").is_err());
     assert!(voyage::guard(&call("Read", json!({"file_path": index})), "publish", "", "", "", "").is_err(), "no folder, nothing runs");
@@ -566,12 +580,15 @@ fn a_sync_run_writes_only_what_the_app_listed() {
     let call = |tool: &str, input: Value| json!({"tool_name": tool, "tool_input": input});
     let g = |c: &Value| voyage::guard(c, "sync", url, "", "", &dir);
     let w = |input: Value| {
+        // ArtifactData: the op is the action itself.
         let mut m: Map<String, Value> = input.as_object().unwrap().clone();
-        m.insert("action".into(), json!("write_db"));
+        let op = m.remove("db_op").unwrap();
+        m.insert("action".into(), op);
         m.insert("url".into(), json!(url));
-        call("Artifact", Value::Object(m))
+        call("ArtifactData", Value::Object(m))
     };
-    assert!(g(&call("ToolSearch", json!({"query": "select:Artifact"}))).is_ok());
+    assert!(g(&call("ToolSearch", json!({"query": "select:ArtifactData"}))).is_ok());
+    assert!(g(&call("ToolSearch", json!({"query": "select:Artifact"}))).is_err(), "a sync needs only the database tool");
     assert!(g(&call("Read", json!({"file_path": plan}))).is_ok(), "the files it writes");
     assert!(g(&call("Read", json!({"file_path": "/Users/me/.ssh/id_rsa"}))).is_err());
     let batch = w(json!({"db_op": "batch", "writes": [
@@ -603,10 +620,16 @@ fn a_sync_run_writes_only_what_the_app_listed() {
     assert!(g(&w(json!({"db_op": "update", "collection": "meta", "doc_id": "page", "data": {"summary": "x".repeat(voyage::SUMMARY_MAX + 1)}}))).is_err(), "a short summary");
     assert!(g(&w(json!({"db_op": "update", "collection": "meta", "doc_id": "page", "data": {"summary": "ok", "title": "Hacked"}}))).is_err(), "the summary alone");
     assert!(g(&w(json!({"db_op": "update", "collection": "rows", "doc_id": "plan-chat-search", "data": {"summary": "ok"}}))).is_err(), "only meta/page");
-    assert!(g(&call("Artifact", json!({"action": "read_db", "url": url, "db_op": "get", "collection": "rows", "doc_id": "plan-chat-search"}))).is_ok());
-    assert!(g(&call("Artifact", json!({"action": "read_db", "url": url, "db_op": "list", "collection": "data/users"}))).is_err());
-    let other = json!({"action": "write_db", "url": "https://claude.ai/artifact/other", "db_op": "set", "collection": "rows", "doc_id": "plan-chat-search", "file_path": plan});
-    assert!(g(&call("Artifact", other)).is_err(), "only its own page");
+    assert!(g(&call("ArtifactData", json!({"action": "get", "url": url, "collection": "rows", "doc_id": "plan-chat-search"}))).is_ok());
+    assert!(g(&call("ArtifactData", json!({"action": "list", "url": url, "collection": "meta"}))).is_ok());
+    assert!(g(&call("ArtifactData", json!({"action": "list", "url": url, "collection": "data/users"}))).is_err());
+    assert!(g(&call("ArtifactData", json!({"action": "get", "url": url, "collection": "rows", "doc_id": "x", "out_dir": "/tmp/x"}))).is_err(), "no files saved");
+    assert!(g(&call("ArtifactData", json!({"action": "update", "url": url, "collection": "meta", "doc_id": "page", "data": {"summary": "x"}, "as_level": "admin"}))).is_err());
+    assert!(g(&call("ArtifactData", json!({"action": "str_replace", "url": url, "collection": "rows", "doc_id": "plan-chat-search", "field": "title", "old_str": "a", "new_str": "b"}))).is_err(), "no edits in place");
+    assert!(g(&call("ArtifactData", json!({"action": "profiles", "url": url, "ids": ["u_1"]}))).is_err());
+    let other = json!({"action": "set", "url": "https://claude.ai/artifact/other", "collection": "rows", "doc_id": "plan-chat-search", "file_path": plan});
+    assert!(g(&call("ArtifactData", other)).is_err(), "only its own page");
+    assert!(g(&call("Artifact", json!({"action": "write_db", "url": url, "db_op": "set", "collection": "rows", "doc_id": "plan-chat-search", "file_path": plan}))).is_err(), "not through the Artifact tool");
     assert!(g(&call("Artifact", json!({"action": "publish", "url": url}))).is_err(), "a sync publishes nothing");
     assert!(g(&w(json!({"db_op": "set", "collection": "rows", "doc_id": "plan-chat-search", "file_path": plan, "force": true}))).is_err());
     assert!(g(&call("ArtifactComments", json!({"action": "read", "url": url}))).is_err());
