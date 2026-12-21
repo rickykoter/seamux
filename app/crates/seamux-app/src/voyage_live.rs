@@ -629,7 +629,7 @@ pub fn sync_prompt(url: &str, dir: &Path, plan: &Plan, title: &str, lines: &[Str
     let batches: Vec<String> = entries.chunks(BATCH).map(|c| Value::Array(c.to_vec()).to_string()).collect();
     let mut p = format!(
         "Load the ArtifactData tool with ToolSearch (query select:ArtifactData). Then update the database of the page {url}: call ArtifactData with action batch, url {url}, and as writes each of these JSON arrays exactly, one call per array:\n{}\n\
-Do not read or change the files, and send nothing as data except the summary below. If an entry is refused because its document changed or is missing, read that document (ArtifactData with action get, url, its collection and doc_id), then send that entry alone again as its own call (action set, update or delete as the entry's op, url, its collection, doc_id and file_path) with the version you read, or with no if_version when it is missing; try each entry at most twice.",
+Do not read or change the files, and send nothing as data except the summary below. If an entry is refused because its document changed or is missing, read that document (ArtifactData with action get, url, its collection and doc_id), then send that entry alone again as its own call (action set, update or delete as the entry's op, url, its collection, doc_id, and its file_path when it has one; a delete has none) with the version you read, or with no if_version when it is missing; try each entry at most twice.",
         batches.join("\n")
     );
     if plan.summary {
