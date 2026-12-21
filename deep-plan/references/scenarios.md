@@ -302,6 +302,19 @@ and a plan with a scenarios check completes only once the newest full run
 passed at HEAD. Without that run, `deliver` refuses, and so does the last
 `done` of a plan with no delivery review. Ship's scenarios gate waits on the
 same run. A full run saved before verdicts recorded this counts as one.
+When the newest run was a retry or left scenarios waiting, the refusal says
+so: only a run that judged every scenario counts.
+
+A full pass on another commit still holds after a rebase that left the
+plan's own patch unchanged. A full run records the merge-base with the base
+branch and the `git patch-id --stable` of the diff from there to its head.
+When HEAD's diff from its own merge-base has the same patch-id, the pass
+holds, and the refusals, ship and the PR proof say it was carried from the
+judged commit. Any other change to the plan's diff, a conflict resolution
+included, needs a new full run. A run saved before verdicts kept their
+patch carries the same way while git still has its commit. Main's own
+changes are not judged beside the plan's after such a rebase, which is
+the same as merging the branch without rebasing it.
 
 Some runs cannot give a verdict, and check run knows it before starting
 one: there are no scenarios yet, proposed revisions wait for the person,

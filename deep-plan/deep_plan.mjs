@@ -4642,7 +4642,7 @@ function repend(inc, ids, why) {
 function scenariosHold(st) {
   const has = (st.increments || []).some(i => Object.values(checksOf(i)).some(c => c.kind === "scenarios" && !c.retired));
   if (!has) return null;
-  const f = SCN.fullPassAt(st.slug, headSha(st.root), scenariosThreshold(st));
+  const f = SCN.fullPassAt(st.slug, headSha(st.root), scenariosThreshold(st), st.root);
   return f.ok ? null : `${st.slug} has a scenarios check, and ${f.why}: run deep-plan scenarios judge ${st.slug} (every scenario, at HEAD) first`;
 }
 // A plan touching the policy's video.paths opens its delivery review (or
@@ -6277,7 +6277,7 @@ function verdictCore({ st, root, fetch = true, merge = false, as = null }) {
   // check is a gate at every level either way.
   const req = POL.scenariosRequiredFor(pol, files);
   if (scen.length || (req && POL.atLeast(level, req))) {
-    const full = scen.length ? SCN.fullPassAt(st.slug, head, scenariosThreshold(st)) : null;
+    const full = scen.length ? SCN.fullPassAt(st.slug, head, scenariosThreshold(st), root) : null;
     gate("scenarios", scen.length && scen.every(c => c.status === "pass") && full.ok,
       !scen.length ? `the policy needs a scenarios check at ${req} and above, and the plan has none`
         : !scen.every(c => c.status === "pass") ? "a scenarios check has not passed"
@@ -8372,7 +8372,7 @@ function proof(slug, n, id, { attach = false, pr = "", yes = false, json = false
   // The scenarios' part: each scenario's newest judged run at its current
   // text. The building agent runs this, so it says only how many, never what.
   const hasScenarios = (st.increments || []).some(i => Object.values(checksOf(i)).some(c => c.kind === "scenarios" && !c.retired));
-  const scen = hasScenarios ? SCN.proofScenarios(slug, headSha(st.root), scenariosThreshold(st)) : null;
+  const scen = hasScenarios ? SCN.proofScenarios(slug, headSha(st.root), scenariosThreshold(st), st.root) : null;
   const videos = scen && scen.items ? scen.items.filter(x => x.video && x.video.bytes <= PROOF_VIDEO_MAX).length : 0;
   const scenSays = !scen ? "" : scen.items ? `${scen.items.length} scenario(s), ${scen.items.filter(x => x.passed).length} passed and shown with their text, ${scen.fullAtHead ? "a full run passed at HEAD" : "no full run passed at HEAD yet"}, with ${videos} video(s)`
     : `scenarios left out: ${scen.why}`;

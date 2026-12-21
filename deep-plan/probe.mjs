@@ -10918,6 +10918,43 @@ d.scenarios.find(s => s.id === "s2").hintApproved = true; fs.writeFileSync(f, JS
   ok("scenarios: a full run judged below the plan's threshold (judge --threshold 0) is no full pass (delivery f5)",
     keep.low && keep.low.ok === false && /below the plan's 0.8/.test(keep.low.why), JSON.stringify(keep.low));
 
+  // A rebase that leaves the plan's own patch unchanged carries a full pass;
+  // any change to that patch does not (ADR: judge once after delivery).
+  {
+    const RB = path.join(TMP, "scn-rebase");
+    fs.mkdirSync(RB, { recursive: true });
+    const g = c => execSync(`${G} ${c}`, { cwd: RB, encoding: "utf8" }).trim();
+    g("init -q -b main"); fs.writeFileSync(path.join(RB, "a.txt"), "a\n"); g("add -A"); g("commit -qm base");
+    g("checkout -qb feature"); fs.writeFileSync(path.join(RB, "f.txt"), "feature\n"); g("add -A"); g("commit -qm feature");
+    const judged = g("rev-parse HEAD");
+    g("checkout -q main"); fs.writeFileSync(path.join(RB, "m.txt"), "main moved\n"); g("add -A"); g("commit -qm main-moved");
+    g("checkout -q feature"); g("rebase -q main");
+    const rebased = g("rev-parse HEAD");
+    const run = (slug, body) => JSON.parse(spawnSync("node", ["--input-type=module", "-e", `
+      import { saveVerdict, fullPassAt, ownPatch } from ${JSON.stringify(path.join(HERE, "lib", "scenarios.mjs"))};
+      const root = ${JSON.stringify(RB)}, judged = ${JSON.stringify(judged)}, rebased = ${JSON.stringify(rebased)};
+      ${body}`], { encoding: "utf8", env: SENV }).stdout || "{}");
+    const same = run("scn-rb", `
+      saveVerdict("scn-rb", { at: new Date().toISOString(), head: judged, threshold: 0.8, pass: true, full: true, patch: ownPatch(root, judged), scores: [{ id: "s1", score: 1, sha: "x" }] });
+      console.log(JSON.stringify({ rec: ownPatch(root, judged), now: ownPatch(root, rebased), f: fullPassAt("scn-rb", rebased, 0.8, root), noRoot: fullPassAt("scn-rb", rebased, 0.8) }));`);
+    ok("scenarios: a full pass carries across a rebase that left the plan's own patch unchanged, saying so",
+      rebased !== judged && same.rec && same.now && same.rec.id === same.now.id && same.rec.base !== same.now.base &&
+      same.f.ok === true && same.f.carried && same.f.carried.from === judged && /carries the same patch \(a rebase onto [0-9a-f]{8}\), so it holds/.test(same.f.why) &&
+      same.noRoot.ok === false, JSON.stringify(same));
+    // An older verdict with no recorded patch: worked out from its head.
+    const old = run("scn-rb2", `
+      saveVerdict("scn-rb2", { at: new Date().toISOString(), head: judged, threshold: 0.8, pass: true, full: true, scores: [{ id: "s1", score: 1, sha: "x" }] });
+      console.log(JSON.stringify(fullPassAt("scn-rb2", rebased, 0.8, root)));`);
+    ok("scenarios: a full verdict saved before verdicts kept their patch carries from its head while git has it", old.ok === true && !!old.carried, JSON.stringify(old));
+    fs.writeFileSync(path.join(RB, "f.txt"), "feature, fixed after review\n"); g("commit -qam review-fix");
+    const moved = g("rev-parse HEAD");
+    const changed = JSON.parse(spawnSync("node", ["--input-type=module", "-e", `
+      import { fullPassAt } from ${JSON.stringify(path.join(HERE, "lib", "scenarios.mjs"))};
+      console.log(JSON.stringify(fullPassAt("scn-rb", ${JSON.stringify(moved)}, 0.8, ${JSON.stringify(RB)})));`], { encoding: "utf8", env: SENV }).stdout || "{}");
+    ok("scenarios: a commit that changes the plan's own diff needs a new full run, and the refusal says the diff changed",
+      changed.ok === false && /passed on [0-9a-f]{8}, not HEAD [0-9a-f]{8}, and the plan's own diff changed since/.test(changed.why), JSON.stringify(changed));
+  }
+
   // The last done of a plan with no delivery review wants the full pass too.
   {
     const one = mk("scn-c"); one.deliverables = one.deliverables.slice(0, 1);
@@ -10932,7 +10969,7 @@ d.scenarios.find(s => s.id === "s2").hintApproved = true; fs.writeFileSync(f, JS
     const passedCarried = r.status === 0 && /1 carried/.test(runLog(r));
     r = sc("done", "scn-c", "1");
     ok("scenarios: the last done of a plan with no delivery review is refused on a carried pass, naming the full run",
-      passedCarried && r.status !== 0 && /scn-c has a scenarios check, and the last full judge run \(on [0-9a-f]{8}\) did not pass: run deep-plan scenarios judge scn-c/.test(r.stderr) &&
+      passedCarried && r.status !== 0 && /scn-c has a scenarios check, and the last full judge run \(on [0-9a-f]{8}\) did not pass \(the newest run, on [0-9a-f]{8}, passed but carried 1 score\(s\) from an earlier run, so it is not a full run; scenarios judge judges every scenario\): run deep-plan scenarios judge scn-c/.test(r.stderr) &&
       stOf("scn-c").increments[0].status !== "done", r.stdout + r.stderr);
     scores([{ id: "s1", score: 0.9, reason: "ok" }, { id: "s2", score: 0.9, reason: "ok" }]);
     sc("scenarios", "judge", "scn-c");
@@ -12739,6 +12776,14 @@ console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false
     console.log(JSON.stringify({ md, files }));`], { encoding: "utf8" }).stdout || '{"md":"","files":[]}');
   ok("proof: an empty log is named as empty in its fold and not uploaded; the next log takes the first file number",
     emp.md.includes("📜 **empty.log**: empty") && JSON.stringify(emp.files) === JSON.stringify(["scenario-s1-log-01.log"]) && emp.md.includes("[scenario-s1-log-01.log](./scenario-s1-log-01.log)"), JSON.stringify(emp));
+  const carriedMd = JSON.parse(spawnSync("node", ["--input-type=module", "-e", `
+    import fs from "node:fs"; import path from "node:path"; import { scenariosPart } from ${JSON.stringify(path.join(HERE, "lib", "proof.mjs"))};
+    const out = fs.mkdtempSync(path.join(${JSON.stringify(TMP)}, "pf-carried-"));
+    console.log(JSON.stringify(scenariosPart(out, { head: "abcdef1299", threshold: 0.8, fullAtHead: true, fullCarried: { from: "1111111122" },
+      items: [{ id: "s1", title: "Ok", score: 1, passed: true, run: { id: "1", head: "1111111122", full: true, atHead: false } }] }, []).join("\\n")));`],
+    { encoding: "utf8" }).stdout || '""');
+  ok("proof: a full pass carried across a same-patch rebase says so, naming the judged commit",
+    carriedMd.includes("A full judge run passed on 11111111, and HEAD abcdef12 carries the same patch onto a newer base (a rebase), so it holds."), carriedMd);
   const pj = JSON.parse(pc("proof", "pf", "--json").stdout || "{}");
   ok("proof --json: counts the scenarios and videos and lists their files for --attach",
     pj.ok && pj.scenarios === 2 && pj.videos === 1 && pj.files.filter(f => /^scenario-/.test(f)).length === 10 && pj.files.includes("scenario-s1.webm") &&
