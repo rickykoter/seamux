@@ -6626,10 +6626,12 @@ function shipCmd(args, flags) {
 // on-pr (plan pr-proof-detail): after it opens the PR and after each push
 // to it. A child run of deep-plan proof, so its refusals (no passed check,
 // no scenarios run) end that run, not ship. Best effort: a proof that does
-// not post is a line in ship's note and the plan log, never a stop.
+// not post is a line in ship's note and the plan log, never a stop. No
+// --yes: on-pr needs none, and --yes stays a person's word (a private
+// repo's logs go to a gist only on it).
 function shipProof(slug, root, pr) {
   if (POL.proofSetting(POL.readPolicy(root, { fetch: false })).attach !== "on-pr") return "";
-  const r = spawnSync(process.execPath, [fileURLToPath(import.meta.url), "proof", slug, "--attach", ...(pr ? [String(pr)] : []), "--yes"],
+  const r = spawnSync(process.execPath, [fileURLToPath(import.meta.url), "proof", slug, "--attach", ...(pr ? [String(pr)] : [])],
     { cwd: root, encoding: "utf8", env: process.env, timeout: 600000 });
   const why = ((r.stdout || "") + (r.stderr || "")).trim().split("\n").filter(Boolean);
   const note = r.status === 0 ? "proof posted (proof.attach is on-pr)" : `proof not posted: ${(why.find(l => /^deep-plan: |did not reach/.test(l)) || why.pop() || `exit ${r.status}`).replace(/^deep-plan: /, "")}`;
@@ -8424,21 +8426,41 @@ function proof(slug, n, id, { attach = false, pr = "", yes = false, json = false
     // markdown does (./name); that folder is no git repo, so the repo is named.
     const repo = gh(["repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"], { cwd });
     const edit = files => gh(["pr", "edit", num, "-F", next, ...files.flatMap(f => ["--attach", f]), ...(repo.ok && repo.out ? ["-R", repo.out] : [])], { cwd: built.dir });
-    let r = edit(built.files);
-    // GitHub documents --attach for images and video; if it refuses the
-    // logs, the rest still goes, each fold saying its log stayed here.
+    // GitHub takes only images and video through --attach (it refused every
+    // log on #451), so the scrubbed logs go to one secret gist, each fold
+    // linking its file there. A gist gh can't make leaves the logs here,
+    // each fold saying why; the frames and the text still go.
     const logs = built.files.filter(f => /-log-\d+\.(log|txt)$/.test(f));
-    if (!r.ok && logs.length) {
-      let md = built.md;
-      for (const f of logs) md = md.split(`[${f}](./${f})`).join(`${f} (not uploaded: GitHub refused the log)`);
-      fs.writeFileSync(next, withProof(body.out, md));
-      r = edit(built.files.filter(f => !logs.includes(f)));
-      if (r.ok) say(`   GitHub refused the logs; the proof went without them (${logs.length} log(s) left in ${built.dir})`);
+    const media = built.files.filter(f => !logs.includes(f));
+    const wasPr = ((DEST.readLanded(PLANS_DIR, slug) || {}).destinations || []).find(d => d.kind === "pr") || {};
+    // A secret gist is readable by anyone with its link: a repo not known to
+    // be public sends its logs there only on a person's --yes, never by on-pr
+    // alone.
+    const vis = gh(["repo", "view", "--json", "visibility", "-q", ".visibility"], { cwd });
+    const open = vis.ok && /^public$/i.test(vis.out);
+    let md = built.md, gist = "";
+    if (logs.length && !open && !yes) {
+      for (const f of logs) md = md.split(`[${f}](./${f})`).join(`${f} (not uploaded: the repo is not public, and a gist is readable by anyone with its link)`);
+      say(`   the logs stayed here (${built.dir}): the repo is not public; a person's --yes sends them to a secret gist`);
+    } else if (logs.length) {
+      const g = gh(["gist", "create", "--desc", scrub(`deep-plan proof logs: ${st.title || slug}${repo.ok && repo.out ? ` (${repo.out}#${num})` : ""}`), ...logs], { cwd: built.dir });
+      gist = g.ok ? (String(g.out).split("\n").map(l => l.trim()).filter(l => /^https:\/\//.test(l)).pop() || "") : "";
+      const why = gist ? "" : ((g.err || g.out || "gh gist create failed").trim().split("\n").pop()).slice(0, 160);
+      for (const f of logs) md = md.split(`[${f}](./${f})`).join(gist ? `[${f}](${gist}#file-${f.toLowerCase().replace(/[^a-z0-9-]/g, "-")})` : `${f} (not uploaded: ${scrub(why).replace(/[<>`|*_\[\]\\]/g, " ")})`);
+      say(gist ? `   ${logs.length} log(s) in a secret gist: ${gist}` : `   the logs stayed here (${built.dir}): gh could not make the gist: ${why}`);
     }
-    results.push({ kind: "pr", ok: r.ok, url: r.ok && /^https:\/\//.test(prUrl) ? prUrl + anchor : "", ...(r.ok ? {} : { error: (r.err || r.out).split("\n").slice(-1)[0] }), at: new Date().toISOString() });
+    fs.writeFileSync(next, withProof(body.out, md));
+    const r = edit(media);
+    // One gist per proof: the new one replaces the last post's, and a post
+    // that failed takes its own gist back with it.
+    // The last gist is this PR's only: a post to another PR leaves it.
+    const drop = id => { const d = gh(["gist", "delete", id, "--yes"], { cwd }); if (!d.ok) say(`   could not delete the gist ${id}: ${(d.err || d.out).split("\n").pop()}`); };
+    if (r.ok && wasPr.gist && wasPr.gist !== gist && String(wasPr.gistPr || "") === String(num)) drop(wasPr.gist);
+    if (!r.ok && gist) { drop(gist); gist = ""; }
+    results.push({ kind: "pr", ok: r.ok, url: r.ok && /^https:\/\//.test(prUrl) ? prUrl + anchor : "", ...(gist ? { gist, gistPr: String(num) } : {}), ...(r.ok ? {} : { error: (r.err || r.out).trim().split("\n").slice(-1)[0] }), at: new Date().toISOString() });
     if (r.ok) {
-      log1(st, `proof: attached ${built.files.length} file(s) to PR ${num}`);
-      say(`proof is on PR ${num}: ${built.files.length} file(s) uploaded, its proof section ${body.out.includes("<!-- deep-plan proof -->") ? "replaced" : "added"}`);
+      log1(st, `proof: attached ${media.length} file(s) to PR ${num}${gist ? `, ${logs.length} log(s) in ${gist}` : ""}`);
+      say(`proof is on PR ${num}: ${media.length} file(s) uploaded, its proof section ${body.out.includes("<!-- deep-plan proof -->") ? "replaced" : "added"}`);
     } else say(`proof did not reach PR ${num}: ${results[0].error}`);
   }
   if (others.length) {
