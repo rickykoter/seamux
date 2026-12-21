@@ -4663,6 +4663,32 @@ function deliverJudgeCheck(st) {
   return null;
 }
 
+// Whether the delivery review was opened on another tree than the worktree
+// has now, as lookout's moved() judges it (lookout/lib/patch.mjs): lookout
+// then refuses the claims and round briefs until it is re-opened, and only
+// deliver re-opens it (note nc4bdc7e8, lesson L6). false when no store or
+// tree can be read.
+function deliveryMoved(st) {
+  let r;
+  try { r = JSON.parse(fs.readFileSync(path.join(REVIEWS_DIR_DP(), `${reviewId(st.slug, "all")}.json`), "utf8")); } catch { return false; }
+  const src = (r && r.source) || {};
+  if (!src.newRev || !st.root || !(src.kind === "base" || src.kind === "worktree")) return false;
+  const g = (a, env = {}) => spawnSync("git", ["-C", st.root, ...a], { encoding: "utf8", env: { ...process.env, ...env } });
+  // The worktree as a tree, index and all, in a copy of the index (lookout's
+  // worktreeTree), keeping the index's mtime so git's racy check holds.
+  const real = path.resolve(st.root, (g(["rev-parse", "--git-path", "index"]).stdout || "").trim());
+  const tmp = path.join(os.tmpdir(), `dp-delivery-index-${process.pid}-${Date.now()}`);
+  try {
+    if (fs.existsSync(real)) { fs.copyFileSync(real, tmp); const t = fs.statSync(real); fs.utimesSync(tmp, t.atime, t.mtime); }
+    else if (g(["rev-parse", "-q", "--verify", "HEAD"]).status === 0) g(["read-tree", "HEAD"], { GIT_INDEX_FILE: tmp });
+    if (g(["add", "-A"], { GIT_INDEX_FILE: tmp }).status !== 0) return false;
+    const now = (g(["write-tree"], { GIT_INDEX_FILE: tmp }).stdout || "").trim();
+    return !!now && now !== src.newRev;
+  } finally {
+    for (const f of [tmp, tmp + ".lock"]) try { fs.rmSync(f, { force: true }); } catch { /* gone */ }
+  }
+}
+
 // What deliver does about the full judge once the review passed: null when
 // it holds at HEAD (or the plan has none), else { start } to start it, or
 // { refuse } with why it will not. One answer for deliver and --dry-run.
@@ -9859,8 +9885,20 @@ switch (cmd) {
       process.exit(familyDeliver(st, pspec));
     }
     const base = dry ? "" : baseFor(st, "all", flags.base);
-    const g = runLookout(["gate", "--plan", slug, "--inc", "all"], { cwd: st.root });
+    let g = runLookout(["gate", "--plan", slug, "--inc", "all"], { cwd: st.root });
     if (g.missing) die(LOOKOUT_MISSING);
+    // A fix committed for a finding moves the tree past the review, and
+    // lookout then refuses the claims and round briefs: deliver re-opens it
+    // on the tree now first (findings, threads and rounds are kept).
+    const moved = g.code !== 0 && g.code !== 3 && deliveryMoved(st);
+    if (dry && moved) say(`deliver --dry-run: re-opens the delivery review (${reviewId(slug, "all")}) on the tree now, since it was opened on an older one`);
+    if (!dry && moved) {
+      const ro = openReview(st, "all", base);
+      if (!ro.ok) die(ro.out || "lookout open failed");
+      say(`deliver: the delivery review was opened on an older tree; re-opened it on the tree now, so its claims check and re-review read what changed`);
+      g = runLookout(["gate", "--plan", slug, "--inc", "all"], { cwd: st.root });
+      if (g.missing) die(LOOKOUT_MISSING);
+    }
     if (dry) {
       if (g.code === 3) next(`opens the delivery review (${reviewId(slug, "all")}) and names its reviewer`);
       if (g.code === LOOKOUT_CLAIMS) next(`names the delivery review's claims check (${g.out.split("\n")[0]})`);

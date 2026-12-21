@@ -6797,6 +6797,39 @@ if (want("review checks (lookout)")) {
     ok("once the human closed it, deliver completes the plan", d.status === 0 && /delivered rv-d — plan complete/.test(d.stdout) &&
       stOf("rv-d").phase === "done", d.stdout + d.stderr);
   }
+  // A fix for a delivery finding moves the tree past the review: deliver
+  // re-opens it, keeping the finding, so the round brief can be printed
+  // (note nc4bdc7e8).
+  {
+    const s = mk("rv-dm", [{ kind: "manual", name: "looked" }], { review: { delivery: true } });
+    s.deliverables = [s.deliverables[0]];
+    lc(LENV, "render", tmpSpec(s), "--root", RV);
+    const key = JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_KEYS_DIR, "rv-dm.key.json"), "utf8"));
+    lc(LENV, "grade", "rv-dm", ...Object.entries(key.answers).map(([q, v]) => `${q}=${v.letter}`));
+    lc(LENV, "go", "rv-dm", "1"); lc(LENV, "start", "rv-dm", "1");
+    fs.writeFileSync(path.join(RV, "src", "a.ts"), "export const a = 7;\n");
+    lc(LENV, "check", "pass", "rv-dm", "1", "manual-looked", "a is 7");
+    lc(LENV, "done", "rv-dm", "1");
+    lc(LENV, "deliver", "rv-dm");
+    const fj = path.join(TMP, "rv-dm-findings.json");
+    fs.writeFileSync(fj, JSON.stringify([{ file: "src/a.ts", line: 1, severity: "major", summary: "a is 7", failure_scenario: "callers expect 1", evidence: "export const a = 7;" }]));
+    lk("findings", "add", "rv-dm-delivery", fj);
+    lk("address", "rv-dm-delivery", "f1", "a is 1 again");
+    fs.writeFileSync(path.join(RV, "src", "a.ts"), "export const a = 1;\n");
+    const stale = lk("prompt", "rv-dm-delivery", "--round");
+    let d = lc(LENV, "deliver", "rv-dm", "--dry-run");
+    ok("deliver --dry-run: says it would re-open a delivery review whose tree moved",
+      /re-opens the delivery review \(rv-dm-delivery\) on the tree now/.test(d.stdout), d.stdout + d.stderr);
+    d = lc(LENV, "deliver", "rv-dm");
+    const round = lk("prompt", "rv-dm-delivery", "--round");
+    const store = JSON.parse(fs.readFileSync(path.join(LENV.LOOKOUT_REVIEWS_DIR, "rv-dm-delivery.json"), "utf8"));
+    ok("deliver re-opens a delivery review whose tree moved, keeping its finding, so the round brief prints (nc4bdc7e8)",
+      stale.status !== 0 && /re-open it first \(deep-plan deliver rv-dm\)/.test(stale.stderr) &&
+      /re-opened it on the tree now/.test(d.stdout) && round.status === 0 &&
+      store.findings.some(f => f.id === "f1" && f.status === "addressed"), stale.stderr + d.stdout + d.stderr + round.stderr);
+    d = lc(LENV, "deliver", "rv-dm");
+    ok("…and a deliver on the same tree does not re-open it again", !/re-opened it on the tree now/.test(d.stdout), d.stdout + d.stderr);
+  }
   // --base: a plan whose increments were authorized before go recorded a
   // start sha has none, and review, diff and deliver refused it with nothing
   // to do about it. They take a base then, recorded as the start sha so what

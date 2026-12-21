@@ -349,6 +349,11 @@ started again until a commit moves HEAD, and after `retry.max` failed runs
 in a row deliver refuses and asks for a re-plan. `deliver --dry-run` names
 the next step and takes none of them.
 
+A fix committed for a delivery finding moves the tree past the review,
+and lookout then refuses its claims and round briefs. Before `deliver`
+names either step it re-opens the review on the tree now, keeping its
+findings, threads and rounds, so the next brief reads what changed.
+
 ## CI checks
 
 A `ci` check takes no recipe or command (`name` defaults to "pr checks";
