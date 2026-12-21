@@ -23,6 +23,7 @@ pub mod scan;
 pub mod schema;
 pub mod stores;
 pub mod voyage;
+pub mod voyage_brief;
 
 pub use index::{backfill, index};
 pub use keep::{keep, keep_all, kept_dir, KeepResult};

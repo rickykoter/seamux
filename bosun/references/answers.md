@@ -11,6 +11,13 @@ have (Snowflake, Datadog, Splunk, Jira). For git, take no locks:
 fetch into a checkout: that writes under the root, and the sandbox refuses
 it. Use `gh` for what is on GitHub instead.
 
+When a question names a voyage, or asks where a body of work spanning
+sessions stands, start with `seamux voyage brief <slug> --json` (no slug
+lists them all): it gives the voyage's items with their workspaces, its
+plans and their pull requests. The brief counts the comments on a voyage's
+page and leaves out their text; send the person to the app's Voyages tab to
+read them.
+
 ## 2. Cite each fact where it is stated
 
 | Kind | Cite it as | Log source |

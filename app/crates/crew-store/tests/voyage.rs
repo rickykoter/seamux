@@ -716,3 +716,93 @@ fn a_landed_publish_keeps_its_url_and_drops_the_local_page() {
     assert!(v.exported_at.is_some());
     assert!(!dir.join("index.html").exists() && !dir.join("files.json").exists());
 }
+
+/// Every file under `d` with its bytes, but SQLite's own -shm (a reader's
+/// locks live there).
+fn files_in(d: &std::path::Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+    let mut out = std::collections::BTreeMap::new();
+    for e in std::fs::read_dir(d).unwrap().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            out.extend(files_in(&p));
+        } else if !p.to_string_lossy().ends_with("-shm") {
+            out.insert(p.clone(), std::fs::read(&p).unwrap());
+        }
+    }
+    out
+}
+
+#[test]
+fn the_brief_says_where_a_voyage_stands_and_writes_nothing() {
+    use crew_store::voyage_brief::{brief, text};
+    use std::os::unix::fs::PermissionsExt;
+    let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let f = Fixture::new("brief");
+    let (state, prs) = (f.root.join("state"), f.root.join("prs"));
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::create_dir_all(&prs).unwrap();
+    std::env::set_var("DEEP_PLAN_STATE_DIR", &state);
+    std::env::set_var("CREW_PRS_DIR", &prs);
+
+    // No store yet: no voyages, and none is made.
+    assert!(brief(None).unwrap().is_empty());
+    assert!(brief(Some("shop")).is_err());
+    assert!(!f.root.join("crew").exists());
+
+    let ws = f.ws("shop");
+    seed(&f, &ws, "s-1");
+    voyage::create("Shop search", Some("shop"), "the search work").unwrap();
+    voyage::feed("shop", "session", "s-1").unwrap();
+    let chart = voyage::show("shop", false).unwrap().items.iter().find(|i| i.kind == "chart").unwrap().id;
+    voyage::remove("shop", chart).unwrap();
+    // A row made since the last read, which only a feed knows about.
+    f.write(vec![json!({"ws": ws, "kind": "chart", "locator": "room/new", "title": "New chart", "session_id": "s-1",
+                        "created_at": "2026-12-02T10:00:00.000Z"})]);
+    voyage::pull("shop", &[voyage::Pulled {
+        id: "t-1".into(),
+        comments: vec![voyage::Comment { id: "c-1".into(), author: "Sam".into(), at: "2026-12-02T11:00:00Z".into(), body: "SECRET WORDS".into() }],
+        ..Default::default()
+    }]).unwrap();
+    std::fs::write(state.join("chat-search.json"), json!({"phase": "implementing", "root": ws, "increments": [
+        {"n": 1, "title": "Index", "status": "done"}, {"n": 2, "title": "The bar", "status": "working"}]}).to_string()).unwrap();
+    std::fs::write(crew_core::prs::path(&ws), json!({"prs": [{"n": 7, "title": "Search bar", "state": "open",
+        "url": "https://github.com/acme/shop/pull/7"}]}).to_string()).unwrap();
+
+    let crew = f.root.join("crew");
+    let before = files_in(&crew);
+    // Closed (no -wal) in a folder nothing can be made in, then with another
+    // connection holding the store open.
+    assert!(!crew.join("artifacts.db-wal").exists());
+    std::fs::set_permissions(&crew, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let closed = brief(None);
+    std::fs::set_permissions(&crew, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let closed = closed.unwrap();
+    assert_eq!(files_in(&crew), before);
+    let held = crew_store::connect().unwrap();
+    assert_eq!(brief(None).unwrap(), closed);
+    drop(held);
+
+    let v = &closed[0];
+    let titles: Vec<&str> = v["items"].as_array().unwrap().iter().map(|i| i["title"].as_str().unwrap()).collect();
+    assert!(titles.contains(&"New chart"), "a feed's unread row shows: {titles:?}");
+    assert!(!titles.contains(&"Search layout"), "a removed item stays out: {titles:?}");
+    let plan = v["items"].as_array().unwrap().iter().find(|i| i["kind"] == "plan").unwrap();
+    assert_eq!((&plan["plan"]["phase"], &plan["plan"]["done"], &plan["plan"]["total"]), (&json!("implementing"), &json!(1), &json!(2)));
+    assert_eq!(plan["plan"]["next"]["title"], "The bar");
+    assert_eq!(v["prs"][0]["n"], 7);
+    assert_eq!(v["comments"], json!({"threads": 1, "open": 1}));
+    // Comments are counted, never quoted.
+    assert!(!v.to_string().contains("SECRET WORDS"));
+    let t = text(&closed);
+    assert!(t.contains("plan chat-search: implementing, 1 of 2 increments done, next: The bar"), "{t}");
+    assert!(t.contains("PR #7 Search bar [open] https://github.com/acme/shop/pull/7"), "{t}");
+
+    assert_eq!(cli(&["brief"]), 0);
+    assert_eq!(cli(&["brief", "shop", "--json"]), 0);
+    assert_eq!(cli(&["brief", "nope"]), 1);
+    assert_eq!(cli(&["brief", "--all"]), 2);
+    // The feed's row is still unread: the brief kept nothing.
+    assert_eq!(voyage::list().unwrap()[0].items, 2);
+    std::env::remove_var("DEEP_PLAN_STATE_DIR");
+    std::env::remove_var("CREW_PRS_DIR");
+}
