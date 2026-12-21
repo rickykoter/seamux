@@ -51,7 +51,8 @@ fn open_ro(p: &Paths) -> Res<Option<Connection>> {
     };
     match at(false) {
         Ok(db) => Ok(Some(db)),
-        Err(_) if !std::path::Path::new(&format!("{}-wal", p.db)).exists() => Ok(Some(at(true)?)),
+        Err(e) if e.sqlite_error_code() == Some(rusqlite::ErrorCode::CannotOpen)
+            && !std::path::Path::new(&format!("{}-wal", p.db)).exists() => Ok(Some(at(true)?)),
         Err(e) => Err(e.into()),
     }
 }
@@ -116,6 +117,10 @@ fn one(db: &Connection, v: &Voyage) -> Res<Value> {
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
     let mut out = v.to_json();
+    // A page published since the voyage was last shown, as show would find it.
+    if let Some((url, _)) = voyage::hub_found(db, &v.slug)? {
+        out["hub_url"] = url.into();
+    }
     out["counts"] = json!(counts);
     out["items"] = Value::Array(items);
     out["prs"] = Value::Array(prs.into_iter().map(|(_, x)| x).collect());

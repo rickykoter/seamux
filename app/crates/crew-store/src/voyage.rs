@@ -513,16 +513,12 @@ pub fn hub_dir(slug: &str) -> std::path::PathBuf {
     std::path::Path::new(&crate::Paths::from_env().crew_home).join("voyages").join(slug)
 }
 
-/// The hub page's URL from the index, once an export's publish lands: the
-/// Artifact row whose file is this voyage's index.html. The newest wins,
-/// so a republish that made a new page moves the voyage to it. Once a
-/// publish made after the last export lands, the local index.html (and
-/// the files.json beside it) goes:
-/// it holds scenario titles and check labels, which a building session
-/// must not read; the next export writes it again.
-fn sync_hub(db: &Connection, v: &Voyage) -> Res<()> {
-    let index = hub_dir(&v.slug).join("index.html");
-    let found: Option<(String, String)> = db
+/// The voyage's hub page in the index, with its latest time: the Artifact
+/// row whose file is this voyage's index.html. The newest wins, so a
+/// republish that made a new page moves the voyage to it.
+pub(crate) fn hub_found(db: &Connection, slug: &str) -> Res<Option<(String, String)>> {
+    let index = hub_dir(slug).join("index.html");
+    Ok(db
         .query_row(
             // The row's latest time: a republish in place upserts the same row,
             // which keeps its first created_at and moves updated_at.
@@ -531,7 +527,17 @@ fn sync_hub(db: &Connection, v: &Voyage) -> Res<()> {
             [index.to_string_lossy().as_ref()],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
-        .optional()?;
+        .optional()?)
+}
+
+/// Keep the hub page's URL from the index (hub_found), once an export's
+/// publish lands. Once a publish made after the last export lands, the
+/// local index.html (and the files.json beside it) goes:
+/// it holds scenario titles and check labels, which a building session
+/// must not read; the next export writes it again.
+fn sync_hub(db: &Connection, v: &Voyage) -> Res<()> {
+    let index = hub_dir(&v.slug).join("index.html");
+    let found = hub_found(db, &v.slug)?;
     let Some((url, at)) = found else { return Ok(()) };
     if url != v.hub_url {
         db.execute("UPDATE voyages SET hub_url = ? WHERE id = ?", (&url, v.id))?;

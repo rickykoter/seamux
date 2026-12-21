@@ -757,7 +757,11 @@ fn the_brief_says_where_a_voyage_stands_and_writes_nothing() {
     voyage::remove("shop", chart).unwrap();
     // A row made since the last read, which only a feed knows about.
     f.write(vec![json!({"ws": ws, "kind": "chart", "locator": "room/new", "title": "New chart", "session_id": "s-1",
-                        "created_at": "2026-12-02T10:00:00.000Z"})]);
+                        "created_at": "2026-12-02T10:00:00.000Z"}),
+                 // Its page, published since the last read.
+                 json!({"ws": ws, "kind": "artifact", "locator": "https://claude.ai/artifact/hub", "url": "https://claude.ai/artifact/hub",
+                        "path": voyage::hub_dir("shop").join("index.html").to_string_lossy(), "title": "Shop search",
+                        "created_at": "2026-12-02T10:30:00.000Z"})]);
     voyage::pull("shop", &[voyage::Pulled {
         id: "t-1".into(),
         comments: vec![voyage::Comment { id: "c-1".into(), author: "Sam".into(), at: "2026-12-02T11:00:00Z".into(), body: "SECRET WORDS".into() }],
@@ -790,6 +794,7 @@ fn the_brief_says_where_a_voyage_stands_and_writes_nothing() {
     assert_eq!((&plan["plan"]["phase"], &plan["plan"]["done"], &plan["plan"]["total"]), (&json!("implementing"), &json!(1), &json!(2)));
     assert_eq!(plan["plan"]["next"]["title"], "The bar");
     assert_eq!(v["prs"][0]["n"], 7);
+    assert_eq!(v["hub_url"], "https://claude.ai/artifact/hub");
     assert_eq!(v["comments"], json!({"threads": 1, "open": 1}));
     // Comments are counted, never quoted.
     assert!(!v.to_string().contains("SECRET WORDS"));
