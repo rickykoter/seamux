@@ -9953,7 +9953,7 @@ switch (cmd) {
     // scenarios gate, which wants every scenarios check passed, agrees.
     {
       const dj = deliverJudgeCheck(st);
-      const f = dj && dj.v.status !== "pass" && SCN.fullPassAt(slug, headSha(st.root), scenariosThreshold(st), st.root);
+      const f = dj && dj.v.status !== "pass" && dj.v.status !== "running" && SCN.fullPassAt(slug, headSha(st.root), scenariosThreshold(st), st.root);
       if (f && f.ok) {
         const tree = treeOf(st.root, scopeOf(dj.v));
         checksOf(findInc(st, dj.inc.n))[dj.id] = { ...dj.v, status: "pass", at: Date.now(), by: "deliver",
