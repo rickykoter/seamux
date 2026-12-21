@@ -564,8 +564,9 @@ function scenariosExec(cur, slug, root, n, last, full = false) {
   }
   const command = `${shq(process.execPath)} ${shq(judge)} run ${shq(slug)} --timeout ${Number(t)}${cur.engine === "root" ? " --engine root" : ""}` +
     (typeof cur.threshold === "number" ? ` --threshold ${Number(cur.threshold)}` : "") +
-    (Number.isInteger(n) && Number.isInteger(last) && n < last ? ` --increment ${n}` : "") +
-    // deliver's run judges every scenario, carrying nothing (fullPassAt).
+    // deliver's run judges every scenario, carrying nothing and leaving none
+    // waiting, whichever increment its check sits on (fullPassAt).
+    (!full && Number.isInteger(n) && Number.isInteger(last) && n < last ? ` --increment ${n}` : "") +
     (full ? " --full" : "");
   return { ...cur.exec, steps: [{ kind: "run", command }] };
 }
@@ -4660,6 +4661,33 @@ function deliverJudgeCheck(st) {
     if (e) return { inc, id: e[0], v: e[1] };
   }
   return null;
+}
+
+// What deliver does about the full judge once the review passed: null when
+// it holds at HEAD (or the plan has none), else { start } to start it, or
+// { refuse } with why it will not. One answer for deliver and --dry-run.
+function deliverJudgeStep(st, pspec) {
+  const hold = scenariosHold(st);
+  if (!hold) return null;
+  const slug = st.slug, dj = deliverJudgeCheck(st);
+  if (!dj) return { refuse: `deliver refused: ${hold}, then deep-plan deliver ${slug}` };
+  const head = headSha(st.root);
+  if (dj.v.status === "running")
+    return { running: true, dj, refuse: `the full judge is running (increment ${dj.inc.n} ${dj.id}): deep-plan check wait ${slug} ${dj.inc.n} follows it, then deep-plan deliver ${slug}\n` +
+      `deliver refused: the full judge has not finished` };
+  // Fix-until-green's stop (ADR 0065) holds here too: a done increment
+  // never blocks, so deliver refuses past the cap instead.
+  const cap = retryMax(pspec);
+  if ((dj.v.fails || 0) >= cap)
+    return { refuse: `the full judge failed ${dj.v.fails} times in a row at deliver (the retry cap is ${cap}): stop and re-plan with the person; ` +
+      `deep-plan check reset ${slug} ${dj.inc.n} ${dj.id} is their fresh start\ndeliver refused: ${hold}` };
+  // A full run that already failed at this HEAD would fail the same way:
+  // fix and commit first.
+  const lv = SCN.lastVerdict(slug);
+  if (lv && lv.head === head && SCN.isFull(lv) && !lv.pass)
+    return { refuse: `the full judge failed at HEAD ${head.slice(0, 8)} (deep-plan check list ${slug} ${dj.inc.n} shows its scores): fix what it missed and commit, then deep-plan deliver ${slug}\n` +
+      `deliver refused: ${hold}` };
+  return { start: true, dj, head, hold };
 }
 
 // A plan with a scenarios check completes, and ship merges it, only once
@@ -9837,9 +9865,12 @@ switch (cmd) {
       if (g.code === 3) next(`opens the delivery review (${reviewId(slug, "all")}) and names its reviewer`);
       if (g.code === LOOKOUT_CLAIMS) next(`names the delivery review's claims check (${g.out.split("\n")[0]})`);
       if (g.code !== 0) next(`refuses: the delivery review holds the plan open (${g.out.split("\n").find(l => /^lookout gate /.test(l)) || g.out.split("\n")[0]})`, 1);
-      const hold = scenariosHold(st), dj = hold && deliverJudgeCheck(st);
-      if (dj && dj.v.status === "running") next(`waits on the full judge already running (deep-plan check wait ${slug} ${dj.inc.n})`);
-      if (dj) next(`starts the full judge: every scenario at HEAD ${headSha(st.root).slice(0, 8)}, detached, 4 to 6 minutes of real model spend (${hold})`);
+      const step = deliverJudgeStep(st, pspec);
+      if (step && step.running) next(`waits on the full judge already running (deep-plan check wait ${slug} ${step.dj.inc.n})`);
+      if (step && step.refuse) next(`refuses: ${step.refuse.split("\n")[0]}`, 1);
+      if (step) next(`starts the full judge: every scenario at HEAD ${step.head.slice(0, 8)}, detached, 4 to 6 minutes of real model spend (${step.hold})`);
+      if (openNotes(slug).length) next(`refuses: ${openNotes(slug).length} open note(s) on ${slug} to close or move first (deep-plan notes --plan ${slug})`, 1);
+      if (unsettled(slug).length && !flags.force) next(`refuses: ${unsettled(slug).length} unsettled lesson candidate(s) (deep-plan retro ${slug})`, 1);
       next(`completes the plan: the delivery review passed${deliverJudgeCheck(st) ? ", and the full judge holds at HEAD" : ""}`);
     }
     if (g.code === 3) {
@@ -9864,26 +9895,10 @@ switch (cmd) {
     // (ADR: judge once after delivery): deliver starts it, detached, as a run
     // of the plan's last scenarios check judging every scenario.
     {
-      const hold = scenariosHold(st);
-      if (hold) {
-        const dj = deliverJudgeCheck(st);
-        if (!dj) die(`deliver refused: ${hold}, then deep-plan deliver ${slug}`);
-        const head = headSha(st.root);
-        if (dj.v.status === "running")
-          die(`the full judge is running (increment ${dj.inc.n} ${dj.id}): deep-plan check wait ${slug} ${dj.inc.n} follows it, then deep-plan deliver ${slug}\n` +
-            `deliver refused: the full judge has not finished`);
-        // Fix-until-green's stop (ADR 0065) holds here too: a done increment
-        // never blocks, so deliver refuses past the cap instead.
-        const cap = retryMax(pspec);
-        if ((dj.v.fails || 0) >= cap)
-          die(`the full judge failed ${dj.v.fails} times in a row at deliver (the retry cap is ${cap}): stop and re-plan with the person; ` +
-            `deep-plan check reset ${slug} ${dj.inc.n} ${dj.id} is their fresh start\ndeliver refused: ${hold}`);
-        // A full run that already failed at this HEAD would fail the same way:
-        // fix and commit first.
-        const lv = SCN.lastVerdict(slug);
-        if (lv && lv.head === head && SCN.isFull(lv) && !lv.pass)
-          die(`the full judge failed at HEAD ${head.slice(0, 8)} (deep-plan check list ${slug} ${dj.inc.n} shows its scores): fix what it missed and commit, then deep-plan deliver ${slug}\n` +
-            `deliver refused: ${hold}`);
+      const step = deliverJudgeStep(st, pspec);
+      if (step && step.refuse) die(step.refuse);
+      if (step) {
+        const { dj, head, hold } = step;
         say(`deliver: the delivery review passed, and ${hold.replace(/^[^,]*, and /, "").replace(/: run deep-plan scenarios judge.*$/, "")}.`);
         say(`deliver: starting the full judge now, every scenario at HEAD ${head.slice(0, 8)}, detached (4 to 6 minutes of real model spend)`);
         const code = checkRun(slug, dj.inc.n, [dj.id], { detach: true, full: true });

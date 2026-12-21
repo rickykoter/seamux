@@ -11036,6 +11036,9 @@ d.scenarios.find(s => s.id === "s2").hintApproved = true; fs.writeFileSync(f, JS
     r = dc("deliver", "scn-dl");
     ok("deliver judge: a full run that failed at this HEAD is not started again; deliver says to fix and commit",
       r.status !== 0 && /the full judge failed at HEAD [0-9a-f]{8}/.test(r.stderr) && calls().length === n0 && stOf("scn-dl").phase === "delivery", r.stdout + r.stderr);
+    r = dc("deliver", "scn-dl", "--dry-run");
+    ok("deliver --dry-run: says deliver would refuse a full judge that already failed at HEAD, not that it would start one (inc2 f2)",
+      r.status === 1 && /deliver --dry-run: refuses: the full judge failed at HEAD/.test(r.stdout) && calls().length === n0, r.stdout + r.stderr);
     fs.writeFileSync(path.join(SR, "dl.txt"), "delivered, fixed\n"); execSync(`${G} commit -qam dl-fix`, { cwd: SR });
     scores([{ id: "s1", score: 0.9, reason: "ok" }, { id: "s2", score: 0.9, reason: "ok" }]);
     dc("deliver", "scn-dl"); dc("check", "wait", "scn-dl", "1");
@@ -11043,6 +11046,33 @@ d.scenarios.find(s => s.id === "s2").hintApproved = true; fs.writeFileSync(f, JS
     ok("deliver judge: the retry after a fix still judges every scenario, carrying nothing", v2.full === true && !v2.carried && v2.pass === true, JSON.stringify(v2));
     r = dc("deliver", "scn-dl");
     ok("deliver judge: with the full pass at HEAD, deliver completes the plan", r.status === 0 && stOf("scn-dl").phase === "done" && /delivered scn-dl/.test(r.stdout), r.stdout + r.stderr);
+
+    // The plan's only scenarios check sits below its last increment, and a
+    // scenario waits for a later one: deliver's run still judges them all
+    // (inc2 f1).
+    const two = mk("scn-dl2"); two.deliverables = two.deliverables.slice(0, 2); two.review = { increments: "none", delivery: true };
+    two.deliverables[1].checks = [{ kind: "manual", name: "looked" }];
+    dc("render", tmpSpec(two), "--root", SR);
+    const key2 = JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_KEYS_DIR, "scn-dl2.key.json"), "utf8"));
+    dc("grade", "scn-dl2", ...Object.entries(key2.answers).map(([q, v]) => `${q}=${v.letter}`));
+    dc("go", "scn-dl2", "1"); dc("scenarios", "write", "scn-dl2");
+    const sf = path.join(SEALED, "scn-dl2", "scenarios.json");
+    const sdoc = JSON.parse(fs.readFileSync(sf, "utf8")); sdoc.scenarios[1].from = 2; fs.writeFileSync(sf, JSON.stringify(sdoc));
+    fs.writeFileSync(path.join(SR, "dl2.txt"), "one\n"); execSync(`${G} add -A && ${G} commit -qm dl2`, { cwd: SR });
+    scores([{ id: "s1", score: 0.9, reason: "ok" }, { id: "s2", score: 0.9, reason: "ok" }]);
+    dc("check", "run", "scn-dl2", "1", "--inline"); dc("done", "scn-dl2", "1");
+    dc("go", "scn-dl2", "2"); dc("check", "pass", "scn-dl2", "2", "manual-looked", "seen"); r = dc("done", "scn-dl2", "2");
+    const w1 = JSON.parse(fs.readFileSync(path.join(SEALED, "scn-dl2", "verdicts.json"), "utf8")).last;
+    dc("deliver", "scn-dl2");
+    lkd("findings", "add", "scn-dl2-delivery", note);
+    const rv2 = JSON.parse(fs.readFileSync(path.join(DENV.LOOKOUT_REVIEWS_DIR, "scn-dl2-delivery.json"), "utf8"));
+    fs.writeFileSync(held, JSON.stringify({ verdicts: rv2.notes.flatMap(x => x.assumptions || []).map(a => ({ id: a.id, status: "held", why: "traced", at: { path: "dl.txt", line: 1 } })) }));
+    lkd("claims", "add", "scn-dl2-delivery", held);
+    r = dc("deliver", "scn-dl2"); dc("check", "wait", "scn-dl2", "1");
+    const w2 = JSON.parse(fs.readFileSync(path.join(SEALED, "scn-dl2", "verdicts.json"), "utf8")).last;
+    ok("deliver judge: a check below the last increment still judges every scenario at deliver, so one run ends the plan (inc2 f1)",
+      stOf("scn-dl2").phase === "delivery" && w1 && (w1.waiting || []).includes("s2") && w2 && w2.full === true && !(w2.waiting || []).length &&
+      dc("deliver", "scn-dl2").status === 0 && stOf("scn-dl2").phase === "done", r.stdout + r.stderr + JSON.stringify({ w1, w2 }));
   }
 
   // A harness that never comes up: every scenario fails on it.
