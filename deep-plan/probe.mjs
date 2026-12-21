@@ -10983,6 +10983,68 @@ d.scenarios.find(s => s.id === "s2").hintApproved = true; fs.writeFileSync(f, JS
     ok("scenarios: after a full run that passed at HEAD, the last done closes the plan", r.status === 0 && stOf("scn-c").phase === "done", r.stdout + r.stderr);
   }
 
+  // With a delivery review, the last increment's scenarios check waits for
+  // deliver, which starts the one full judge after the review passes
+  // (ADR: judge once after delivery).
+  {
+    const LKD = path.join(HERE, "..", "lookout");
+    const DENV = { ...SENV, LOOKOUT_ENGINE: LKD, LOOKOUT_REVIEWS_DIR: path.join(ENV.DEEP_PLAN_PLANS_DIR, "reviews"),
+      LOOKOUT_TYPESAFE_CLIENT: "", LOOKOUT_VENDOR_DIR: path.join(TMP, "scn-dl-vendor"),
+      LOOKOUT_ENGINE_FILE: path.join(TMP, "scn-dl-engine.json"), LOOKOUT_BIN_DIR: path.join(TMP, "scn-dl-bin") };
+    const dc = (...a) => spawnSync("node", [path.join(HERE, "deep_plan.mjs"), ...a], { encoding: "utf8", env: DENV, cwd: SR });
+    const lkd = (...a) => spawnSync("node", [path.join(LKD, "lookout.mjs"), ...a], { encoding: "utf8", env: DENV, cwd: SR });
+    const one = mk("scn-dl"); one.deliverables = one.deliverables.slice(0, 1); one.review = { increments: "none", delivery: true };
+    dc("render", tmpSpec(one), "--root", SR);
+    const key = JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_KEYS_DIR, "scn-dl.key.json"), "utf8"));
+    dc("grade", "scn-dl", ...Object.entries(key.answers).map(([q, v]) => `${q}=${v.letter}`));
+    dc("go", "scn-dl", "1"); dc("scenarios", "write", "scn-dl");
+    fs.writeFileSync(path.join(SR, "dl.txt"), "delivered\n"); execSync(`${G} add -A && ${G} commit -qm dl`, { cwd: SR });
+    const judged = () => calls().filter(c => /stream-json/.test(JSON.stringify(c))).length;
+    let n0 = calls().length;
+    let r = dc("check", "run", "scn-dl", "1", "--inline");
+    ok("deliver judge: check run with no ids skips the last increment's scenarios check on a delivery plan, saying why",
+      /scenarios-scenarios waits for deliver/.test(r.stdout) && calls().length === n0 && (stOf("scn-dl").increments[0].checks["scenarios-scenarios"].status || "pending") === "pending", r.stdout + r.stderr);
+    ok("deliver judge: check list says the check waits for deliver", /waits: {2}for deliver, which judges every scenario/.test(dc("check", "list", "scn-dl", "1").stdout));
+    r = dc("done", "scn-dl", "1");
+    ok("deliver judge: done does not wait on it, and logs that it waits for deliver",
+      r.status === 0 && stOf("scn-dl").phase === "delivery" && calls().length === n0 &&
+      (stOf("scn-dl").log || []).some(l => /scenarios-scenarios waits for deliver/.test(JSON.stringify(l))), r.stdout + r.stderr);
+    r = dc("deliver", "scn-dl", "--dry-run");
+    ok("deliver --dry-run: names the review it would open, and opens nothing",
+      r.status === 0 && /deliver --dry-run: opens the delivery review \(scn-dl-delivery\)/.test(r.stdout) &&
+      !fs.existsSync(path.join(DENV.LOOKOUT_REVIEWS_DIR, "scn-dl-delivery.json")), r.stdout + r.stderr);
+    dc("deliver", "scn-dl");
+    const note = path.join(TMP, "scn-dl-note.json");
+    fs.writeFileSync(note, JSON.stringify({ findings: [], edges: [], notes: [{ files: ["dl.txt"], why_risky: "w", direction: "d", watch: [], touches: [],
+      assumptions: [{ text: "dl.txt is read by nothing", enforced_at: { path: "dl.txt", line: 1 } }] }] }));
+    lkd("findings", "add", "scn-dl-delivery", note);
+    const rv = JSON.parse(fs.readFileSync(path.join(DENV.LOOKOUT_REVIEWS_DIR, "scn-dl-delivery.json"), "utf8"));
+    const held = path.join(TMP, "scn-dl-held.json");
+    fs.writeFileSync(held, JSON.stringify({ verdicts: rv.notes.flatMap(x => x.assumptions || []).map(a => ({ id: a.id, status: "held", why: "traced", at: { path: "dl.txt", line: 1 } })) }));
+    lkd("claims", "add", "scn-dl-delivery", held);
+    r = dc("deliver", "scn-dl", "--dry-run");
+    ok("deliver --dry-run: once the review passed, says it would start the full judge and its cost, spending nothing",
+      r.status === 0 && /starts the full judge: every scenario at HEAD [0-9a-f]{8}, detached, 4 to 6 minutes of real model spend/.test(r.stdout) && calls().length === n0, r.stdout + r.stderr);
+    scores([{ id: "s1", score: 0.2, reason: "no" }, { id: "s2", score: 0.9, reason: "ok" }]);
+    r = dc("deliver", "scn-dl");
+    dc("check", "wait", "scn-dl", "1");
+    const v1 = JSON.parse(fs.readFileSync(path.join(SEALED, "scn-dl", "verdicts.json"), "utf8")).last;
+    ok("deliver judge: once the review passed, deliver starts the full judge itself, detached, naming check wait",
+      r.status === 1 && /starting the full judge now, every scenario at HEAD [0-9a-f]{8}, detached/.test(r.stdout) &&
+      /next: deep-plan check wait scn-dl 1/.test(r.stdout) && v1 && v1.full === true && v1.pass === false, r.stdout + r.stderr + JSON.stringify(v1));
+    n0 = calls().length;
+    r = dc("deliver", "scn-dl");
+    ok("deliver judge: a full run that failed at this HEAD is not started again; deliver says to fix and commit",
+      r.status !== 0 && /the full judge failed at HEAD [0-9a-f]{8}/.test(r.stderr) && calls().length === n0 && stOf("scn-dl").phase === "delivery", r.stdout + r.stderr);
+    fs.writeFileSync(path.join(SR, "dl.txt"), "delivered, fixed\n"); execSync(`${G} commit -qam dl-fix`, { cwd: SR });
+    scores([{ id: "s1", score: 0.9, reason: "ok" }, { id: "s2", score: 0.9, reason: "ok" }]);
+    dc("deliver", "scn-dl"); dc("check", "wait", "scn-dl", "1");
+    const v2 = JSON.parse(fs.readFileSync(path.join(SEALED, "scn-dl", "verdicts.json"), "utf8")).last;
+    ok("deliver judge: the retry after a fix still judges every scenario, carrying nothing", v2.full === true && !v2.carried && v2.pass === true, JSON.stringify(v2));
+    r = dc("deliver", "scn-dl");
+    ok("deliver judge: with the full pass at HEAD, deliver completes the plan", r.status === 0 && stOf("scn-dl").phase === "done" && /delivered scn-dl/.test(r.stdout), r.stdout + r.stderr);
+  }
+
   // A harness that never comes up: every scenario fails on it.
   fs.writeFileSync(path.join(SR, ".seamux", "scenarios.json"), JSON.stringify({ harness: { ready: "exit 1", timeout: 2 } }));
   execSync(`${G} commit -qam broken`, { cwd: SR });

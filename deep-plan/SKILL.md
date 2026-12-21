@@ -206,9 +206,9 @@ These survive a compaction; everything below them is how.
    When the human
    says "go" and an increment is already authorized, start that one. `go
    next` refuses while one is open; `--force` past it only on the human's
-   word. Each `go` opens or refocuses the working surface, best-effort, and
+   word. Each `go` opens or refocuses the working surface and
    prints `served at <url> (host: …)`; on desktop, open that URL in the
-   browser pane if it is not already showing. `go` records HEAD as the increment's start sha, the base of
+   browser pane if it is not showing. `go` records HEAD as the increment's start sha, the base of
    its patch and its review; the first edit inside the root marks it
    `working`. `go` and plain `status` list earlier passes that went stale:
    re-run each and fix any break before that first edit
@@ -229,7 +229,8 @@ These survive a compaction; everything below them is how.
     `deep-plan check pass|fail <slug> <n> <id> "<what you saw>"` records a
     manual or observability check — what you observed, not that you looked.
     Review and browser checks, acquire and claim steps, detached runs, PR
-    proof and the delivery review: [checks.md](references/checks.md).
+    proof, the delivery review and deliver's full judge:
+    [checks.md](references/checks.md).
     Browser check scripts are repo code: when one fails, read the recipe's
     `brief`, then fix the feature or the script, and never weaken an
     assertion to pass. A failing check is yours to fix, unasked; after 3 failed runs in a row the increment blocks: stop and
@@ -247,8 +248,8 @@ These survive a compaction; everything below them is how.
     they say to merge, once per their word. Never run `gh pr merge`
     yourself, and never approve a land write
     ([policy.md](references/policy.md#ship)). Ship also opens a watch on
-    the open PR, a pane beside you, and a session told it is the watch
-    follows [watch.md](references/watch.md). On that PR the watch is the
+    the PR in a pane beside you; a session told it is the watch follows
+    [watch.md](references/watch.md). On that PR the watch is the
     steward: do not also run `/steward` or the built-in `/ship`, whose
     pushes skip the plan's gates and get held for a review.
 

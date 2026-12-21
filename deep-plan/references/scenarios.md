@@ -299,8 +299,11 @@ every scenario.
 A carried pass is not trusted to merge, since a later commit may have broken
 it unseen. `deep-plan scenarios judge <slug>` always judges every scenario,
 and a plan with a scenarios check completes only once the newest full run
-passed at HEAD. Without that run, `deliver` refuses, and so does the last
-`done` of a plan with no delivery review. Ship's scenarios gate waits on the
+passed at HEAD. With a delivery review, `deliver` starts that run itself
+once the review passes, and the last increment's scenarios check does not
+hold `done` (checks.md, "Review checks and the delivery review"): one run
+after the review's fixes ends the plan. With no delivery review, the last
+`done` refuses without it. Ship's scenarios gate waits on the
 same run. A full run saved before verdicts recorded this counts as one.
 When the newest run was a retry or left scenarios waiting, the refusal says
 so: only a run that judged every scenario counts.
