@@ -549,7 +549,7 @@ fn a_quit_through_the_cli_stops_claude_at_once_and_exits_0() {
         std::thread::sleep(Duration::from_millis(20));
     }
     let (mut a, hello) = Client::hello(&s, json!({}));
-    assert_eq!(hello["protocol"], 3);
+    assert_eq!(hello["protocol"], crew_core::chat::relay::PROTOCOL);
     let t = Instant::now();
     a.send(json!({"op": "quit"}));
     assert!(a.next_where(|v| v["op"] == "ok" && v["ref"] == "quit", 5).is_some(), "the quit is answered");
@@ -674,4 +674,66 @@ fn a_bosun_aside_lands_in_the_feed_and_replays_without_reaching_claude() {
     assert_eq!(c.reply("aside")["op"], "error");
     c.send(json!({"op": "aside", "id": "b2", "question": " ", "state": "asking"}));
     assert_eq!(c.reply("aside")["op"], "error");
+}
+
+fn start_band(socket: &PathBuf) -> Relay {
+    let fake = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/chat/fake-claude.py");
+    let argv = vec!["env".into(), "FAKE_BAND=1".into(), "python3".into(), fake.to_string_lossy().into()];
+    Relay::start(Opts { socket: socket.clone(), argv, cwd: None, log_to_stderr: true, quiet: true, stdio: false, crew: None }).unwrap()
+}
+
+#[test]
+fn the_band_a_mod_draws_reaches_the_pages_and_a_press_goes_back() {
+    let s = sock();
+    let relay = start_band(&s);
+    let (mut c, _) = Client::hello(&s, json!({}));
+    // The relay attaches as a surface and asks for the band on its own.
+    let band = c.event("band", 5).expect("the band");
+    assert_eq!(band["tree"]["children"][0]["children"][0], "You should know: the cache is per folder");
+    // A turn starting asks again: the band's props say a turn runs.
+    c.send(json!({"op": "send", "text": "SLOW"}));
+    let working = c.event("band", 5).expect("the band while working");
+    assert!(working["tree"]["children"][0]["children"][0].as_str().unwrap().ends_with("(working)"));
+    c.send(json!({"op": "interrupt"}));
+    c.event("turn_end", 5).unwrap();
+    c.event("band", 5).expect("the band after the turn");
+    // A window that attaches later hears the band in its hello.
+    let (_, h) = Client::hello(&s, json!({"replay": false}));
+    assert_eq!(h["band"]["type"], "Box");
+    // Dismiss: the press reaches claude, which empties the band.
+    c.send(json!({"op": "band", "action": "press", "plugin": "ysk", "handle": 7, "key": "dismiss"}));
+    assert_eq!(c.reply("band")["op"], "ok");
+    let gone = c.event("band", 5).expect("the band emptied");
+    assert!(gone["tree"].is_null());
+    // A malformed press is refused before claude sees it.
+    c.send(json!({"op": "band", "action": "press", "handle": 7}));
+    assert_eq!(c.reply("band")["op"], "error");
+    relay.stop();
+}
+
+#[test]
+fn a_mod_fills_the_composer_of_the_windows_and_claude_hears_it_was_placed() {
+    let s = sock();
+    let relay = start_band(&s);
+    let (mut c, _) = Client::hello(&s, json!({}));
+    c.send(json!({"op": "send", "text": "FILL"}));
+    let fill = c.next_where(|v| v["op"] == "prompt_fill", 5).expect("the fill");
+    assert_eq!((fill["text"].as_str(), fill["mode"].as_str()), (Some("Tell me more"), Some("append")));
+    assert_eq!(c.event("text", 5).unwrap()["text"], "filled: true");
+    // Not kept for a replay: a window that attaches later is not filled.
+    let (mut late, _) = Client::hello(&s, json!({}));
+    late.drain(300);
+    assert!(!late.seen.iter().any(|v| v["op"] == "prompt_fill"));
+    relay.stop();
+}
+
+#[test]
+fn a_claude_without_a_band_draws_none_and_says_nothing() {
+    let s = sock();
+    let relay = start(&s);
+    let (mut c, h) = Client::hello(&s, json!({}));
+    assert!(h["band"].is_null());
+    let evs = c.drain(800);
+    assert!(!evs.iter().any(|e| e["kind"] == "band"), "no band event for the engine's own tree");
+    relay.stop();
 }

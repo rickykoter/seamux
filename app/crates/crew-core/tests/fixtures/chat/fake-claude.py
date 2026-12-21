@@ -7,6 +7,8 @@ It answers initialize, and each user message by its text:
   PERM    asks permission to run Bash, then finishes when answered
   ASK     asks one AskUserQuestion, then replies "picked: <answer>"
   DIE     exits with code 3 at once
+  FILL    asks the client to fill its composer (ui_prompt_fill), then
+          replies "filled: <true|false>" with the client's answer
   other   replies "echo: <text>" in two deltas and finishes
 
 An interrupt ends the running turn as error_during_execution, withdrawing a
@@ -14,7 +16,10 @@ waiting permission request first. A user message with priority "next" while
 a turn runs is a steer: a SLOW turn takes it in ("steered: <text>"); any
 other turn runs it as the next turn once it ends, as the real claude does
 with a steer that came too late, printing command_lifecycle lines (queued,
-started, completed) for its uuid. Content may be a list of blocks (images, then text); the text
+started, completed) for its uuid. With FAKE_BAND set it draws a band above
+the prompt for a client that attached (ui_attach, ui_render): a note with a
+Dismiss button (plugin ysk, handle 7) whose ui_press empties the band and
+sends ui_invalidate. Without it a ui_render answers the engine's own tree. Content may be a list of blocks (images, then text); the text
 block is what it answers. With --log PATH (or FAKE_CLAUDE_LOG), each line
 it reads is appended to that file, so a test can see what the relay wrote. Every line it prints is the shape claude
 2.1.337 prints (see the recorded fixtures beside this file).
@@ -26,7 +31,7 @@ import threading
 import time
 
 out_lock = threading.Lock()
-state = {"turn": None, "interrupted": threading.Event(), "answers": {}, "got": {}, "n": 0, "steer": [], "late": [], "slow": False}
+state = {"band": bool(os.environ.get("FAKE_BAND")), "turn": None, "interrupted": threading.Event(), "answers": {}, "got": {}, "n": 0, "steer": [], "late": [], "slow": False}
 
 
 def lifecycle(uid, st):
@@ -147,8 +152,28 @@ def turn(text):
         message(f"msg_{ids()}", ["picked: ", answers.get("Ship it now?", "?")])
         result()
         return
+    if text == "FILL":
+        rid = f"fill-{ids()}"
+        ev = threading.Event()
+        state["answers"][rid] = ev
+        emit({"type": "control_request", "request_id": rid, "request": {"subtype": "ui_prompt_fill", "text": "Tell me more", "mode": "append"}})
+        ev.wait(5)
+        got = state["got"].pop(rid, {})
+        message(mid, ["filled: ", "true" if got.get("filled") else "false"])
+        result()
+        return
     message(mid, ["echo: ", text])
     result()
+
+
+def band_tree(working):
+    if not state["band"]:
+        return {"type": "engine", "ref": 3}
+    note = "You should know: the cache is per folder" + (" (working)" if working else "")
+    return {"type": "Box", "props": {"flexDirection": "column"}, "children": [
+        {"type": "Text", "props": {"bold": True}, "children": [note]},
+        {"type": "Button", "props": {"key": "dismiss", "label": "Dismiss", "hotkey": "0", "role": "dismiss"}, "press": {"plugin": "ysk", "handle": 7}},
+    ]}
 
 
 def text_of(content):
@@ -178,6 +203,18 @@ def main():
             if (sub == "remote_control" and req.get("name") == "REFUSE") or (sub == "set_permission_mode" and req.get("mode") == "nope") \
                     or (sub == "remote_control" and not req.get("enabled") and os.environ.get("FAKE_REMOTE_STAYS")):
                 emit({"type": "control_response", "response": {"subtype": "error", "request_id": m["request_id"], "error": "not for this account"}})
+                continue
+            if sub == "ui_render":
+                working = bool(req.get("props", {}).get("isWorking"))
+                emit({"type": "control_response", "response": {"subtype": "success", "request_id": m["request_id"],
+                      "response": {"tree": band_tree(working), "props": req.get("props", {}), "hooked": True}}})
+                continue
+            if sub == "ui_press":
+                handled = req.get("plugin") == "ysk" and req.get("handle") == 7
+                emit({"type": "control_response", "response": {"subtype": "success", "request_id": m["request_id"], "response": {"handled": handled}}})
+                if handled:
+                    state["band"] = False
+                    emit({"type": "system", "subtype": "ui_invalidate", "session_id": "sess-1"})
                 continue
             if sub == "remote_control" and req.get("enabled"):
                 emit({"type": "system", "subtype": "bridge_state", "state": "ready", "session_id": "sess-1"})

@@ -23,6 +23,11 @@
 //! -> {"op":"remote","enabled":true,"name":".."}  Remote Control on or off;
 //!    remote events follow, and hello says "remote":{state,url,detail}
 //! -> {"op":"quit"}   stop claude and the relay (a hand-over to a terminal)
+//! -> {"op":"band","action":"press"|"input","plugin":"..","handle":3,"key":".."}
+//!    a press or typing in the band a mod drew (chat::band); band events
+//!    carry the tree, and hello says "band"
+//! <- {"op":"prompt_fill","text":"..","mode":"replace"|"append"|"insert"}
+//!    a mod filled the composer: live only, never in a replay
 //! <- {"op":"ok","ref":"answer"} | {"op":"error","ref":"answer","error":"already answered"}
 //! ```
 //!
@@ -52,8 +57,10 @@ use std::process::{ChildStdin, Command, Stdio};
 use std::sync::{Arc, Condvar, Mutex};
 
 /// The socket protocol's version, sent in hello beside the model's.
-/// 2 added the quit op; 3 the remote op. A client takes an older relay (it reads the same
-/// lines) and offers to restart it; it refuses a newer one.
+/// 2 added the quit op; 3 the remote op. Additive ops (shell, aside, band)
+/// and lines (prompt_fill) keep the number: an older relay just lacks them.
+/// A client takes an older relay (it reads the same lines) and offers to
+/// restart it; it refuses a newer one.
 pub const PROTOCOL: u32 = 3;
 
 /// macOS caps a unix socket path at 104 bytes (sun_path), Linux at 108.
@@ -319,6 +326,8 @@ struct State {
     mode_asked: Option<(String, String)>,
     /// Present when this relay drives an ACP agent (`agy acp`) instead of Claude.
     acp: Option<super::acp::Acp>,
+    /// The band above the prompt that mods draw into (chat::band).
+    band: super::band::Band,
 }
 
 /// Remote Control's state, for hello: "off" until asked.
@@ -459,6 +468,7 @@ fn log_line(e: &Event) -> Option<String> {
         Body::Commands { commands } => format!("commands: {}", commands.len()),
         Body::ControlAck { request_id, ok, error } => format!("control ack {request_id} {}{}", if *ok { "ok" } else { "error" }, error.as_deref().map(|e| format!(": {e}")).unwrap_or_default()),
         Body::StatusLine { plugin, text } => format!("status line {plugin}: {}", text.as_deref().unwrap_or("")),
+        Body::Band { tree } => format!("band {}", if tree.is_some() { "drawn" } else { "empty" }),
         Body::Text { text, .. } => format!("text: {}", clip(text, 100)),
         Body::Thinking { text, .. } => format!("thinking: {}", clip(text, 80)),
         Body::ToolCall { name, input, .. } => format!("tool {name} {}", clip(&input.to_string(), 100)),
@@ -853,6 +863,15 @@ impl Relay {
                         }
                         continue;
                     }
+                    // chat band: a mod fills the composer; the pages hear it,
+                    // and claude hears whether a window took it.
+                    if let Some((id, req)) = super::band::fill_request(&line) {
+                        band_fill(&mut st, &stdin, id, &req, &*log);
+                        continue;
+                    }
+                    if super::band::is_invalidate(&line) {
+                        st.band.again = true;
+                    }
                     let events = st.parser.line(&line);
                     for e in events {
                         if let Some(l) = log_line(&e) {
@@ -863,8 +882,10 @@ impl Relay {
                         // turns hook: an effort change takes hold once acknowledged.
                         let mut remote_after = None;
                         let mut effort_after = None;
+                        let mut band_after = None;
                         if let Body::ControlAck { request_id, ok, error } = &e.body {
                             st.turns.acked(request_id, *ok);
+                            band_after = band_acked(&mut st, request_id, *ok, error.as_deref(), &line, &stdin, &*log);
                             // chat turns: the effort claude applies. Asked
                             // once claude is set up and after a model change
                             // (a model can carry its own effort setting).
@@ -939,6 +960,12 @@ impl Relay {
                                 log(&l);
                             }
                         }
+                        if let Some(b) = band_after {
+                            let e = st.stamp(b);
+                            if let Some(l) = log_line(&e) {
+                                log(&l);
+                            }
+                        }
                         if unknown_request {
                             // A request the relay cannot serve: say so, so
                             // claude does not wait on it.
@@ -971,6 +998,9 @@ impl Relay {
                             }
                         }
                     }
+                    // chat band: asked again after a ui_invalidate, or when a
+                    // turn started or ended.
+                    band_ask(&mut st, &stdin, &*log);
                 }
                 // claude closed its stdout: it is gone or going.
                 let status = child.lock().unwrap().wait().ok();
@@ -1184,6 +1214,98 @@ fn applied_effort(line: &str) -> Option<String> {
     super::turns::EFFORTS.contains(&level).then(|| level.to_string())
 }
 
+/// chat band: ask claude to draw the band now, when it is due.
+fn band_ask(st: &mut State, stdin: &Mutex<ChildStdin>, log: &dyn Fn(&str)) {
+    if st.ended || st.acp.is_some() || !st.band.due(st.running) {
+        return;
+    }
+    let id = uuid();
+    let running = st.running;
+    match write_claude(stdin, &json!({"type": "control_request", "request_id": id, "request": super::band::render_request(running)})) {
+        Ok(()) => {
+            st.sent_requests.insert(id.clone(), "ui_render".into());
+            st.band.asking = Some(id);
+            st.band.asked_at = Some(std::time::Instant::now());
+            st.band.again = false;
+            st.band.working = running;
+        }
+        Err(e) => log(&format!("{} band not asked: {e}", clock())),
+    }
+}
+
+/// chat band: claude's answer to one of the band's requests (or to
+/// initialize, which the attach follows). The band event to send, when
+/// the tree changed.
+fn band_acked(st: &mut State, id: &str, ok: bool, error: Option<&str>, line: &str, stdin: &Mutex<ChildStdin>, log: &dyn Fn(&str)) -> Option<Body> {
+    let what = st.sent_requests.get(id).cloned()?;
+    match what.as_str() {
+        "initialize" if ok && st.acp.is_none() && !st.band.attached && !st.band.off => {
+            let aid = uuid();
+            match write_claude(stdin, &json!({"type": "control_request", "request_id": aid, "request": super::band::attach_request()})) {
+                Ok(()) => {
+                    st.sent_requests.insert(aid, "ui_attach".into());
+                }
+                Err(e) => log(&format!("{} band not attached: {e}", clock())),
+            }
+            None
+        }
+        "ui_attach" => {
+            st.sent_requests.remove(id);
+            if ok {
+                st.band.attached = true;
+                st.band.again = true;
+            } else {
+                // An older Claude Code: no band, and nothing more is asked.
+                st.band.off = true;
+                log(&format!("{} band: claude draws none here ({})", clock(), error.unwrap_or("refused")));
+            }
+            None
+        }
+        "ui_render" => {
+            st.sent_requests.remove(id);
+            if st.band.asking.as_deref() == Some(id) {
+                st.band.asking = None;
+            }
+            if !ok {
+                // A refused ask is not asked again until something changes,
+                // and the band it would have redrawn goes: a stale note must
+                // not stay up with buttons claude no longer answers.
+                log(&format!("{} band: ui_render refused ({})", clock(), error.unwrap_or("")));
+                return st.band.answered(None).map(|tree| Body::Band { tree });
+            }
+            let v: Value = serde_json::from_str(line).ok()?;
+            st.band.answered(super::band::response_of(&v)).map(|tree| Body::Band { tree })
+        }
+        "ui_band" => {
+            st.sent_requests.remove(id);
+            // The press may have changed what the band draws; claude's
+            // ui_invalidate says so too, but a missed one costs a stale band.
+            st.band.again = true;
+            if !ok {
+                log(&format!("{} band: a press was refused ({})", clock(), error.unwrap_or("")));
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+/// chat band: a mod's `$.prompt.fill`. Every window hears the text (not
+/// kept for a replay); claude hears it was placed when one is attached.
+fn band_fill(st: &mut State, stdin: &Mutex<ChildStdin>, id: Value, req: &Value, log: &dyn Fn(&str)) {
+    let line = super::band::fill_line(req);
+    let filled = match line {
+        Some(l) if !st.clients.is_empty() => {
+            let l: Arc<str> = l.to_string().into();
+            st.clients.retain(|c| c.push(l.clone()));
+            !st.clients.is_empty()
+        }
+        _ => false,
+    };
+    log(&format!("{} band: prompt fill {}", clock(), if filled { "sent to the windows" } else { "not placed (no window)" }));
+    let _ = write_claude(stdin, &json!({"type": "control_response", "response": {"subtype": "success", "request_id": id, "response": {"filled": filled}}}));
+}
+
 /// After a turn ends: send the next queued message when it completed; hold
 /// the queue when it was stopped.
 fn after_turn(st: &mut State, status: TurnStatus, stdin: &Mutex<ChildStdin>, log: &dyn Fn(&str)) {
@@ -1391,7 +1513,8 @@ fn serve(conn: UnixStream, state: Arc<Mutex<State>>, stdin: Arc<Mutex<ChildStdin
             let mut hello = json!({"op": "hello", "protocol": PROTOCOL, "model": VERSION, "next_seq": st.parser.next_seq(),
                 "replay_from": st.log_from, "started": st.started, "session_id": st.session_id, "pending": pending, "queue": queue, "running": st.running,
                 "effort": st.turns.effort,
-                "remote": {"state": st.remote.state, "url": st.remote.url, "detail": st.remote.detail}});
+                "remote": {"state": st.remote.state, "url": st.remote.url, "detail": st.remote.detail},
+                "band": st.band.tree});
             if let Some(acp) = &st.acp {
                 if !acp.models.is_empty() {
                     hello["models"] = json!(acp.models);
@@ -1427,6 +1550,7 @@ fn serve(conn: UnixStream, state: Arc<Mutex<State>>, stdin: Arc<Mutex<ChildStdin
         // one the send did not use (it was queued) is let go.
         let token = if matches!(op.as_str(), "send" | "send_now") { turn_prepare(&state) } else { 0 };
         let r = handle(&op, &v, &state, &stdin, &*log);
+        band_ask(&mut state.lock().unwrap(), &stdin, &*log);
         if token != 0 {
             let mut st = state.lock().unwrap();
             if st.turns.prepared.as_ref().is_some_and(|(k, _)| *k == token) {
@@ -1590,6 +1714,18 @@ fn handle(op: &str, v: &Value, state: &Mutex<State>, stdin: &Mutex<ChildStdin>, 
                 st.stamp(Body::Remote { state: "connecting".into(), url: None, detail: None });
             }
             log(&format!("{} remote control {}", clock(), if on { "on" } else { "off" }));
+            Ok(Some(json!({"request_id": id})))
+        }
+        // chat band: a press or typing in the band, back to the mod that
+        // drew it.
+        "band" => {
+            if st.acp.is_some() || !st.band.attached || st.band.off {
+                return Err("this chat's Claude Code draws no band".into());
+            }
+            let request = super::band::page_request(v)?;
+            let id = uuid();
+            st.sent_requests.insert(id.clone(), "ui_band".into());
+            write_claude(stdin, &json!({"type": "control_request", "request_id": id, "request": request}))?;
             Ok(Some(json!({"request_id": id})))
         }
         "interrupt" => {

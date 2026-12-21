@@ -78,6 +78,7 @@ macro_rules! handlers {
             crate::chat_app::chat_cancel,
             crate::chat_app::chat_send_now,
             crate::chat_app::chat_interrupt,
+            crate::chat_app::chat_band,
             crate::chat_app::chat_set,
             crate::chat_app::chat_remote,
             crate::chat_app::chat_color,

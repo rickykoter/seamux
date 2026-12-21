@@ -1,0 +1,21 @@
+# 0148. The chat relay attaches as a desktop surface, and the page draws the band mods fill
+
+Date: 2026-12-20
+
+## Status
+
+Accepted
+
+## Context
+
+Claude Code's built-in "You should know" plugin (`cc-plugin-you-should-know@builtin`) runs a side agent while Claude works. When it finds something the person might miss, it shows a short note in the band above the prompt, with choices such as Learn more, Know this already and Dismiss. The plugin is a mod: it draws through the `ui.render` hook for the `AbovePrompt` component. An interactive claude draws that band in the terminal. A headless `claude -p` has no prompt, so it draws the band only for a remote surface that attaches and asks. Claude Code's desktop app attaches this way, over the same stream-json control channel a chat pane's relay already holds (`ui_attach`, `ui_render`, `ui_press`, `ui_input`, and the `ui_invalidate` system message). Chat panes never attached, so none of these notes reached them. The person asked for the band in chat, for any mod rather than for "You should know" alone. They want the plugin on or off as `/plugin` set it, with the band above the composer and never over text in the thread.
+
+## Decision
+
+The relay is the surface, once per chat, for every window on it (crew-core `chat::band`). After claude answers `initialize`, the relay sends `ui_attach` as `desktop`, with client id `regatta-chat` and `answers: ["ui_prompt_fill"]`. It then asks `ui_render` for `AbovePrompt` (instance `above-prompt`, `isWorking` from whether a turn runs). It asks again after each `ui_invalidate`, after each press, and when a turn starts or ends, one ask at a time. A tree that changed becomes a `band` event (`tree`, or null when the engine draws its own, which is nothing). It is kept in the replay like any event, and hello carries the band as it stands. The page's `band` op (`chat_band`: `action` press or input, `plugin`, `handle`, `key`, `href`, `kind`, `value`) goes to claude as `ui_press` or `ui_input`. claude checks the plugin and handle against what it drew. A mod's `$.prompt.fill` reaches the relay as a `ui_prompt_fill` request. The relay sends every window a `{"op":"prompt_fill",text,mode}` line, never kept for a replay, and answers `{filled}`: true when a window is attached. A claude that refuses `ui_attach` (an older Claude Code) gets no more band requests. ACP chats have no band. The ops and lines are additive, so the relay's protocol number stays 3, as in ADR 0143: a chat on an older relay has no band until it restarts.
+
+The page (`chat_band.ts`) draws the tree as elements, never as HTML. It draws Box with Ink's flex props (sizes in cells become `ch` across and a fraction of a line down) and Text with its styles. It draws Button as a compact button with its hotkey chip, or as the band's close control when its role is `dismiss`. It also draws Input, Link (http and https only), Markdown (through the chat's own markdown) and Code. Svg, Client, Raster, Image, Select and the engine's own part are left out. A color is a Claude Code theme key or an Ink name mapped to the app's palette, or a literal `#hex` or `rgb()`. Nothing else reaches a style. The band sits in the dock's flow between the pinned card and the status row, not in the float over the feed. When it appears, the feed gives up the room, and the band never covers a line of the thread. It is capped at about a third of the window and scrolls past that. A digit from an empty composer presses the band Button with that hotkey, unless a waiting card takes it. A letter presses one while the band holds the focus. Both work as on the terminal. A shared chat's guest can press too (`chat_band` routes to the relay op).
+
+## Consequences
+
+"You should know" works in chat as soon as the person turns the plugin on with `/plugin`. Any other mod that draws `AbovePrompt` shows there too. The page draws only the desktop element set it knows; a tree built for another surface may lose a part, though never the whole band. The relay sends one `ui_render` per invalidate or turn edge. Each answer is a small control_ack in the replay log. Panes (`$.ui.open`), toasts and notices that mods send through other `ui_*` messages are not drawn yet. The relay says the viewport is 96 by 40 cells whatever the window's size, so a mod that sizes to the viewport sizes to that.

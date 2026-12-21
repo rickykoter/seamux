@@ -21,6 +21,7 @@ import { PromptEngineerControl } from "./chat_prompt_menu";
 import { ChatSelectionMenu } from "./chat_selection_menu";
 import { GLYPH, ShellPart } from "./chat_shell_view";
 import { AsidePart } from "./chat_aside";
+import { bandText, drawBand, hotkeyButton, type BandActs } from "./chat_band";
 import { LanesView } from "./chat_lanes";
 import { blockBody, isSpawn, type LanesEntry } from "./chat_lanes_model";
 import { ringPart, stackPart } from "./chat_glyphs";
@@ -592,6 +593,10 @@ export class ChatView {
   private pinEl = el("div", "chat-pin");
   private pinId = "";
   private pinSig = "";
+  /** The band a mod draws above the composer (chat_band.ts): in the dock's
+   *  flow, so the feed gives it room and nothing in the thread is covered. */
+  private bandEl = el("div", "chat-band");
+  private bandSig = "";
   private gone = el("div", "chat-gone");
   /** A relay older than this page: a restart, once Claude is idle. */
   private old = el("div", "chat-gone chat-old");
@@ -859,6 +864,9 @@ export class ChatView {
       const tgt = e.target as HTMLElement;
       const typing = tgt instanceof HTMLInputElement || tgt instanceof HTMLSelectElement || (tgt instanceof HTMLTextAreaElement && (tgt !== this.box || this.box.value !== "" || this.cmdMode));
       if (/^[1-9]$/.test(e.key) && !typing && this.numberKey(Number(e.key))) e.preventDefault();
+      // A band Button's hotkey: a digit from anywhere a waiting card does not
+      // take it, a letter while the band holds the focus (as on the terminal).
+      else if (!typing && /^[0-9a-z]$/i.test(e.key) && (/^[0-9]$/.test(e.key) || this.bandEl.contains(tgt)) && this.bandKey(e.key)) e.preventDefault();
       else if (e.key === "Escape" && tgt !== this.box && !(tgt instanceof HTMLInputElement) && this.c.running) {
         e.preventDefault();
         void this.interrupt();
@@ -894,7 +902,10 @@ export class ChatView {
       this.drawDock();
     });
     this.floatEl.append(this.latest, this.gone, this.old, this.extDock, this.qToggle, this.held, this.queueEl);
-    this.dock.append(this.floatEl, this.pinEl, this.statusEl, form, this.plugsEl);
+    this.bandEl.hidden = true;
+    this.bandEl.setAttribute("role", "region");
+    this.bandEl.setAttribute("aria-live", "polite");
+    this.dock.append(this.floatEl, this.pinEl, this.bandEl, this.statusEl, form, this.plugsEl);
     this.find = new ChatSearch({
       el: this.el,
       feed: this.feed,
@@ -1386,6 +1397,10 @@ export class ChatView {
     if (Array.isArray(l)) {
       const g = this.gen;
       for (const x of l as unknown[]) if (g === this.gen) this.line(x);
+      return;
+    }
+    if (l.op === "prompt_fill") {
+      this.fill(typeof l.text === "string" ? l.text : "", typeof l.mode === "string" ? l.mode : "");
       return;
     }
     if (l.op === "relay_gone") this.id = null;
@@ -1930,6 +1945,77 @@ export class ChatView {
       }
     }
     body?.remove();
+  }
+
+  /** The band a mod draws above the composer: redrawn only when its tree
+   *  changed, so a field in it keeps what is typed and its focus. */
+  private drawBand(): void {
+    const t = this.surface && !this.c.gone ? this.c.band : null;
+    const sig = t ? JSON.stringify(t) : "";
+    if (sig === this.bandSig) return;
+    this.bandSig = sig;
+    const focused = this.bandEl.contains(document.activeElement) ? (document.activeElement as HTMLElement) : null;
+    const again = focused?.dataset.key ?? null;
+    if (!t) {
+      this.bandEl.hidden = true;
+      this.bandEl.replaceChildren();
+      if (focused) this.box.focus();
+      return;
+    }
+    const acts: BandActs = {
+      press: (p, key, href) => void this.op("chat_band", { action: "press", plugin: p.plugin, handle: p.handle, key, ...(href ? { href } : {}) }),
+      input: (p, key, kind, value) => void this.op("chat_band", { action: "input", plugin: p.plugin, handle: p.handle, key, kind, value }),
+      link: (href, ev) => void follow(href, ev),
+      md: (box, text) => void mdInto(box, text),
+    };
+    this.bandEl.replaceChildren(drawBand(t, acts));
+    this.bandEl.setAttribute("aria-label", `From a plugin: ${bandText(t).slice(0, 200)}`);
+    this.bandEl.hidden = false;
+    // A redraw keeps the focus on the element with the same key (a Button
+    // or an Input, its caret at the end), else it goes to the composer.
+    if (focused) {
+      const like = again ? this.bandEl.querySelector<HTMLElement>(`[data-key="${CSS.escape(again)}"]`) : null;
+      (like ?? this.box).focus();
+      if (like instanceof HTMLInputElement) like.setSelectionRange(like.value.length, like.value.length);
+    }
+  }
+
+  /** Press the band Button whose hotkey is `key`: true when one did. */
+  private bandKey(key: string): boolean {
+    if (!this.c.band || this.c.gone || this.bandEl.hidden) return false;
+    const b = hotkeyButton(this.c.band, key);
+    if (!b) return false;
+    void this.op("chat_band", { action: "press", plugin: b.plugin, handle: b.handle, key: b.key });
+    return true;
+  }
+
+  /** A mod's `$.prompt.fill`: `text` goes in the composer, replacing its
+   *  draft, after it, or at the caret; never sent from here. */
+  private fill(text: string, mode: string): void {
+    if (!text || this.box.disabled) return;
+    if (this.cmdMode) {
+      this.box.value = "";
+      this.setCmd(false);
+    }
+    const v = this.box.value;
+    let at: number;
+    if (mode === "insert") {
+      const a = this.box.selectionStart ?? v.length;
+      const b = this.box.selectionEnd ?? a;
+      this.box.value = v.slice(0, a) + text + v.slice(b);
+      at = a + text.length;
+    } else if (mode === "append" && v.trim()) {
+      this.box.value = `${v.replace(/\s+$/, "")} ${text}`;
+      at = this.box.value.length;
+    } else {
+      this.box.value = text;
+      at = text.length;
+    }
+    this.drawSend();
+    this.grow();
+    this.drawHint();
+    this.box.focus();
+    this.box.setSelectionRange(at, at);
   }
 
   /** Put `text` in the composer, to edit and send: never sent from here. */
@@ -3348,6 +3434,7 @@ export class ChatView {
     if (this.holdTo !== null) return;
     const c = this.c;
     this.drawPin();
+    this.drawBand();
     // Gone: the chat has no claude until it is resumed.
     this.gone.hidden = !c.gone || !this.surface;
     if (!this.gone.hidden) {
