@@ -51,7 +51,9 @@ fn open_ro(p: &Paths) -> Res<Option<Connection>> {
     };
     match at(false) {
         Ok(db) => Ok(Some(db)),
-        Err(e) if e.sqlite_error_code() == Some(rusqlite::ErrorCode::CannotOpen)
+        // Which of the two it answers depends on what refused: a sandbox's
+        // rule, or a folder's own permissions.
+        Err(e) if matches!(e.sqlite_error_code(), Some(rusqlite::ErrorCode::CannotOpen | rusqlite::ErrorCode::ReadOnly))
             && !std::path::Path::new(&format!("{}-wal", p.db)).exists() => Ok(Some(at(true)?)),
         Err(e) => Err(e.into()),
     }
