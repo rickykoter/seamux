@@ -62,6 +62,8 @@ seamux bosun outbox add <repo> <slug>-<id> --log <id> --brief <dir>/drafts/<id>.
 # a report run ("[Report <id> run <run>]"): its results, as the report reference says;
 #   it logs the run, so no log add for it
 seamux bosun report done <run> < <dir>/drafts/<run>.json
+# where the person's voyages stand: read-only, no slug for all of them
+seamux voyage brief [<slug>] --json
 # from any other session: in the background; on exit 3, ask --id <id> waits again
 seamux bosun ask "<question>" --from "<repo>/<branch>"
 ```

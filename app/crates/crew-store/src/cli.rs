@@ -238,7 +238,7 @@ pub fn main(argv: &[String]) -> i32 {
     }
 }
 
-const VOYAGE_USAGE: &str = "    seamux voyage new <title> [--slug S] [--about TEXT] [--session ID] [--workspace DIR]\n    seamux voyage list\n    seamux voyage show <slug> [--all]          its items (feeds read first); --all adds removed ones\n    seamux voyage add <slug> <row-id> [--source S]\n    seamux voyage add <slug> --kind K --locator L [--ws DIR] [--source S]   DIR: the row's workspace (default: here)\n    seamux voyage rm <slug> <item-id>          remove an item; a feed will not bring it back\n    seamux voyage restore <slug> <item-id>     put a removed item back\n    seamux voyage feed <slug> [--session ID | --workspace DIR] [--stop]\n    seamux voyage threads <slug>               comments pulled from its claude.ai page\n  Every verb takes --json. Kinds: artifact, chart, plan, review.";
+const VOYAGE_USAGE: &str = "    seamux voyage new <title> [--slug S] [--about TEXT] [--session ID] [--workspace DIR]\n    seamux voyage list\n    seamux voyage brief [<slug>]               where each stands: plans, pull requests, page; writes nothing\n    seamux voyage show <slug> [--all]          its items (feeds read first); --all adds removed ones\n    seamux voyage add <slug> <row-id> [--source S]\n    seamux voyage add <slug> --kind K --locator L [--ws DIR] [--source S]   DIR: the row's workspace (default: here)\n    seamux voyage rm <slug> <item-id>          remove an item; a feed will not bring it back\n    seamux voyage restore <slug> <item-id>     put a removed item back\n    seamux voyage feed <slug> [--session ID | --workspace DIR] [--stop]\n    seamux voyage threads <slug>               comments pulled from its claude.ai page\n  Every verb takes --json. Kinds: artifact, chart, plan, review.";
 
 fn voyage_fail(e: impl std::fmt::Display) -> i32 {
     eprintln!("voyage: {e}");
@@ -290,6 +290,15 @@ pub fn voyage_main(argv: &[String]) -> i32 {
     let cmd = if args.is_empty() { String::new() } else { args.remove(0) };
     let as_json = take_flag(&mut args, "--json");
     match cmd.as_str() {
+        "brief" => {
+            if args.len() > 1 || args.iter().any(|a| a.starts_with('-')) {
+                return voyage_usage(true);
+            }
+            match crate::voyage_brief::brief(args.first().map(String::as_str)) {
+                Ok(v) => voyage_print(as_json, Value::Array(v), |v| crate::voyage_brief::text(v.as_array().map(Vec::as_slice).unwrap_or(&[]))),
+                Err(e) => voyage_fail(e),
+            }
+        }
         "new" => {
             let slug = take(&mut args, "--slug");
             let about = take(&mut args, "--about").unwrap_or_default();

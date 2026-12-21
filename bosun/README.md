@@ -45,7 +45,8 @@ The skill ([SKILL.md](SKILL.md)) covers four jobs:
   ([references/sitrep.md](references/sitrep.md)). Live workspaces come from
   `seamux bosun context radar`, which also says what each one waits on you
   for: a permission prompt, a question at the end of its turn, a finished
-  turn to review.
+  turn to review. Voyages come from `seamux voyage brief`: each one's plans,
+  their pull requests, and its page's open comment threads.
 - **Answers**: every fact cites a file and line, a command, a query, a
   ticket or a link. A queued ask is answered with `seamux bosun answer <id>`,
   and every answer is logged with `seamux bosun log add`

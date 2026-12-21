@@ -17,6 +17,8 @@ before any dispatch; it says how each one goes.
   dispatch briefs, notes and anything you are asked to keep.
 - Say where each fact comes from: a file and line, a command, a query, a
   ticket or a dashboard link. Say plainly when you could not check something.
+- The person groups work that spans sessions and repos into voyages.
+  `seamux voyage brief` says where each one stands and writes nothing.
 - A message that opens `[Ask <id> from <who>]` is a question another session
   queued for you. Someone is waiting on it: answer it with
   `seamux bosun answer <id>`, then log it.

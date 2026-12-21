@@ -460,6 +460,36 @@ fn items_where(db: &Connection, vid: i64, cond: &str, arg: Option<i64>) -> Resul
     Ok(out)
 }
 
+/// Every voyage, the most recently changed first, from a connection the
+/// caller opened (voyage_brief.rs opens it read-only).
+pub(crate) fn voyages_in(db: &Connection) -> Res<Vec<Voyage>> {
+    let mut st = db.prepare(&format!("SELECT {VOYAGE_COLS} FROM voyages ORDER BY updated_at DESC, id DESC"))?;
+    let v = st.query_map([], Voyage::from_sql)?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(v)
+}
+
+/// A voyage's items as `show` would answer them, writing nothing: the kept
+/// ones, then the rows its feeds would bring in. A removed item stays out.
+pub(crate) fn peek_items(db: &Connection, v: &Voyage) -> Res<Vec<Value>> {
+    let kept = items_in(db, v.id, true)?;
+    let mut seen: std::collections::HashSet<(String, String, String)> =
+        kept.iter().map(|i| (i.ws.clone(), i.kind.clone(), i.locator.clone())).collect();
+    let mut out: Vec<Value> = kept.iter().filter(|i| i.removed_at.is_none()).map(Item::to_json).collect();
+    for f in feeds_in(db, v.id)? {
+        for r in fed_rows(db, &f)? {
+            if seen.insert((r.ws.clone(), r.kind.clone(), r.locator.clone())) {
+                let mut x = snapshot_of(&r);
+                for (k, val) in [("ws", &r.ws), ("kind", &r.kind), ("locator", &r.locator)] {
+                    x[k] = val.as_str().into();
+                }
+                x["gone"] = false.into();
+                out.push(x);
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// Read a voyage: its feeds' new rows brought in first, then every item not
 /// removed (or every item, with `with_removed`).
 pub fn show(slug: &str, with_removed: bool) -> Res<Shown> {
@@ -483,16 +513,12 @@ pub fn hub_dir(slug: &str) -> std::path::PathBuf {
     std::path::Path::new(&crate::Paths::from_env().crew_home).join("voyages").join(slug)
 }
 
-/// The hub page's URL from the index, once an export's publish lands: the
-/// Artifact row whose file is this voyage's index.html. The newest wins,
-/// so a republish that made a new page moves the voyage to it. Once a
-/// publish made after the last export lands, the local index.html (and
-/// the files.json beside it) goes:
-/// it holds scenario titles and check labels, which a building session
-/// must not read; the next export writes it again.
-fn sync_hub(db: &Connection, v: &Voyage) -> Res<()> {
-    let index = hub_dir(&v.slug).join("index.html");
-    let found: Option<(String, String)> = db
+/// The voyage's hub page in the index, with its latest time: the Artifact
+/// row whose file is this voyage's index.html. The newest wins, so a
+/// republish that made a new page moves the voyage to it.
+pub(crate) fn hub_found(db: &Connection, slug: &str) -> Res<Option<(String, String)>> {
+    let index = hub_dir(slug).join("index.html");
+    Ok(db
         .query_row(
             // The row's latest time: a republish in place upserts the same row,
             // which keeps its first created_at and moves updated_at.
@@ -501,7 +527,17 @@ fn sync_hub(db: &Connection, v: &Voyage) -> Res<()> {
             [index.to_string_lossy().as_ref()],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
-        .optional()?;
+        .optional()?)
+}
+
+/// Keep the hub page's URL from the index (hub_found), once an export's
+/// publish lands. Once a publish made after the last export lands, the
+/// local index.html (and the files.json beside it) goes:
+/// it holds scenario titles and check labels, which a building session
+/// must not read; the next export writes it again.
+fn sync_hub(db: &Connection, v: &Voyage) -> Res<()> {
+    let index = hub_dir(&v.slug).join("index.html");
+    let found = hub_found(db, &v.slug)?;
     let Some((url, at)) = found else { return Ok(()) };
     if url != v.hub_url {
         db.execute("UPDATE voyages SET hub_url = ? WHERE id = ?", (&url, v.id))?;
