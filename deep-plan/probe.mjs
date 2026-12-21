@@ -10946,6 +10946,12 @@ d.scenarios.find(s => s.id === "s2").hintApproved = true; fs.writeFileSync(f, JS
       saveVerdict("scn-rb2", { at: new Date().toISOString(), head: judged, threshold: 0.8, pass: true, full: true, scores: [{ id: "s1", score: 1, sha: "x" }] });
       console.log(JSON.stringify(fullPassAt("scn-rb2", rebased, 0.8, root)));`);
     ok("scenarios: a full verdict saved before verdicts kept their patch carries from its head while git has it", old.ok === true && !!old.carried, JSON.stringify(old));
+    fs.writeFileSync(path.join(RB, "f.txt"), "    feature\n"); g("commit -qam indent-only");
+    const indented = JSON.parse(spawnSync("node", ["--input-type=module", "-e", `
+      import { fullPassAt } from ${JSON.stringify(path.join(HERE, "lib", "scenarios.mjs"))};
+      console.log(JSON.stringify(fullPassAt("scn-rb", ${JSON.stringify(g("rev-parse HEAD"))}, 0.8, ${JSON.stringify(RB)})));`], { encoding: "utf8", env: SENV }).stdout || "{}");
+    ok("scenarios: a whitespace-only change to the plan's diff is a changed patch, not a carry (inc1 f1)",
+      indented.ok === false && /the plan's own diff changed since/.test(indented.why), JSON.stringify(indented));
     fs.writeFileSync(path.join(RB, "f.txt"), "feature, fixed after review\n"); g("commit -qam review-fix");
     const moved = g("rev-parse HEAD");
     const changed = JSON.parse(spawnSync("node", ["--input-type=module", "-e", `

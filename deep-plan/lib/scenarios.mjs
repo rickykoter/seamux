@@ -650,7 +650,7 @@ export function scoreText(x) {
 }
 
 // The plan's own change at `head`, as { base, id }: the merge-base with the
-// base branch, and the git patch-id (--stable) of the diff from there to
+// base branch, and the git patch-id (--verbatim) of the diff from there to
 // head. null when there is no base branch, head is on it, or git cannot say.
 // Two heads with the same id carry the same patch onto (maybe) different
 // bases: a rebase that changed nothing of the plan's (ADR: a full pass
@@ -664,7 +664,11 @@ export function ownPatch(root, head) {
   if (!mb || mb === head) return null;
   const diff = git(root, "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--full-index", "--binary", mb, head);
   if (diff.status !== 0 || !diff.stdout) return null;
-  const pid = spawnSync("git", ["-C", root, "patch-id", "--stable"], { encoding: "utf8", input: diff.stdout, maxBuffer: 256 << 20 });
+  // --verbatim: whitespace counts (an indent can change what code means).
+  // It takes the diff as one stream in git's own file order, so --stable
+  // has nothing to add; a git older than 2.39 refuses it, and nothing carries.
+  const pid = spawnSync("git", ["-C", root, "patch-id", "--verbatim"], { encoding: "utf8", input: diff.stdout, maxBuffer: 256 << 20 });
+  if (pid.status !== 0) return null;
   const id = ((pid.stdout || "").split(/\s+/)[0] || "").trim();
   return id ? { base: mb, id } : null;
 }

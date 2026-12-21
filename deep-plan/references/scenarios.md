@@ -307,7 +307,8 @@ so: only a run that judged every scenario counts.
 
 A full pass on another commit still holds after a rebase that left the
 plan's own patch unchanged. A full run records the merge-base with the base
-branch and the `git patch-id --stable` of the diff from there to its head.
+branch and the `git patch-id --verbatim` of the diff from there to its head
+(whitespace counts).
 When HEAD's diff from its own merge-base has the same patch-id, the pass
 holds, and the refusals, ship and the PR proof say it was carried from the
 judged commit. Any other change to the plan's diff, a conflict resolution
