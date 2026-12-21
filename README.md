@@ -568,9 +568,10 @@ choices:
 
 Run is offered for one-line git commands only. Anything else, including a
 git command of more than one line, is copy only, and a hook or signing
-bypass gets no banner at all. To always allow a force push
-to some branches, set `BASH_GUARD_FORCE_PUSH_BRANCHES` to a pattern in your
-settings' `env` block. ADRs 0094 to 0097 have the details.
+bypass gets no banner at all. To relax or opt out of the force-push check,
+set `BASH_GUARD_FORCE_PUSH` (`leased`, `ask`, or `off`; `main`/`master` stay
+blocked unless `off`) or `BASH_GUARD_FORCE_PUSH_BRANCHES` in your settings'
+`env` block. ADRs 0094 to 0097 have the details.
 [bash-guard's README](bash-guard/README.md).
 
 ### humanize: prose that reads like a person wrote it

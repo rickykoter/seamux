@@ -28,8 +28,12 @@ file tool, reword it, or ask the person to run the command.
 
 ### Ask first
 
-1. **Which branches may an agent force-push to, if any?** Every force push is
-   refused by default. `BASH_GUARD_FORCE_PUSH_BRANCHES` lets a leased push
+1. **How strict should the force-push guard be?** Every force push is refused
+   by default (`BASH_GUARD_FORCE_PUSH=block`). Set `BASH_GUARD_FORCE_PUSH` to
+   `leased` (allow `--force-with-lease` to any branch other than `main`/`master`),
+   `ask` (prompt via Claude Code for non-default branches), or `off` (disable
+   the force-push guard outside a watch). For a per-branch allowlist under
+   `block` or `ask`, `BASH_GUARD_FORCE_PUSH_BRANCHES` lets a pinned leased push
    through to branches matching a regex. Never a regex that can match `main`.
 2. **Who merges PRs: people, a merge queue or bot, or the agent?** `gh pr
    merge` from Claude is held for a person. A bot or queue merging on
@@ -51,7 +55,7 @@ file tool, reword it, or ask the person to run the command.
 | Level | What it means here | What you keep from upstream |
 |---|---|---|
 | Use it as it is | Install the plugin. Nothing in your repo. | All rules, fixes and new checks on each pull. |
-| Configure it | Set `BASH_GUARD_FORCE_PUSH_BRANCHES` in a settings `env` block. | Everything. It is the only setting. |
+| Configure it | Set `BASH_GUARD_FORCE_PUSH` and/or `BASH_GUARD_FORCE_PUSH_BRANCHES` in a settings `env` block. | Everything. |
 | Fork it | Edit `guard_bash.sh` to add or loosen a rule, add probe cases. | Merging upstream is by hand: the script is about 2900 lines. |
 | Take only the idea | Write your own PreToolUse hook. | Nothing, but [guard_bash_cases.txt](hooks/guard_bash_cases.txt) is a ready list of what to refuse and what must pass. |
 
@@ -88,7 +92,8 @@ You should see `bash-guard@seamux`, enabled. Then run
 
 | Setting | Where | Default | Change it when |
 |---|---|---|---|
-| `BASH_GUARD_FORCE_PUSH_BRANCHES` | extended regex in a Claude Code settings `env` block | unset: every force push refused | a branch is rewritten routinely (a deploy branch, a `dev/` prefix) |
+| `BASH_GUARD_FORCE_PUSH` | `block`, `leased`, `ask`, or `off` in a Claude Code settings `env` block | unset (`block`): every force push refused | you restack or rebase routinely (`leased` allows `--force-with-lease` off `main`/`master`; `ask` prompts; `off` disables the force-push check) |
+| `BASH_GUARD_FORCE_PUSH_BRANCHES` | extended regex in a Claude Code settings `env` block | unset: no branch-regex exception | specific branches are rewritten routinely (a deploy branch, a `dev/` prefix) under `block` or `ask` |
 | Rules | `hooks/guard_bash.sh` plus cases in `hooks/guard_bash_cases.txt` | see [What it refuses](README.md#what-it-refuses) | you fork, below |
 
 Everything else is read, never set by you: `SEAMUX_WATCH` and `SEAMUX_WATCH_PR`
@@ -134,7 +139,7 @@ one session with **Run and allow PR `#n` this session**.
 
 ### A team that wants a rule loosened
 
-There is no setting for a rule other than the force-push regex. Fork it: see
+There is no setting for rules other than the force-push settings. Fork it: see
 "Loosen a rule" below.
 
 ## Make your own copy

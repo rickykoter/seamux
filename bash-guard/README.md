@@ -139,9 +139,27 @@ app.
 
 ## Configuration
 
-To always allow a force push to some branches, set
-`BASH_GUARD_FORCE_PUSH_BRANCHES` to an extended regex in your settings'
-`env` block, for example `deploy-[0-9]+`. Only a plain leased push passes:
+Two environment variables in your Claude Code settings' `env` block configure
+the force-push check (outside a ship watch, where force pushes always stay
+refused):
+
+- `BASH_GUARD_FORCE_PUSH`: sets the force-push policy.
+  - `block` (default, or unset/invalid): refuse every force push unless
+    `BASH_GUARD_FORCE_PUSH_BRANCHES` or a session allow permits it.
+  - `leased`: allow clean `--force-with-lease` pushes (with safe flags such as
+    `--force-if-includes`, `-u`, `-q`, `-v`, `--progress`) to any branch other
+    than `main` or `master`. Pushes to `main`/`master` (including `HEAD` or
+    no-refspec pushes targeting them), raw `-f`/`--force`, `+refspec` and
+    `--mirror` are still refused.
+  - `ask`: turn force pushes to non-default branches into Claude Code's
+    permission prompt instead of a hard refusal. Pushes to `main`/`master`,
+    `--mirror`, or pushes whose destination branch cannot be resolved stay
+    refused.
+  - `off`: disable the force-push check completely (outside a ship watch).
+    Other checks (such as `--no-verify` or `git push --delete`) still apply.
+- `BASH_GUARD_FORCE_PUSH_BRANCHES`: an extended regex for branch names, for
+  example `deploy-[0-9]+`, to always allow a pinned leased push to matching
+  branches even under `block` or `ask`. Only this exact shape passes:
 
 ```text
 git push --force-with-lease=<branch>:<40-hex sha> origin <ref>:<branch>
@@ -149,7 +167,8 @@ git push --force-with-lease=<branch>:<40-hex sha> origin <ref>:<branch>
 
 The lease and the destination must be the same matching branch, and the
 remote must be origin. `-f`, a bare lease, a `+refspec` or extra arguments
-are still refused. Unset or empty, every force push is refused.
+are still refused. Unset or empty, every force push follows
+`BASH_GUARD_FORCE_PUSH`.
 
 ## Limits
 

@@ -371,6 +371,7 @@ fi
 ask_reason=""
 ask_why=""
 remote_branch_why="renames or deletes a branch on the remote, which closes any open PR on it. Approve only if no PR is open on that branch."
+force_push_why="rewrites remote branch history. Approve only if this branch is yours to force-push."
 ask() {
   case ", $ask_reason, " in *", $1, "*) return 0 ;; esac
   ask_reason="${ask_reason:+$ask_reason, }$1"
@@ -753,12 +754,34 @@ allowed_force_push() {
 # +refspec, no quoting, expansion or redirection. With a HEAD refspec the
 # branch is the one checked out in the payload's cwd; with none, the one git
 # would push to (@{push}).
-push_dest() {
-  local seg="$1" w words leased="" n=0 remote="" refspec="" dest=""
-  held_branch=""
+# Default branches stay blocked even when BASH_GUARD_FORCE_PUSH is relaxed
+# to `leased` or `ask`. Only `BASH_GUARD_FORCE_PUSH=off` disables the guard
+# for them too. Case-sensitive regardless of nocasematch (git refs are case-sensitive).
+protected_branch() {
+  local rc=1 was=0
+  shopt -q nocasematch && was=1
+  shopt -u nocasematch
+  case "$1" in
+    main | master) rc=0 ;;
+  esac
+  [ "$was" = 1 ] && shopt -s nocasematch
+  return $rc
+}
+
+# push_parse MODE SEGMENT: parses a plain `git push` segment and resolves its
+# destination branch(es). Rejects quoting, expansions (including brace, glob,
+# and tilde), redirection, unknown flags, and invalid remote names.
+#   MODE=leased: requires --force-with-lease, at most one non-+ refspec;
+#                sets held_branch to the resolved destination branch.
+#   MODE=any:    allows force flags (--force, -f, +refspec, etc.) and multiple
+#                refspecs; returns 0 only if every destination resolves cleanly
+#                and none is a protected_branch (main/master).
+push_parse() {
+  local mode="$1" seg="$2" w words leased="" remote="" refspecs=() r dest=""
+  [ "$mode" != leased ] || held_branch=""
   shopt -u nocasematch
   case "$seg" in
-    *[\"\'\$\`\\\<\>\(\)]*) shopt -s nocasematch; return 1 ;;
+    *[\"\'\$\`\\\<\>\(\)\{\}\*\?\[\]\~]*) shopt -s nocasematch; return 1 ;;
   esac
   read -r -a words <<<"$seg"
   if [ "${words[0]-}" != git ] || [ "${words[1]-}" != push ]; then
@@ -769,34 +792,43 @@ push_dest() {
     case "$w" in
       --force-with-lease | --force-with-lease=*) leased=1 ;;
       --force-if-includes | -u | --set-upstream | -q | --quiet | -v | --verbose | --progress) ;;
+      --force | -f | -n | --dry-run | --atomic | --follow-tags)
+        if [ "$mode" != any ]; then
+          shopt -s nocasematch
+          return 1
+        fi
+        ;;
+      -[fuqvn]*)
+        if [ "$mode" != any ] || ! [[ "$w" =~ ^-[fuqvn]+$ ]]; then
+          shopt -s nocasematch
+          return 1
+        fi
+        ;;
       -*) shopt -s nocasematch; return 1 ;;
       *)
-        n=$((n + 1))
-        [ "$n" = 1 ] && remote="$w"
-        [ "$n" = 2 ] && refspec="$w"
+        if [ -z "$remote" ]; then
+          remote="$w"
+        else
+          refspecs[${#refspecs[@]}]="$w"
+        fi
         ;;
     esac
   done
-  if [ -z "$leased" ] || [ "$n" -gt 2 ]; then
+  if [ -n "$remote" ] && { ! [[ "$remote" =~ ^${branch_re}$ ]] || [[ "$remote" == *..* ]]; }; then
     shopt -s nocasematch
     return 1
   fi
-  case "$refspec" in
-    +* | :*) shopt -s nocasematch; return 1 ;;
-    *:*) dest="${refspec#*:}" ;;
-    *) dest="$refspec" ;;
-  esac
-  dest="${dest#refs/heads/}"
+  if [ "$mode" = leased ] && { [ -z "$leased" ] || [ "${#refspecs[@]}" -gt 1 ]; }; then
+    shopt -s nocasematch
+    return 1
+  fi
   # The checkout is read now, before the command runs, so it names the push's
   # branch only when the push is the whole command: `git switch main && git
   # push --force-with-lease` would otherwise read the old branch and push main.
-  # A HEAD refspec lands on the branch of the same name. With no refspec the
-  # branch is wherever git itself would push (@{push}: push.default, the
-  # upstream and pushRemote), and the remote named, if any, must be its.
-  if [ -n "$refspec" ] && [ "$dest" = HEAD ]; then
-    dest=""
-    [ "${#segments[@]}" = 1 ] && dest="$(git -C "${pcwd:-.}" symbolic-ref --short -q HEAD 2>/dev/null)"
-  elif [ -z "$refspec" ]; then
+  # With no refspec the branch is wherever git itself would push (@{push}:
+  # push.default, the upstream and pushRemote), and the remote named, if any,
+  # must be its.
+  if [ "${#refspecs[@]}" = 0 ]; then
     dest=""
     if [ "${#segments[@]}" = 1 ]; then
       w="$(git -C "${pcwd:-.}" rev-parse --abbrev-ref --symbolic-full-name '@{push}' 2>/dev/null)"
@@ -806,13 +838,56 @@ push_dest() {
         dest="${w#*/}"
       fi
     fi
+    if ! [[ "$dest" =~ ^${branch_re}$ ]] || [[ "$dest" == *..* ]]; then
+      shopt -s nocasematch
+      return 1
+    fi
+    if [ "$mode" = leased ]; then
+      held_branch="$dest"
+    elif protected_branch "$dest"; then
+      shopt -s nocasematch
+      return 1
+    fi
+    shopt -s nocasematch
+    return 0
   fi
-  if [[ "$dest" =~ ^${branch_re}$ ]] && [[ "$dest" != *..* ]]; then
-    held_branch="$dest"
-  fi
+  for r in "${refspecs[@]}"; do
+    if [ "$mode" = leased ]; then
+      case "$r" in
+        +* | :*) shopt -s nocasematch; return 1 ;;
+      esac
+    else
+      r="${r#+}"
+      case "$r" in
+        :*) shopt -s nocasematch; return 1 ;;
+      esac
+    fi
+    case "$r" in
+      *:*) dest="${r#*:}" ;;
+      *) dest="$r" ;;
+    esac
+    dest="${dest#refs/heads/}"
+    if [ "$dest" = HEAD ]; then
+      dest=""
+      [ "${#segments[@]}" = 1 ] && dest="$(git -C "${pcwd:-.}" symbolic-ref --short -q HEAD 2>/dev/null)"
+    fi
+    if ! [[ "$dest" =~ ^${branch_re}$ ]] || [[ "$dest" == *..* ]]; then
+      shopt -s nocasematch
+      return 1
+    fi
+    if [ "$mode" = leased ]; then
+      held_branch="$dest"
+    elif protected_branch "$dest"; then
+      shopt -s nocasematch
+      return 1
+    fi
+  done
   shopt -s nocasematch
-  [ -n "$held_branch" ]
+  return 0
 }
+
+push_dest() { push_parse leased "$1"; }
+push_any_dest() { push_parse any "$1"; }
 
 # Whether this session's allow lists held_branch in its forcePush array. The
 # app writes each branch as a quoted string, and a branch name holds no quote
@@ -1005,12 +1080,25 @@ check_segment() {
 
   # force-push (any flavor): --force and its prefixes, --force-with-lease,
   # --force-if-includes, -f alone or joined (-fu), a +refspec, --mirror.
-  if git_args "$seg" push &&
+  # BASH_GUARD_FORCE_PUSH controls the policy outside a watch:
+  #   block (default): refuse unless BASH_GUARD_FORCE_PUSH_BRANCHES or a
+  #                    session allow permits it
+  #   leased:          allow clean --force-with-lease pushes to non-default
+  #                    branches (main/master and raw -f/--force stay blocked)
+  #   ask:             ask via Claude Code's permission prompt for non-default
+  #                    branches (main/master and unresolvable targets stay blocked)
+  #   off:             disable the force-push check (outside a watch)
+  if [ "$force_push_mode" != off ] && git_args "$seg" push &&
     has "$args" '--force[-[:alnum:]]*(=[^[:space:]]*)?|--mir[a-z]*|-[[:alnum:]]*f[[:alnum:]]*|\+[^[:space:]]*'; then
     if ! allowed_force_push "$seg"; then
       push_dest "$1"
       if session_allowed_push; then
         held_branch=""
+      elif [ "$force_push_mode" = leased ] && [ -n "$held_branch" ] && ! protected_branch "$held_branch"; then
+        held_branch=""
+      elif [ "$force_push_mode" = ask ] && push_any_dest "$1"; then
+        held_branch=""
+        ask "git push --force" "$force_push_why"
       else
         # One allow is offered for one push: with two blocked, neither.
         pushes_held=$((pushes_held + 1))
@@ -1204,6 +1292,16 @@ watch_branch=""
 if [ -n "${SEAMUX_WATCH-}" ]; then
   watching=1
   case "$SEAMUX_WATCH" in *:?*) watch_branch="${SEAMUX_WATCH#*:}" ;; esac
+fi
+# Force-push mode (BASH_GUARD_FORCE_PUSH): block (default), leased, ask, or off.
+# Unknown values fail safe to block, and a watch session always stays on block.
+force_push_mode="block"
+if [ "$watching" = 0 ]; then
+  case "${BASH_GUARD_FORCE_PUSH-}" in
+    "" | block) force_push_mode="block" ;;
+    leased | ask | off) force_push_mode="$BASH_GUARD_FORCE_PUSH" ;;
+    *) force_push_mode="block" ;;
+  esac
 fi
 # SEAMUX_WATCH_PR=<owner>/<repo>#<n>, which startWatch sets beside it, names
 # the PR. With it set, a comment or a reply goes only to that PR in that repo,

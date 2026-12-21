@@ -12,7 +12,7 @@
 set -u
 # A probe run inside a watch session must not test the watch's holds by
 # accident: the cases set SEAMUX_WATCH themselves (`watch` lines).
-unset SEAMUX_WATCH SEAMUX_WATCH_PR GH_REPO GH_HOST
+unset SEAMUX_WATCH SEAMUX_WATCH_PR GH_REPO GH_HOST BASH_GUARD_FORCE_PUSH
 
 here="$(cd "$(dirname "$0")" && pwd)"
 hook="$here/guard_bash.sh"
@@ -867,6 +867,138 @@ for mode in $modes; do
 done
 part_end
 ) >"$nopy/part-write.out" &
+
+(
+part force_push_mode
+# BASH_GUARD_FORCE_PUSH modes: block (default / invalid), leased, ask, off.
+fp_root="$(mktemp -d "${TMPDIR:-/tmp}/guard-fp.XXXXXX")"
+mkdir -p "$fp_root/remote.git" "$fp_root/feat" "$fp_root/main"
+git init -q --bare "$fp_root/remote.git"
+git -C "$fp_root/main" init -q -b main 2>/dev/null || { git -C "$fp_root/main" init -q && git -C "$fp_root/main" checkout -q -b main; }
+git -C "$fp_root/main" config user.email t@example.com
+git -C "$fp_root/main" config user.name T
+printf 'a\n' >"$fp_root/main/a"
+git -C "$fp_root/main" add a
+git -C "$fp_root/main" commit -q -m init
+git -C "$fp_root/main" remote add origin "$fp_root/remote.git"
+git -C "$fp_root/main" push -q -u origin main
+git clone -q "$fp_root/remote.git" "$fp_root/feat"
+git -C "$fp_root/feat" config user.email t@example.com
+git -C "$fp_root/feat" config user.name T
+git -C "$fp_root/feat" fetch -q origin main
+git -C "$fp_root/feat" checkout -q -b feat/stack-1 FETCH_HEAD
+git -C "$fp_root/feat" push -q -u origin feat/stack-1
+
+fp_hook() {
+  local mode="$1" fp="$2" cmd_s="$3" cwd_s="${4:-$fp_root/feat}" extra_env="${5:-}"
+  local payload="{\"cwd\":\"$cwd_s\",\"tool_input\":{\"command\":\"$cmd_s\"}}"
+  local env_args=(env -u BASH_GUARD_FORCE_PUSH_BRANCHES -u SEAMUX_WATCH)
+  if [ "$fp" = UNSET ]; then
+    env_args+=(-u BASH_GUARD_FORCE_PUSH)
+  else
+    env_args+=("BASH_GUARD_FORCE_PUSH=$fp")
+  fi
+  [ -n "$extra_env" ] && env_args+=("$extra_env")
+  if [ "$mode" = python3 ]; then
+    err="$("${env_args[@]}" "$bash_bin" "$hook" <<<"$payload" 2>&1 >"$outf")"
+    rc=$?
+  else
+    err="$("${env_args[@]}" PATH="$nopy" "$bash_bin" "$hook" <<<"$payload" 2>&1 >"$outf")"
+    rc=$?
+  fi
+  out="$(<"$outf")"
+}
+
+fp_want() {
+  local mode="$1" fp="$2" want="$3" cmd_s="$4" cwd_s="${5:-$fp_root/feat}" extra_env="${6:-}"
+  fp_hook "$mode" "$fp" "$cmd_s" "$cwd_s" "$extra_env"
+  runs=$((runs + 1))
+  case "$want" in
+    allow)
+      if [ "$rc" != 0 ] || [ -n "$out" ]; then
+        fail "[$mode] BASH_GUARD_FORCE_PUSH=$fp want allow: rc=$rc out=$out cmd=$cmd_s"
+      fi
+      ;;
+    ask)
+      if [ "$rc" != 0 ] || [[ "$out" != *'"permissionDecision": "ask"'* ]]; then
+        fail "[$mode] BASH_GUARD_FORCE_PUSH=$fp want ask: rc=$rc out=$out cmd=$cmd_s"
+      fi
+      ;;
+    block)
+      if [ "$rc" != 2 ]; then
+        fail "[$mode] BASH_GUARD_FORCE_PUSH=$fp want block: rc=$rc out=$out cmd=$cmd_s"
+      fi
+      ;;
+  esac
+}
+
+for mode in $modes; do
+  # block, unset, empty, and unknown values fail safe to block.
+  for fp in UNSET "" block bogus; do
+    fp_want "$mode" "$fp" block 'git push --force-with-lease origin feat/stack-1'
+    fp_want "$mode" "$fp" block 'git push --force origin feat/stack-1'
+  done
+
+  # leased: clean --force-with-lease to non-default branches passes;
+  # main/master, raw -f/--force/+refspec/--mirror, and multi-segment HEAD stay blocked.
+  fp_want "$mode" leased allow 'git push --force-with-lease=feat/stack-1:0123456789abcdef0123456789abcdef01234567 origin feat/stack-1:feat/stack-1'
+  fp_want "$mode" leased allow 'git push --force-with-lease=feat/a:0123456789abcdef0123456789abcdef01234567 origin feat/a:feat/a && git push --force-with-lease=feat/b:0123456789abcdef0123456789abcdef01234567 origin feat/b:feat/b'
+  fp_want "$mode" leased allow 'git push --force-with-lease origin feat/stack-1'
+  fp_want "$mode" leased allow 'git push --force-with-lease --force-if-includes -u origin feat/stack-1'
+  fp_want "$mode" leased allow 'git push --force-with-lease' "$fp_root/feat"
+  fp_want "$mode" leased allow 'git push --force-with-lease origin HEAD' "$fp_root/feat"
+  fp_want "$mode" leased block 'git push --force-with-lease origin main'
+  fp_want "$mode" leased block 'git push --force-with-lease origin refs/heads/master'
+  fp_want "$mode" leased block 'git push --force-with-lease origin feat/stack-1:main'
+  fp_want "$mode" leased block 'git push --force-with-lease' "$fp_root/main"
+  fp_want "$mode" leased block 'git push --force-with-lease origin HEAD' "$fp_root/main"
+  fp_want "$mode" leased block 'git switch main && git push --force-with-lease' "$fp_root/feat"
+  fp_want "$mode" leased block 'git push --force origin feat/stack-1'
+  fp_want "$mode" leased block 'git push -f origin feat/stack-1'
+  fp_want "$mode" leased block 'git push origin +feat/stack-1'
+  fp_want "$mode" leased block 'git push --mirror origin'
+  fp_want "$mode" leased block 'git push --force-with-lease origin feat/stack-1 && git push --force-with-lease origin main'
+  fp_want "$mode" leased block 'git push --force-with-lease {origin,main} feat/stack-1'
+  fp_want "$mode" leased block 'git push --force-with-lease {--force,origin} feat/stack-1'
+  fp_want "$mode" leased allow 'git push --force-with-lease origin Main'
+  fp_want "$mode" leased block 'git push --force-with-lease origin feat/stack-1' "$fp_root/feat" 'SEAMUX_WATCH=plan:feat/stack-1'
+
+  # ask: prompts for non-default branches; main/master, --mirror, unresolvable
+  # targets, and watch sessions stay blocked; BASH_GUARD_FORCE_PUSH_BRANCHES still allows.
+  fp_want "$mode" ask ask 'git push --force-with-lease origin feat/stack-1'
+  fp_want "$mode" ask ask 'git push --force origin feat/stack-1'
+  fp_want "$mode" ask ask 'git push -fu origin feat/stack-1'
+  fp_want "$mode" ask ask 'git push origin +feat/stack-1:feat/stack-1'
+  fp_want "$mode" ask ask 'git push -f' "$fp_root/feat"
+  fp_want "$mode" ask ask 'git push -f origin HEAD' "$fp_root/feat"
+  fp_want "$mode" ask ask 'git push -f origin feat/a feat/b'
+  fp_want "$mode" ask block 'git push -f origin main'
+  fp_want "$mode" ask block 'git push --force-with-lease origin master'
+  fp_want "$mode" ask block 'git push origin +HEAD:refs/heads/main'
+  fp_want "$mode" ask block 'git push -f' "$fp_root/main"
+  fp_want "$mode" ask block 'git push -f origin HEAD' "$fp_root/main"
+  fp_want "$mode" ask block 'git push -f origin feat/a main'
+  fp_want "$mode" ask block 'git push --mirror origin'
+  fp_want "$mode" ask block 'git push -f origin $BRANCH'
+  fp_want "$mode" ask block 'git switch main && git push -f' "$fp_root/feat"
+  fp_want "$mode" ask block 'git push -f origin feat/stack-1 && git reset --hard'
+  fp_want "$mode" ask block 'git push -f {origin,main} feat/stack-1'
+  fp_want "$mode" ask block 'git push -f --tags origin feat/stack-1'
+  fp_want "$mode" ask ask 'git push -f origin Main'
+  fp_want "$mode" ask allow "$leased" "$fp_root/feat" 'BASH_GUARD_FORCE_PUSH_BRANCHES=deploy-([1-9]|1[0-9]|20)'
+  fp_want "$mode" ask block 'git push -f origin feat/stack-1' "$fp_root/feat" 'SEAMUX_WATCH=plan:feat/stack-1'
+
+  # off: disables force-push guard outside a watch; other checks still hold.
+  fp_want "$mode" off allow 'git push --force origin feat/stack-1'
+  fp_want "$mode" off allow 'git push -f origin main'
+  fp_want "$mode" off allow 'git push --mirror origin'
+  fp_want "$mode" off block 'git push --force origin feat/stack-1 --no-verify'
+  fp_want "$mode" off ask 'git push --delete origin feat/stack-1'
+  fp_want "$mode" off block 'git push -f origin feat/stack-1' "$fp_root/feat" 'SEAMUX_WATCH=plan:feat/stack-1'
+done
+rm -rf "$fp_root"
+part_end
+) >"$nopy/part-force-push-mode.out" &
 
 wait
 # A group that ended before its counts (set -u on a name it never set, say)
