@@ -554,7 +554,7 @@ function ownEngine(root) {
 // n: the increment the check runs at. Below the plan's last increment the
 // judge is told it, so scenarios whose from is later wait; on the last one
 // (or with no n) every scenario is judged.
-function scenariosExec(cur, slug, root, n, last) {
+function scenariosExec(cur, slug, root, n, last, full = false) {
   const t = cur.timeout || JUDGE_TIMEOUT_S;
   let judge = path.join(HERE, "lib", "judge.mjs");
   if (cur.engine === "root") {
@@ -564,7 +564,10 @@ function scenariosExec(cur, slug, root, n, last) {
   }
   const command = `${shq(process.execPath)} ${shq(judge)} run ${shq(slug)} --timeout ${Number(t)}${cur.engine === "root" ? " --engine root" : ""}` +
     (typeof cur.threshold === "number" ? ` --threshold ${Number(cur.threshold)}` : "") +
-    (Number.isInteger(n) && Number.isInteger(last) && n < last ? ` --increment ${n}` : "");
+    // deliver's run judges every scenario, carrying nothing and leaving none
+    // waiting, whichever increment its check sits on (fullPassAt).
+    (!full && Number.isInteger(n) && Number.isInteger(last) && n < last ? ` --increment ${n}` : "") +
+    (full ? " --full" : "");
   return { ...cur.exec, steps: [{ kind: "run", command }] };
 }
 function ciExec(cur) {
@@ -4636,13 +4639,90 @@ function repend(inc, ids, why) {
   return moved;
 }
 
+// On a plan with a delivery review, the scenarios check on its last
+// increment waits for deliver instead of holding done: deliver judges every
+// scenario once, after the review and its fixes, so one run ends the plan
+// (ADR: judge once after delivery). Only one with no verdict yet, or a pass
+// (gone stale or not): a run that failed or is running is news, and holds.
+function waitsForDeliver(st, inc, v, spec = null) {
+  if (!v || v.retired || v.kind !== "scenarios") return false;
+  if (v.status && v.status !== "pending" && v.status !== "pass") return false;
+  const incs = st.increments || [];
+  const last = incs.reduce((m, i) => Math.max(m, Number(i.n) || 0), 0);
+  if (!inc || Number(inc.n) !== last) return false;
+  return !!((spec || planSpec(st.slug)).review || {}).delivery;
+}
+// The check deliver runs for the full judge: the scenarios check on the
+// highest increment that has one. null when the plan has none.
+function deliverJudgeCheck(st) {
+  const incs = [...(st.increments || [])].sort((a, b) => Number(b.n) - Number(a.n));
+  for (const inc of incs) {
+    const e = Object.entries(checksOf(inc)).find(([, v]) => v.kind === "scenarios" && !v.retired);
+    if (e) return { inc, id: e[0], v: e[1] };
+  }
+  return null;
+}
+
+// Whether the delivery review was opened on another tree than the worktree
+// has now, as lookout's moved() judges it (lookout/lib/patch.mjs): lookout
+// then refuses the claims and round briefs until it is re-opened, and only
+// deliver re-opens it (note nc4bdc7e8, lesson L6). false when no store or
+// tree can be read.
+function deliveryMoved(st) {
+  let r;
+  try { r = JSON.parse(fs.readFileSync(path.join(REVIEWS_DIR_DP(), `${reviewId(st.slug, "all")}.json`), "utf8")); } catch { return false; }
+  const src = (r && r.source) || {};
+  if (!src.newRev || !st.root || !(src.kind === "base" || src.kind === "worktree")) return false;
+  const g = (a, env = {}) => spawnSync("git", ["-C", st.root, ...a], { encoding: "utf8", env: { ...process.env, ...env } });
+  // The worktree as a tree, index and all, in a copy of the index (lookout's
+  // worktreeTree), keeping the index's mtime so git's racy check holds.
+  const real = path.resolve(st.root, (g(["rev-parse", "--git-path", "index"]).stdout || "").trim());
+  const tmp = path.join(os.tmpdir(), `dp-delivery-index-${process.pid}-${Date.now()}`);
+  try {
+    if (fs.existsSync(real)) { fs.copyFileSync(real, tmp); const t = fs.statSync(real); fs.utimesSync(tmp, t.atime, t.mtime); }
+    else if (g(["rev-parse", "-q", "--verify", "HEAD"]).status === 0) g(["read-tree", "HEAD"], { GIT_INDEX_FILE: tmp });
+    if (g(["add", "-A"], { GIT_INDEX_FILE: tmp }).status !== 0) return false;
+    const now = (g(["write-tree"], { GIT_INDEX_FILE: tmp }).stdout || "").trim();
+    return !!now && now !== src.newRev;
+  } finally {
+    for (const f of [tmp, tmp + ".lock"]) try { fs.rmSync(f, { force: true }); } catch { /* gone */ }
+  }
+}
+
+// What deliver does about the full judge once the review passed: null when
+// it holds at HEAD (or the plan has none), else { start } to start it, or
+// { refuse } with why it will not. One answer for deliver and --dry-run.
+function deliverJudgeStep(st, pspec) {
+  const hold = scenariosHold(st);
+  if (!hold) return null;
+  const slug = st.slug, dj = deliverJudgeCheck(st);
+  if (!dj) return { refuse: `deliver refused: ${hold}, then deep-plan deliver ${slug}` };
+  const head = headSha(st.root);
+  if (dj.v.status === "running")
+    return { running: true, dj, refuse: `the full judge is running (increment ${dj.inc.n} ${dj.id}): deep-plan check wait ${slug} ${dj.inc.n} follows it, then deep-plan deliver ${slug}\n` +
+      `deliver refused: the full judge has not finished` };
+  // Fix-until-green's stop (ADR 0065) holds here too: a done increment
+  // never blocks, so deliver refuses past the cap instead.
+  const cap = retryMax(pspec);
+  if ((dj.v.fails || 0) >= cap)
+    return { refuse: `the full judge failed ${dj.v.fails} times in a row at deliver (the retry cap is ${cap}): stop and re-plan with the person; ` +
+      `deep-plan check reset ${slug} ${dj.inc.n} ${dj.id} is their fresh start\ndeliver refused: ${hold}` };
+  // A full run that already failed at this HEAD would fail the same way:
+  // fix and commit first.
+  const lv = SCN.lastVerdict(slug);
+  if (lv && lv.head === head && SCN.isFull(lv) && !lv.pass)
+    return { refuse: `the full judge failed at HEAD ${head.slice(0, 8)} (deep-plan check list ${slug} ${dj.inc.n} shows its scores): fix what it missed and commit, then deep-plan deliver ${slug}\n` +
+      `deliver refused: ${hold}` };
+  return { start: true, dj, head, hold };
+}
+
 // A plan with a scenarios check completes, and ship merges it, only once
 // the newest full judge run passed at HEAD: a pass carried by a retry is not
 // trusted to merge. null when it holds, or the plan has no scenarios check.
 function scenariosHold(st) {
   const has = (st.increments || []).some(i => Object.values(checksOf(i)).some(c => c.kind === "scenarios" && !c.retired));
   if (!has) return null;
-  const f = SCN.fullPassAt(st.slug, headSha(st.root), scenariosThreshold(st));
+  const f = SCN.fullPassAt(st.slug, headSha(st.root), scenariosThreshold(st), st.root);
   return f.ok ? null : `${st.slug} has a scenarios check, and ${f.why}: run deep-plan scenarios judge ${st.slug} (every scenario, at HEAD) first`;
 }
 // A plan touching the policy's video.paths opens its delivery review (or
@@ -4941,8 +5021,11 @@ function applyTransition(st, action, slug, n, why, force, { byHuman = false, tre
     // An increment cannot be done until every check has passed against the
     // tree being closed. Declaring one is the whole point: a plan that promises
     // a proof and ships without looking at it has promised nothing.
-    const out = checksBlock(inc, needsTree(inc) ? trees : null);
+    const sp0 = spec || planSpec(slug);
+    const deferred0 = checksBlock(inc, needsTree(inc) ? trees : null).filter(c => waitsForDeliver(st, inc, checksOf(inc)[c.id], sp0));
+    const out = checksBlock(inc, needsTree(inc) ? trees : null).filter(c => !deferred0.some(d => d.id === c.id));
     if (out.length && !force) refuse(checksRefusal(slug, n, out, st.root));
+    if (deferred0.length) log1(st, `done: increment ${n}'s ${deferred0.map(c => c.id).join(", ")} waits for deliver, which judges every scenario once the delivery review passes`);
     // The last done of a plan with no delivery review completes it, so it
     // holds the full scenarios run that deliver would (ADR: a full pass at
     // HEAD gates the merge). --force passes it, logged like any override.
@@ -6277,7 +6360,7 @@ function verdictCore({ st, root, fetch = true, merge = false, as = null }) {
   // check is a gate at every level either way.
   const req = POL.scenariosRequiredFor(pol, files);
   if (scen.length || (req && POL.atLeast(level, req))) {
-    const full = scen.length ? SCN.fullPassAt(st.slug, head, scenariosThreshold(st)) : null;
+    const full = scen.length ? SCN.fullPassAt(st.slug, head, scenariosThreshold(st), root) : null;
     gate("scenarios", scen.length && scen.every(c => c.status === "pass") && full.ok,
       !scen.length ? `the policy needs a scenarios check at ${req} and above, and the plan has none`
         : !scen.every(c => c.status === "pass") ? "a scenarios check has not passed"
@@ -7675,6 +7758,7 @@ function checkList(slug, n) {
     say(`    ${v.name}`);
     if (v.recipe) say(`    recipe: ${v.recipe}  (its verdict comes from running it; a hand pass needs --force)`);
     if (v.synth === "scenarios") say(`    judges: the plan's sealed scenarios in a throwaway worktree at HEAD (commit first), every one to ${v.threshold ?? SCN.DEFAULT_THRESHOLD}; it prints titles and scores (deep-plan scenarios list ${slug} names them)`);
+    if (waitsForDeliver(st, inc, v)) say(`    waits:  for deliver, which judges every scenario once the delivery review passes; done does not wait on it`);
     if (v.synth === "scenarios" && v.engine === "root") say(`    engine: the plan root's own deep-plan judges (${st.root ? path.join(st.root, "deep-plan") : "the plan root"}), not this one`);
     if (v.synth === "ci") say(`    waits:  on the branch's PR checks through gh, up to ${v.timeout || CI_TIMEOUT_S}s; push first, then check run (it runs detached; check wait follows it)`);
     const browserStep = ((v.exec && v.exec.steps) || []).find(x => x.kind === "browser");
@@ -7927,6 +8011,11 @@ function checkRun(slug, n, ids, opts) {
     const stale = new Set(checksBlock(inc, tree).filter(c => c.status === "stale").map(c => c.id));
     want = active.filter(id => checks[id].recipe && checks[id].exec && !isAfterMerge(checks[id]) &&
       checks[id].status !== "running" && (checks[id].status !== "pass" || stale.has(id)));
+    const later = want.filter(id => waitsForDeliver(st, inc, checks[id]));
+    if (later.length) {
+      say(`⏭️ ${later.join(", ")} waits for deliver: deep-plan deliver ${slug} judges every scenario once the delivery review passes, so a run now would be spent again after the review's fixes (deep-plan check run ${slug} ${n} ${later[0]} runs it anyway)`);
+      want = want.filter(id => !later.includes(id));
+    }
     if (!want.length) {
       say(`nothing to run for ${slug} ${inc.n}: every recipe-backed check has passed against this tree or is running`);
       return 0;
@@ -8063,7 +8152,7 @@ function checkRun(slug, n, ids, opts) {
       set(0);
       const fd = fs.openSync(log, "a");
       const runArgs = ["check", "run", slug, String(n), id, "--inline", "--log", log, "--token", token,
-        ...(opts.from ? ["--from", opts.from] : []),
+        ...(opts.from ? ["--from", opts.from] : []), ...(opts.full ? ["--full"] : []),
         ...Object.entries(opts.set || {}).flatMap(([k, v]) => ["--set", `${k}=${v}`])];
       // A run that claims something runs under a shell that traps SIGTERM,
       // SIGINT and SIGHUP: the step in flight is stopped, the run releases
@@ -8112,7 +8201,7 @@ function checkRun(slug, n, ids, opts) {
     // what passed) from an edit to a file the check covers made while it ran.
     const before = treeOf(st.root, scopeOf(cur));
     const exec = cur.synth === "review" ? reviewExec(cur, slug, n) : cur.synth === "ci" ? ciExec(cur)
-      : cur.synth === "scenarios" ? scenariosExec(cur, slug, st.root, Number(n), (st.increments || []).length) : cur.exec;
+      : cur.synth === "scenarios" ? scenariosExec(cur, slug, st.root, Number(n), (st.increments || []).length, !!opts.full) : cur.exec;
     const res = runExec(exec, { root: st.root, from: opts.from || "", log,
       env: { DEEP_PLAN_SLUG: slug, DEEP_PLAN_INCREMENT: String(n), DEEP_PLAN_CHECK: id,
              DEEP_PLAN_ROOT: st.root || "", DEEP_PLAN_START_SHA: findInc(st, n).startSha || "" },
@@ -8372,7 +8461,7 @@ function proof(slug, n, id, { attach = false, pr = "", yes = false, json = false
   // The scenarios' part: each scenario's newest judged run at its current
   // text. The building agent runs this, so it says only how many, never what.
   const hasScenarios = (st.increments || []).some(i => Object.values(checksOf(i)).some(c => c.kind === "scenarios" && !c.retired));
-  const scen = hasScenarios ? SCN.proofScenarios(slug, headSha(st.root), scenariosThreshold(st)) : null;
+  const scen = hasScenarios ? SCN.proofScenarios(slug, headSha(st.root), scenariosThreshold(st), st.root) : null;
   const videos = scen && scen.items ? scen.items.filter(x => x.video && x.video.bytes <= PROOF_VIDEO_MAX).length : 0;
   const scenSays = !scen ? "" : scen.items ? `${scen.items.length} scenario(s), ${scen.items.filter(x => x.passed).length} passed and shown with their text, ${scen.fullAtHead ? "a full run passed at HEAD" : "no full run passed at HEAD yet"}, with ${videos} video(s)`
     : `scenarios left out: ${scen.why}`;
@@ -9251,7 +9340,7 @@ const flags = {};
 const args = [];
 // Only these commands have a dry run. Anywhere else --dry-run is refused, so it
 // never quietly does the real thing (render archived a plan with it).
-const DRY_RUN_OK = new Set(["redraw", "ship"]);
+const DRY_RUN_OK = new Set(["redraw", "ship", "deliver"]);
 for (let i = 0; i < rest.length; i++) {
   if (rest[i] === "--force") flags.force = true;
   // Resolved here: state outlives this cwd, and the gate reads a relative root
@@ -9277,6 +9366,7 @@ for (let i = 0; i < rest.length; i++) {
   }
   else if (rest[i] === "--terminated") flags.terminated = true;
   else if (rest[i] === "--detach") flags.detach = true;
+  else if (rest[i] === "--full") flags.full = true;
   else if (rest[i] === "--yes") flags.yes = true;
   else if (rest[i] === "--again") flags.again = true;
   else if (rest[i] === "--post") flags.post = rest[++i] || die("--post needs a Jira key, e.g. --post ABC-123");
@@ -9521,7 +9611,7 @@ switch (cmd) {
       if (flags.from && !["wait", "claim"].includes(flags.from)) die("--from takes wait or claim");
       if (flags.set && args.length !== 4) die("--set answers one check: check run <slug> <n> <id> --from claim --set NAME=value");
       process.exitCode = checkRun(slug, n, args.slice(3),
-        { from: flags.from || "", inline: flags.inline, log: flags.log, token: flags.token, set: flags.set, detach: flags.detach });
+        { from: flags.from || "", inline: flags.inline, log: flags.log, token: flags.token, set: flags.set, detach: flags.detach, full: flags.full });
       }
     } else if (sub === "status") { need("check status <slug> <n> [id...] [--json]"); checkStatus(slug, n, args.slice(3), flags.json); }
     else if (sub === "watch") {
@@ -9783,13 +9873,44 @@ switch (cmd) {
     // delivery into an ordinary one.
     if (!pspec.slug && familyOf(slug) && familyOf(slug).parent === slug)
       die(`cannot read ${slug}'s archived spec (${path.join(KEYS_DIR, slug + ".spec.json")}), so whether it asks for the family review is unknown — re-render it`);
+    // --dry-run: the next step, said and not taken. Nothing opens, runs or
+    // spends; lookout's gate is only read.
+    const dry = !!flags.dry;
+    const next = (what, code = 0) => { say(`deliver --dry-run: ${what}`); process.exit(code); };
     // The person's look at a video comes before the delivery review opens,
     // a family's review included.
-    { const hold = videoHold(st); if (hold) die(`deliver refused: ${hold}, then deep-plan deliver ${slug}`); }
-    if (pspec.review && pspec.review.family && (pspec.workstreams || []).length) { process.exit(familyDeliver(st, pspec)); }
-    const base = baseFor(st, "all", flags.base);
-    const g = runLookout(["gate", "--plan", slug, "--inc", "all"], { cwd: st.root });
+    { const hold = videoHold(st); if (hold) { if (dry) next(`waits on a video look: ${hold}`, 1); die(`deliver refused: ${hold}, then deep-plan deliver ${slug}`); } }
+    if (pspec.review && pspec.review.family && (pspec.workstreams || []).length) {
+      if (dry) next(`runs the family review of ${slug}'s members (deep-plan deliver ${slug} without --dry-run)`);
+      process.exit(familyDeliver(st, pspec));
+    }
+    const base = dry ? "" : baseFor(st, "all", flags.base);
+    let g = runLookout(["gate", "--plan", slug, "--inc", "all"], { cwd: st.root });
     if (g.missing) die(LOOKOUT_MISSING);
+    // A fix committed for a finding moves the tree past the review, and
+    // lookout then refuses the claims and round briefs: deliver re-opens it
+    // on the tree now first (findings, threads and rounds are kept).
+    const moved = g.code !== 0 && g.code !== 3 && deliveryMoved(st);
+    if (dry && moved) say(`deliver --dry-run: re-opens the delivery review (${reviewId(slug, "all")}) on the tree now, since it was opened on an older one`);
+    if (!dry && moved) {
+      const ro = openReview(st, "all", base);
+      if (!ro.ok) die(ro.out || "lookout open failed");
+      say(`deliver: the delivery review was opened on an older tree; re-opened it on the tree now, so its claims check and re-review read what changed`);
+      g = runLookout(["gate", "--plan", slug, "--inc", "all"], { cwd: st.root });
+      if (g.missing) die(LOOKOUT_MISSING);
+    }
+    if (dry) {
+      if (g.code === 3) next(`opens the delivery review (${reviewId(slug, "all")}) and names its reviewer`);
+      if (g.code === LOOKOUT_CLAIMS) next(`names the delivery review's claims check (${g.out.split("\n")[0]})`);
+      if (g.code !== 0) next(`refuses: the delivery review holds the plan open (${g.out.split("\n").find(l => /^lookout gate /.test(l)) || g.out.split("\n")[0]})`, 1);
+      const step = deliverJudgeStep(st, pspec);
+      if (step && step.running) next(`waits on the full judge already running (deep-plan check wait ${slug} ${step.dj.inc.n})`);
+      if (step && step.refuse) next(`refuses: ${step.refuse.split("\n")[0]}`, 1);
+      if (step) next(`starts the full judge: every scenario at HEAD ${step.head.slice(0, 8)}, detached, 4 to 6 minutes of real model spend (${step.hold})`);
+      if (openNotes(slug).length) next(`refuses: ${openNotes(slug).length} open note(s) on ${slug} to close or move first (deep-plan notes --plan ${slug})`, 1);
+      if (unsettled(slug).length && !flags.force) next(`refuses: ${unsettled(slug).length} unsettled lesson candidate(s) (deep-plan retro ${slug})`, 1);
+      next(`completes the plan: the delivery review passed${deliverJudgeCheck(st) ? ", and the full judge holds at HEAD" : ""}`);
+    }
     if (g.code === 3) {
       const r = openReview(st, "all", base);
       if (!r.ok) die(r.out || "lookout open failed");
@@ -9808,9 +9929,38 @@ switch (cmd) {
       die(`the delivery review holds the plan open — ${g.out.split("\n").find(l => /^lookout gate /.test(l)) || g.out.split("\n")[0]}\n` +
         `deliver refused: a blocker or major is open, or a finding is untouched, on ${reviewId(slug, "all")}`);
     }
-    { const hold = scenariosHold(st); if (hold) die(`deliver refused: ${hold}, then deep-plan deliver ${slug}`); }
+    // The plan's one full judge runs here, after the review and its fixes
+    // (ADR: judge once after delivery): deliver starts it, detached, as a run
+    // of the plan's last scenarios check judging every scenario.
+    {
+      const step = deliverJudgeStep(st, pspec);
+      if (step && step.refuse) die(step.refuse);
+      if (step) {
+        const { dj, head, hold } = step;
+        say(`deliver: the delivery review passed, and ${hold.replace(/^[^,]*, and /, "").replace(/: run deep-plan scenarios judge.*$/, "")}.`);
+        say(`deliver: starting the full judge now, every scenario at HEAD ${head.slice(0, 8)}, detached (4 to 6 minutes of real model spend)`);
+        const code = checkRun(slug, dj.inc.n, [dj.id], { detach: true, full: true });
+        if (code && code !== 0) process.exit(code);
+        say(`next: deep-plan check wait ${slug} ${dj.inc.n} follows it; then deep-plan deliver ${slug} completes the plan on a pass`);
+        process.exit(1);
+      }
+    }
     settleNotes(st, "deliver");
     settleCandidates(st, "deliver");
+    // The full pass that holds at HEAD came from another run than the
+    // deferred check's own (scenarios judge by hand, or a pass carried across
+    // a same-patch rebase): the check takes that run's verdict, so ship's
+    // scenarios gate, which wants every scenarios check passed, agrees.
+    {
+      const dj = deliverJudgeCheck(st);
+      const f = dj && dj.v.status !== "pass" && dj.v.status !== "running" && SCN.fullPassAt(slug, headSha(st.root), scenariosThreshold(st), st.root);
+      if (f && f.ok) {
+        const tree = treeOf(st.root, scopeOf(dj.v));
+        checksOf(findInc(st, dj.inc.n))[dj.id] = { ...dj.v, status: "pass", at: Date.now(), by: "deliver",
+          note: `${f.why} (deliver took the full run's verdict)`, ...(tree && tree.content ? { tree } : {}) };
+        log1(st, `check pass: increment ${dj.inc.n} ${dj.id} — deliver took the full judge run's verdict: ${f.why}`);
+      }
+    }
     st.phase = "done"; st.deliveredHead = headSha(st.root);
     log1(st, `deliver: the delivery review passed (${g.out.split("\n")[0]}); the gate retires`);
     writeState(st); rerenderWorking(slug);

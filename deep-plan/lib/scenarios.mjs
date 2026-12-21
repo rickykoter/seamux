@@ -27,6 +27,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { SEALED_DIR, PLANS_DIR, canon, readState, shellCodeTexts } from "./state.mjs";
 import { load as loadRecipes } from "./verify.mjs";
 import { detectHost } from "./host.mjs";
+import { baseRef } from "./family.mjs";
 
 export const SCENARIOS_REL = path.join(".seamux", "scenarios.json");
 export const DEFAULT_THRESHOLD = 0.8;
@@ -648,19 +649,75 @@ export function scoreText(x) {
   return Number((x && x.score) || 0).toFixed(2);
 }
 
-export function fullPassAt(slug, head, threshold = DEFAULT_THRESHOLD) {
+// The plan's own change at `head`, as { base, id }: the merge-base with the
+// base branch, and the git patch-id (--verbatim) of the diff from there to
+// head. null when there is no base branch, head is on it, or git cannot say.
+// Two heads with the same id carry the same patch onto (maybe) different
+// bases: a rebase that changed nothing of the plan's (ADR: a full pass
+// carries across it).
+const git = (cwd, ...a) => spawnSync("git", ["-C", cwd, ...a], { encoding: "utf8", maxBuffer: 256 << 20 });
+export function ownPatch(root, head) {
+  if (!root || !head) return null;
+  const ref = baseRef(root);
+  if (!ref) return null;
+  const mb = (git(root, "merge-base", head, ref).stdout || "").trim();
+  if (!mb || mb === head) return null;
+  const diff = git(root, "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--full-index", "--binary", mb, head);
+  if (diff.status !== 0 || !diff.stdout) return null;
+  // --verbatim: whitespace counts (an indent can change what code means).
+  // It takes the diff as one stream in git's own file order, so --stable
+  // has nothing to add; a git older than 2.39 refuses it, and nothing carries.
+  const pid = spawnSync("git", ["-C", root, "patch-id", "--verbatim"], { encoding: "utf8", input: diff.stdout, maxBuffer: 256 << 20 });
+  if (pid.status !== 0) return null;
+  const id = ((pid.stdout || "").split(/\s+/)[0] || "").trim();
+  return id ? { base: mb, id } : null;
+}
+// The patch a verdict was judged on: the one it recorded, else (a verdict
+// saved before verdicts kept it) worked out from its head while git still
+// has that commit.
+function verdictPatch(root, v) {
+  if (v.patch && v.patch.id) return v.patch;
+  if (!root || !v.head || git(root, "cat-file", "-e", `${v.head}^{commit}`).status !== 0) return null;
+  return ownPatch(root, v.head);
+}
+// Why the newest run is not the full one deliver and ship read, when it is
+// newer than that run: what made it a retry, or a partial run.
+function notFullWhy(all, v) {
+  const last = all && all.last;
+  if (!last || isFull(last) || (v && last.at === v.at) || !(last.scores || []).length) return "";
+  const at = String(last.head || "").slice(0, 8);
+  const why = [last.carried ? `carried ${last.carried} score(s) from an earlier run` : "",
+    (last.waiting || []).length ? `left ${last.waiting.length} scenario(s) waiting for later increments` : "",
+    last.harnesses && Object.keys(last.harnesses).length ? "had a harness that did not come up" : "",
+    last.error ? "had no answer from the judge" : ""].filter(Boolean);
+  return ` (the newest run, on ${at}${last.pass ? ", passed but" : ""} ${why.length ? why.join(" and ") : "did not judge every scenario"}, so it is not a full run; scenarios judge judges every scenario)`;
+}
+
+export function fullPassAt(slug, head, threshold = DEFAULT_THRESHOLD, root = "") {
   if (readRevisions(slug).stale) return { ok: false, why: "an amend left the scenarios stale, so they wait on the writer's revisions and the person's answer" };
   const all = readSealedJson(slug, "verdicts.json");
   const v = (all && all.lastFull) || ((all && all.history) || []).find(isFull);
-  if (!v) return { ok: false, why: "no full judge run yet" };
+  if (!v) return { ok: false, why: `no full judge run yet${notFullWhy(all, null)}` };
   const at = String(v.head || "").slice(0, 8);
-  if (!v.pass) return { ok: false, why: `the last full judge run (on ${at}) did not pass` };
+  const newer = notFullWhy(all, v);
+  if (!v.pass) return { ok: false, why: `the last full judge run (on ${at}) did not pass${newer}` };
   // A run judged at a lower threshold than the plan's (scenarios judge
   // --threshold 0) proves nothing at the plan's. A run of checklists only
   // never used its threshold: each passed on every check.
   const scored = (v.scores || []).some(x => !Array.isArray(x.checks));
   if (scored && !(Number(v.threshold) >= Number(threshold))) return { ok: false, why: `the last full judge run passed at threshold ${v.threshold}, below the plan's ${threshold}` };
-  if (!head || v.head !== head) return { ok: false, why: `the last full judge run passed on ${at}, not HEAD ${String(head || "").slice(0, 8)}` };
+  // At another head, it holds only when HEAD carries the same patch: a
+  // rebase that changed nothing of the plan's own diff.
+  let carried = null;
+  if (!head || v.head !== head) {
+    const h = String(head || "").slice(0, 8);
+    const was = head && root ? verdictPatch(root, v) : null;
+    const now = was ? ownPatch(root, head) : null;
+    if (!(was && now && was.id === now.id))
+      return { ok: false, why: `the last full judge run passed on ${at}, not HEAD ${h}` +
+        (was && now ? ", and the plan's own diff changed since" : "") + newer };
+    carried = { from: v.head, base: was.base, to: now.base };
+  }
   // It judged the scenarios as they read now: an edit, a removal undone or a
   // new scenario since needs a run of its own. A verdict from before scores
   // kept their text's hash is taken at its word.
@@ -668,6 +725,7 @@ export function fullPassAt(slug, head, threshold = DEFAULT_THRESHOLD) {
   const judgedSha = new Map((v.scores || []).map(x => [x.id, x.sha]));
   const stale = ((doc && doc.scenarios) || []).filter(x => !judgedSha.has(x.id) || (judgedSha.get(x.id) && judgedSha.get(x.id) !== scenarioSha(x)));
   if (stale.length) return { ok: false, why: `the last full judge run passed on ${at}, before ${stale.map(x => x.id).join(", ")} took their current text` };
+  if (carried) return { ok: true, why: `the last full judge run passed on ${at}, and HEAD ${String(head).slice(0, 8)} carries the same patch (a rebase onto ${carried.to.slice(0, 8)}), so it holds`, v, carried };
   return { ok: true, why: `the last full judge run passed on HEAD ${at}`, v };
 }
 
@@ -688,7 +746,7 @@ export const LOG_RE = /\.(log|out|err|txt)$/i;
 // An edit seals it again, since the newest score of the new text has not
 // passed. fullAtHead says whether the merge gate's full run holds at HEAD.
 // { why } when no run has judged any current scenario.
-export function proofScenarios(slug, head, threshold = DEFAULT_THRESHOLD) {
+export function proofScenarios(slug, head, threshold = DEFAULT_THRESHOLD, root = "") {
   const all = readSealedJson(slug, "verdicts.json");
   if (!all) return { why: "no judge run yet" };
   const doc = readScenarios(slug);
@@ -737,8 +795,8 @@ export function proofScenarios(slug, head, threshold = DEFAULT_THRESHOLD) {
         ...(hasChecks(s) ? { checks: s.checks.map(c => ({ id: c.id, label: c.label, expect: c.expect || "" })) } : {}) } } : {}) });
   }
   if (!items.some(x => !x.unjudged)) return { why: "no judge run has scored the scenarios as they read now" };
-  const f = fullPassAt(slug, head, threshold);
-  return { head: head || "", threshold, fullAtHead: f.ok, fullWhy: f.why, items };
+  const f = fullPassAt(slug, head, threshold, root);
+  return { head: head || "", threshold, fullAtHead: f.ok, fullWhy: f.why, ...(f.carried ? { fullCarried: f.carried } : {}), items };
 }
 // Each scenario's scores from the newest verdicts that scored its current
 // text, newest first: { id: [0.8, 0.6, 0.95] }. A run with no verdict (no

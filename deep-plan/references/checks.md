@@ -336,6 +336,24 @@ carries a review check), and whether the full delivery does (`true` puts
 the plan in a `delivery` phase after its last increment, closed by
 `deep-plan deliver`). Render refuses a spec that does not say.
 
+On a plan with a delivery review, the scenarios check on the last
+increment waits for deliver. `done` does not hold on it while it has no
+verdict (or holds a pass gone stale), and `check run` with no ids skips
+it. A run that failed or is running still holds. Once the review passes
+(the claims check included), `deliver` starts the plan's one full judge
+itself: a detached run of that check, every scenario at HEAD, carrying
+nothing. It says so first, since it is 4 to 6 minutes of real model spend.
+`deep-plan check wait <slug> <n>` follows it, and the next `deliver`
+completes the plan on a pass. A full run that failed at HEAD is not
+started again until a commit moves HEAD, and after `retry.max` failed runs
+in a row deliver refuses and asks for a re-plan. `deliver --dry-run` names
+the next step and takes none of them.
+
+A fix committed for a delivery finding moves the tree past the review,
+and lookout then refuses its claims and round briefs. Before `deliver`
+names either step it re-opens the review on the tree now, keeping its
+findings, threads and rounds, so the next brief reads what changed.
+
 ## CI checks
 
 A `ci` check takes no recipe or command (`name` defaults to "pr checks";

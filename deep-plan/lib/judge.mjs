@@ -39,7 +39,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { VIDEO_EXT_RE, readScenarios, saveVerdict, scenariosConfig, harnessOf, harnessStep, readAccess, runClaude, headlessEnv, profileEnv, withoutTerminal, TERMINAL_IDS, fence, took, scenarioSha, priorVerdict, revisionState, reviseScenarios,
   saveEvidence, evidenceRel, evidenceKept, verdictStamp, IMAGE_RE, DEFAULT_THRESHOLD, JUDGE_MODEL, fromOf,
-  hasChecks, echoes, passAt, NOT_JUDGED, unsplit, proposeChecklists, scoreText } from "./scenarios.mjs";
+  hasChecks, echoes, passAt, NOT_JUDGED, unsplit, proposeChecklists, scoreText, ownPatch } from "./scenarios.mjs";
 
 export const NO_VERDICT = 3;
 export const JUDGE_TIMEOUT_S = 1800;
@@ -729,7 +729,11 @@ export async function judge({ slug, root, threshold, model, timeoutS = JUDGE_TIM
     const tk = total();
     // A harness that did not come up leaves its scenarios unjudged, so the
     // run is not full; the others' scores stand.
-    saveVerdict(slug, { at, head, threshold: th, model: m, ...prof, pass, full: isFullRun && !broken.size && !silent.size, judged: toJudge.length, carried: carry.size,
+    // A full run keeps the plan's own patch it judged, so a rebase that
+    // leaves that patch unchanged carries the pass (fullPassAt).
+    const fullRun = isFullRun && !broken.size && !silent.size;
+    const patch = fullRun ? ownPatch(root, head) : null;
+    saveVerdict(slug, { at, head, threshold: th, model: m, ...prof, pass, full: fullRun, ...(patch ? { patch } : {}), judged: toJudge.length, carried: carry.size,
       ...(waiting.length ? { increment, waiting: waiting.map(s => s.id) } : {}),
       scores, cost, access, took: tk, engine: eng, ...(multi ? { harnessRuns: groups.map(g => g.name) } : {}), ...(broken.size ? { harnesses: Object.fromEntries(broken) } : {}), evidence: { files: kept.files, bytes: kept.bytes, dropped: kept.dropped, ...(kept.error ? { error: kept.error } : {}) } }, transcript, calls);
     const anyCk = scores.some(s => Array.isArray(s.checks)), allCk = scores.every(s => Array.isArray(s.checks));

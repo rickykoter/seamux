@@ -91,7 +91,7 @@ export function provenance(run) {
     ...(run.at ? [run.at] : []), ...(typeof run.took === "number" ? [`took ${took(run.took)}`] : []),
     run.full ? "a full run" : "a retry of some scenarios"].map(mdText).join(" · ");
 }
-export function scenariosPart(out, { head, threshold, fullAtHead, items }, files) {
+export function scenariosPart(out, { head, threshold, fullAtHead, fullCarried, items }, files) {
   const th = threshold;
   const judgedItems = items.filter(x => !x.unjudged);
   const passed = judgedItems.filter(x => x.passed !== false).length;
@@ -99,7 +99,7 @@ export function scenariosPart(out, { head, threshold, fullAtHead, items }, files
   const at = String(head || "").slice(0, 8);
   const commit = x => x.unjudged ? "–" : `${String(x.run && x.run.head || "").slice(0, 8)}${x.run && x.run.atHead ? "" : " (not HEAD)"}`;
   const parts = ["#### Scenarios", "",
-    `Each scenario shows the newest run that judged it as it reads now. ${fullAtHead ? `A full judge run passed at HEAD ${at}.` : `No full judge run has passed at HEAD ${at} yet.`} ` +
+    `Each scenario shows the newest run that judged it as it reads now. ${fullAtHead ? (fullCarried ? `A full judge run passed on ${String(fullCarried.from || "").slice(0, 8)}, and HEAD ${at} carries the same patch onto a newer base (a rebase), so it holds.` : `A full judge run passed at HEAD ${at}.`) : `No full judge run has passed at HEAD ${at} yet.`} ` +
       `${passed} of ${judgedItems.length} passed${judgedItems.some(x => !Number.isInteger(x.of)) ? ` (a free expectation at or above ${score(th)})` : ""}${unjudged ? `; ${unjudged} not judged at its current text yet` : ""}. ` +
       "A scenario that passed shows its text; one that has not stays sealed.", "",
     "| | Scenario | Score | Commit | Harness |", "|---|---|---|---|---|",

@@ -6797,6 +6797,39 @@ if (want("review checks (lookout)")) {
     ok("once the human closed it, deliver completes the plan", d.status === 0 && /delivered rv-d — plan complete/.test(d.stdout) &&
       stOf("rv-d").phase === "done", d.stdout + d.stderr);
   }
+  // A fix for a delivery finding moves the tree past the review: deliver
+  // re-opens it, keeping the finding, so the round brief can be printed
+  // (note nc4bdc7e8).
+  {
+    const s = mk("rv-dm", [{ kind: "manual", name: "looked" }], { review: { delivery: true } });
+    s.deliverables = [s.deliverables[0]];
+    lc(LENV, "render", tmpSpec(s), "--root", RV);
+    const key = JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_KEYS_DIR, "rv-dm.key.json"), "utf8"));
+    lc(LENV, "grade", "rv-dm", ...Object.entries(key.answers).map(([q, v]) => `${q}=${v.letter}`));
+    lc(LENV, "go", "rv-dm", "1"); lc(LENV, "start", "rv-dm", "1");
+    fs.writeFileSync(path.join(RV, "src", "a.ts"), "export const a = 7;\n");
+    lc(LENV, "check", "pass", "rv-dm", "1", "manual-looked", "a is 7");
+    lc(LENV, "done", "rv-dm", "1");
+    lc(LENV, "deliver", "rv-dm");
+    const fj = path.join(TMP, "rv-dm-findings.json");
+    fs.writeFileSync(fj, JSON.stringify([{ file: "src/a.ts", line: 1, severity: "major", summary: "a is 7", failure_scenario: "callers expect 1", evidence: "export const a = 7;" }]));
+    lk("findings", "add", "rv-dm-delivery", fj);
+    lk("address", "rv-dm-delivery", "f1", "a is 1 again");
+    fs.writeFileSync(path.join(RV, "src", "a.ts"), "export const a = 1;\n");
+    const stale = lk("prompt", "rv-dm-delivery", "--round");
+    let d = lc(LENV, "deliver", "rv-dm", "--dry-run");
+    ok("deliver --dry-run: says it would re-open a delivery review whose tree moved",
+      /re-opens the delivery review \(rv-dm-delivery\) on the tree now/.test(d.stdout), d.stdout + d.stderr);
+    d = lc(LENV, "deliver", "rv-dm");
+    const round = lk("prompt", "rv-dm-delivery", "--round");
+    const store = JSON.parse(fs.readFileSync(path.join(LENV.LOOKOUT_REVIEWS_DIR, "rv-dm-delivery.json"), "utf8"));
+    ok("deliver re-opens a delivery review whose tree moved, keeping its finding, so the round brief prints (nc4bdc7e8)",
+      stale.status !== 0 && /re-open it first \(deep-plan deliver rv-dm\)/.test(stale.stderr) &&
+      /re-opened it on the tree now/.test(d.stdout) && round.status === 0 &&
+      store.findings.some(f => f.id === "f1" && f.status === "addressed"), stale.stderr + d.stdout + d.stderr + round.stderr);
+    d = lc(LENV, "deliver", "rv-dm");
+    ok("…and a deliver on the same tree does not re-open it again", !/re-opened it on the tree now/.test(d.stdout), d.stdout + d.stderr);
+  }
   // --base: a plan whose increments were authorized before go recorded a
   // start sha has none, and review, diff and deliver refused it with nothing
   // to do about it. They take a base then, recorded as the start sha so what
@@ -10918,6 +10951,49 @@ d.scenarios.find(s => s.id === "s2").hintApproved = true; fs.writeFileSync(f, JS
   ok("scenarios: a full run judged below the plan's threshold (judge --threshold 0) is no full pass (delivery f5)",
     keep.low && keep.low.ok === false && /below the plan's 0.8/.test(keep.low.why), JSON.stringify(keep.low));
 
+  // A rebase that leaves the plan's own patch unchanged carries a full pass;
+  // any change to that patch does not (ADR: judge once after delivery).
+  {
+    const RB = path.join(TMP, "scn-rebase");
+    fs.mkdirSync(RB, { recursive: true });
+    const g = c => execSync(`${G} ${c}`, { cwd: RB, encoding: "utf8" }).trim();
+    g("init -q -b main"); fs.writeFileSync(path.join(RB, "a.txt"), "a\n"); g("add -A"); g("commit -qm base");
+    g("checkout -qb feature"); fs.writeFileSync(path.join(RB, "f.txt"), "feature\n"); g("add -A"); g("commit -qm feature");
+    const judged = g("rev-parse HEAD");
+    g("checkout -q main"); fs.writeFileSync(path.join(RB, "m.txt"), "main moved\n"); g("add -A"); g("commit -qm main-moved");
+    g("checkout -q feature"); g("rebase -q main");
+    const rebased = g("rev-parse HEAD");
+    const run = (slug, body) => JSON.parse(spawnSync("node", ["--input-type=module", "-e", `
+      import { saveVerdict, fullPassAt, ownPatch } from ${JSON.stringify(path.join(HERE, "lib", "scenarios.mjs"))};
+      const root = ${JSON.stringify(RB)}, judged = ${JSON.stringify(judged)}, rebased = ${JSON.stringify(rebased)};
+      ${body}`], { encoding: "utf8", env: SENV }).stdout || "{}");
+    const same = run("scn-rb", `
+      saveVerdict("scn-rb", { at: new Date().toISOString(), head: judged, threshold: 0.8, pass: true, full: true, patch: ownPatch(root, judged), scores: [{ id: "s1", score: 1, sha: "x" }] });
+      console.log(JSON.stringify({ rec: ownPatch(root, judged), now: ownPatch(root, rebased), f: fullPassAt("scn-rb", rebased, 0.8, root), noRoot: fullPassAt("scn-rb", rebased, 0.8) }));`);
+    ok("scenarios: a full pass carries across a rebase that left the plan's own patch unchanged, saying so",
+      rebased !== judged && same.rec && same.now && same.rec.id === same.now.id && same.rec.base !== same.now.base &&
+      same.f.ok === true && same.f.carried && same.f.carried.from === judged && /carries the same patch \(a rebase onto [0-9a-f]{8}\), so it holds/.test(same.f.why) &&
+      same.noRoot.ok === false, JSON.stringify(same));
+    // An older verdict with no recorded patch: worked out from its head.
+    const old = run("scn-rb2", `
+      saveVerdict("scn-rb2", { at: new Date().toISOString(), head: judged, threshold: 0.8, pass: true, full: true, scores: [{ id: "s1", score: 1, sha: "x" }] });
+      console.log(JSON.stringify(fullPassAt("scn-rb2", rebased, 0.8, root)));`);
+    ok("scenarios: a full verdict saved before verdicts kept their patch carries from its head while git has it", old.ok === true && !!old.carried, JSON.stringify(old));
+    fs.writeFileSync(path.join(RB, "f.txt"), "    feature\n"); g("commit -qam indent-only");
+    const indented = JSON.parse(spawnSync("node", ["--input-type=module", "-e", `
+      import { fullPassAt } from ${JSON.stringify(path.join(HERE, "lib", "scenarios.mjs"))};
+      console.log(JSON.stringify(fullPassAt("scn-rb", ${JSON.stringify(g("rev-parse HEAD"))}, 0.8, ${JSON.stringify(RB)})));`], { encoding: "utf8", env: SENV }).stdout || "{}");
+    ok("scenarios: a whitespace-only change to the plan's diff is a changed patch, not a carry (inc1 f1)",
+      indented.ok === false && /the plan's own diff changed since/.test(indented.why), JSON.stringify(indented));
+    fs.writeFileSync(path.join(RB, "f.txt"), "feature, fixed after review\n"); g("commit -qam review-fix");
+    const moved = g("rev-parse HEAD");
+    const changed = JSON.parse(spawnSync("node", ["--input-type=module", "-e", `
+      import { fullPassAt } from ${JSON.stringify(path.join(HERE, "lib", "scenarios.mjs"))};
+      console.log(JSON.stringify(fullPassAt("scn-rb", ${JSON.stringify(moved)}, 0.8, ${JSON.stringify(RB)})));`], { encoding: "utf8", env: SENV }).stdout || "{}");
+    ok("scenarios: a commit that changes the plan's own diff needs a new full run, and the refusal says the diff changed",
+      changed.ok === false && /passed on [0-9a-f]{8}, not HEAD [0-9a-f]{8}, and the plan's own diff changed since/.test(changed.why), JSON.stringify(changed));
+  }
+
   // The last done of a plan with no delivery review wants the full pass too.
   {
     const one = mk("scn-c"); one.deliverables = one.deliverables.slice(0, 1);
@@ -10932,12 +11008,127 @@ d.scenarios.find(s => s.id === "s2").hintApproved = true; fs.writeFileSync(f, JS
     const passedCarried = r.status === 0 && /1 carried/.test(runLog(r));
     r = sc("done", "scn-c", "1");
     ok("scenarios: the last done of a plan with no delivery review is refused on a carried pass, naming the full run",
-      passedCarried && r.status !== 0 && /scn-c has a scenarios check, and the last full judge run \(on [0-9a-f]{8}\) did not pass: run deep-plan scenarios judge scn-c/.test(r.stderr) &&
+      passedCarried && r.status !== 0 && /scn-c has a scenarios check, and the last full judge run \(on [0-9a-f]{8}\) did not pass \(the newest run, on [0-9a-f]{8}, passed but carried 1 score\(s\) from an earlier run, so it is not a full run; scenarios judge judges every scenario\): run deep-plan scenarios judge scn-c/.test(r.stderr) &&
       stOf("scn-c").increments[0].status !== "done", r.stdout + r.stderr);
     scores([{ id: "s1", score: 0.9, reason: "ok" }, { id: "s2", score: 0.9, reason: "ok" }]);
     sc("scenarios", "judge", "scn-c");
     r = sc("done", "scn-c", "1");
     ok("scenarios: after a full run that passed at HEAD, the last done closes the plan", r.status === 0 && stOf("scn-c").phase === "done", r.stdout + r.stderr);
+  }
+
+  // With a delivery review, the last increment's scenarios check waits for
+  // deliver, which starts the one full judge after the review passes
+  // (ADR: judge once after delivery).
+  {
+    const LKD = path.join(HERE, "..", "lookout");
+    const DENV = { ...SENV, LOOKOUT_ENGINE: LKD, LOOKOUT_REVIEWS_DIR: path.join(ENV.DEEP_PLAN_PLANS_DIR, "reviews"),
+      LOOKOUT_TYPESAFE_CLIENT: "", LOOKOUT_VENDOR_DIR: path.join(TMP, "scn-dl-vendor"),
+      LOOKOUT_ENGINE_FILE: path.join(TMP, "scn-dl-engine.json"), LOOKOUT_BIN_DIR: path.join(TMP, "scn-dl-bin") };
+    const dc = (...a) => spawnSync("node", [path.join(HERE, "deep_plan.mjs"), ...a], { encoding: "utf8", env: DENV, cwd: SR });
+    const lkd = (...a) => spawnSync("node", [path.join(LKD, "lookout.mjs"), ...a], { encoding: "utf8", env: DENV, cwd: SR });
+    const one = mk("scn-dl"); one.deliverables = one.deliverables.slice(0, 1); one.review = { increments: "none", delivery: true };
+    dc("render", tmpSpec(one), "--root", SR);
+    const key = JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_KEYS_DIR, "scn-dl.key.json"), "utf8"));
+    dc("grade", "scn-dl", ...Object.entries(key.answers).map(([q, v]) => `${q}=${v.letter}`));
+    dc("go", "scn-dl", "1"); dc("scenarios", "write", "scn-dl");
+    fs.writeFileSync(path.join(SR, "dl.txt"), "delivered\n"); execSync(`${G} add -A && ${G} commit -qm dl`, { cwd: SR });
+    const judged = () => calls().filter(c => /stream-json/.test(JSON.stringify(c))).length;
+    let n0 = calls().length;
+    let r = dc("check", "run", "scn-dl", "1", "--inline");
+    ok("deliver judge: check run with no ids skips the last increment's scenarios check on a delivery plan, saying why",
+      /scenarios-scenarios waits for deliver/.test(r.stdout) && calls().length === n0 && (stOf("scn-dl").increments[0].checks["scenarios-scenarios"].status || "pending") === "pending", r.stdout + r.stderr);
+    ok("deliver judge: check list says the check waits for deliver", /waits: {2}for deliver, which judges every scenario/.test(dc("check", "list", "scn-dl", "1").stdout));
+    r = dc("done", "scn-dl", "1");
+    ok("deliver judge: done does not wait on it, and logs that it waits for deliver",
+      r.status === 0 && stOf("scn-dl").phase === "delivery" && calls().length === n0 &&
+      (stOf("scn-dl").log || []).some(l => /scenarios-scenarios waits for deliver/.test(JSON.stringify(l))), r.stdout + r.stderr);
+    r = dc("deliver", "scn-dl", "--dry-run");
+    ok("deliver --dry-run: names the review it would open, and opens nothing",
+      r.status === 0 && /deliver --dry-run: opens the delivery review \(scn-dl-delivery\)/.test(r.stdout) &&
+      !fs.existsSync(path.join(DENV.LOOKOUT_REVIEWS_DIR, "scn-dl-delivery.json")), r.stdout + r.stderr);
+    dc("deliver", "scn-dl");
+    const note = path.join(TMP, "scn-dl-note.json");
+    fs.writeFileSync(note, JSON.stringify({ findings: [], edges: [], notes: [{ files: ["dl.txt"], why_risky: "w", direction: "d", watch: [], touches: [],
+      assumptions: [{ text: "dl.txt is read by nothing", enforced_at: { path: "dl.txt", line: 1 } }] }] }));
+    lkd("findings", "add", "scn-dl-delivery", note);
+    const rv = JSON.parse(fs.readFileSync(path.join(DENV.LOOKOUT_REVIEWS_DIR, "scn-dl-delivery.json"), "utf8"));
+    const held = path.join(TMP, "scn-dl-held.json");
+    fs.writeFileSync(held, JSON.stringify({ verdicts: rv.notes.flatMap(x => x.assumptions || []).map(a => ({ id: a.id, status: "held", why: "traced", at: { path: "dl.txt", line: 1 } })) }));
+    lkd("claims", "add", "scn-dl-delivery", held);
+    r = dc("deliver", "scn-dl", "--dry-run");
+    ok("deliver --dry-run: once the review passed, says it would start the full judge and its cost, spending nothing",
+      r.status === 0 && /starts the full judge: every scenario at HEAD [0-9a-f]{8}, detached, 4 to 6 minutes of real model spend/.test(r.stdout) && calls().length === n0, r.stdout + r.stderr);
+    scores([{ id: "s1", score: 0.2, reason: "no" }, { id: "s2", score: 0.9, reason: "ok" }]);
+    r = dc("deliver", "scn-dl");
+    dc("check", "wait", "scn-dl", "1");
+    const v1 = JSON.parse(fs.readFileSync(path.join(SEALED, "scn-dl", "verdicts.json"), "utf8")).last;
+    ok("deliver judge: once the review passed, deliver starts the full judge itself, detached, naming check wait",
+      r.status === 1 && /starting the full judge now, every scenario at HEAD [0-9a-f]{8}, detached/.test(r.stdout) &&
+      /next: deep-plan check wait scn-dl 1/.test(r.stdout) && v1 && v1.full === true && v1.pass === false, r.stdout + r.stderr + JSON.stringify(v1));
+    n0 = calls().length;
+    r = dc("deliver", "scn-dl");
+    ok("deliver judge: a full run that failed at this HEAD is not started again; deliver says to fix and commit",
+      r.status !== 0 && /the full judge failed at HEAD [0-9a-f]{8}/.test(r.stderr) && calls().length === n0 && stOf("scn-dl").phase === "delivery", r.stdout + r.stderr);
+    r = dc("deliver", "scn-dl", "--dry-run");
+    ok("deliver --dry-run: says deliver would refuse a full judge that already failed at HEAD, not that it would start one (inc2 f2)",
+      r.status === 1 && /deliver --dry-run: refuses: the full judge failed at HEAD/.test(r.stdout) && calls().length === n0, r.stdout + r.stderr);
+    fs.writeFileSync(path.join(SR, "dl.txt"), "delivered, fixed\n"); execSync(`${G} commit -qam dl-fix`, { cwd: SR });
+    scores([{ id: "s1", score: 0.9, reason: "ok" }, { id: "s2", score: 0.9, reason: "ok" }]);
+    dc("deliver", "scn-dl"); dc("check", "wait", "scn-dl", "1");
+    const v2 = JSON.parse(fs.readFileSync(path.join(SEALED, "scn-dl", "verdicts.json"), "utf8")).last;
+    ok("deliver judge: the retry after a fix still judges every scenario, carrying nothing", v2.full === true && !v2.carried && v2.pass === true, JSON.stringify(v2));
+    r = dc("deliver", "scn-dl");
+    ok("deliver judge: with the full pass at HEAD, deliver completes the plan", r.status === 0 && stOf("scn-dl").phase === "done" && /delivered scn-dl/.test(r.stdout), r.stdout + r.stderr);
+
+    // A full pass made outside the deferred check (scenarios judge by hand)
+    // completes the plan too, and the check takes its verdict, so ship's
+    // gate sees it passed (delivery f1).
+    {
+      const hs = mk("scn-dl3"); hs.deliverables = hs.deliverables.slice(0, 1); hs.review = { increments: "none", delivery: true };
+      dc("render", tmpSpec(hs), "--root", SR);
+      const k3 = JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_KEYS_DIR, "scn-dl3.key.json"), "utf8"));
+      dc("grade", "scn-dl3", ...Object.entries(k3.answers).map(([q, v]) => `${q}=${v.letter}`));
+      dc("go", "scn-dl3", "1"); dc("scenarios", "write", "scn-dl3");
+      fs.writeFileSync(path.join(SR, "dl3.txt"), "three\n"); execSync(`${G} add -A && ${G} commit -qm dl3`, { cwd: SR });
+      dc("done", "scn-dl3", "1"); dc("deliver", "scn-dl3");
+      lkd("findings", "add", "scn-dl3-delivery", note);
+      const rv3 = JSON.parse(fs.readFileSync(path.join(DENV.LOOKOUT_REVIEWS_DIR, "scn-dl3-delivery.json"), "utf8"));
+      fs.writeFileSync(held, JSON.stringify({ verdicts: rv3.notes.flatMap(x => x.assumptions || []).map(a => ({ id: a.id, status: "held", why: "traced", at: { path: "dl.txt", line: 1 } })) }));
+      lkd("claims", "add", "scn-dl3-delivery", held);
+      scores([{ id: "s1", score: 0.9, reason: "ok" }, { id: "s2", score: 0.9, reason: "ok" }]);
+      dc("scenarios", "judge", "scn-dl3");
+      const r3 = dc("deliver", "scn-dl3");
+      const c3 = stOf("scn-dl3").increments[0].checks["scenarios-scenarios"];
+      ok("deliver: a full pass made by hand completes the plan, and the deferred check takes its verdict (delivery f1)",
+        r3.status === 0 && stOf("scn-dl3").phase === "done" && c3.status === "pass" && /deliver took the full run's verdict/.test(c3.note), r3.stdout + r3.stderr + JSON.stringify(c3));
+    }
+
+    // The plan's only scenarios check sits below its last increment, and a
+    // scenario waits for a later one: deliver's run still judges them all
+    // (inc2 f1).
+    const two = mk("scn-dl2"); two.deliverables = two.deliverables.slice(0, 2); two.review = { increments: "none", delivery: true };
+    two.deliverables[1].checks = [{ kind: "manual", name: "looked" }];
+    dc("render", tmpSpec(two), "--root", SR);
+    const key2 = JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_KEYS_DIR, "scn-dl2.key.json"), "utf8"));
+    dc("grade", "scn-dl2", ...Object.entries(key2.answers).map(([q, v]) => `${q}=${v.letter}`));
+    dc("go", "scn-dl2", "1"); dc("scenarios", "write", "scn-dl2");
+    const sf = path.join(SEALED, "scn-dl2", "scenarios.json");
+    const sdoc = JSON.parse(fs.readFileSync(sf, "utf8")); sdoc.scenarios[1].from = 2; fs.writeFileSync(sf, JSON.stringify(sdoc));
+    fs.writeFileSync(path.join(SR, "dl2.txt"), "one\n"); execSync(`${G} add -A && ${G} commit -qm dl2`, { cwd: SR });
+    scores([{ id: "s1", score: 0.9, reason: "ok" }, { id: "s2", score: 0.9, reason: "ok" }]);
+    dc("check", "run", "scn-dl2", "1", "--inline"); dc("done", "scn-dl2", "1");
+    dc("go", "scn-dl2", "2"); dc("check", "pass", "scn-dl2", "2", "manual-looked", "seen"); r = dc("done", "scn-dl2", "2");
+    const w1 = JSON.parse(fs.readFileSync(path.join(SEALED, "scn-dl2", "verdicts.json"), "utf8")).last;
+    dc("deliver", "scn-dl2");
+    lkd("findings", "add", "scn-dl2-delivery", note);
+    const rv2 = JSON.parse(fs.readFileSync(path.join(DENV.LOOKOUT_REVIEWS_DIR, "scn-dl2-delivery.json"), "utf8"));
+    fs.writeFileSync(held, JSON.stringify({ verdicts: rv2.notes.flatMap(x => x.assumptions || []).map(a => ({ id: a.id, status: "held", why: "traced", at: { path: "dl.txt", line: 1 } })) }));
+    lkd("claims", "add", "scn-dl2-delivery", held);
+    r = dc("deliver", "scn-dl2"); dc("check", "wait", "scn-dl2", "1");
+    const w2 = JSON.parse(fs.readFileSync(path.join(SEALED, "scn-dl2", "verdicts.json"), "utf8")).last;
+    ok("deliver judge: a check below the last increment still judges every scenario at deliver, so one run ends the plan (inc2 f1)",
+      stOf("scn-dl2").phase === "delivery" && w1 && (w1.waiting || []).includes("s2") && w2 && w2.full === true && !(w2.waiting || []).length &&
+      dc("deliver", "scn-dl2").status === 0 && stOf("scn-dl2").phase === "done", r.stdout + r.stderr + JSON.stringify({ w1, w2 }));
   }
 
   // A harness that never comes up: every scenario fails on it.
@@ -12739,6 +12930,14 @@ console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false
     console.log(JSON.stringify({ md, files }));`], { encoding: "utf8" }).stdout || '{"md":"","files":[]}');
   ok("proof: an empty log is named as empty in its fold and not uploaded; the next log takes the first file number",
     emp.md.includes("📜 **empty.log**: empty") && JSON.stringify(emp.files) === JSON.stringify(["scenario-s1-log-01.log"]) && emp.md.includes("[scenario-s1-log-01.log](./scenario-s1-log-01.log)"), JSON.stringify(emp));
+  const carriedMd = JSON.parse(spawnSync("node", ["--input-type=module", "-e", `
+    import fs from "node:fs"; import path from "node:path"; import { scenariosPart } from ${JSON.stringify(path.join(HERE, "lib", "proof.mjs"))};
+    const out = fs.mkdtempSync(path.join(${JSON.stringify(TMP)}, "pf-carried-"));
+    console.log(JSON.stringify(scenariosPart(out, { head: "abcdef1299", threshold: 0.8, fullAtHead: true, fullCarried: { from: "1111111122" },
+      items: [{ id: "s1", title: "Ok", score: 1, passed: true, run: { id: "1", head: "1111111122", full: true, atHead: false } }] }, []).join("\\n")));`],
+    { encoding: "utf8" }).stdout || '""');
+  ok("proof: a full pass carried across a same-patch rebase says so, naming the judged commit",
+    carriedMd.includes("A full judge run passed on 11111111, and HEAD abcdef12 carries the same patch onto a newer base (a rebase), so it holds."), carriedMd);
   const pj = JSON.parse(pc("proof", "pf", "--json").stdout || "{}");
   ok("proof --json: counts the scenarios and videos and lists their files for --attach",
     pj.ok && pj.scenarios === 2 && pj.videos === 1 && pj.files.filter(f => /^scenario-/.test(f)).length === 10 && pj.files.includes("scenario-s1.webm") &&
