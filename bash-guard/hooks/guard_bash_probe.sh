@@ -874,7 +874,7 @@ part force_push_mode
 fp_root="$(mktemp -d "${TMPDIR:-/tmp}/guard-fp.XXXXXX")"
 mkdir -p "$fp_root/remote.git" "$fp_root/feat" "$fp_root/main"
 git init -q --bare "$fp_root/remote.git"
-git -C "$fp_root/main" init -q -b main
+git -C "$fp_root/main" init -q -b main 2>/dev/null || { git -C "$fp_root/main" init -q && git -C "$fp_root/main" checkout -q -b main; }
 git -C "$fp_root/main" config user.email t@example.com
 git -C "$fp_root/main" config user.name T
 printf 'a\n' >"$fp_root/main/a"
@@ -883,7 +883,10 @@ git -C "$fp_root/main" commit -q -m init
 git -C "$fp_root/main" remote add origin "$fp_root/remote.git"
 git -C "$fp_root/main" push -q -u origin main
 git clone -q "$fp_root/remote.git" "$fp_root/feat"
-git -C "$fp_root/feat" checkout -q -b feat/stack-1
+git -C "$fp_root/feat" config user.email t@example.com
+git -C "$fp_root/feat" config user.name T
+git -C "$fp_root/feat" fetch -q origin main
+git -C "$fp_root/feat" checkout -q -b feat/stack-1 FETCH_HEAD
 git -C "$fp_root/feat" push -q -u origin feat/stack-1
 
 fp_hook() {
