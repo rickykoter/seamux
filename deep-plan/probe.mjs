@@ -11080,6 +11080,29 @@ d.scenarios.find(s => s.id === "s2").hintApproved = true; fs.writeFileSync(f, JS
     r = dc("deliver", "scn-dl");
     ok("deliver judge: with the full pass at HEAD, deliver completes the plan", r.status === 0 && stOf("scn-dl").phase === "done" && /delivered scn-dl/.test(r.stdout), r.stdout + r.stderr);
 
+    // A full pass made outside the deferred check (scenarios judge by hand)
+    // completes the plan too, and the check takes its verdict, so ship's
+    // gate sees it passed (delivery f1).
+    {
+      const hs = mk("scn-dl3"); hs.deliverables = hs.deliverables.slice(0, 1); hs.review = { increments: "none", delivery: true };
+      dc("render", tmpSpec(hs), "--root", SR);
+      const k3 = JSON.parse(fs.readFileSync(path.join(ENV.DEEP_PLAN_KEYS_DIR, "scn-dl3.key.json"), "utf8"));
+      dc("grade", "scn-dl3", ...Object.entries(k3.answers).map(([q, v]) => `${q}=${v.letter}`));
+      dc("go", "scn-dl3", "1"); dc("scenarios", "write", "scn-dl3");
+      fs.writeFileSync(path.join(SR, "dl3.txt"), "three\n"); execSync(`${G} add -A && ${G} commit -qm dl3`, { cwd: SR });
+      dc("done", "scn-dl3", "1"); dc("deliver", "scn-dl3");
+      lkd("findings", "add", "scn-dl3-delivery", note);
+      const rv3 = JSON.parse(fs.readFileSync(path.join(DENV.LOOKOUT_REVIEWS_DIR, "scn-dl3-delivery.json"), "utf8"));
+      fs.writeFileSync(held, JSON.stringify({ verdicts: rv3.notes.flatMap(x => x.assumptions || []).map(a => ({ id: a.id, status: "held", why: "traced", at: { path: "dl.txt", line: 1 } })) }));
+      lkd("claims", "add", "scn-dl3-delivery", held);
+      scores([{ id: "s1", score: 0.9, reason: "ok" }, { id: "s2", score: 0.9, reason: "ok" }]);
+      dc("scenarios", "judge", "scn-dl3");
+      const r3 = dc("deliver", "scn-dl3");
+      const c3 = stOf("scn-dl3").increments[0].checks["scenarios-scenarios"];
+      ok("deliver: a full pass made by hand completes the plan, and the deferred check takes its verdict (delivery f1)",
+        r3.status === 0 && stOf("scn-dl3").phase === "done" && c3.status === "pass" && /deliver took the full run's verdict/.test(c3.note), r3.stdout + r3.stderr + JSON.stringify(c3));
+    }
+
     // The plan's only scenarios check sits below its last increment, and a
     // scenario waits for a later one: deliver's run still judges them all
     // (inc2 f1).

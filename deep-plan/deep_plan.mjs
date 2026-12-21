@@ -9947,6 +9947,20 @@ switch (cmd) {
     }
     settleNotes(st, "deliver");
     settleCandidates(st, "deliver");
+    // The full pass that holds at HEAD came from another run than the
+    // deferred check's own (scenarios judge by hand, or a pass carried across
+    // a same-patch rebase): the check takes that run's verdict, so ship's
+    // scenarios gate, which wants every scenarios check passed, agrees.
+    {
+      const dj = deliverJudgeCheck(st);
+      const f = dj && dj.v.status !== "pass" && SCN.fullPassAt(slug, headSha(st.root), scenariosThreshold(st), st.root);
+      if (f && f.ok) {
+        const tree = treeOf(st.root, scopeOf(dj.v));
+        checksOf(findInc(st, dj.inc.n))[dj.id] = { ...dj.v, status: "pass", at: Date.now(), by: "deliver",
+          note: `${f.why} (deliver took the full run's verdict)`, ...(tree && tree.content ? { tree } : {}) };
+        log1(st, `check pass: increment ${dj.inc.n} ${dj.id} — deliver took the full judge run's verdict: ${f.why}`);
+      }
+    }
     st.phase = "done"; st.deliveredHead = headSha(st.root);
     log1(st, `deliver: the delivery review passed (${g.out.split("\n")[0]}); the gate retires`);
     writeState(st); rerenderWorking(slug);
