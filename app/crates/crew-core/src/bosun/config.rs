@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! ~/.claude/crew/bosun/            (CREW_DURABLE_DIR/bosun)
-//!   bosun.json       {root, resetHour, sandbox: {allowWrite, allowedDomains}, loops, reports}
+//!   bosun.json       {root, resetHour, view, model, sandbox: {allowWrite, allowedDomains}, loops, reports}
 //!   state.json       {session, day}: the conversation the supervisor resumes
 //!   settings.json    written at each launch, passed to claude --settings
 //!   brief.md         written at each launch, --append-system-prompt-file
@@ -23,6 +23,10 @@ use crate::py::{env_or, home};
 /// fresh conversation, when bosun.json does not say.
 pub const RESET_HOUR: u32 = 4;
 
+/// The model the Bosun's Claude runs on when bosun.json does not say: Claude
+/// Code's alias, so it is the latest Sonnet.
+pub const MODEL: &str = "sonnet";
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
     pub root: PathBuf,
@@ -34,6 +38,8 @@ pub struct Config {
     /// "chat" or "terminal": what the Bosun's Claude runs as. None follows
     /// the app's new-session setting (`view()`).
     pub view: Option<String>,
+    /// What claude's --model gets: an alias ("opus") or a full model id.
+    pub model: String,
 }
 
 /// The Bosun's folder: CREW_DURABLE_DIR/bosun, else ~/.claude/crew/bosun.
@@ -69,6 +75,7 @@ impl Config {
             allow_write: strings(sandbox.and_then(|s| s.get("allowWrite"))),
             allowed_domains: strings(sandbox.and_then(|s| s.get("allowedDomains"))),
             view: v.get("view").and_then(Value::as_str).filter(|s| *s == "chat" || *s == "terminal").map(str::to_string),
+            model: v.get("model").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).unwrap_or(MODEL).to_string(),
         }
     }
 
@@ -90,13 +97,18 @@ impl Config {
 }
 
 /// Set bosun.json's view in `dir` ("chat" or "terminal"), keeping its other
-/// keys. The supervisor reads it when it next starts Claude.
+/// keys. A file that does not parse is left as it is, and the switch refused.
+/// The supervisor reads it when it next starts Claude.
 pub fn set_view(dir: &Path, view: &str) -> Result<(), String> {
     if view != "chat" && view != "terminal" {
         return Err(format!("the Bosun runs as a chat or a terminal, not {view:?}"));
     }
     let p = dir.join("bosun.json");
-    let mut v = fs::read_to_string(&p).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).filter(Value::is_object).unwrap_or_else(|| json!({}));
+    let mut v = match fs::read_to_string(&p) {
+        Ok(t) => serde_json::from_str::<Value>(&t).ok().filter(Value::is_object).ok_or_else(|| format!("bosun.json is not valid JSON: fix it, then switch ({})", p.display()))?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => json!({}),
+        Err(e) => return Err(format!("{}: {e}", p.display())),
+    };
     v["view"] = json!(view);
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let body = serde_json::to_string_pretty(&v).map_err(|e| e.to_string())? + "\n";
@@ -122,6 +134,13 @@ mod tests {
         let c = Config::load_from(&d);
         assert_eq!((c.view.as_deref(), c.reset_hour), (Some("terminal"), 6));
         assert!(set_view(&d, "split").is_err());
+        let typo = r#"{"model": "opus",}"#;
+        fs::write(d.join("bosun.json"), typo).unwrap();
+        assert!(set_view(&d, "chat").unwrap_err().contains("not valid JSON"));
+        assert_eq!(fs::read_to_string(d.join("bosun.json")).unwrap(), typo, "a typo costs no settings");
+        fs::remove_file(d.join("bosun.json")).unwrap();
+        set_view(&d, "chat").unwrap();
+        assert_eq!(Config::load_from(&d).view.as_deref(), Some("chat"), "no file yet: one is made");
         let _ = fs::remove_dir_all(&d);
     }
 
@@ -130,18 +149,20 @@ mod tests {
         let c = Config::from_value(&json!({}), Path::new("/u/code"));
         assert_eq!(c.root, PathBuf::from("/u/code"));
         assert_eq!(c.reset_hour, RESET_HOUR);
+        assert_eq!(c.model, "sonnet");
         assert!(c.allow_write.is_empty() && c.allowed_domains.is_empty());
     }
 
     #[test]
     fn keys_are_read_and_bad_ones_ignored() {
-        let v = json!({"root": "/w/src", "resetHour": 6, "sandbox": {"allowWrite": ["/x", ""], "allowedDomains": ["github.com", 3]}});
+        let v = json!({"root": "/w/src", "resetHour": 6, "model": "opus", "sandbox": {"allowWrite": ["/x", ""], "allowedDomains": ["github.com", 3]}});
         let c = Config::from_value(&v, Path::new("/u/code"));
         assert_eq!(c.root, PathBuf::from("/w/src"));
         assert_eq!(c.reset_hour, 6);
+        assert_eq!(c.model, "opus");
         assert_eq!(c.allow_write, vec!["/x"]);
         assert_eq!(c.allowed_domains, vec!["github.com"]);
-        let bad = Config::from_value(&json!({"resetHour": 30, "root": ""}), Path::new("/u/code"));
-        assert_eq!((bad.reset_hour, bad.root), (RESET_HOUR, PathBuf::from("/u/code")));
+        let bad = Config::from_value(&json!({"resetHour": 30, "root": "", "model": " "}), Path::new("/u/code"));
+        assert_eq!((bad.reset_hour, bad.root, bad.model.as_str()), (RESET_HOUR, PathBuf::from("/u/code"), MODEL));
     }
 }

@@ -277,6 +277,9 @@
 .bosun-note-t { color: var(--fg); font-weight: 600; }
 .bosun-note-how code { font: var(--fs-1) var(--ef-mono); padding: 0 4px; border-radius: var(--r-chip); background: var(--on); }
 .bosun-err { font: var(--fs-1) var(--ef-mono); color: var(--bad-t); overflow-wrap: anywhere; }
+/* A refused switch, under the header. */
+.bosun-view-err { flex: none; margin: 0; padding: 6px 14px; border-bottom: 1px solid var(--line); }
+.bosun-view-err[hidden] { display: none; }
 
 /* ---- the reading pane: over the terminal, which stays live beneath ---- */
 .bosun-reader { position: absolute; inset: 0; z-index: 2; display: flex; flex-direction: column; background: var(--bg); }

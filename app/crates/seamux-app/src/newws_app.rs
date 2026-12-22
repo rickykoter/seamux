@@ -44,9 +44,9 @@ pub struct ModelRow {
     routed: bool,
 }
 
-/// The model the form starts plain Claude on: the latest Opus. A profile
-/// keeps its own model, and the chat's model pill changes it after.
-pub const CLAUDE_MODEL: &str = "opus";
+/// The model the form starts plain Claude on, chat or terminal: a new
+/// chat's default, the latest Opus. A profile keeps its own model.
+pub const CLAUDE_MODEL: &str = crew_core::harness::CHAT_MODEL;
 
 /// The Model row's choices for a repo: Claude on your login, then each
 /// profile, then each other harness that is installed (D7).

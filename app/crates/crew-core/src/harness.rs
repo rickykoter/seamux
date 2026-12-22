@@ -740,7 +740,8 @@ impl Pick<'_> {
     /// resumed one (a restart, a hand-back from a terminal) in whatever the
     /// agent resumes it in: forcing auto there would widen a chat the person
     /// had narrowed. The relay asks for both once the agent runs, so a refusal
-    /// is a note in the chat, not a chat that won't start.
+    /// is a note in the chat, not a chat that won't start. A new chat on plain
+    /// Claude with no `model` starts on CHAT_MODEL; a resumed one keeps its own.
     pub fn chat_line_full(&self, resume: Option<&str>, model: Option<&str>, prompt: Option<&str>, remote: Option<&str>, mode: Option<&str>) -> Result<Launch, String> {
         if !self.supports_chat() {
             return Err(format!("{} can't run as a chat: only Claude Code and agy speak a chat protocol", self.harness.name));
@@ -749,6 +750,8 @@ impl Pick<'_> {
         let resuming = resume.map(str::trim).is_some_and(|r| !r.is_empty());
         let mode = mode.map(str::trim).filter(|m| !m.is_empty()).or((!resuming).then_some("auto"));
         let mut first = mode.map(|m| format!(" --mode {}", sh_quote(m))).unwrap_or_default();
+        let plain = self.profile.is_none() && self.harness.name == "claude";
+        let model = model.map(str::trim).filter(|m| !m.is_empty()).or((plain && !resuming).then_some(CHAT_MODEL));
 
         if self.harness.kind == Kind::Agy {
             if remote.map(str::trim).is_some_and(|n| !n.is_empty()) {
@@ -1175,6 +1178,11 @@ pub fn chat_launch_full(dir: &Path, harness: Option<&str>, profile: Option<&str>
     let l = pick.chat_line_full(resume, model, prompt, remote, mode)?;
     Ok((l.mark_first(ungated), l.notes))
 }
+
+/// The model a new chat on plain Claude starts on when none is named: Claude
+/// Code's alias, so it is the latest Opus. A harness or profile keeps its
+/// own, and the chat's model pill changes it after.
+pub const CHAT_MODEL: &str = "opus";
 
 /// The environment a chat pane's `claude -p` needs: prompt suggestions
 /// (the flag alone is gated off for some accounts) and the Artifacts MCP
@@ -2406,6 +2414,7 @@ export CLAUDE_CONFIG_DIR=/tmp/claude-router; export ANTHROPIC_MODEL=qwen3; expor
         p.harness = Some("claude".into());
         p.profile = Some("local".into());
         let back = resume_in(&reg, Some(&p), Some(id)).unwrap();
+        assert!(!reg.pick(Some("local")).unwrap().chat_line(None, None).unwrap().line.contains("--model opus"), "a profile's own model");
         assert!(back.contains("--profile local") && back.contains("--view chat") && back.contains("export ANTHROPIC_BASE_URL="), "{back}");
         assert!(back.contains(&format!("--permission-prompt-tool stdio --resume {id}")), "{back}");
         assert!(resume_in(&reg, Some(&p), Some("x; rm")).is_err());
@@ -2445,13 +2454,15 @@ export CLAUDE_CONFIG_DIR=/tmp/claude-router; export ANTHROPIC_MODEL=qwen3; expor
         assert!(line.contains(r" chat-relay --mode auto --prompt 'fix the -flag, it'\''s broken' -- claude -p "), "{line}");
         let blank = reg.pick(None).unwrap().chat_line_with(None, None, Some("  ")).unwrap().marked_line(false);
         assert!(blank.contains(" chat-relay --mode auto -- claude -p "), "{blank}");
+        // No model named: plain Claude's new chat starts on Opus, a profile on its own.
+        assert!(blank.contains(" models mark --agent claude --harness claude --model opus --view chat; ") && blank.contains(" stdio --model opus "), "{blank}");
         // Remote Control rides the relay; a routed profile drops it and says why.
         let rc = reg.pick(None).unwrap().chat_line_full(None, None, None, Some("app/dev/x"), Some("plan")).unwrap();
         assert!(rc.line.contains(" chat-relay --mode plan --remote app/dev/x -- claude -p ") && rc.notes.is_empty(), "{}", rc.line);
         // A resumed chat keeps the mode claude resumes it in; one named still goes.
         let id = "3f1c2a8e-5b6d-4e7f-9a0b-1c2d3e4f5a6b";
         let back = reg.pick(None).unwrap().chat_line_full(Some(id), None, None, None, None).unwrap();
-        assert!(back.line.contains(" chat-relay -- claude -p ") && !back.line.contains("--mode"), "{}", back.line);
+        assert!(back.line.contains(" chat-relay -- claude -p ") && !back.line.contains("--mode"), "{}", back.line); // no --mode, and no --model
         let named = reg.pick(None).unwrap().chat_line_full(Some(id), None, None, None, Some("plan")).unwrap();
         assert!(named.line.contains(" chat-relay --mode plan -- "), "{}", named.line);
     }
