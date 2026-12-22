@@ -162,6 +162,7 @@
 
 /* The Approve card: a sync that waits for the person, on top of the box. */
 .vy-ok { border: 1px solid color-mix(in srgb, var(--ask) 55%, var(--line)); border-radius: var(--r-ctl); padding: 10px 12px; margin: 0 0 4px; background: color-mix(in srgb, var(--ask) 7%, transparent); }
+.vy-ok:focus { outline: none; } /* focused only by a click on its words */
 .vy-ok p { overflow-wrap: anywhere; }
 /* The card puts focus on Not now itself: show where it is, by mouse too. */
 .vy-ok .vy-btn:focus { outline: 2px solid var(--accent); outline-offset: 1px; }

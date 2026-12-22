@@ -453,6 +453,8 @@ export class VoyagesView {
     this.filter = "all";
     try { localStorage.setItem("voyages.open", slug); } catch { /* private mode */ }
     this.shownV = null;
+    // Its page waits for an OK: the card takes focus, as it does on the tab.
+    if (this.session.state === "waiting" && this.session.slug === slug) this.meet = true;
     void this.read();
   }
 
@@ -797,8 +799,12 @@ export class VoyagesView {
     }
     const adds = addsLine(v.items);
     if (adds) feeds.append(h("p", "vy-quiet", adds));
+    // Focus in here stays on its control across the redraw: a comment read
+    // that ends just after the card opens must not take Not now's focus.
+    const had = this.side.contains(document.activeElement) ? this.focusKey() : undefined;
     this.side.replaceChildren(feeds, this.livingBox(v));
     if (v.hub_url) this.side.append(this.cameBack(v));
+    this.refocus(had);
   }
 
   /** Came back: the page's comment threads, as text, with Pull, and a
@@ -1046,6 +1052,9 @@ export class VoyagesView {
     const box = h("div", "vy-ask vy-ok");
     box.setAttribute("role", "group");
     box.setAttribute("aria-label", c.head);
+    // A click on the card's words keeps Escape working.
+    box.tabIndex = -1;
+    box.dataset.fk = "k:card";
     const words = h("figure", "vy-words");
     words.append(h("figcaption", "", "Claude Code says"), h("blockquote", "", c.quote));
     const lead = h("p", "", c.lead);
