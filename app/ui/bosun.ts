@@ -143,6 +143,9 @@ export class BosunView {
   private status: Status | null = null;
   /** The view switches, one per header, and whether a switch is under way. */
   private viewBtns: HTMLButtonElement[] = [];
+  /** Why the last switch was refused: a line under each header. */
+  private viewErrs: HTMLElement[] = [];
+  private switchErr = "";
   private switching = false;
   /** Each logged day read so far. Today is read on every tick; an older day once. */
   private pages = new Map<string, LogPage>();
@@ -251,7 +254,7 @@ export class BosunView {
     this.tabHost.append(this.reader);
     // The tab's header lives in the window's top bar (main.ts puts it in #deck).
     this.tabHead.dataset.deck = "bosun";
-    main.append(this.tabHost);
+    main.append(this.viewErr(), this.tabHost);
     this.live.setAttribute("aria-live", "polite");
     panel.append(this.rail, main, this.live);
     // Esc in the reading pane goes back to the terminal (not to main.ts, which would hide the window).
@@ -281,7 +284,7 @@ export class BosunView {
     close.append(el("kbd", "", "Esc"), icon("x"));
     close.addEventListener("click", () => this.setDrop(false));
     this.dropHead.append(this.mark(), el("span", "bosun-name", "Bosun"), this.stateEl(), el("span", "bosun-root"), this.viewBtn(), answers, close);
-    this.drop.append(this.dropHead, this.dropHost);
+    this.drop.append(this.dropHead, this.viewErr(), this.dropHost);
     // Esc puts the drop-down away before the terminal sees it: a glance
     // should never cancel the Bosun's turn. On the ⌘5 tab Esc stays the Bosun's.
     this.drop.addEventListener(
@@ -326,18 +329,28 @@ export class BosunView {
     return b;
   }
 
+  /** The line under a header that says why a switch was refused (drawn in draw). */
+  private viewErr(): HTMLElement {
+    const e = el("p", "bosun-err bosun-view-err");
+    e.hidden = true;
+    this.viewErrs.push(e);
+    return e;
+  }
+
   /** Run the Bosun the other way: bosun.json keeps it, and an idle Bosun's
    *  Claude restarts on the same conversation to match. */
   private async switchView(): Promise<void> {
     const v = viewSwitch(this.status, this.switching);
     if (v.off) return;
     this.switching = true;
+    this.switchErr = "";
     this.draw();
     try {
       this.status = await invoke<Status>("bosun_view_set", { view: v.to });
       this.live.textContent = `The Bosun ${this.status.live ? "restarts" : "will start"} as a ${v.to}.`;
     } catch (e) {
-      this.live.textContent = String(e);
+      this.switchErr = String(e);
+      this.live.textContent = this.switchErr;
     } finally {
       this.switching = false;
       this.draw();
@@ -597,6 +610,10 @@ export class BosunView {
       b.textContent = v.label;
       b.disabled = !!v.off;
       b.title = v.off || `${v.label}: Claude restarts on the same conversation`;
+    }
+    for (const e of this.viewErrs) {
+      e.hidden = !this.switchErr;
+      e.textContent = this.switchErr;
     }
     const state = s?.live ? s.state ?? "" : "";
     if (state !== this.lastState) {

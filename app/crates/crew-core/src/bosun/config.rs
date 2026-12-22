@@ -105,7 +105,7 @@ pub fn set_view(dir: &Path, view: &str) -> Result<(), String> {
     }
     let p = dir.join("bosun.json");
     let mut v = match fs::read_to_string(&p) {
-        Ok(t) => serde_json::from_str::<Value>(&t).ok().filter(Value::is_object).ok_or_else(|| format!("{} is not valid JSON: fix it, then switch", p.display()))?,
+        Ok(t) => serde_json::from_str::<Value>(&t).ok().filter(Value::is_object).ok_or_else(|| format!("bosun.json is not valid JSON: fix it, then switch ({})", p.display()))?,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => json!({}),
         Err(e) => return Err(format!("{}: {e}", p.display())),
     };
