@@ -83,17 +83,26 @@ try {
 
   // A trackpad stroke of small steps adds up to pull it off.
   await page.keyboard.press("ArrowLeft");
-  const stroke = (n) => grip.evaluate(async (g, n) => {
+  const stroke = (n, px = 5) => grip.evaluate(async (g, [n, px]) => {
     for (let i = 0; i < n; i++) {
-      g.dispatchEvent(new WheelEvent("wheel", { deltaX: 5, bubbles: true, cancelable: true }));
+      g.dispatchEvent(new WheelEvent("wheel", { deltaX: px, bubbles: true, cancelable: true }));
       await new Promise((r) => requestAnimationFrame(r));
     }
-  }, n);
+  }, [n, px]);
   await stroke(3);
   const held = await width();
   await stroke(12);
   check(near(held, FIT) && near(await width(), FIT - 75), `a stroke is held, then pulls free (${held}, ${await width()})`);
   await page.waitForTimeout(300);
+
+  // A 14-inch Mac: the most a drag gives lies just past the snap.
+  await page.setViewportSize({ width: 1512, height: 900 });
+  await drag([600]);
+  const most = await width();
+  await stroke(1, 2);
+  check(most > FIT + 3 && most < FIT + 44 && (await width()) > FIT + 1 && (await width()) < most, `a small stroke from the most it may take does not jump to the snap (${most} to ${await width()})`);
+  await page.waitForTimeout(300);
+  await page.setViewportSize({ width: 1728, height: 1000 });
 
   const b = await width();
   await drag([FIT - b]);

@@ -102,11 +102,13 @@ export function splitter(handle: HTMLElement, s: Split): { value: () => number }
     const p = snapAt();
     return p ? detent(raw, p.at, p.hold) : raw;
   };
-  /** Where a drag or a stroke begins, in the pointer's terms. */
-  const grasp = () => {
+  /** The pointer place that shows the handle at `v` (undetent). */
+  const placeOf = (v: number) => {
     const p = snapAt();
-    return p ? undetent(from(), p.at, p.hold) : from();
+    return p ? undetent(v, p.at, p.hold) : v;
   };
+  /** Where a drag or a stroke begins, in the pointer's terms. */
+  const grasp = () => placeOf(from());
   /** What a move starts from: the size on screen, or the kept one. */
   const from = () => {
     if (snapped) {
@@ -191,7 +193,8 @@ export function splitter(handle: HTMLElement, s: Split): { value: () => number }
       stroke = true;
       const r = handle.getBoundingClientRect();
       const at = s.axis === "x" ? r.left + r.width / 2 : r.top + r.height / 2;
-      raw = clamp(raw + s.from(at - along) - s.from(at));
+      // Bounded in the pointer's terms too: beside a detent they lie past min and max.
+      raw = Math.min(placeOf(hi()), Math.max(placeOf(lo()), raw + s.from(at - along) - s.from(at)));
       set(pulled(raw), false);
       window.clearTimeout(keepTimer);
       keepTimer = window.setTimeout(() => {
