@@ -331,7 +331,9 @@ export class VoyagesView {
     this.shown = on;
     if (!on) return;
     if (!this.list.length && !this.failed) this.drawLoading();
-    this.meet = this.session.state === "waiting" && this.session.slug === this.slug;
+    // The first read may still have to pick the voyage, so meetCard looks for
+    // the card once it is drawn, whichever voyage that turns out to be.
+    this.meet = this.session.state === "waiting";
     void this.read();
     this.timer = window.setInterval(() => void this.read(true), EVERY);
   }
@@ -343,6 +345,7 @@ export class VoyagesView {
     this.session = s;
     if (s.state === was.state && s.id === was.id && s.slug === was.slug) return;
     if (s.state === "waiting") this.askedAt = performance.now();
+    else this.meet = false;
     if (!this.shown) return;
     if (s.state === "waiting" && s.slug === this.slug && !this.editing()) this.meet = true;
     if (this.shownV && !this.editing()) {
