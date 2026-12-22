@@ -286,7 +286,7 @@ export class VoyagesView {
   private session: SyncSession = SESSION_OFF;
   /** The next draw with the Approve card on it gives the card focus. */
   private meet = false;
-  /** The ask last drawn on a card, and when it was first drawn. */
+  /** The ask last drawn on a card, and when that card came into view. */
   private drawn = { id: "", at: 0 };
   /** An answer to the card is on its way. */
   private answering = false;
@@ -336,6 +336,7 @@ export class VoyagesView {
     // The first read may still have to pick the voyage, so meetCard looks for
     // the card once it is drawn, whichever voyage that turns out to be.
     this.meet = this.session.state === "waiting";
+    this.drawn.id = "";
     void this.read();
     this.timer = window.setInterval(() => void this.read(true), EVERY);
   }
@@ -1101,7 +1102,11 @@ export class VoyagesView {
     const bar = h("div", "vy-form-bar");
     const yes = btn("vy-btn vy-pri", "Approve", () => void this.answer(id, true));
     yes.dataset.fk = "k:yes";
-    if (this.drawn.id !== id) this.drawn = { id, at: performance.now() };
+    box.dataset.ask = id;
+    // A redraw of a card already up keeps its time; one that comes back into
+    // view (another voyage, the form, another tab) starts again.
+    const up = this.side.querySelector<HTMLElement>(".vy-ok")?.dataset.ask === id;
+    if (!up || this.drawn.id !== id) this.drawn = { id, at: performance.now() };
     const wait = this.drawn.at + SETTLE - performance.now();
     yes.disabled = wait > 0;
     if (wait > 0) window.setTimeout(() => (yes.disabled = false), wait);

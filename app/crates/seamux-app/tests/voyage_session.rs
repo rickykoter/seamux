@@ -105,7 +105,7 @@ fn one_yes_covers_every_later_sync_of_any_voyage() {
     assert_eq!(r.s.state()["state"], "ready");
     assert_eq!(r.told.lock().unwrap()[..4], ["running", "waiting", "running", "ready"]);
     let start = &r.log("start")[0];
-    assert_eq!((&start["guard"], &start["pane"]), (&json!("sync"), &Value::Null), "under the guard, in no pane");
+    assert_eq!((&start["guard"], &start["pane"], &start["workspace"]), (&json!("sync"), &Value::Null, &Value::Null), "under the guard, in no pane or workspace");
     assert_eq!(start["dir"], r.dir.to_string_lossy().into_owned());
     let a: Vec<&str> = start["args"].as_array().unwrap().iter().map(|x| x.as_str().unwrap()).collect();
     assert!(a.windows(2).any(|w| w == ["--permission-prompt-tool", "stdio"]) && a.contains(&"--no-session-persistence") && a.contains(&"--settings"));

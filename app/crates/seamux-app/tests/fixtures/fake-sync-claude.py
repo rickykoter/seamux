@@ -75,7 +75,7 @@ def result(text, error=False):
     emit({"type": "result", "subtype": "success", "is_error": error, "result": text, "permission_denials": []})
 
 
-log("start", args=sys.argv[1:], guard=os.environ.get("VOYAGE_GUARD"), dir=os.environ.get("VOYAGE_DIR"), pane=os.environ.get("SEAMUX_PANE_ID"))
+log("start", args=sys.argv[1:], guard=os.environ.get("VOYAGE_GUARD"), dir=os.environ.get("VOYAGE_DIR"), pane=os.environ.get("SEAMUX_PANE_ID"), workspace=os.environ.get("SEAMUX_WORKSPACE_ID"))
 for line in iter(sys.stdin.readline, ""):
     m = json.loads(line)
     if m.get("type") != "user":
