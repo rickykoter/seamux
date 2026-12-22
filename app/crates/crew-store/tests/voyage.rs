@@ -564,10 +564,10 @@ fn a_sync_run_writes_only_what_the_app_listed() {
     let url = "https://claude.ai/artifact/abc";
     let f = |n: &str| d.join("docs").join(n).to_string_lossy().into_owned();
     let (page, plan) = (f("meta__page.json"), f("rows__plan-chat-search.json"));
-    let sync = |summary: bool| {
+    let sync = |url: &str| {
         std::fs::write(
             d.join("sync.json"),
-            json!({"url": url, "summary": summary, "writes": [
+            json!({"url": url, "writes": [
                 {"op": "set", "collection": "meta", "doc_id": "page", "file": page},
                 {"op": "set", "collection": "rows", "doc_id": "plan-chat-search", "file": plan},
                 {"op": "delete", "collection": "rows", "doc_id": "review-old"},
@@ -576,9 +576,10 @@ fn a_sync_run_writes_only_what_the_app_listed() {
         )
         .unwrap()
     };
-    sync(false);
+    sync(url);
     let call = |tool: &str, input: Value| json!({"tool_name": tool, "tool_input": input});
-    let g = |c: &Value| voyage::guard(c, "sync", url, "", "", &dir);
+    // The page comes from sync.json alone: no url in the run's settings.
+    let g = |c: &Value| voyage::guard(c, "sync", "", "", "", &dir);
     let w = |input: Value| {
         // ArtifactData: the op is the action itself.
         let mut m: Map<String, Value> = input.as_object().unwrap().clone();
@@ -612,14 +613,9 @@ fn a_sync_run_writes_only_what_the_app_listed() {
         g(&w(json!({"db_op": "batch", "writes": [{"op": "set", "collection": "rows", "doc_id": "plan-chat-search", "file_path": plan}, {"op": "delete", "collection": "rows", "doc_id": "plan-x"}]}))).is_err(),
         "one stray entry refuses the batch"
     );
-    let summary = w(json!({"db_op": "update", "collection": "meta", "doc_id": "page", "data": {"summary": "Chat search shipped; the layout pick is still open."}, "if_version": 4}));
-    assert!(g(&summary).is_err(), "no summary unless the sync asked for one");
-    sync(true);
-    assert!(g(&summary).is_ok(), "the summary, when the sync asks for one");
-    assert!(g(&w(json!({"db_op": "batch", "writes": [{"op": "update", "collection": "meta", "doc_id": "page", "data": {"summary": "short"}}]}))).is_ok());
-    assert!(g(&w(json!({"db_op": "update", "collection": "meta", "doc_id": "page", "data": {"summary": "x".repeat(voyage::SUMMARY_MAX + 1)}}))).is_err(), "a short summary");
-    assert!(g(&w(json!({"db_op": "update", "collection": "meta", "doc_id": "page", "data": {"summary": "ok", "title": "Hacked"}}))).is_err(), "the summary alone");
-    assert!(g(&w(json!({"db_op": "update", "collection": "rows", "doc_id": "plan-chat-search", "data": {"summary": "ok"}}))).is_err(), "only meta/page");
+    let summary = json!({"op": "update", "collection": "meta", "doc_id": "page", "data": {"summary": "Chat search shipped."}});
+    assert!(g(&w(json!({"db_op": "update", "collection": "meta", "doc_id": "page", "data": {"summary": "Chat search shipped."}, "if_version": 4}))).is_err(), "no summary of the run's own");
+    assert!(g(&w(json!({"db_op": "batch", "writes": [summary]}))).is_err());
     assert!(g(&call("ArtifactData", json!({"action": "get", "url": url, "collection": "rows", "doc_id": "plan-chat-search"}))).is_ok());
     assert!(g(&call("ArtifactData", json!({"action": "list", "url": url, "collection": "meta"}))).is_ok());
     assert!(g(&call("ArtifactData", json!({"action": "list", "url": url, "collection": "data/users"}))).is_err());
@@ -634,10 +630,23 @@ fn a_sync_run_writes_only_what_the_app_listed() {
     assert!(g(&w(json!({"db_op": "set", "collection": "rows", "doc_id": "plan-chat-search", "file_path": plan, "force": true}))).is_err());
     assert!(g(&call("ArtifactComments", json!({"action": "read", "url": url}))).is_err());
     assert!(g(&call("Bash", json!({"command": "ls"}))).is_err());
-    assert!(voyage::guard(&batch, "sync", "https://claude.ai/artifact/other", "", "", &dir).is_err(), "a sync file for another page");
+    // The next voyage's sync, in the same session: the page moves with the file.
+    let next = "https://claude.ai/artifact/other";
+    sync(next);
+    assert!(g(&batch).is_err(), "the last sync's page is closed");
+    assert!(voyage::guard(&batch, "sync", url, "", "", &dir).is_err(), "whatever url the run started with");
+    let mut moved = batch.clone();
+    moved["tool_input"]["url"] = json!(next);
+    assert!(g(&moved).is_ok(), "the file's page is open");
+    sync("https://example.com/artifact/abc");
+    moved["tool_input"]["url"] = json!("https://example.com/artifact/abc");
+    assert!(g(&moved).is_err(), "only a page on claude.ai");
+    sync(url);
     assert!(voyage::guard(&batch, "sync", url, "", "", "").is_err(), "no folder, nothing runs");
     std::fs::remove_file(d.join("sync.json")).unwrap();
     assert!(g(&batch).is_err(), "no sync file, nothing written");
+    assert!(g(&call("ToolSearch", json!({"query": "select:ArtifactData"}))).is_err(), "nor loaded");
+    assert!(voyage::session_dir().ends_with(format!("voyages/.session-{}", std::process::id())), "this process's own, and no voyage's: a slug has no dot");
     std::fs::remove_dir_all(&d).ok();
 }
 

@@ -199,7 +199,8 @@ pub fn pending(slug: &str) -> Result<Option<(String, bool)>, String> {
 }
 
 fn sync_run(slug: &str, force_summary: bool) -> Result<Value, String> {
-    let Prep { v, built, url, dir, mut last, versions, change } = prepare(slug)?;
+    let Prep { v, built, url, dir, mut last, versions, mut change } = prepare(slug)?;
+    last.owe(&mut change, &built);
     let at = crew_store::voyage::clock();
     let mut activity = last.activity.clone();
     for l in change.lines.iter().rev() {
@@ -207,19 +208,28 @@ fn sync_run(slug: &str, force_summary: bool) -> Result<Value, String> {
     }
     activity.truncate(live::ACTIVITY_MAX);
     let act = (!change.lines.is_empty()).then(|| live::activity_doc(&activity));
-    let plan = live::plan(&change, &built, &versions, act, force_summary);
+    let plan = live::plan(&change, &built, &versions, act, force_summary || last.owed.is_some());
     if plan.writes.is_empty() && plan.deletes.is_empty() {
         return Ok(json!({"written": 0, "deleted": 0, "summary": false, "failed": []}));
     }
-    live::write_sync(&dir, &url, &plan, &last.summary).map_err(|e| format!("the sync's files could not be written: {e}"))?;
     let counts = built.iter().find(|d| d.path() == "meta/page").map(|d| d.data["counts"].clone()).unwrap_or(Value::Null);
-    let prompt = live::sync_prompt(&url, &dir, &plan, v["title"].as_str().unwrap_or(""), &change.lines, &counts);
-    let (tools, env) = live::sync_launch(&url, &dir);
+    // The summary first, in a run of its own: it goes in meta/page's file.
+    // One that fails keeps the last summary and is owed to the next sync,
+    // and the rows still go.
+    let moves = last.moves(&change.lines);
+    let fresh = if plan.summary { summarize(v["title"].as_str().unwrap_or(""), &moves, &counts) } else { None };
+    let session = crew_store::voyage::session_dir();
+    let prompt = live::sync_prompt(&url, &dir, &plan);
+    let (tools, env) = live::sync_launch(&session);
     // A minute more for each batch past the first.
     let batches = (plan.writes.len() + plan.deletes.len()).div_ceil(live::BATCH) as u64;
     let limit = RUN_LIMIT + std::time::Duration::from_secs(60 * batches.saturating_sub(1));
-    let answer = run_claude(&prompt, tools, tools, &env_ref(&env), limit, true)?;
-    let got = live::parse_synced(&answer)?;
+    let file = live::write_sync(&session, &dir, &url, &plan, fresh.as_deref().unwrap_or(&last.summary)).map_err(|e| format!("the sync's files could not be written: {e}"))?;
+    let answer = run_claude(&prompt, tools, tools, &env_ref(&env), limit, true);
+    // Between syncs the guard has no page to open.
+    let _ = std::fs::remove_file(&file);
+    let _ = std::fs::remove_dir(&session);
+    let got = live::parse_synced(&answer?)?;
     // What landed: a write the run gave a version for, a listed delete it named.
     let written: Vec<crew_store::voyage::Doc> = plan
         .writes
@@ -227,7 +237,7 @@ fn sync_run(slug: &str, force_summary: bool) -> Result<Value, String> {
         .filter_map(|(d, _, _)| got.versions.get(&d.path()).map(|n| crew_store::voyage::Doc { path: d.path(), hash: d.hash(), version: *n }))
         .collect();
     let deleted: Vec<String> = plan.deletes.iter().map(|(p, _)| p.clone()).filter(|p| got.deleted.contains(p)).collect();
-    let summary = plan.summary && !got.summary.is_empty();
+    let summary = fresh.is_some() && got.versions.contains_key("meta/page");
     crew_store::voyage::synced(slug, &written, &deleted, summary).map_err(err)?;
     // The record of what the page holds: a write that did not land keeps
     // its old data, so the next sync tells its move again.
@@ -241,7 +251,10 @@ fn sync_run(slug: &str, force_summary: bool) -> Result<Value, String> {
         last.docs.remove(p);
     }
     if summary {
-        last.summary = got.summary.clone();
+        last.summary = fresh.unwrap_or_default();
+        last.owed = None;
+    } else if plan.summary {
+        last.owed = Some(moves);
     }
     if landed.contains("meta/activity") {
         last.activity = activity;
@@ -266,6 +279,13 @@ fn sync_run(slug: &str, force_summary: bool) -> Result<Value, String> {
         return Ok(json!({"written": written.len(), "deleted": deleted.len(), "summary": summary, "failed": missing, "error": why}));
     }
     Ok(json!({"written": written.len(), "deleted": deleted.len(), "summary": summary, "failed": []}))
+}
+
+/// A new summary from a claude run with no tools, given one voyage's title,
+/// counts and what moved. None when it failed or said nothing.
+fn summarize(title: &str, lines: &[String], counts: &Value) -> Option<String> {
+    let answer = run_claude(&live::summary_prompt(title, lines, counts), "", "", &[], SUMMARY_LIMIT, false).ok()?;
+    live::summary_text(&answer)
 }
 
 /// Sync the voyage's page now, from the tab's Sync now.
@@ -410,6 +430,8 @@ pub async fn voyage_threads(slug: String) -> Result<Value, String> {
 
 /// How long a pull or reply run of claude may take before it is stopped.
 const RUN_LIMIT: std::time::Duration = std::time::Duration::from_secs(240);
+/// How long a summary may take; a sync waits for it.
+const SUMMARY_LIMIT: std::time::Duration = std::time::Duration::from_secs(90);
 /// How long a publish may take.
 const PUBLISH_LIMIT: std::time::Duration = std::time::Duration::from_secs(600);
 
@@ -422,7 +444,8 @@ fn run_guarded(prompt: &str, env: &[(&str, &str)]) -> Result<String, String> {
 /// Run `claude -p` in the home folder with only `tools`, `allowed` of them
 /// without asking, and the guard hook reading `env`; give its answer or why
 /// it failed. Nothing opens: no pane, no workspace, no trust prompt.
-/// `publish` reads the answer even after a refused call (vc::answer).
+/// Empty `tools` is a run with none. `publish` reads the answer even after
+/// a refused call (vc::answer).
 fn run_claude(prompt: &str, tools: &str, allowed: &str, env: &[(&str, &str)], limit: std::time::Duration, publish: bool) -> Result<String, String> {
     use seamux_app::voyage_comments as vc;
     use std::io::Read;
