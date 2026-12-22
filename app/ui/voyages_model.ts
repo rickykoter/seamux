@@ -352,7 +352,7 @@ export function approveCard(s: SyncSession, slug: string): { head: string; lead:
     lead: `${s.rows} ${s.rows === 1 ? "change" : "changes"} to ${s.title}`,
     page: s.url.replace(/^https:\/\//, ""),
     quote: s.text,
-    after: "Covers every voyage until the app restarts.",
+    after: "Covers all voyages until restart. Public pages always ask.",
   };
 }
 

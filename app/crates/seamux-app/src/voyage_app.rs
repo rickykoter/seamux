@@ -236,8 +236,9 @@ fn env_ref<'a>(env: &'a [(&'static str, String)]) -> Vec<(&'static str, &'a str)
 /// {written, deleted, summary, failed}, or {held: true} when the person said
 /// Not now (now or before), which is no failure; a failure is kept on the
 /// voyage for the tab. `by_hand` is a sync the person started (Sync now, a
-/// publish); any other goes only while Keep in sync is on, and its ask is
-/// taken back when that goes off.
+/// publish); any other goes only while Keep in sync is on. Turning that off
+/// takes the voyage's ask back whoever started its sync: nothing is written
+/// that the person may have meant to stop, and Sync now asks again.
 pub fn sync(slug: &str, force_summary: bool, by_hand: bool) -> Result<Value, String> {
     let _guard = SYNCING.lock().map_err(|_| "a sync broke; restart the app".to_string())?;
     let r = sync_run(slug, force_summary, by_hand);

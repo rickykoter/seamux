@@ -350,12 +350,14 @@ export class VoyagesView {
     else this.meet = false;
     if (!this.shown) return;
     if (s.state === "waiting" && s.slug === this.slug && !this.editing()) this.meet = true;
-    if (this.shownV && !this.editing()) {
+    // The card stands beside an open form, so it is redrawn there too: only a
+    // field in this column (a reply being written) holds it back.
+    if (this.shownV && !(this.editing() && this.side.contains(document.activeElement))) {
       const had = this.focusKey();
       this.drawRail();
       this.drawSide(this.shownV);
       this.refocus(had);
-      this.meetCard();
+      if (!this.editing()) this.meetCard();
     }
     // A sync ended: when it landed, or why not, is on the voyage.
     if (was.state === "running" || was.state === "waiting") void this.read(true);
@@ -378,11 +380,10 @@ export class VoyagesView {
     this.side.querySelector(".vy-export")?.scrollIntoView({ block: "nearest" });
   }
 
-  /** The person's answer to the card. */
-  private async answer(allow: boolean): Promise<void> {
+  /** The person's answer to the ask `id`, the one their card showed. */
+  private async answer(id: string, allow: boolean): Promise<void> {
     if (this.answering || this.session.state !== "waiting") return;
     this.answering = true;
-    const { id } = this.session;
     try {
       const s = await invoke<SyncSession>("voyage_session_answer", { id, allow });
       say(allow ? "Approved: syncing" : "Not now: pages wait until you press Sync now");
@@ -1091,12 +1092,12 @@ export class VoyagesView {
     if (c.quote) box.append(words);
     box.append(h("p", "vy-quiet", c.after));
     const bar = h("div", "vy-form-bar");
-    const yes = btn("vy-btn vy-pri", "Approve", () => void this.answer(true));
+    const yes = btn("vy-btn vy-pri", "Approve", () => void this.answer(id, true));
     yes.dataset.fk = "k:yes";
     const wait = this.askedAt + SETTLE - performance.now();
     yes.disabled = wait > 0;
     if (wait > 0) window.setTimeout(() => (yes.disabled = false), wait);
-    const no = btn("vy-btn", "Not now", () => void this.answer(false), "hold syncs until you press Sync now");
+    const no = btn("vy-btn", "Not now", () => void this.answer(id, false), "hold syncs until you press Sync now");
     no.dataset.fk = "k:no";
     no.setAttribute("aria-describedby", lead.id);
     bar.append(yes, no);
@@ -1105,7 +1106,7 @@ export class VoyagesView {
       if (e.key !== "Escape") return;
       e.preventDefault();
       e.stopPropagation();
-      void this.answer(false);
+      void this.answer(id, false);
     });
     return box;
   }
@@ -1154,7 +1155,7 @@ export class VoyagesView {
       // This answers once the page lands; its rows follow in a sync (setSession).
       const r = await invoke<{ url: string }>("voyage_publish", { slug, key });
       const open = { label: "Open", run: () => void invoke("open_url", { url: r.url }).catch((e) => say(String(e), undefined, true)) };
-      say("Published to claude.ai; its rows follow", open);
+      say(this.session.state === "resting" ? "Published to claude.ai; its rows wait for Sync now" : "Published to claude.ai; its rows follow", open);
     } catch (e) {
       this.exportErr = { slug, text: String(e) };
       say(sentence(String(e)), undefined, true);
