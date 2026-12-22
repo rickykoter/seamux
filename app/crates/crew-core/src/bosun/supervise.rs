@@ -24,6 +24,38 @@ const SETTLE_MS: u64 = 1500;
 /// again anyway.
 const SENT_WAIT: Duration = Duration::from_secs(30);
 
+/// How long a permission or question card may wait in a turn nobody started
+/// (a report, a queued question, a loop) before the supervisor declines it.
+/// One left waiting once held the Bosun, and every report behind it, for days.
+pub const UNATTENDED_MS: u64 = 10 * 60 * 1000;
+/// What Claude is told then.
+const DECLINED: &str = "Nobody is here to answer this: it was declined after 10 minutes. Go on without it, and say in your answer what you could not check.";
+/// How often a busy chat's relay is asked whether a card waits.
+const CARDS_EVERY: Duration = Duration::from_secs(30);
+
+/// The cards in a relay's hello to decline: waiting `limit_ms` or longer, in
+/// a turn the supervisor itself sent (its sender is "bosun", as
+/// `deliver_line` says). A turn a person started or steered is theirs to
+/// answer, however long it waits, and so is one from a relay too old to say.
+pub fn unattended(hello: &serde_json::Value, limit_ms: u64) -> Vec<String> {
+    if hello["turn_sender"]["name"].as_str() != Some("bosun") {
+        return Vec::new();
+    }
+    let waited = |id: &str| hello["waited_ms"][id].as_u64();
+    let cards = hello["pending"].as_array().map(Vec::as_slice).unwrap_or_default();
+    cards.iter().filter_map(|c| c["request_id"].as_str()).filter(|id| waited(id).is_some_and(|w| w >= limit_ms)).map(str::to_string).collect()
+}
+
+/// Decline what `unattended` names in the chat at `sock`.
+fn decline_unattended(sock: &Path) {
+    let Ok(mut c) = crate::deliver::Conn::open(sock, "bosun") else { return };
+    for id in unattended(&c.hello, UNATTENDED_MS) {
+        let deny = serde_json::json!({"behavior": "deny", "message": DECLINED});
+        // Answered just now by someone else: nothing to do.
+        let _ = c.call("answer", serde_json::json!({"op": "answer", "request_id": id, "response": deny, "by": "bosun"}));
+    }
+}
+
 /// What the supervisor does on a tick.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
@@ -174,10 +206,17 @@ fn tick_loop(pane: String, dir: std::path::PathBuf, running: Arc<AtomicBool>) {
     // An item typed and not yet started on: it stays queued until the pane
     // leaves idle, so a prompt Claude never ran is typed again.
     let mut pending: Option<(super::queue::Item, Instant)> = None;
+    let mut cards = Instant::now();
     while running.load(Ordering::SeqCst) {
         thread::sleep(TICK);
         let p = crate::status::read(&files, &pane);
         let is_idle = idle(p.as_ref(), now_ms());
+        if !is_idle && cards.elapsed() >= CARDS_EVERY {
+            cards = Instant::now();
+            if let Some(sock) = crate::deliver::chat_socket_in(&files, &pane) {
+                decline_unattended(&sock);
+            }
+        }
         if let Some((item, at)) = &pending {
             if !is_idle {
                 super::queue::done(item);

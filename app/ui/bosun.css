@@ -269,7 +269,41 @@
   100% { opacity: 0.45; transform: scale(0.8); }
 }
 .bosun-hint { flex: none; font-size: var(--fs-1); color: var(--muted); }
-.bosun-host { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; background: var(--term); }
+/* The host (terminal or chat, with the reading pane over it), then the side
+   column its links open in (bosun_side.ts). Capped here, not in the kept
+   size, so the Bosun is never squeezed out. */
+.bosun-row { flex: 1; min-height: 0; display: flex; }
+.bosun-side-grip { flex: none; width: 7px; margin: 0 -3px; z-index: 3; }
+.bosun-side-grip[hidden], .bosun-side[hidden] { display: none; }
+.bosun-side {
+  flex: none; width: var(--bosun-side-w, 520px); max-width: 60%; min-width: 0; display: flex; flex-direction: column;
+  box-sizing: border-box; border-left: 1px solid var(--line); background: var(--bg);
+}
+.bosun-side-bar { flex: none; display: flex; align-items: center; gap: 4px; padding: 3px 6px; border-bottom: 1px solid var(--line); background: var(--strip); }
+.bosun-side-tabs { flex: 1; min-width: 0; display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none; }
+.bosun-side-tab { flex: 0 1 auto; min-width: 72px; max-width: 220px; display: flex; align-items: center; border-radius: var(--r-ctl); color: var(--muted); }
+.bosun-side-tab.on { background: var(--on); color: var(--fg); }
+.bosun-side-name {
+  flex: 1; min-width: 0; min-height: 26px; padding: 0 2px 0 8px; border: 0; background: none; color: inherit; font: inherit; font-size: var(--fs-2);
+  text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer;
+}
+.bosun-side-btn {
+  flex: none; display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: var(--r-ctl); background: none;
+  color: var(--muted); cursor: pointer;
+}
+.bosun-side-btn[hidden] { display: none; }
+.bosun-side-btn:hover { background: var(--on); color: var(--fg); }
+.bosun-side-btn:focus-visible, .bosun-side-name:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.bosun-side-btn svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
+.bosun-side-stack { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.bosun-side-stack iframe { flex: 1; min-height: 0; border: 0; background: var(--bg); transition: opacity 0.12s; }
+.bosun-side-stack iframe.coming { opacity: 0; }
+.bosun-side-stack .note { padding: 12px; color: var(--muted); font-size: var(--fs-2); }
+:root[data-density="touch"] .bosun-side-btn { width: var(--tap); height: var(--tap); }
+:root[data-density="touch"] .bosun-side-name { min-height: var(--tap); }
+:root[data-density="touch"] .bosun-side-grip { width: 16px; margin: 0 -8px; }
+@media (prefers-reduced-motion: reduce) { .bosun-side-stack iframe { transition: none; } }
+.bosun-host { flex: 1; min-width: 0; min-height: 0; position: relative; display: flex; flex-direction: column; background: var(--term); }
 .bosun-host > .term-slot { flex: 1; min-height: 0; }
 .bosun-host > .term-slot[hidden] { display: none; }
 .bosun-note { margin: 14vh auto 0; max-width: 440px; text-align: center; color: var(--muted); padding: 0 16px; line-height: 1.5; }

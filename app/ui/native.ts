@@ -1616,6 +1616,13 @@ export class TermSlot {
     else if (this.mode === "chat") this.chatView?.focus();
   }
 
+  /** Put `text` in the shown chat's composer; false when no chat shows. */
+  draft(text: string): boolean {
+    if (this.mode !== "chat" || !this.chatView) return false;
+    this.chatView.draft(text);
+    return true;
+  }
+
   private use(mode: "plain" | "native"): void {
     if (this.mode === "chat") {
       this.leaveDrawer();

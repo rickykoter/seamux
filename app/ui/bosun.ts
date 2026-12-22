@@ -3,6 +3,9 @@ import { listen } from "@tauri-apps/api/event";
 import { onShown } from "./seen";
 import { TermSlot } from "./native";
 import { follow, openFile } from "./panelinks";
+import { BosunSide } from "./bosun_side";
+import { setAside } from "./sheet";
+import { say } from "./tuck";
 import {
   ago, askAgain, card as toCard, chipTitle, daysToLoad, dayLabel, dropAct, filterRail, freshIds, hits, kindLabel, landed, matchedWhere, mdBlocks, mdInline, detailRepeatsLine, mood, newerAnswers, olderDays,
   clock, needsCount, outboxBad, outboxError, outboxItems, pendingNote, rail, reportExtra, sourceRow, sourceTarget, statusLabel, tilde,
@@ -139,6 +142,10 @@ export class BosunView {
   private dim = el("div", "bosun-dim");
   private whistles: SVGSVGElement[] = [];
   private note = el("div", "bosun-note");
+  /** The pages its links open, beside the terminal or chat. */
+  private side = new BosunSide(() => this.term.focus());
+  /** The chat pane the notifier was last told is on screen. */
+  private looked = "";
 
   private status: Status | null = null;
   /** The view switches, one per header, and whether a switch is under way. */
@@ -288,6 +295,8 @@ export class BosunView {
       "keydown",
       (e) => {
         if (e.key === "Escape" && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
+          // In the side column, Esc closes that (bosun_side.ts), not the Bosun.
+          if (this.side.el.contains(e.target as Node)) return;
           e.preventDefault();
           e.stopPropagation();
           this.setDrop(false);
@@ -310,6 +319,15 @@ export class BosunView {
     });
 
     this.term.onTrouble = () => this.draw();
+    this.term.onNote = (m) => say(m);
+    this.term.onHandover = (command) => this.handover(command);
+    // The side column shares a row with whichever host the terminal is in.
+    for (const host of [this.tabHost, this.dropHost]) {
+      const row = el("div", "bosun-row");
+      host.replaceWith(row);
+      row.append(host);
+    }
+    setAside(() => (this.visible() ? this.side : null));
   }
 
   private mark(): SVGSVGElement {
@@ -338,12 +356,26 @@ export class BosunView {
       this.live.textContent = `The Bosun ${this.status.live ? "restarts" : "will start"} as a ${v.to}.`;
     } catch (e) {
       this.live.textContent = String(e);
+      say(`The Bosun could not switch: ${String(e)}`, undefined, true);
     } finally {
       this.switching = false;
       this.draw();
       // The restart lands over the next seconds: look again soon.
       window.setTimeout(() => this.tick(), 1500);
     }
+  }
+
+  /** The chat asks for a terminal: its share chip's Switch to terminal, or a
+   *  slash command only a terminal runs. The command goes back in the
+   *  composer, and the view changes only when the person says so. */
+  private handover(command?: string): void {
+    const v = viewSwitch(this.status, this.switching);
+    if (command) {
+      this.term.draft(command);
+      const go = v.off ? undefined : { label: "Switch to terminal", run: () => void this.switchView() };
+      say(`${command.split(/\s/)[0]} runs only in a terminal. Switch the Bosun to one, then type it there.`, go);
+    } else if (v.off) say(v.off);
+    else void this.switchView();
   }
 
   private stateEl(): HTMLElement {
@@ -432,6 +464,25 @@ export class BosunView {
     const host = this.dropOpen ? this.dropHost : this.tabHost;
     if (this.term.el.parentElement !== host) host.prepend(this.term.el);
     if (this.note.parentElement !== host) host.insertBefore(this.note, this.term.el.nextSibling);
+    this.side.moveTo(host.parentElement!);
+    this.tellLooking();
+  }
+
+  /** The notifier stays quiet about the Bosun while its chat is on screen
+   *  (a terminal says so itself, on focus: native.ts). */
+  private tellLooking(): void {
+    const s = this.status;
+    const pane = this.visible() && s?.live && s.view === "chat" ? s.pane ?? "" : "";
+    if (pane === this.looked) return;
+    this.looked = pane;
+    void invoke("notify_looking", { pane: pane || null }).catch(() => {});
+  }
+
+  /** The Bosun waits on the person: its card or prompt in view, not an
+   *  answer over it (a needs-you banner's click). */
+  showPrompt(): void {
+    this.closeReader(false);
+    this.focusMain();
   }
 
   private visible(): boolean {
@@ -610,6 +661,7 @@ export class BosunView {
     }
     if (m === "trill") window.setTimeout(() => this.draw(), TRILL_MS + 20);
     this.tabDot(state);
+    this.tellLooking();
 
     // The terminal, or why there is none.
     if (s && s.tmux && s.live && s.pane) {
