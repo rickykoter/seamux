@@ -371,6 +371,8 @@ td.del mark { background: var(--del-mark); color: inherit; border-radius: 2px; }
   #layout { display: none; }
   #file-head, tr.hunk td { padding-left: 16px; padding-right: 16px; }
   table.diff col.ln { width: 38px; }
+  /* Findings in this file: room for their dots beside the number. */
+  table.diff.marks col.ln { width: 46px; }
   table.diff td.ln { padding: 1px 4px 0 0; }
   table.diff td.code { --hang: calc(1em + min(var(--in), 8ch) + 2ch); padding-right: 6px; }
 }

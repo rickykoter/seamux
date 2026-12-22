@@ -53,6 +53,15 @@ export function detent(raw: number, at: number, hold: number): number {
   return at + Math.sign(d) * 2 * (far - hold);
 }
 
+/** The pointer place that shows the handle at `shown`: detent, backwards. A
+ *  drag that begins beside the detent starts from here, so it never jumps. */
+export function undetent(shown: number, at: number, hold: number): number {
+  const d = shown - at;
+  const far = Math.abs(d);
+  if (far === 0 || far >= 2 * hold) return shown;
+  return at + Math.sign(d) * (hold + far / 2);
+}
+
 const KEY = (zone: string) => `seamux.split.${zone}`;
 const SNAP_KEY = (zone: string) => `${KEY(zone)}.snapped`;
 
@@ -92,6 +101,11 @@ export function splitter(handle: HTMLElement, s: Split): { value: () => number }
   const pulled = (raw: number) => {
     const p = snapAt();
     return p ? detent(raw, p.at, p.hold) : raw;
+  };
+  /** Where a drag or a stroke begins, in the pointer's terms. */
+  const grasp = () => {
+    const p = snapAt();
+    return p ? undetent(from(), p.at, p.hold) : from();
   };
   /** What a move starts from: the size on screen, or the kept one. */
   const from = () => {
@@ -138,7 +152,7 @@ export function splitter(handle: HTMLElement, s: Split): { value: () => number }
     // By the pointer's travel from where it took hold, so grabbing never jumps.
     const at = (m: PointerEvent) => (s.axis === "x" ? m.clientX : m.clientY);
     // Start from what is on screen: a CSS cap (85vh, 60%) may hold it below the kept value.
-    const start = from();
+    const start = grasp();
     const from0 = s.from(at(e));
     const move = (m: PointerEvent) => set(pulled(start + s.from(at(m)) - from0), false);
     const done = () => {
@@ -173,7 +187,7 @@ export function splitter(handle: HTMLElement, s: Split): { value: () => number }
       if (s.axis === "y" && document.documentElement.dataset.density !== "touch") return;
       e.preventDefault();
       // The first event of a stroke starts from what is on screen, as a drag does.
-      if (!stroke) raw = from();
+      if (!stroke) raw = grasp();
       stroke = true;
       const r = handle.getBoundingClientRect();
       const at = s.axis === "x" ? r.left + r.width / 2 : r.top + r.height / 2;

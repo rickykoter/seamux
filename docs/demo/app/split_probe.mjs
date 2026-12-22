@@ -46,7 +46,12 @@ try {
   check(w[4] > FIT + 1 && w[4] < FIT + 33, `pulled past, it lets go behind the pointer (${w[4] - FIT} of 33)`);
   check(near(w[5], FIT + 60), `and has caught up (${w[5] - FIT} of 60)`);
 
-  await drag([-60]);
+  // Left just beside the snap, the next grab moves as little as the pointer does.
+  await drag([-60, -30]);
+  const by = await width();
+  const [nudged] = await drag([1]);
+  check(by > FIT + 5 && Math.abs(nudged - by) < 4, `grabbed beside the snap, it does not jump (${by} to ${nudged})`);
+  await drag([-70, -30]);
   check(near(await width(), FIT), "it catches from the wide side too");
   const c = await column();
   await drag([120]);

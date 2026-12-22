@@ -253,6 +253,8 @@
   $("side-toggle").addEventListener("click", () => openSide(!$("side").classList.contains("open")));
   $("side-prev").addEventListener("click", () => step(-1));
   $("side-next").addEventListener("click", () => step(1));
+  // Crossing 760px folds the list or brings it back, and its Overview row with it.
+  window.matchMedia("(max-width: 760px)").addEventListener("change", () => postState());
   // By a click in the list alone: a redraw or a poll never folds it.
   $("tree").addEventListener("click", e => { if (e.target.closest(".row.file, .ov-row")) openSide(false); });
 
@@ -1390,7 +1392,7 @@
   }
 
   function unified(drawn, anch) {
-    const t = el("table", { class: "diff unified" },
+    const t = el("table", { class: "diff unified" + (gutter.size ? " marks" : "") },
       el("colgroup", null, el("col", { class: "ln" }), el("col", { class: "ln" }), el("col")));
     const used = new Set();
     for (const h of drawn.hunks) {

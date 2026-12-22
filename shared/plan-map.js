@@ -226,11 +226,11 @@
     panel.setAttribute("aria-live", "polite");
     body.appendChild(canvas);
     // Narrower than the svg's 640px, the map scrolls sideways: start on the
-    // middle lane, the plan's own files, not on what uses them. Once, when the
-    // canvas first has a width (a folded section has none).
+    // middle lane, the plan's own files, not on what uses them. Once, when it
+    // first has something to scroll (a folded section has no width at all).
     if (root.ResizeObserver) {
       var mid = new root.ResizeObserver(function () {
-        if (!canvas.clientWidth || !canvas.firstChild) return;
+        if (!canvas.clientWidth || canvas.scrollWidth <= canvas.clientWidth) return;
         canvas.scrollLeft = (canvas.scrollWidth - canvas.clientWidth) / 2;
         mid.disconnect();
       });
