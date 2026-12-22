@@ -616,6 +616,36 @@ const VOYAGE_SCENARIOS = {
 // back, and a feed brings its rows in at each read.
 let voyNext = 1;
 const voyages = new Map();
+// The sync session (voyage_session.rs): asks before its first write, then
+// writes without asking until the page reloads, as the app's does until it
+// restarts. Not now rests it until Sync now.
+const voySession = { state: "off", slug: "", title: "", url: "", rows: 0, text: "", id: "" };
+let voyApproved = false;
+const voyQueue = [];
+function voyTell(more) {
+  Object.assign(voySession, more);
+  void emit("voyage:session", { ...voySession });
+}
+/** One sync: {waiting: true} once it asks, else what it wrote. */
+async function voyPageSync(v) {
+  const rows = v.items.filter((i) => !i.removed_at).length + 1;
+  voyTell({ state: "running", slug: v.slug, title: v.title, url: v.hub_url, rows, text: "", id: "" });
+  if (voyApproved) return voyWrite(v);
+  await new Promise((r) => setTimeout(r, 900));
+  voyTell({ state: "waiting", id: `demo-${Date.now()}`,
+    text: "Claude wants to edit this artifact's data. Approving covers data edits this session to artifacts that aren't public or known to reach people outside your organization." });
+  return { waiting: true };
+}
+async function voyWrite(v) {
+  await new Promise((r) => setTimeout(r, 1200));
+  const first = !v.synced_at;
+  v.synced_at = iso(Date.now());
+  v.sync_error = "";
+  voyTell({ state: "ready" });
+  const next = voyQueue.shift();
+  if (next && voyages.get(next)) void voyPageSync(voyages.get(next));
+  return { written: first ? voySession.rows : 0, deleted: 0, summary: false, failed: [] };
+}
 // Threads pulled from each voyage's page, by slug.
 const voyThreads = new Map();
 const voyKey = (r) => `${r.ws}|${r.kind}|${r.locator || r.url}`;
@@ -3320,10 +3350,11 @@ const handlers = {
     const key = `${slug}:${Object.entries(rows).map(([k, n]) => `${k}${n}`).join(",")}`;
     return { title: v.title, url: v.hub_url, rows, key, keep: !!v.keep_sync };
   },
-  // voyage_publish: a background claude -p publishes the page, then a sync
-  // writes its rows; answers once both are done.
+  // voyage_publish: a background claude -p publishes the page and answers;
+  // its rows follow in a sync, which may wait for the person.
   voyage_publish: async ({ slug, key }) => {
     const v = voyNeed(slug);
+    if (voySession.state === "waiting") throw "a sync is waiting for your OK; answer it, then publish";
     if (key !== handlers.voyage_publish_preview({ slug }).key) throw "the voyage changed since you looked; press Publish again to see what would be sent";
     await new Promise((r) => setTimeout(r, 2500));
     const first = !v.hub_url;
@@ -3331,18 +3362,34 @@ const handlers = {
     v.exported_at = iso(Date.now());
     // A first publish as a living page keeps itself in sync (voyage_app.rs).
     if (first) v.keep_sync = true;
-    v.synced_at = iso(Date.now());
-    v.sync_error = "";
-    return { url: v.hub_url, synced: true, error: null };
+    if (voySession.state !== "resting") void voyPageSync(v);
+    return { url: v.hub_url };
   },
-  // voyage_sync_now: what changed goes to the page; the demo has nothing new.
+  // voyage_sync_now: the first sync since the page loaded asks (the card);
+  // an approved session writes with no ask.
   voyage_sync_now: async ({ slug }) => {
     const v = voyNeed(slug);
     if (!v.hub_url) throw "this voyage has no page on claude.ai yet: publish it first";
-    await new Promise((r) => setTimeout(r, 1200));
-    v.synced_at = iso(Date.now());
-    v.sync_error = "";
-    return { written: 0, deleted: 0, summary: false, failed: [] };
+    if (voySession.state === "waiting") {
+      if (voySession.slug !== slug && !voyQueue.includes(slug)) voyQueue.push(slug);
+      return { waiting: true };
+    }
+    if (voySession.state === "running") return { waiting: false, queued: true };
+    return voyPageSync(v);
+  },
+  voyage_session_state: () => ({ ...voySession }),
+  voyage_session_answer: ({ id, allow }) => {
+    if (voySession.state !== "waiting" || voySession.id !== id) throw "that ask is over; the page shows a new one if it still needs you";
+    const v = voyNeed(voySession.slug);
+    if (!allow) {
+      voyQueue.length = 0;
+      voyTell({ state: "resting", text: "", id: "" });
+    } else {
+      voyApproved = true;
+      voyTell({ state: "running", text: "", id: "" });
+      void voyWrite(v);
+    }
+    return { ...voySession };
   },
   // newws_app.rs workspace_rename: the demo keeps no workspace titles, so
   // it answers the clean name as the app does and changes nothing.
@@ -3354,6 +3401,8 @@ const handlers = {
   voyage_keep_sync: ({ slug, on }) => {
     const v = voyNeed(slug);
     v.keep_sync = !!on;
+    // Off takes a waiting ask back, with no rest.
+    if (!on && voySession.state === "waiting" && voySession.slug === slug) voyTell({ state: "ready", text: "", id: "" });
     return { slug: v.slug, title: v.title, keep_sync: v.keep_sync };
   },
   // Comments on the hub page (voyage_app.rs voyage_pull, through a guarded

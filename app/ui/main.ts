@@ -20,6 +20,7 @@ import { DoctorView } from "./doctor";
 import "./doctor.css";
 import { BosunView } from "./bosun";
 import { VoyagesView } from "./voyages";
+import { tabNote, type SyncSession } from "./voyages_model";
 import "./voyages.css";
 import "./bosun.css";
 import { Palette } from "./palette";
@@ -182,6 +183,23 @@ void listen<{ review: string; item: string }>("notify:review", (e) => {
 void listen<{ entry: string }>("notify:bosun", (e) => {
   tabs.select("bosun");
   void bosunView.openEntry(e.payload.entry);
+});
+
+// The sync session (voyage_app.rs) moved: a sync that waits for the person
+// opens its card on its voyage and puts a dot on the tab. The event says
+// only that it moved; the state is read, so two events never cross.
+const syncSession = async () => {
+  const s = await invoke<SyncSession>("voyage_session_state").catch(() => null);
+  if (!s) return;
+  voyagesView.setSession(s);
+  tabs.mark("voyages", tabNote(s));
+};
+void listen("voyage:session", () => void syncSession()).then(syncSession);
+
+// A click on its banner lands on that voyage's card.
+void listen<{ slug: string }>("notify:voyage", (e) => {
+  voyagesView.openAsk(e.payload.slug);
+  tabs.select("voyages");
 });
 
 // Ask the Bosun from Radar or Lookout (bosun_ask.ts) queued a question: the

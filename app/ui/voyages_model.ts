@@ -314,7 +314,7 @@ export function publishAsk(p: PublishPreview): { lead: string; going: string; st
   const parts = ROW_NAMES.filter(([k]) => p.rows[k]).map(([k, one, many]) => n(p.rows[k], one, many));
   const going = parts.length ? `Going: ${parts.join(", ")}, and the voyage's title and summary.` : "Going: the voyage's title and summary; it has no rows yet.";
   const stays = "Staying here: screenshots, recordings and scenario text. A plan's proof is a link to its PR.";
-  const after = "Only you can see it on claude.ai until you share it there. Claude publishes in the background, then writes the rows; it can take a few minutes. Keep in sync turns on, so the page follows the voyage.";
+  const after = "Only you can see it on claude.ai until you share it there. Claude publishes in the background, then writes the rows; it can take a few minutes. The first write since the app started waits for your OK here. Keep in sync turns on, so the page follows the voyage.";
   return { lead, going, stays, after };
 }
 
@@ -333,10 +333,48 @@ export function keepLine(on: boolean): string {
     : "Off: the page changes only when you press Sync now.";
 }
 
-/** What a sync says when it is done (voyage_sync_now's answer). */
-export function syncedSaid(r: { written: number; deleted: number; error?: string | null }): string {
+/** The one claude session that writes every voyage's page, as voyage_session_state
+ *  and the voyage:session event say it (seamux_app::voyage_session). Waiting: it
+ *  asks the person, `text` in Claude Code's own words, `id` what an answer names.
+ *  Resting: they said Not now, and nothing syncs until Sync now. */
+export type SyncSession = {
+  state: "off" | "running" | "waiting" | "resting" | "ready";
+  slug: string; title: string; url: string; rows: number; text: string; id: string;
+};
+export const SESSION_OFF: SyncSession = { state: "off", slug: "", title: "", url: "", rows: 0, text: "", id: "" };
+
+/** The Approve card for voyage `slug`: null unless its own sync asks. */
+export function approveCard(s: SyncSession, slug: string): { head: string; lead: string; quote: string; after: string } | null {
+  if (s.state !== "waiting" || s.slug !== slug) return null;
+  return {
+    head: "Let Claude write to this page?",
+    lead: `${s.rows} ${s.rows === 1 ? "change is" : "changes are"} ready for ${s.title}'s page, ${s.url}.`,
+    quote: s.text,
+    after: "One OK covers every voyage's syncs until the app restarts. Not now stops them until you press Sync now.",
+  };
+}
+
+/** What the session means for voyage `slug`'s box, "" when nothing: another
+ *  voyage's sync asks (this one's waits behind it), a rest, or its own sync. */
+export function sessionLine(s: SyncSession, slug: string): string {
+  if (s.state === "waiting") return s.slug === slug ? "Waiting for your OK." : `Syncs wait: ${s.title}'s page needs your OK first.`;
+  if (s.state === "resting") return "This page waits on you: you said Not now. Sync now asks again.";
+  if (s.state === "running" && s.slug === slug) return "Syncing: Claude writes what changed.";
+  return "";
+}
+
+/** The Voyages tab's dot, in words; "" for none. */
+export function tabNote(s: SyncSession): string {
+  return s.state === "waiting" ? "a page waits for your OK" : "";
+}
+
+/** What a sync says when it is done, or why it isn't yet (voyage_sync_now's answer). */
+export function syncedSaid(r: { written?: number; deleted?: number; error?: string | null; waiting?: boolean; queued?: boolean; held?: boolean }): string {
+  if (r.waiting) return "The sync needs your OK first";
+  if (r.queued) return "Already syncing";
+  if (r.held) return "Not synced: you said Not now";
   if (r.error) return `Synced in part: ${r.error}`;
-  const n = r.written + r.deleted;
+  const n = (r.written ?? 0) + (r.deleted ?? 0);
   if (!n) return "The page was up to date";
   return `Synced ${n} ${n === 1 ? "change" : "changes"} to the page`;
 }

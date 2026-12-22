@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { say } from "./tuck";
 import {
   ago, addSaid, recent, addsLine, descLine, failingLine, fedCounts, feedLabel, itemMeta, KIND_WORD, mediaLine, pick, pills,
-  sections, verdictLine, findVoyage, publishAsk, livingLine, keepLine, syncedSaid, feedLine, blockedNote, pullLine, wantsPull, pulledSaid, replyBlocked, threadTags, type PublishPreview, type Thread, type Item, type Listed, type SectionId, type Shown,
+  sections, verdictLine, findVoyage, publishAsk, livingLine, keepLine, syncedSaid, approveCard, sessionLine, SESSION_OFF, type SyncSession, feedLine, blockedNote, pullLine, wantsPull, pulledSaid, replyBlocked, threadTags, type PublishPreview, type Thread, type Item, type Listed, type SectionId, type Shown,
 } from "./voyages_model";
 
 // The Voyages tab (⌘2): named groups of what sessions made, across sessions
@@ -13,6 +13,9 @@ import {
 // An item opens the way its Wake row does (wake_open), in the Dock.
 
 const SVG = "http://www.w3.org/2000/svg";
+/** How long a new Approve card keeps Approve off: it can open under a pointer
+ *  that just pressed something else, and a second click must not approve. */
+const SETTLE = 500;
 /** How often the open voyage is read while the tab shows: its feeds bring new rows in. */
 const EVERY = 15_000;
 
@@ -279,6 +282,14 @@ export class VoyagesView {
   private previewing = false;
   /** The slug a Sync now runs for, "" when none. */
   private syncing = "";
+  /** The sync session, as last told (setSession). */
+  private session: SyncSession = SESSION_OFF;
+  /** The next draw with the Approve card on it gives the card focus. */
+  private meet = false;
+  /** When the ask on the card came. */
+  private askedAt = 0;
+  /** An answer to the card is on its way. */
+  private answering = false;
   /** The last pull's failure, kept in Came back until the next pull. */
   private pullErr: { slug: string; text: string } | null = null;
   /** The open voyage's threads from its page, as last read. */
@@ -320,8 +331,65 @@ export class VoyagesView {
     this.shown = on;
     if (!on) return;
     if (!this.list.length && !this.failed) this.drawLoading();
+    this.meet = this.session.state === "waiting" && this.session.slug === this.slug;
     void this.read();
     this.timer = window.setInterval(() => void this.read(true), EVERY);
+  }
+
+  /** main.ts: the sync session moved. A new ask on the voyage in view opens
+   *  its card, with focus on Not now unless someone is typing. */
+  setSession(s: SyncSession): void {
+    const was = this.session;
+    this.session = s;
+    if (s.state === was.state && s.id === was.id && s.slug === was.slug) return;
+    if (s.state === "waiting") this.askedAt = performance.now();
+    if (!this.shown) return;
+    if (s.state === "waiting" && s.slug === this.slug && !this.editing()) this.meet = true;
+    if (this.shownV && !this.editing()) {
+      const had = this.focusKey();
+      this.drawRail();
+      this.drawSide(this.shownV);
+      this.refocus(had);
+      this.meetCard();
+    }
+    // A sync ended: when it landed, or why not, is on the voyage.
+    if (was.state === "running" || was.state === "waiting") void this.read(true);
+  }
+
+  /** main.ts: open the voyage whose page waits, at its card (its banner). */
+  openAsk(slug: string): void {
+    this.meet = true;
+    if (slug !== this.slug) this.open(slug);
+    else void this.read();
+  }
+
+  /** Focus the card's Not now, once for each time it opens. */
+  private meetCard(): void {
+    if (!this.meet) return;
+    const no = this.side.querySelector<HTMLElement>('[data-fk="k:no"]');
+    if (!no) return;
+    this.meet = false;
+    no.focus({ preventScroll: true });
+    this.side.querySelector(".vy-export")?.scrollIntoView({ block: "nearest" });
+  }
+
+  /** The person's answer to the card. */
+  private async answer(allow: boolean): Promise<void> {
+    if (this.answering || this.session.state !== "waiting") return;
+    this.answering = true;
+    const { id } = this.session;
+    try {
+      const s = await invoke<SyncSession>("voyage_session_answer", { id, allow });
+      say(allow ? "Approved: syncing" : "Not now: pages wait until you press Sync now");
+      this.setSession(s);
+    } catch (e) {
+      say(sentence(String(e)), undefined, true);
+      this.setSession(await invoke<SyncSession>("voyage_session_state").catch(() => this.session));
+    } finally {
+      this.answering = false;
+      // The card is gone: on to what the person can do next.
+      if (this.shown && this.session.state !== "waiting") this.refocus(allow ? "x:open" : "x:sync");
+    }
   }
 
   /** Read the list and the open voyage, then draw. */
@@ -402,10 +470,12 @@ export class VoyagesView {
     if (key) this.root.querySelector<HTMLElement>(`[data-fk="${CSS.escape(key)}"]`)?.focus();
   }
 
+  /** Whether someone is typing or choosing in a field; the Keep in sync
+   *  switch is no field, and keeps its focus across a redraw. */
   private editing(): boolean {
     if (this.main.querySelector("form.vy-form")) return true;
     const a = document.activeElement;
-    return !!a && (a instanceof HTMLTextAreaElement || a instanceof HTMLInputElement || a instanceof HTMLSelectElement)
+    return !!a && (a instanceof HTMLTextAreaElement || (a instanceof HTMLInputElement && a.type !== "checkbox") || a instanceof HTMLSelectElement)
       && (this.main.contains(a) || this.side.contains(a));
   }
 
@@ -427,6 +497,7 @@ export class VoyagesView {
     this.drawMain(this.shownV);
     this.drawSide(this.shownV);
     this.refocus(had);
+    this.meetCard();
   }
 
   private drawRail(): void {
@@ -444,6 +515,10 @@ export class VoyagesView {
       const n = h("small", "vy-v-n", String(v.items));
       n.title = `${v.items} item${v.items === 1 ? "" : "s"}${v.feeds ? `, ${v.feeds} feed${v.feeds === 1 ? "" : "s"}` : ""}`;
       b.append(icon("voyage"), name, n);
+      if (this.session.state === "waiting" && this.session.slug === v.slug) {
+        b.classList.add("asks");
+        b.append(h("span", "vy-sr", ", waits for your OK"));
+      }
       li.append(b);
       ul.append(li);
     }
@@ -856,7 +931,7 @@ export class VoyagesView {
       say(`Comments not read: ${String(e)}`, undefined, true);
     } finally {
       this.pulling = null;
-      await this.read();
+      await this.read(true);
     }
   }
 
@@ -896,8 +971,17 @@ export class VoyagesView {
   private livingBox(v: Shown): HTMLElement {
     const ex = h("section", "vy-box vy-export");
     ex.setAttribute("aria-label", "Living page");
-    const busy = this.sending === v.slug ? "Publishing: Claude sends the page, then writes its rows." : this.syncing === v.slug ? "Syncing: Claude writes what changed." : "";
-    ex.append(h("h3", "", "Living page"), h("p", "vy-quiet", busy || livingLine(v, Date.now())));
+    const card = this.approveBox(v.slug);
+    const said = v.hub_url || this.session.state === "waiting" ? sessionLine(this.session, v.slug) : "";
+    const busy = this.sending === v.slug ? "Publishing: Claude sends the page." : said || (this.syncing === v.slug ? "Syncing: Claude writes what changed." : "");
+    ex.append(h("h3", "", "Living page"));
+    if (card) ex.append(card);
+    ex.append(h("p", "vy-quiet", card ? livingLine(v, Date.now()) : busy || livingLine(v, Date.now())));
+    if (!card && this.session.state === "waiting") {
+      const go = btn("vy-btn", `See ${this.session.title}`, () => this.openAsk(this.session.slug), "open the voyage whose page waits for your OK");
+      go.dataset.fk = "k:go";
+      ex.append(go);
+    }
     // A publish's failure stays until the next try; a sync's stays on the voyage until one lands.
     if (this.exportErr?.slug === v.slug) ex.append(h("p", "vy-bad", sentence(this.exportErr.text)));
     else if (v.hub_url && v.sync_error) ex.append(h("p", "vy-bad", `Last sync failed: ${sentence(v.sync_error)}`));
@@ -905,9 +989,10 @@ export class VoyagesView {
       const row = h("div", "vy-form-bar");
       const o = btn("vy-btn", "Open the page", () => void invoke("open_url", { url: v.hub_url }).catch((e) => say(String(e), undefined, true)), v.hub_url);
       o.dataset.fk = "x:open";
-      const sync = btn("vy-btn", this.syncing === v.slug ? "Syncing…" : "Sync now", () => void this.syncNow(v.slug), "write what changed to the page now");
+      const running = this.syncing === v.slug || (this.session.state === "running" && this.session.slug === v.slug);
+      const sync = btn("vy-btn", running && !card ? "Syncing…" : "Sync now", () => void this.syncNow(v.slug), "write what changed to the page now");
       sync.dataset.fk = "x:sync";
-      sync.disabled = !!this.syncing || !!this.sending;
+      sync.disabled = !!this.syncing || !!this.sending || running || !!card;
       row.append(o, sync);
       ex.append(row);
       const keep = h("label", "vy-keep");
@@ -920,11 +1005,13 @@ export class VoyagesView {
       keep.append(box, h("span", "", "Keep in sync"));
       ex.append(keep, h("p", "vy-quiet vy-keep-note", keepLine(!!v.keep_sync)));
     }
-    const ask = this.ask?.slug === v.slug ? this.ask.p : null;
+    // A publish waits for the sync's answer: its ask gives way to the card.
+    const asking = this.session.state === "waiting";
+    const ask = this.ask?.slug === v.slug && !asking ? this.ask.p : null;
     if (!ask) {
       const b = btn("vy-btn", this.sending === v.slug ? "Publishing…" : this.previewing ? "Reading what goes…" : v.hub_url ? "Publish again…" : "Publish to claude.ai…", () => void this.askPublish(v.slug), "see what would be sent before anything leaves");
       b.dataset.fk = "x:ask";
-      b.disabled = !!this.sending || this.previewing || !!this.syncing;
+      b.disabled = !!this.sending || this.previewing || !!this.syncing || asking;
       ex.append(b);
       return ex;
     }
@@ -948,6 +1035,42 @@ export class VoyagesView {
     });
     ex.append(box);
     return ex;
+  }
+
+  /** The card a sync's ask opens at the top of the box, null when this
+   *  voyage has none. Only its Approve lets the write go: Not now has the
+   *  focus, and Escape is Not now. */
+  private approveBox(slug: string): HTMLElement | null {
+    const c = approveCard(this.session, slug);
+    if (!c) return null;
+    const box = h("div", "vy-ask vy-ok");
+    box.setAttribute("role", "group");
+    box.setAttribute("aria-label", c.head);
+    const words = h("figure", "vy-words");
+    words.append(h("figcaption", "", "Claude Code says"), h("blockquote", "", c.quote));
+    const lead = h("p", "", c.lead);
+    lead.id = "vy-ok-lead";
+    box.append(h("h4", "", c.head), lead);
+    if (c.quote) box.append(words);
+    box.append(h("p", "vy-quiet", c.after));
+    const bar = h("div", "vy-form-bar");
+    const yes = btn("vy-btn vy-pri", "Approve", () => void this.answer(true));
+    yes.dataset.fk = "k:yes";
+    const wait = this.askedAt + SETTLE - performance.now();
+    yes.disabled = wait > 0;
+    if (wait > 0) window.setTimeout(() => (yes.disabled = false), wait);
+    const no = btn("vy-btn", "Not now", () => void this.answer(false));
+    no.dataset.fk = "k:no";
+    no.setAttribute("aria-describedby", lead.id);
+    bar.append(yes, no);
+    box.append(bar);
+    box.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      void this.answer(false);
+    });
+    return box;
   }
 
   /** Read what a publish would send and ask about it; Cancel takes focus. */
@@ -991,17 +1114,17 @@ export class VoyagesView {
     if (this.shownV) this.drawSide(this.shownV);
     this.refocus("x:ask");
     try {
-      // Background claude -p runs publish, then sync; this answers once both are done.
-      const r = await invoke<{ url: string; synced: boolean; error?: string | null }>("voyage_publish", { slug, key });
+      // This answers once the page lands; its rows follow in a sync (setSession).
+      const r = await invoke<{ url: string }>("voyage_publish", { slug, key });
       const open = { label: "Open", run: () => void invoke("open_url", { url: r.url }).catch((e) => say(String(e), undefined, true)) };
-      if (r.synced) say("Published to claude.ai", open);
-      else say(`Published, but its rows did not sync: ${sentence(r.error || "")}`, open, true);
+      say("Published to claude.ai; its rows follow", open);
     } catch (e) {
       this.exportErr = { slug, text: String(e) };
       say(sentence(String(e)), undefined, true);
     } finally {
       this.sending = "";
-      await this.read();
+      // A finished publish never redraws under someone typing.
+      await this.read(true);
     }
   }
 
@@ -1012,14 +1135,15 @@ export class VoyagesView {
     this.exportErr = null;
     if (this.shownV) this.drawSide(this.shownV);
     try {
-      const r = await invoke<{ written: number; deleted: number; error?: string | null }>("voyage_sync_now", { slug });
+      const r = await invoke<Parameters<typeof syncedSaid>[0]>("voyage_sync_now", { slug });
       say(syncedSaid(r), undefined, !!r.error);
     } catch (e) {
       say(`Not synced: ${sentence(String(e))}`, undefined, true);
     } finally {
       this.syncing = "";
-      await this.read();
-      if (this.slug === slug) this.refocus("x:sync");
+      await this.read(true);
+      // The card keeps the focus it took.
+      if (this.slug === slug && !approveCard(this.session, slug)) this.refocus("x:sync");
     }
   }
 

@@ -176,6 +176,14 @@ fn session() -> &'static Session {
                 if let Some(app) = APP.get() {
                     use tauri::Emitter;
                     let _ = app.emit("voyage:session", state);
+                    // One banner a run of the app; the tab's dot says the rest.
+                    static TOLD: std::sync::Once = std::sync::Once::new();
+                    if state["state"] == "waiting" {
+                        TOLD.call_once(|| {
+                            let s = |k: &str| state[k].as_str().unwrap_or("");
+                            crate::notify_app::post_note(app, &crate::notify_app::voyage_note(s("slug"), s("title")));
+                        });
+                    }
                 }
             }),
         )

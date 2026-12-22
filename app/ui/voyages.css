@@ -118,6 +118,7 @@
 .vy-input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .vy-form-bar { display: flex; gap: 8px; margin-top: 4px; }
 .vy-pri { background: var(--role-primary, var(--card)); color: var(--role-on-primary, var(--fg)); border-color: transparent; font-weight: 600; }
+.vy-pri:hover:not(:disabled) { background: color-mix(in srgb, var(--role-primary, var(--card)) 86%, var(--fg)); }
 
 /* An item's remove button: muted at rest (still 3:1), red on hover. */
 .vy-rm {
@@ -158,6 +159,24 @@
 .vy-ask p { margin: 0 0 6px; }
 .vy-ask .vy-form-bar { flex-wrap: nowrap; }
 .vy-ask .vy-btn { white-space: nowrap; }
+
+/* The Approve card: a sync that waits for the person, on top of the box. */
+.vy-ok { border: 1px solid color-mix(in srgb, var(--ask) 55%, var(--line)); border-radius: var(--r-ctl); padding: 10px 12px; margin: 0 0 4px; background: color-mix(in srgb, var(--ask) 7%, transparent); }
+.vy-ok p { overflow-wrap: anywhere; }
+/* The card puts focus on Not now itself: show where it is, by mouse too. */
+.vy-ok .vy-btn:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+.vy-words { margin: 0 0 8px; padding-left: 10px; border-left: 2px solid var(--line2, var(--line)); }
+.vy-words figcaption { font-size: var(--fs-1); color: var(--muted); }
+.vy-words blockquote { margin: 2px 0 0; overflow-wrap: anywhere; }
+.vy-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* What waits for the person: a dot on the tab, and on the voyage in the rail. */
+.tab[data-tab="voyages"] { position: relative; }
+.tab[data-tab="voyages"].asks::after {
+  content: ""; position: absolute; top: 4px; right: 3px; width: 7px; height: 7px; border-radius: 50%; background: var(--ask);
+  box-shadow: 0 0 0 2px var(--strip), 0 0 0 3px var(--ask);
+}
+.vy-v.asks { position: relative; }
+.vy-v.asks::after { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--ask); }
 
 /* Came back: comments pulled from the page, as text. */
 .vy-back { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
