@@ -350,14 +350,14 @@ export class VoyagesView {
     else this.meet = false;
     if (!this.shown) return;
     if (s.state === "waiting" && s.slug === this.slug && !this.editing()) this.meet = true;
-    // The card stands beside an open form, so it is redrawn there too: only a
-    // field in this column (a reply being written) holds it back.
-    if (this.shownV && !(this.editing() && this.side.contains(document.activeElement))) {
+    // Someone typing keeps the page as it is: a card left up meanwhile still
+    // answers only its own ask (answer), and the New voyage form has no card.
+    if (this.shownV && !this.editing()) {
       const had = this.focusKey();
       this.drawRail();
       this.drawSide(this.shownV);
       this.refocus(had);
-      if (!this.editing()) this.meetCard();
+      this.meetCard();
     }
     // A sync ended: when it landed, or why not, is on the voyage.
     if (was.state === "running" || was.state === "waiting") void this.read(true);
@@ -382,7 +382,13 @@ export class VoyagesView {
 
   /** The person's answer to the ask `id`, the one their card showed. */
   private async answer(id: string, allow: boolean): Promise<void> {
-    if (this.answering || this.session.state !== "waiting") return;
+    if (this.answering) return;
+    // The card outlived its ask: say so, and draw what is true now.
+    if (this.session.state !== "waiting" || this.session.id !== id) {
+      say("That ask is over", undefined, true);
+      if (this.shownV) this.drawSide(this.shownV);
+      return;
+    }
     this.answering = true;
     try {
       const s = await invoke<SyncSession>("voyage_session_answer", { id, allow });
@@ -791,6 +797,8 @@ export class VoyagesView {
   }
 
   private drawSide(v: Shown): void {
+    // The New voyage form stands alone: closing it draws the column again.
+    if (this.main.querySelector("form.vy-form")) return;
     const feeds = h("section", "vy-box");
     feeds.setAttribute("aria-label", "Feeds and adds");
     feeds.append(h("h3", "", "Feeds and adds"));
