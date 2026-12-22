@@ -8,7 +8,8 @@
 .term-slot.chat > .chat-side[hidden] { display: none; }
 .term-slot.chat > .chat-side > .native-term { flex: 1; min-height: 0; }
 
-/* One reading column: 780px at most, centred in a wide pane, with at least
+/* One reading column: 780px at most (sheet.ts CHAT_FIT snaps the divider to
+   it: change both), centred in a wide pane, with at least
    16px of gutter in a narrow one. The feed and the composer share it, so
    every left edge lines up. */
 .chat-view { --chat-gutter: max(16px, calc((100% - 780px) / 2)); }

@@ -905,6 +905,10 @@ if (want("raise and the plan-review gate")) {
   ok("standalone gate: an untouched minor does not hold it", g.status === 0 && /minor\/nit only/.test(g.stdout), g.stdout);
   const js = fs.readFileSync(path.join(HERE, "page", "review.js"), "utf8");
   const css = fs.readFileSync(path.join(HERE, "page", "review.css"), "utf8");
+  const html = fs.readFileSync(path.join(HERE, "page", "review.html"), "utf8");
+  ok("page: narrow, the file list folds to a bar with a toggle and a step each way",
+    ["side-toggle", "side-at", "side-prev", "side-next"].every(id => html.includes(`id="${id}"`) && js.includes(`$("${id}")`)) &&
+    css.includes("#side:not(.open) :is(#view, .side-note, #tree) { display: none; }"));
   ok("page: a raised finding gets a 'raised for you' pill with its why, folded or open, styled; the gate pill holds on an untouched finding of a plan's review",
     /const raisedPill = raisedOpen\(x\) \? el\("span", \{ class: "status st-raised", title: "The agent was unsure and raised it for you: " \+ x\.raised\.why \}, "raised for you"\)/.test(js) &&
     /ghMeta\(x\), raisedPill\)\);/.test(js) && js.includes("raisedPill || ((x.status") &&

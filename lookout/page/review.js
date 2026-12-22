@@ -228,8 +228,33 @@
     $("tree").prepend(el("div", { class: "row ov-row" + (overview ? " sel" : ""), onclick: () => openOverview() },
       el("span", { class: "chev" }, "◇"), el("span", { class: "name" }, "Overview"),
       notesOf().length ? el("span", { class: "counts" }, plural(notesOf().length, "note")) : null));
+    drawSideBar();
     postState();
   }
+
+  // Narrow (review.css, 760px), the list would take a third of the height
+  // over the diff, so it folds to one bar: which file this is, a step each
+  // way, and the list itself on a click. Picking from it folds it again.
+  // Wide, the list is always up and the bar is not drawn.
+  function drawSideBar() {
+    const i = overview || mapOn ? -1 : ORDER.indexOf(current);
+    $("side-at").textContent = i < 0 ? String(ORDER.length) : `${i + 1} of ${ORDER.length}`;
+    // Off a file (the Overview, the Map) both work: step() goes by the last one read.
+    $("side-prev").disabled = !ORDER.length || i === 0;
+    $("side-next").disabled = !ORDER.length || i === ORDER.length - 1;
+  }
+  function openSide(show) {
+    $("side").classList.toggle("open", show);
+    $("side-toggle").setAttribute("aria-expanded", String(show));
+    $("side-toggle").title = show ? "Hide the changed files" : "Show the changed files";
+    if (show) document.querySelector("#tree .row.sel")?.scrollIntoView({ block: "nearest" });
+    postState(); // the list's Overview row came or went (ovRow)
+  }
+  $("side-toggle").addEventListener("click", () => openSide(!$("side").classList.contains("open")));
+  $("side-prev").addEventListener("click", () => step(-1));
+  $("side-next").addEventListener("click", () => step(1));
+  // By a click in the list alone: a redraw or a poll never folds it.
+  $("tree").addEventListener("click", e => { if (e.target.closest(".row.file, .ov-row")) openSide(false); });
 
   // Files that left the diff (a fix reverted them) but still carry findings
   // or comments. The gate still counts what is open on them, so they stay
@@ -1240,6 +1265,7 @@
     $("map-btn").setAttribute("aria-pressed", String(mapOn));
     const row = document.querySelector("#tree .ov-row");
     if (row) row.classList.toggle("sel", overview);
+    drawSideBar();
     postState();
   }
   function toggleOverview() {
@@ -1338,7 +1364,22 @@
     return el("td", { class: "ln" + (cls ? " " + cls : "") + (here ? " marked" : ""),
       "data-side": n == null ? null : side, "data-line": n == null ? null : n }, n == null ? "" : String(n), here ? gutterMark(here) : null);
   };
-  const codeCell = (html, cls, sign) => el("td", { class: "code" + (cls ? " " + cls : ""), "data-sign": sign, html });
+  // A line that wraps hangs under its own indent (review.css --in), so a
+  // narrow column still shows the code's shape. Past 12 columns the indent
+  // would eat the line, so it stops there.
+  const TAB = 4, HANG_MAX = 12;
+  const indentOf = html => {
+    let n = 0;
+    for (const c of html.replace(/<[^>]*>/g, "")) {
+      if (c === " ") n++; else if (c === "\t") n += TAB - n % TAB; else break;
+      if (n >= HANG_MAX) return HANG_MAX;
+    }
+    return n;
+  };
+  const codeCell = (html, cls, sign) => {
+    const n = indentOf(html || "");
+    return el("td", { class: "code" + (cls ? " " + cls : ""), "data-sign": sign, style: n ? `--in:${n}ch` : null, html });
+  };
   const KIND = { "+": "add", "-": "del", " ": "" };
 
   // The items to draw after a row: each anchor key once per table.
@@ -1350,7 +1391,7 @@
 
   function unified(drawn, anch) {
     const t = el("table", { class: "diff unified" },
-      el("colgroup", null, el("col", { style: "width:52px" }), el("col", { style: "width:52px" }), el("col")));
+      el("colgroup", null, el("col", { class: "ln" }), el("col", { class: "ln" }), el("col")));
     const used = new Set();
     for (const h of drawn.hunks) {
       t.append(el("tr", { class: "hunk" }, el("td", { colspan: 3 }, h.header)));
@@ -1367,7 +1408,7 @@
 
   function split(drawn, anch) {
     const t = el("table", { class: "diff split" },
-      el("colgroup", null, el("col", { style: "width:52px" }), el("col"), el("col", { style: "width:52px" }), el("col")));
+      el("colgroup", null, el("col", { class: "ln" }), el("col"), el("col", { class: "ln" }), el("col")));
     const used = new Set();
     const pair = (l, r) => {
       const row = pairRow(l, r);

@@ -1343,6 +1343,9 @@ ok("surfaces: the pin lets go once the jump's own scroll settles",
     working.includes('nodeBorder: v("--dg-stroke")') && working.includes('primaryBorderColor: v("--dg-stroke")') && !/Border(Color)?: v\("--line2"\)/.test(working),
     `${stroke} on ${card3}/${bg}`);
 }
+ok("surfaces: a wide diagram keeps a readable size in a narrow page, and scrolls",
+  working.includes('g.style.minWidth = Math.round(w * 0.72) + "px"') && working.includes("keepLegible(); layoutNotes();") &&
+  working.includes(".dp-dg-view:not(.dp-zoomed) .mermaid{overflow-x:auto"));
 ok("surfaces: below 600px a Sections select replaces the rail's strip of links",
   working.includes("@media (max-width:599px){.dp-toc{display:none}.dp-pick{display:block}}") &&
   working.includes('var pick = el("select", "dp-pick");') && working.includes('var pick0 = el("option", "", "Sections");'));

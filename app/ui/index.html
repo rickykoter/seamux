@@ -403,13 +403,16 @@
       .sheet-tab:focus-visible { outline: 2px solid var(--role-focus); outline-offset: -2px; }
       /* Sans, so the O of Other is not read as a zero. */
       .sheet-tab kbd { font: var(--fs-1) -apple-system, system-ui, sans-serif; color: var(--muted); padding: 0 4px; border: 1px solid var(--line); border-radius: var(--r-chip); }
-      /* Each chip's key while the column has room for it; the Wake's always. */
+      /* Each chip's key while the column has room for it; the Wake's always.
+         Beside a chat at its full column (sheet.ts CHAT_FIT) the page is about
+         575px on a 16-inch Mac: the words and the shown page's name need it. */
       .sheet-grp:not(.wake) .sheet-tab kbd { display: none; }
-      @container (min-width: 340px) { .sheet-grp:not(.wake) .sheet-tab kbd { display: inline; } }
+      /* The chip shown gives way: cut at its edge, never drawn over its count. */
+      .sheet-grp.on .sheet-tab { overflow: hidden; }
+      @container (min-width: 640px) { .sheet-grp:not(.wake) .sheet-tab kbd { display: inline; } }
       /* A narrow column: every chip but the Wake is its word and its dot,
          shown or not (so none moves); its key moves to its tooltip. */
       @container (max-width: 480px) {
-        .sheet-grp:not(.wake) .sheet-tab kbd { display: none; }
         .sheet-grp:not(.wake) .sheet-tab { padding: 4px 6px; }
         .sheet-tabs { gap: 2px; padding: 6px; }
       }
@@ -442,6 +445,9 @@
         display: flex; flex-direction: column; flex: 0 0 calc(var(--chat, 0.5) * 100%); min-width: 0;
         border-right: 1px solid var(--line); background: var(--bg);
       }
+      /* Snapped to its reading column (sheet.ts CHAT_FIT): it keeps that width
+         as the window resizes, up to the share a drag may give it. */
+      .sheet-body.with-chat.chat-fit .sheet-chat { box-sizing: border-box; flex-basis: min(var(--chat-fit), var(--chat-most)); }
       .sheet-body.with-chat .sheet-divider { display: block; flex: 0 0 9px; margin: 0 -4px; z-index: 2; }
       /* The Dock with the Wake folded away: the terminal takes the width. */
       .sheet-body.page-folded .sheet-page, .sheet-body.page-folded .sheet-divider { display: none; }
@@ -455,6 +461,8 @@
       .split-handle.split-x::after { top: 0; bottom: 0; left: 3px; width: 3px; }
       .split-handle.split-y::after { left: 0; right: 0; top: 3px; height: 3px; }
       .split-handle:hover::after, .split-handle:focus-visible::after, body.splitting .split-handle::after { opacity: 0.55; }
+      /* Caught on its snap point (splitter.ts): the line goes solid while held. */
+      body.splitting .split-handle.snapped::after, .split-handle.snapped:focus-visible::after { opacity: 1; }
       /* Touch (density.ts): the chat's divider is 24px wide, centred on its
          edge as before (the Dock's grip: dock.css), and every grip shows a
          grabber at rest, there being no hover to find it by. The accent bar
