@@ -697,7 +697,9 @@ A workspace's Claude can run as a chat pane instead of a terminal. Tick
 **Open as chat** under More in the New workspace form, or use the Chat tab
 beside a Claude Code terminal; **Switch to chat** moves a session across. A
 chat drives headless `claude -p` through a relay and draws each turn as
-cards. The tour above shows the same session both ways.
+cards. The tour above shows the same session both ways. A new chat starts in
+auto mode on the latest Opus; the pills under the composer change either, and
+a profile keeps its own model.
 
 - **A turn reads as a feed.** Tool calls fold into one row. A turn that
   edited files carries a card with its diff, **Review in Lookout** and

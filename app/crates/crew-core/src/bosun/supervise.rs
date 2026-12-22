@@ -344,14 +344,14 @@ fn mark_view(pane: &str, chat: bool) {
     crate::status::update(&crate::status::pane_dir(), &ws, pane, "", now_ms(), |p| p.view = chat.then(|| "chat".to_string()));
 }
 
-/// The Bosun's command for one run of Claude with `args` in `root`: claude
-/// itself in the terminal, or claude behind a chat relay for `pane` starting
-/// in auto mode (the relay asks once claude runs, so a refusal is a note in
-/// the chat rather than a failed start).
+/// The Bosun's command for one run of Claude with `args` in `root`, in auto
+/// mode: claude itself in the terminal, or claude behind a chat relay for
+/// `pane` (the relay asks for the mode once claude runs, so a refusal is a
+/// note in the chat rather than a failed start).
 pub fn claude_command(seamux: &str, pane: &str, root: &Path, args: &[String], chat: bool) -> Command {
     if !chat {
         let mut c = Command::new("claude");
-        c.args(args).current_dir(root);
+        c.args(["--permission-mode", "auto"]).args(args).current_dir(root);
         return c;
     }
     let mut c = Command::new(seamux);
@@ -411,7 +411,7 @@ pub fn run() -> i32 {
             state = State { session: fresh.clone(), day: launch::local_day_hour(launch::now_secs()).0 };
             let _ = state.save(&dir);
         }
-        let args = launch::claude_args(&settings, &brief, resume.as_deref(), &fresh);
+        let args = launch::claude_args(&settings, &brief, &cfg.model, resume.as_deref(), &fresh);
         let running = Arc::new(AtomicBool::new(true));
         let ticker = {
             let (pane, dir, running) = (pane.clone(), dir.clone(), running.clone());
@@ -520,11 +520,13 @@ mod tests {
         }
         let t = claude_command("/bin/seamux", "P1", Path::new("/u/code"), &args, false);
         assert_eq!(t.get_program(), "claude");
-        assert_eq!(t.get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>(), args);
+        let targv: Vec<String> = t.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert_eq!(targv[..2], ["--permission-mode", "auto"]);
+        assert_eq!(targv[2..], args[..]);
     }
 
     fn cfg() -> Config {
-        Config { root: PathBuf::from("/u/code"), reset_hour: 4, allow_write: vec![], allowed_domains: vec![], view: None }
+        Config { root: PathBuf::from("/u/code"), reset_hour: 4, allow_write: vec![], allowed_domains: vec![], view: None, model: super::super::config::MODEL.into() }
     }
 
     #[test]

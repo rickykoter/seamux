@@ -452,7 +452,7 @@ mod tests {
 
     #[test]
     fn the_note_names_the_day_and_the_root() {
-        let cfg = Config { root: PathBuf::from("/u/code"), reset_hour: 4, allow_write: vec![], allowed_domains: vec![], view: None };
+        let cfg = Config { root: PathBuf::from("/u/code"), reset_hour: 4, allow_write: vec![], allowed_domains: vec![], view: None, model: config::MODEL.into() };
         let n = prime_note(&cfg, "2026-11-22", "clear");
         assert!(n.contains("2026-11-22") && n.contains("/u/code") && n.contains("new day"));
     }

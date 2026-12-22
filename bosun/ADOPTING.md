@@ -93,6 +93,7 @@ settings deny it.
 | `root` | `CREW_CODE_ROOT`, else `~/code` | Your repos live elsewhere. Prefer `root`: an app opened from the Finder does not read your shell profile, so the variable may not reach it. `~/` works. A first start fails if the folder does not exist |
 | `resetHour` | `4` (0 to 23) | A new conversation each morning should start earlier or later |
 | `view` | `chat` or `terminal`, else the app's new-session setting | You want one fixed. The tab's Switch button sets it |
+| `model` | `sonnet`, the latest Sonnet | You want another model: an alias (`opus`) or a full id |
 | `sandbox.allowedDomains` | none: no host is reachable | A CLI needs a host. `api.github.com` for `gh`; a `cmd:` section names the host it lacks |
 | `sandbox.allowWrite` | only the Bosun's own folder | A CLI keeps a cache outside it. MCP servers run outside the sandbox and need nothing here |
 | `reports` | two starters, written once | You want other sections or times. An empty list stays empty |
