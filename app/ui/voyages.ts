@@ -297,6 +297,8 @@ export class VoyagesView {
   /** A pull running (by its voyage), and the voyages pulled on their own once this run. */
   private pulling: string | null = null;
   private autoPulled = new Set<string>();
+  /** The ask whose quote is shown whole, by its id. */
+  private wordsAll = "";
   /** The last publish's failure, kept in its box until the next try. */
   private exportErr: { slug: string; text: string } | null = null;
   /** A read other than the timer's asked since the last draw. */
@@ -1012,7 +1014,8 @@ export class VoyagesView {
       box.dataset.fk = "x:keep";
       box.addEventListener("change", () => void this.keepSync(v.slug, box.checked));
       keep.append(box, h("span", "", "Keep in sync"));
-      ex.append(keep, h("p", "vy-quiet vy-keep-note", keepLine(!!v.keep_sync)));
+      ex.append(keep);
+      if (!card) ex.append(h("p", "vy-quiet vy-keep-note", keepLine(!!v.keep_sync)));
     }
     // A publish waits for the sync's answer: its ask gives way to the card.
     const asking = this.session.state === "waiting";
@@ -1058,11 +1061,33 @@ export class VoyagesView {
     // A click on the card's words keeps Escape working.
     box.tabIndex = -1;
     box.dataset.fk = "k:card";
+    const { id } = this.session;
     const words = h("figure", "vy-words");
-    words.append(h("figcaption", "", "Claude Code says"), h("blockquote", "", c.quote));
+    const quote = h("blockquote", "", c.quote);
+    quote.id = "vy-ok-words";
+    words.append(h("figcaption", "", "Claude Code says"), quote);
+    // Two lines of the quote show until asked for the rest; a redraw keeps the choice.
+    if (c.quote.length > 60) {
+      const more = btn("vy-more", "", () => {
+        this.wordsAll = this.wordsAll === id ? "" : id;
+        fold();
+      });
+      more.dataset.fk = "k:more";
+      more.setAttribute("aria-controls", quote.id);
+      const fold = () => {
+        const all = this.wordsAll === id;
+        words.classList.toggle("cut", !all);
+        more.textContent = all ? "Show less" : "Show all";
+        more.setAttribute("aria-expanded", String(all));
+      };
+      fold();
+      words.append(more);
+    }
     const lead = h("p", "", c.lead);
     lead.id = "vy-ok-lead";
-    box.append(h("h4", "", c.head), lead);
+    const page = h("p", "vy-quiet vy-ok-page", c.page);
+    page.title = this.session.url;
+    box.append(h("h4", "", c.head), lead, page);
     if (c.quote) box.append(words);
     box.append(h("p", "vy-quiet", c.after));
     const bar = h("div", "vy-form-bar");
@@ -1071,7 +1096,7 @@ export class VoyagesView {
     const wait = this.askedAt + SETTLE - performance.now();
     yes.disabled = wait > 0;
     if (wait > 0) window.setTimeout(() => (yes.disabled = false), wait);
-    const no = btn("vy-btn", "Not now", () => void this.answer(false));
+    const no = btn("vy-btn", "Not now", () => void this.answer(false), "hold syncs until you press Sync now");
     no.dataset.fk = "k:no";
     no.setAttribute("aria-describedby", lead.id);
     bar.append(yes, no);

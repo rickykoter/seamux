@@ -322,14 +322,14 @@ export function publishAsk(p: PublishPreview): { lead: string; going: string; st
  *  (an export from before), or when the last sync landed. */
 export function livingLine(v: { hub_url: string; synced_at?: string | null }, now: number): string {
   if (!v.hub_url) return "Not published. It stays on this machine.";
-  if (!v.synced_at) return "On claude.ai, not synced yet: Sync now writes its rows.";
+  if (!v.synced_at) return "On claude.ai, not synced yet.";
   return `On claude.ai, synced ${ago(v.synced_at, now)}.`;
 }
 
 /** What Keep in sync does, said under its switch. */
 export function keepLine(on: boolean): string {
   return on
-    ? "The page follows on its own: a finished increment or a pick goes at once, anything else two minutes after it settles."
+    ? "Finished work goes at once, the rest two minutes after it settles."
     : "Off: the page changes only when you press Sync now.";
 }
 
@@ -343,14 +343,16 @@ export type SyncSession = {
 };
 export const SESSION_OFF: SyncSession = { state: "off", slug: "", title: "", url: "", rows: 0, text: "", id: "" };
 
-/** The Approve card for voyage `slug`: null unless its own sync asks. */
-export function approveCard(s: SyncSession, slug: string): { head: string; lead: string; quote: string; after: string } | null {
+/** The Approve card for voyage `slug`: null unless its own sync asks. The box
+ *  is narrow, so each part is one short line; the quote is Claude Code's. */
+export function approveCard(s: SyncSession, slug: string): { head: string; lead: string; page: string; quote: string; after: string } | null {
   if (s.state !== "waiting" || s.slug !== slug) return null;
   return {
-    head: "Let Claude write to this page?",
-    lead: `${s.rows} ${s.rows === 1 ? "change is" : "changes are"} ready for ${s.title}'s page, ${s.url}.`,
+    head: "Let Claude update this page?",
+    lead: `${s.rows} ${s.rows === 1 ? "change" : "changes"} to ${s.title}`,
+    page: s.url.replace(/^https:\/\//, ""),
     quote: s.text,
-    after: "One OK covers every voyage's syncs until the app restarts. Not now stops them until you press Sync now.",
+    after: "Covers every voyage until the app restarts.",
   };
 }
 

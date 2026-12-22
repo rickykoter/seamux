@@ -163,10 +163,18 @@
 /* The Approve card: a sync that waits for the person, on top of the box. */
 .vy-ok { border: 1px solid color-mix(in srgb, var(--ask) 55%, var(--line)); border-radius: var(--r-ctl); padding: 10px 12px; margin: 0 0 4px; background: color-mix(in srgb, var(--ask) 7%, transparent); }
 .vy-ok:focus { outline: none; } /* focused only by a click on its words */
-.vy-ok p { overflow-wrap: anywhere; }
+.vy-ok h4 { font-size: var(--fs-3, 14px); margin: 0 0 4px; text-wrap: balance; }
+.vy-ok p { margin: 0; overflow-wrap: anywhere; }
+.vy-ok .vy-ok-page { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vy-ok .vy-form-bar { margin-top: 10px; }
+.vy-ok .vy-form-bar .vy-btn { flex: 1 1 0; justify-content: center; text-align: center; }
 /* The card puts focus on Not now itself: show where it is, by mouse too. */
 .vy-ok .vy-btn:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
-.vy-words { margin: 0 0 8px; padding-left: 10px; border-left: 2px solid var(--line2, var(--line)); }
+.vy-words { margin: 8px 0; padding-left: 8px; border-left: 2px solid var(--line2, var(--line)); font-size: var(--fs-2); }
+.vy-words.cut blockquote { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.vy-more { min-height: var(--tap); padding: 0; border: 0; background: none; color: var(--accent); font: inherit; cursor: pointer; }
+.vy-more:hover { text-decoration: underline; }
+.vy-more:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: var(--r-ctl); }
 .vy-words figcaption { font-size: var(--fs-1); color: var(--muted); }
 .vy-words blockquote { margin: 2px 0 0; overflow-wrap: anywhere; }
 .vy-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
