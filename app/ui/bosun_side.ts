@@ -58,6 +58,8 @@ export class BosunSide implements PageHost {
   private stack = document.createElement("div");
   private tabs: Tab[] = [];
   private active = "";
+  /** The row the Bosun shows in, the tab's or the drop-down's. */
+  private row: HTMLElement | null = null;
   private awayBtn = iconBtn("away", "", () => this.goAway());
   private dockBtn = iconBtn("dock", "Open in the Dock", () => this.toDock());
 
@@ -88,11 +90,35 @@ export class BosunSide implements PageHost {
       this.closeAll();
     });
     framedLinks(this.stack, (m) => this.notice(m));
+    // A seamux page's first word: say this column takes its links to other
+    // seamux pages, so each opens as a tab here (nav.js, as sheet.ts does).
+    window.addEventListener("message", (e) => {
+      const d = e.data as { seamux?: unknown; load?: unknown } | null;
+      if (!d || typeof d !== "object" || d.seamux !== "at" || d.load !== true) return;
+      const f = this.tabs.find((t) => t.at !== undefined && t.el.querySelector("iframe")?.contentWindow === e.source)?.el.querySelector("iframe");
+      if (f && e.origin === new URL(f.src, location.href).origin) f.contentWindow?.postMessage({ seamux: "tabs" }, e.origin);
+    });
   }
 
-  /** Sit at the end of `row`. A frame moved in the page loads again. */
+  /** Go to the end of `row`, where the Bosun now shows. A frame put
+   *  elsewhere in the page loads again and loses what was typed in it, so
+   *  with pages open it moves only where the webview can move them live
+   *  (moveBefore); else it waits in its row until a link opens (put). */
   moveTo(row: HTMLElement): void {
-    if (this.el.parentElement !== row) row.append(this.grip, this.el);
+    this.row = row;
+    if (this.el.parentElement === row) return;
+    if (!this.tabs.length) return this.settle();
+    const live = row as HTMLElement & { moveBefore?: (n: Node, before: Node | null) => void };
+    try {
+      live.moveBefore?.(this.grip, null);
+      live.moveBefore?.(this.el, null);
+    } catch {
+      /* one of the rows is off the page: it stays where it is */
+    }
+  }
+
+  private settle(): void {
+    if (this.row && this.el.parentElement !== this.row) this.row.append(this.grip, this.el);
   }
 
   show(s: Shown, away: Away | null): void {
@@ -113,7 +139,10 @@ export class BosunSide implements PageHost {
     const key = bareOf(p.path);
     const had = this.tabs.find((t) => t.key === key);
     // The page is up already: show it as it was left.
-    if (had && had.at === p.path && !had.el.dataset.failed) return this.select(key);
+    if (had && had.at === p.path && !had.el.dataset.failed) {
+      this.settle();
+      return this.select(key);
+    }
     const box = this.box();
     const label = p.title || key;
     pageBody(box, p.path, key, label, () => void this.open(p));
@@ -132,6 +161,7 @@ export class BosunSide implements PageHost {
 
   /** Add a tab, in the place of one with the same key. */
   private put(t: Tab): void {
+    this.settle();
     const i = this.tabs.findIndex((x) => x.key === t.key);
     if (i >= 0) {
       this.tabs[i].el.remove();
@@ -149,20 +179,21 @@ export class BosunSide implements PageHost {
     this.draw();
   }
 
-  private close(key: string): void {
+  private close(key: string, back = true): void {
     const i = this.tabs.findIndex((t) => t.key === key);
     if (i < 0) return;
     this.tabs.splice(i, 1)[0].el.remove();
-    if (!this.tabs.length) return this.closeAll();
+    if (!this.tabs.length) return this.closeAll(back);
     this.select(this.active === key ? this.tabs[Math.min(i, this.tabs.length - 1)].key : this.active);
-    this.strip.querySelector<HTMLElement>(".on .bosun-side-name")?.focus();
+    if (back) this.strip.querySelector<HTMLElement>(".on .bosun-side-name")?.focus();
   }
 
-  private closeAll(): void {
+  private closeAll(back = true): void {
     for (const t of this.tabs) t.el.remove();
     this.tabs = [];
     this.select("");
-    this.back();
+    this.settle();
+    if (back) this.back();
   }
 
   private shown(): Tab | undefined {
@@ -180,7 +211,8 @@ export class BosunSide implements PageHost {
     const t = this.shown();
     const to = t && dockSheet({}, t.target);
     if (!t || !to) return;
-    this.close(t.key);
+    // The focus is the Dock's now.
+    this.close(t.key, false);
     t.dock(to.sheet, to.place);
   }
 

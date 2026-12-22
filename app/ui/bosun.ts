@@ -445,13 +445,19 @@ export class BosunView {
       };
       if (matchMedia("(prefers-reduced-motion: reduce)").matches) done();
       else window.setTimeout(done, 200);
+      // Before the focus goes back: a Dock terminal then says it is looked at.
+      this.tellLooking();
       this.before?.focus?.();
       this.before = null;
     }
     this.place();
     this.tick();
     this.onDrop(open);
-    if (open) window.setTimeout(() => this.term.focus(), 60);
+    if (open)
+      window.setTimeout(() => {
+        this.term.focus();
+        this.tellLooking();
+      }, 60);
   }
 
   /** The person wants the Bosun: start it once this page load if it is not running. */
@@ -473,7 +479,9 @@ export class BosunView {
   private tellLooking(): void {
     const s = this.status;
     const pane = this.visible() && s?.live && s.view === "chat" ? s.pane ?? "" : "";
-    if (pane === this.looked) return;
+    // Said again on every draw while it shows: a terminal that loses the
+    // focus to it says "none" a moment later (native.ts). Gone, it is said once.
+    if (!pane && !this.looked) return;
     this.looked = pane;
     void invoke("notify_looking", { pane: pane || null }).catch(() => {});
   }
