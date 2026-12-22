@@ -295,7 +295,7 @@ impl Session {
         cmd.args(&l.args).current_dir(&l.cwd).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
         // The app may itself run under a Claude session or in a pane: the
         // session is neither's.
-        for k in ["CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_ENTRYPOINT", "SEAMUX_PANE_ID"] {
+        for k in ["CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_ENTRYPOINT", "SEAMUX_PANE_ID", "SEAMUX_WORKSPACE_ID"] {
             cmd.env_remove(k);
         }
         cmd.envs(l.env.iter().map(|(k, v)| (k, v)));

@@ -770,8 +770,9 @@ sync after the app starts waits for you:
 - A card opens in the voyage's Living page box, the Voyages tab gets a dot,
   and you get one notification. The card names the page, says how many
   changes are ready, and quotes what Claude Code says you are approving.
-- **Approve** covers every voyage's syncs until the app restarts. If a page
-  is public or shared outside your organization, Claude Code asks each time.
+- **Approve** covers every voyage's syncs until the app restarts. It leaves
+  out a page that is public or shared outside your organization: Claude Code
+  asks about that one separately.
 - **Not now** stops syncing until you press Sync now or restart the app. Keep
   in sync stays on.
 
