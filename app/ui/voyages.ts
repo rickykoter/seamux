@@ -286,8 +286,8 @@ export class VoyagesView {
   private session: SyncSession = SESSION_OFF;
   /** The next draw with the Approve card on it gives the card focus. */
   private meet = false;
-  /** When the ask on the card came. */
-  private askedAt = 0;
+  /** The ask last drawn on a card, and when it was first drawn. */
+  private drawn = { id: "", at: 0 };
   /** An answer to the card is on its way. */
   private answering = false;
   /** The last pull's failure, kept in Came back until the next pull. */
@@ -346,8 +346,7 @@ export class VoyagesView {
     const was = this.session;
     this.session = s;
     if (s.state === was.state && s.id === was.id && s.slug === was.slug) return;
-    if (s.state === "waiting") this.askedAt = performance.now();
-    else this.meet = false;
+    if (s.state !== "waiting") this.meet = false;
     if (!this.shown) return;
     if (s.state === "waiting" && s.slug === this.slug && !this.editing()) this.meet = true;
     // Someone typing keeps the page as it is: a card left up meanwhile still
@@ -1102,7 +1101,8 @@ export class VoyagesView {
     const bar = h("div", "vy-form-bar");
     const yes = btn("vy-btn vy-pri", "Approve", () => void this.answer(id, true));
     yes.dataset.fk = "k:yes";
-    const wait = this.askedAt + SETTLE - performance.now();
+    if (this.drawn.id !== id) this.drawn = { id, at: performance.now() };
+    const wait = this.drawn.at + SETTLE - performance.now();
     yes.disabled = wait > 0;
     if (wait > 0) window.setTimeout(() => (yes.disabled = false), wait);
     const no = btn("vy-btn", "Not now", () => void this.answer(id, false), "hold syncs until you press Sync now");
