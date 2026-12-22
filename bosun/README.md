@@ -175,6 +175,10 @@ sessions open as in the app. The Bosun tab's Switch to chat or Switch to
 terminal sets `view` and, while the Bosun is idle, restarts its Claude on
 the same conversation. A chat opens on its earlier turns.
 
+Either way it runs in auto mode on the latest Sonnet. `model` in `bosun.json`
+picks another: an alias (`"opus"`, `"haiku"`) or a full model id. A model
+picked in the chat's own menu lasts until the Bosun's Claude next restarts.
+
 A link followed in the Bosun opens in a side column beside it, in the tab and
 in the ⌘B drop-down; the column's Dock button moves the page to the Dock.
 

@@ -179,14 +179,16 @@ pub fn has_transcript(projects: &Path, session: &str) -> bool {
 }
 
 /// claude's arguments: resume the kept session when its transcript is
-/// there, else start `fresh` (a new id the caller saves).
-pub fn claude_args(settings: &Path, brief: &Path, resume: Option<&str>, fresh: &str) -> Vec<String> {
+/// there, else start `fresh` (a new id the caller saves). `model` is given
+/// on a resume too, so a restart takes up bosun.json's.
+pub fn claude_args(settings: &Path, brief: &Path, model: &str, resume: Option<&str>, fresh: &str) -> Vec<String> {
     let mut a = match resume {
         Some(id) => vec!["--resume".to_string(), id.to_string()],
         None => vec!["--session-id".to_string(), fresh.to_string()],
     };
     a.extend(["--settings".to_string(), settings.to_string_lossy().into_owned()]);
     a.extend(["--append-system-prompt-file".to_string(), brief.to_string_lossy().into_owned()]);
+    a.extend(["--model".to_string(), model.to_string()]);
     a
 }
 
@@ -240,7 +242,7 @@ mod tests {
     use super::*;
 
     fn cfg() -> Config {
-        Config { root: PathBuf::from("/u/code"), reset_hour: 4, allow_write: vec!["/u/.cache/gh".into()], allowed_domains: vec!["github.com".into()], view: None }
+        Config { root: PathBuf::from("/u/code"), reset_hour: 4, allow_write: vec!["/u/.cache/gh".into()], allowed_domains: vec!["github.com".into()], view: None, model: super::super::config::MODEL.into() }
     }
 
     #[test]
@@ -336,8 +338,12 @@ mod tests {
     #[test]
     fn args_resume_a_kept_session_or_name_a_fresh_one() {
         let (st, br) = (Path::new("/d/settings.json"), Path::new("/d/brief.md"));
-        assert_eq!(claude_args(st, br, Some("S1"), "S2")[..2], ["--resume".to_string(), "S1".to_string()]);
-        let fresh = claude_args(st, br, None, "S2");
+        let kept = claude_args(st, br, "sonnet", Some("S1"), "S2");
+        assert_eq!(kept[..2], ["--resume".to_string(), "S1".to_string()]);
+        let fresh = claude_args(st, br, "sonnet", None, "S2");
+        for a in [&kept, &fresh] {
+            assert!(a.windows(2).any(|w| w[0] == "--model" && w[1] == "sonnet"), "{a:?}");
+        }
         assert_eq!(fresh[..2], ["--session-id".to_string(), "S2".to_string()]);
         assert!(fresh.windows(2).any(|w| w[0] == "--settings" && w[1] == "/d/settings.json"));
         assert!(fresh.windows(2).any(|w| w[0] == "--append-system-prompt-file" && w[1] == "/d/brief.md"));

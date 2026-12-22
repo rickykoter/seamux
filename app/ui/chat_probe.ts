@@ -664,6 +664,7 @@ ok("end: a failed turn says why", endText("failed", "error_max_turns", "") === "
   ok("answer: the answered card keeps the record", card?.k === "card" && card.state === "answered" && card.answer?.message === "no");
   // The model pill names a model, not its id.
   ok("model: an id is named", modelName("claude-haiku-5-5") === "Haiku 5.5", modelName("claude-haiku-5-5"));
+  ok("model: the 5.6 ids the aliases resolve to", modelName("claude-opus-5-6") === "Opus 5.6" && modelName("claude-sonnet-5-6[1m]") === "Sonnet 5.6 (1M)");
   ok("model: an alias is named", modelName("opus") === "Opus");
   ok("model: a dated id with 1M", modelName("claude-sonnet-4-5-20250929[1m]") === "Sonnet 4.5 (1M)", modelName("claude-sonnet-4-5-20250929[1m]"));
   ok("model: another shape stays", modelName("gpt-x/y") === "gpt-x/y");
