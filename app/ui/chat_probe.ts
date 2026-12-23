@@ -7,7 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  apply, contextGauge, oldRelay, settled, stableCut, textEdit, keyedDiff, toolShape, cardShape, nextPinned, REPIN_GAP, RELAY_PROTOCOL, clipOutput, composerKey, tokens, permissionChoices, denyResponse, oldestWaiting, pinnedWaiting, waitingPosition, answeredCount, questionsOf, questionResponse, hookParts, hookGroups, refusedHook, answerWords, answerPicks, modelName, slashMatches, slashRoute, needsTerminal, modeName, PILL_MODES, pillModes, endText, infoTone, infoLabel, apiErrorText, fresh, heldLine, queueCount, noteText, senderName, toolDiff, toolState, toolSummary, localAside, asideEnd,
+  apply, contextGauge, oldRelay, settled, stableCut, textEdit, keyedDiff, toolShape, cardShape, nextPinned, REPIN_GAP, sleepWords, RELAY_PROTOCOL, clipOutput, composerKey, tokens, permissionChoices, denyResponse, oldestWaiting, pinnedWaiting, waitingPosition, answeredCount, questionsOf, questionResponse, hookParts, hookGroups, refusedHook, answerWords, answerPicks, modelName, slashMatches, slashRoute, needsTerminal, modeName, PILL_MODES, pillModes, endText, infoTone, infoLabel, apiErrorText, fresh, heldLine, queueCount, noteText, senderName, toolDiff, toolState, toolSummary, localAside, asideEnd,
   groupTurns, activitySummary, isRefusedTool, isRunningTask, isActivityItem, busyWord, rawName, type Turn,
   type Chat, type Ev, type Item, type Tool,
 } from "./chat_model.ts";
@@ -535,6 +535,27 @@ ok("modes: auto is always offered, first", pillModes("auto")[0] === "auto" && pi
   apply(d, { op: "hello", next_seq: 0, protocol: RELAY_PROTOCOL, remote: { state: "connected", url: "https://claude.ai/code/session_y" } });
   ok("remote: the hello carries it", d.remote.state === "connected" && d.remote.url === "https://claude.ai/code/session_y");
   ok("remote: an older relay is offered a restart", (() => { const o = fresh(); apply(o, { op: "hello", next_seq: 0, protocol: 2 }); return oldRelay(o); })());
+}
+
+// ---- asleep ----
+{
+  const c = fresh();
+  const at = Date.UTC(2026, 11, 22, 14, 10); // a Tuesday
+  apply(c, { op: "hello", next_seq: 4, protocol: RELAY_PROTOCOL, asleep: at });
+  ok("asleep: the hello says since when", c.asleep === at && !c.running && !c.gone);
+  apply(c, { op: "event", event: { seq: 4, kind: "sleep", asleep: false, at: at + 5 } } as never);
+  ok("asleep: awake again, and nothing drawn in the feed", c.asleep === null && c.items.length === 0);
+  apply(c, { op: "event", event: { seq: 5, kind: "sleep", asleep: true, at } } as never);
+  ok("asleep: an event says so too", c.asleep === at);
+  apply(c, { op: "relay_gone" });
+  ok("asleep: a relay that is gone is not asleep", c.asleep === null);
+  const older = fresh();
+  apply(older, { op: "hello", next_seq: 0, protocol: RELAY_PROTOCOL });
+  ok("asleep: an older relay never is", older.asleep === null);
+  const w = (later: number) => sleepWords(at, at + later, "UTC");
+  ok("asleep: today is a time", w(3_600_000) === "Asleep since 14:10 · send to wake", w(3_600_000));
+  ok("asleep: this week is a weekday and time", w(86_400_000) === "Asleep since Tue 14:10 · send to wake", w(86_400_000));
+  ok("asleep: longer ago is a date", w(9 * 86_400_000) === "Asleep since 22 Dec · send to wake", w(9 * 86_400_000));
 }
 
 // ---- /clear: a new session id mid-chat ----

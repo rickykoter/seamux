@@ -424,6 +424,7 @@ fn start_with_crew(socket: &PathBuf, dir: &std::path::Path) -> Relay {
         notes: dir.join("notes"),
         ws: "ws-1".into(),
         pane: "P1".into(),
+        panes: dir.join("panes"),
     };
     Relay::start(Opts { socket: socket.clone(), argv: vec!["python3".into(), fake.to_string_lossy().into()], cwd: None, log_to_stderr: true, quiet: true, stdio: false, crew: Some(crew) }).unwrap()
 }

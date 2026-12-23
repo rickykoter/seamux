@@ -73,7 +73,7 @@ pub fn integrations() -> PathBuf {
 }
 
 /// The app's tmux backend: where every workspace lives.
-fn tmux() -> crate::backend::tmux::TmuxBackend {
+pub fn tmux() -> crate::backend::tmux::TmuxBackend {
     crate::backend::tmux::TmuxBackend::default()
 }
 
@@ -165,6 +165,8 @@ pub fn agent_sessions() -> Option<Vec<Value>> {
                 }
             },
         };
+        // A chat asleep has no claude process, and is no less open for it.
+        let runs = runs || crate::status::asleep(&dir, &p.id);
         if let Some(r) = tmux_record(&p.workspace, file.as_ref().map(|f| (f.session.as_str(), f.state.as_str())), runs) {
             out.push(r);
         }

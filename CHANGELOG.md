@@ -6,6 +6,12 @@ an entry is live after `/reload-plugins`, and crew's after `crew apply`.
 
 ## Unreleased
 
+- **Quiet chats sleep.** A chat nobody has used for a day, or for 10 minutes
+  in a tucked or snoozed worktree, stops its Claude and gives back the memory
+  it held (about 200 MB in one try). It stays open and readable; your next
+  message wakes it on the same session, with the mode, model, effort and
+  Remote Control it had. Remote Control is off while it sleeps. A chat opened
+  before this update can sleep only once it is restarted.
 - **Many open sessions cost much less in the background.** An idle session's
   status entry asked deep-plan about its plan every 30 seconds, and whenever
   any plan on the machine moved. It now asks when a plan of its own moves,

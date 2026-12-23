@@ -80,6 +80,8 @@ const chatLive = chatLong && params.get("live") === "1";
 // more opens it up, Chat about it fills the composer, Dismiss and Know this
 // already close it.
 const chatBand = params.get("band") === "1";
+// ?asleep=1: every chat opens asleep, since yesterday, until a message.
+const chatAsleep = params.get("asleep") === "1";
 // The recording's times moved to now, so its lanes' elapsed times read as
 // a run that just started rather than one hours ago. Returns the offset.
 const TIME_KEYS = new Set(["at", "end", "started_at", "last_at"]);
@@ -2459,8 +2461,9 @@ const chatHandlers = {
     const id = chatNext++;
     const send = (m) => onEvent?.onmessage?.(m);
     if (chatBand && c.band === undefined) c.band = bandNote(false);
+    if (chatAsleep && c.asleep === undefined) c.asleep = Date.now() - 86_400_000;
     send({ op: "hello", protocol: 3, model: 1, next_seq: c.next, replay_from: 0, started: 1, session_id: c.session,
-           pending: [...c.pending.values()], queue: c.queue, running: c.running, effort: c.effort ?? null, band: c.band ?? null });
+           pending: [...c.pending.values()], queue: c.queue, running: c.running, effort: c.effort ?? null, band: c.band ?? null, asleep: c.asleep ?? null });
     const replay = c.log.filter((e) => after == null || e.seq > after);
     if (!chatSwap) {
       for (const e of replay) send({ op: "event", event: e });
@@ -2490,6 +2493,10 @@ const chatHandlers = {
       c.queue.push(q);
       chatEmit(c, { kind: "queued", ...q });
       return { queued: q.id };
+    }
+    if (c.asleep) {
+      c.asleep = null;
+      chatEmit(c, { kind: "sleep", asleep: false, at: Date.now() });
     }
     chatStart(c, text, sender, images);
     return {};

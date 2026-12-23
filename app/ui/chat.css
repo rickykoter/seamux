@@ -511,6 +511,10 @@ code.chat-card-sumarg { font-family: var(--ef-mono); font-size: 0.92em; }
 /* One whole wave (a crest and a trough, 11px) a loop, so it never jumps. */
 @keyframes chat-boat-drift { from { transform: translateX(0); } to { transform: translateX(-11px); } }
 .chat-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* Asleep: quiet, in the row's own faint ink. */
+.chat-asleep { display: inline-flex; align-items: center; gap: 6px; color: var(--ef-text-dim); }
+.chat-asleep[hidden] { display: none; }
+.chat-zz { flex: none; }
 .chat-wait-st { color: var(--role-attend-t); font-weight: 600; }
 .chat-line.model { margin-left: auto; }
 .chat-compose { display: flex; flex-direction: column; gap: 4px; }

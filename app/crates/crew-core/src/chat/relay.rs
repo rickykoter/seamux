@@ -24,6 +24,11 @@
 //! -> {"op":"remote","enabled":true,"name":".."}  Remote Control on or off;
 //!    remote events follow, and hello says "remote":{state,url,detail}
 //! -> {"op":"quit"}   stop claude and the relay (a hand-over to a terminal)
+//! -> {"op":"sleep","after_ms":600000}  stop claude and keep the relay, when
+//!    the chat has been quiet that long and nothing needs claude (else an
+//!    error says what does); a sleep event follows, and hello says "asleep":
+//!    <ms since the epoch>. The next op that needs claude starts it again on
+//!    the same session (relay/sleep.rs)
 //! -> {"op":"band","action":"press"|"input","plugin":"..","handle":3,"key":".."}
 //!    a press or typing in the band a mod drew (chat::band); band events
 //!    carry the tree, and hello says "band"
@@ -57,9 +62,11 @@ use std::path::{Path, PathBuf};
 use std::process::{ChildStdin, Command, Stdio};
 use std::sync::{Arc, Condvar, Mutex};
 
+mod sleep;
+
 /// The socket protocol's version, sent in hello beside the model's.
-/// 2 added the quit op; 3 the remote op. Additive ops (shell, aside, band)
-/// and lines (prompt_fill) keep the number: an older relay just lacks them.
+/// 2 added the quit op; 3 the remote op. Additive ops (shell, aside, band,
+/// sleep) and lines (prompt_fill) keep the number: an older relay just lacks them.
 /// A client takes an older relay (it reads the same lines) and offers to
 /// restart it; it refuses a newer one.
 pub const PROTOCOL: u32 = 3;
@@ -112,6 +119,8 @@ pub struct Crew {
     pub notes: PathBuf,
     pub ws: String,
     pub pane: String,
+    /// Where crew's pane files are (status::pane_dir).
+    pub panes: PathBuf,
 }
 
 impl Crew {
@@ -123,6 +132,7 @@ impl Crew {
             notes: crate::home::home_cache(),
             ws,
             pane: crate::ident::pane_id(),
+            panes: crate::status::pane_dir(),
         })
     }
 
@@ -338,6 +348,8 @@ struct State {
     acp: Option<super::acp::Acp>,
     /// The band above the prompt that mods draw into (chat::band).
     band: super::band::Band,
+    /// Sleep: whether claude is stopped, and what waking it takes.
+    nap: sleep::Nap,
 }
 
 /// Remote Control's state, for hello: "off" until asked.
@@ -358,14 +370,12 @@ impl Default for Remote {
 pub struct Relay {
     state: Arc<Mutex<State>>,
     ended: Arc<(Mutex<Option<i32>>, Condvar)>,
-    /// claude's pid, kept apart from the Child: the stdout thread holds the
-    /// Child while it waits for claude to exit.
-    pid: i32,
     /// Set by stop(): claude's exit then is the relay's doing, not news.
     stopping: Arc<std::sync::atomic::AtomicBool>,
     socket: PathBuf,
     stdin: Arc<Mutex<ChildStdin>>,
     log: Arc<dyn Fn(&str) + Send + Sync>,
+    zz: Arc<sleep::Sleeper>,
 }
 
 /// Keeps the Mac awake while a chat turn (or a background task it started)
@@ -518,6 +528,7 @@ fn log_line(e: &Event) -> Option<String> {
         },
         Body::Suggestion { text } => format!("suggestion {}", clip(text, 60)),
         Body::ToolProgress { tool_name, tool_use_id, elapsed_s, heartbeat, .. } => format!("{} {tool_name} {} {elapsed_s:.0}s", if *heartbeat { "heartbeat" } else { "progress" }, clip(tool_use_id, 12)),
+        Body::Sleep { asleep, .. } => (if *asleep { "asleep: claude is stopped until the next message" } else { "awake" }).to_string(),
         Body::Effort { level } => format!("effort is {level}"),
         Body::Remote { state, url, detail } => format!("remote control {state}{}{}", url.as_deref().map(|u| format!(" {u}")).unwrap_or_default(), detail.as_deref().map(|d| format!(" ({d})")).unwrap_or_default()),
         Body::History { phase, turns, earlier, .. } => format!("history {phase}: {turns} turns from the transcript ({earlier} older left out)"),
@@ -540,6 +551,7 @@ impl State {
         if self.status_same(&e.body) {
             return;
         }
+        self.nap.note(&e.body);
         match &e.body {
             Body::StatusLine { plugin, text } => {
                 // The newest replaces the one before it in the replay.
@@ -709,42 +721,9 @@ impl Relay {
         }
         let listener = bind_private(sock)?;
 
-        let mut cmd = Command::new(&opts.argv[0]);
-        cmd.args(&opts.argv[1..]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-        // Its own process group: a hangup of the pane reaches the relay, which
-        // stops claude itself (and knows it did), not claude behind its back.
-        std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
-        if let Some(c) = &opts.cwd {
-            cmd.current_dir(c);
-        }
-        // The relay blocks HUP, TERM and INT to take them on one thread
-        // (run), and a child inherits the mask of the thread that starts it:
-        // claude is started from a thread that has them unblocked, or a TERM
-        // sent to it (quit, stop) never arrives. Not pre_exec, which would
-        // trade posix_spawn for fork and exec (a claude that sometimes died
-        // at once under load).
-        let spawned = std::thread::scope(|s| {
-            s.spawn(|| {
-                unsafe {
-                    let mut set: libc::sigset_t = std::mem::zeroed();
-                    libc::sigemptyset(&mut set);
-                    for sig in [libc::SIGHUP, libc::SIGTERM, libc::SIGINT] {
-                        libc::sigaddset(&mut set, sig);
-                    }
-                    libc::pthread_sigmask(libc::SIG_UNBLOCK, &set, std::ptr::null_mut());
-                }
-                cmd.spawn()
-            })
-            .join()
-            .unwrap_or_else(|_| Err(std::io::Error::other("the start thread panicked")))
-        });
-        let mut child = match spawned {
-            Ok(c) => c,
-            Err(e) => {
-                let _ = std::fs::remove_file(sock);
-                return Err(format!("chat-relay: could not start {}: {e}", opts.argv[0]));
-            }
-        };
+        let mut child = sleep::spawn_claude(&opts.argv, opts.cwd.as_deref()).inspect_err(|_| {
+            let _ = std::fs::remove_file(sock);
+        })?;
         let stdin = Arc::new(Mutex::new(child.stdin.take().unwrap()));
         let stdout = child.stdout.take().unwrap();
         let stderr = child.stderr.take().unwrap();
@@ -771,7 +750,8 @@ impl Relay {
             }
         };
         let is_acp = acp_state.is_some();
-        let state = Arc::new(Mutex::new(State { crew: opts.crew.clone(), pid, started, turns, acp: acp_state, ..State::default() }));
+        let nap = sleep::Nap { touched: started, effort_said: turns.effort.is_some(), ..Default::default() };
+        let state = Arc::new(Mutex::new(State { crew: opts.crew.clone(), pid, started, turns, acp: acp_state, nap, ..State::default() }));
         let stopping = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let ended = Arc::new((Mutex::new(None), Condvar::new()));
         let acp_ready = Arc::new((Mutex::new(None::<Result<(), String>>), Condvar::new()));
@@ -829,15 +809,19 @@ impl Relay {
         }
 
         // Child stderr: onto the readable log, as it comes.
-        {
+        let read_err = {
             let log = log.clone();
             let who = if is_acp { "acp" } else { "claude" };
-            std::thread::spawn(move || {
-                for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-                    log(&format!("{} {who}: {}", clock(), printable(&line)));
-                }
-            });
-        }
+            move |stderr: std::process::ChildStderr| {
+                let log = log.clone();
+                std::thread::spawn(move || {
+                    for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                        log(&format!("{} {who}: {}", clock(), printable(&line)));
+                    }
+                });
+            }
+        };
+        read_err(stderr);
 
         // Send the opening handshake message.
         let init_msg = if is_acp {
@@ -854,263 +838,297 @@ impl Relay {
             return Err(format!("chat-relay: child did not take its first message ({e})"));
         }
 
-        // Child stdout: events.
-        {
-            let (state, stdin, ended, child, log, sock, stopping, acp_ready) =
-                (state.clone(), stdin.clone(), ended.clone(), child.clone(), log.clone(), sock.clone(), stopping.clone(), acp_ready.clone());
+        // Child stdout: events. Started again for each claude a wake starts.
+        let read_out = {
+            let (state, stdin, ended, log, sock, stopping, acp_ready) =
+                (state.clone(), stdin.clone(), ended.clone(), log.clone(), sock.clone(), stopping.clone(), acp_ready.clone());
             let through = opts.stdio;
-            std::thread::spawn(move || {
-                for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                    if through {
-                        let mut o = std::io::stdout().lock();
-                        let _ = writeln!(o, "{line}");
-                        let _ = o.flush();
-                    }
-                    let mut st = state.lock().unwrap();
-                    if st.acp.is_some() {
-                        let step = st.acp.as_mut().unwrap().handle_line(&line);
-                        if let Some(effort) = st.acp.as_ref().and_then(|a| a.effort.clone()) {
-                            st.turns.effort = Some(effort);
+            move |stdout: std::process::ChildStdout, child: Arc<Mutex<std::process::Child>>| {
+                let (state, stdin, ended, log, sock, stopping, acp_ready) =
+                    (state.clone(), stdin.clone(), ended.clone(), log.clone(), sock.clone(), stopping.clone(), acp_ready.clone());
+                std::thread::spawn(move || {
+                    for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                        if through {
+                            let mut o = std::io::stdout().lock();
+                            let _ = writeln!(o, "{line}");
+                            let _ = o.flush();
                         }
-                        for b in step.bodies {
-                            let e = st.stamp(b);
-                            if let Some(l) = log_line(&e) {
-                                log(&l);
+                        let mut st = state.lock().unwrap();
+                        if st.acp.is_some() {
+                            let step = st.acp.as_mut().unwrap().handle_line(&line);
+                            if let Some(effort) = st.acp.as_ref().and_then(|a| a.effort.clone()) {
+                                st.turns.effort = Some(effort);
                             }
-                        }
-                        for out in step.send {
-                            if let Err(e) = write_claude(&stdin, &out) {
-                                log(&format!("{} chat-relay: could not write to acp: {e}", clock()));
+                            for b in step.bodies {
+                                let e = st.stamp(b);
+                                if let Some(l) = log_line(&e) {
+                                    log(&l);
+                                }
                             }
-                        }
-                        if let Some((crew_s, detail)) = step.crew_state {
-                            if let Some(c) = &st.crew {
-                                c.tell(&st.session_id, crew_s, &detail);
+                            for out in step.send {
+                                if let Err(e) = write_claude(&stdin, &out) {
+                                    log(&format!("{} chat-relay: could not write to acp: {e}", clock()));
+                                }
                             }
-                        }
-                        if step.ready || step.init_error.is_some() {
-                            let res = match step.init_error {
-                                Some(e) => Err(e),
-                                None => Ok(()),
-                            };
-                            let (m, cv) = &*acp_ready;
-                            let mut g = m.lock().unwrap();
-                            if g.is_none() {
-                                *g = Some(res);
-                                cv.notify_all();
+                            if let Some((crew_s, detail)) = step.crew_state {
+                                if let Some(c) = &st.crew {
+                                    c.tell(&st.session_id, crew_s, &detail);
+                                }
                             }
-                        }
-                        if let Some((status, detail)) = step.turn_end {
-                            tell_turn(&st, status, &detail);
-                            let settle = st.turns.ended();
-                            after_turn(&mut st, status, &stdin, &*log);
-                            if let Some((cwd, turn)) = settle {
-                                turn_settle(state.clone(), stdin.clone(), log.clone(), cwd, turn, status == TurnStatus::Completed);
+                            if step.ready || step.init_error.is_some() {
+                                let res = match step.init_error {
+                                    Some(e) => Err(e),
+                                    None => Ok(()),
+                                };
+                                let (m, cv) = &*acp_ready;
+                                let mut g = m.lock().unwrap();
+                                if g.is_none() {
+                                    *g = Some(res);
+                                    cv.notify_all();
+                                }
                             }
-                        }
-                        continue;
-                    }
-                    // chat band: a mod fills the composer; the pages hear it,
-                    // and claude hears whether a window took it.
-                    if let Some((id, req)) = super::band::fill_request(&line) {
-                        band_fill(&mut st, &stdin, id, &req, &*log);
-                        continue;
-                    }
-                    if super::band::is_invalidate(&line) {
-                        st.band.again = true;
-                    }
-                    let events = st.parser.line(&line);
-                    for e in events {
-                        if st.status_same(&e.body) {
+                            if let Some((status, detail)) = step.turn_end {
+                                tell_turn(&st, status, &detail);
+                                let settle = st.turns.ended();
+                                after_turn(&mut st, status, &stdin, &*log);
+                                if let Some((cwd, turn)) = settle {
+                                    turn_settle(state.clone(), stdin.clone(), log.clone(), cwd, turn, status == TurnStatus::Completed);
+                                }
+                            }
                             continue;
                         }
-                        if let Some(l) = log_line(&e) {
-                            log(&l);
+                        // chat band: a mod fills the composer; the pages hear it,
+                        // and claude hears whether a window took it.
+                        if let Some((id, req)) = super::band::fill_request(&line) {
+                            band_fill(&mut st, &stdin, id, &req, &*log);
+                            continue;
                         }
-                        let unknown_request = matches!(&e.body, Body::Raw { .. })
-                            && serde_json::from_str::<Value>(&line).is_ok_and(|v| v.get("type").and_then(Value::as_str) == Some("control_request") && v.get("request_id").is_some_and(Value::is_string));
-                        // turns hook: an effort change takes hold once acknowledged.
-                        let mut remote_after = None;
-                        let mut effort_after = None;
-                        let mut band_after = None;
-                        if let Body::ControlAck { request_id, ok, error } = &e.body {
-                            st.turns.acked(request_id, *ok);
-                            band_after = band_acked(&mut st, request_id, *ok, error.as_deref(), &line, &stdin, &*log);
-                            // chat turns: the effort claude applies. Asked
-                            // once claude is set up and after a model change
-                            // (a model can carry its own effort setting).
-                            match st.sent_requests.get(request_id).map(String::as_str) {
-                                Some("initialize" | "set_model") if *ok => ask_settings(&mut st, &stdin, &*log),
-                                Some("get_settings") => {
-                                    st.sent_requests.remove(request_id);
-                                    if let Some(level) = applied_effort(&line).filter(|l| st.turns.effort.as_ref() != Some(l)) {
-                                        st.turns.effort = Some(level.clone());
-                                        effort_after = Some(Body::Effort { level });
+                        if super::band::is_invalidate(&line) {
+                            st.band.again = true;
+                        }
+                        if let Some(m) = sleep::mode_said(&line) {
+                            st.nap.set_mode(&m);
+                        }
+                        let events = st.parser.line(&line);
+                        for e in events {
+                            if st.status_same(&e.body) {
+                                continue;
+                            }
+                            if let Some(l) = log_line(&e) {
+                                log(&l);
+                            }
+                            let unknown_request = matches!(&e.body, Body::Raw { .. })
+                                && serde_json::from_str::<Value>(&line).is_ok_and(|v| v.get("type").and_then(Value::as_str) == Some("control_request") && v.get("request_id").is_some_and(Value::is_string));
+                            // turns hook: an effort change takes hold once acknowledged.
+                            let mut remote_after = None;
+                            let mut effort_after = None;
+                            let mut band_after = None;
+                            if let Body::ControlAck { request_id, ok, error } = &e.body {
+                                if let Some((_, level)) = st.turns.effort_asked.clone().filter(|(id, _)| *ok && id == request_id) {
+                                    st.nap.effort = Some(level);
+                                }
+                                st.nap.acked(request_id, *ok);
+                                st.turns.acked(request_id, *ok);
+                                band_after = band_acked(&mut st, request_id, *ok, error.as_deref(), &line, &stdin, &*log);
+                                // chat turns: the effort claude applies. Asked
+                                // once claude is set up and after a model change
+                                // (a model can carry its own effort setting).
+                                match st.sent_requests.get(request_id).map(String::as_str) {
+                                    Some("initialize" | "set_model") if *ok => ask_settings(&mut st, &stdin, &*log),
+                                    Some("get_settings") => {
+                                        st.sent_requests.remove(request_id);
+                                        st.nap.applied_model(&line);
+                                        if let Some(level) = applied_effort(&line).filter(|l| st.turns.effort.as_ref() != Some(l)) {
+                                            st.turns.effort = Some(level.clone());
+                                            effort_after = Some(Body::Effort { level });
+                                        }
+                                    }
+                                    _ => {}
+                                }
+                                // Remote Control's answer: a refusal says why;
+                                // turning it off has no event of claude's own.
+                                // A mode claude refused (auto where it isn't
+                                // set up): the chat says why.
+                                if st.mode_asked.as_ref().is_some_and(|(id, _)| id == request_id) {
+                                    let (_, mode) = st.mode_asked.take().unwrap();
+                                    if *ok {
+                                        st.nap.set_mode(&mode);
+                                    }
+                                    if !*ok {
+                                        let why = error.clone().unwrap_or_else(|| "Claude Code refused it".into());
+                                        remote_after = Some(Body::Note { text: format!("Permission mode {mode} is not available here: {why}. The chat stays in the mode it had."), parent: None });
                                     }
                                 }
-                                _ => {}
-                            }
-                            // Remote Control's answer: a refusal says why;
-                            // turning it off has no event of claude's own.
-                            // A mode claude refused (auto where it isn't
-                            // set up): the chat says why.
-                            if st.mode_asked.as_ref().is_some_and(|(id, _)| id == request_id) {
-                                let (_, mode) = st.mode_asked.take().unwrap();
-                                if !*ok {
-                                    let why = error.clone().unwrap_or_else(|| "Claude Code refused it".into());
-                                    remote_after = Some(Body::Note { text: format!("Permission mode {mode} is not available here: {why}. The chat stays in the mode it had."), parent: None });
+                                if st.remote_asked.as_ref().is_some_and(|(id, _)| id == request_id) {
+                                    let (_, on) = st.remote_asked.take().unwrap();
+                                    remote_after = match (*ok, on) {
+                                        (false, true) => Some(Body::Remote { state: "failed".into(), url: None, detail: error.clone() }),
+                                        // A refused turn-off leaves it as it was: say so.
+                                        (false, false) => Some(Body::Note { text: format!("Remote Control stays on: {}", error.clone().unwrap_or_else(|| "Claude Code refused to turn it off".into())), parent: None }),
+                                        (true, false) => Some(Body::Remote { state: "off".into(), url: None, detail: None }),
+                                        (true, true) => None,
+                                    };
                                 }
                             }
-                            if st.remote_asked.as_ref().is_some_and(|(id, _)| id == request_id) {
-                                let (_, on) = st.remote_asked.take().unwrap();
-                                remote_after = match (*ok, on) {
-                                    (false, true) => Some(Body::Remote { state: "failed".into(), url: None, detail: error.clone() }),
-                                    // A refused turn-off leaves it as it was: say so.
-                                    (false, false) => Some(Body::Note { text: format!("Remote Control stays on: {}", error.clone().unwrap_or_else(|| "Claude Code refused to turn it off".into())), parent: None }),
-                                    (true, false) => Some(Body::Remote { state: "off".into(), url: None, detail: None }),
-                                    (true, true) => None,
-                                };
-                            }
-                        }
-                        // turns hook: a steer that came too late for its turn
-                        // starts the next one: a turn runs again.
-                        if let Body::Command { command_uuid, state } = &e.body {
-                            if st.turns.steer_state(command_uuid, state).is_some() && state == "started" && !st.running && !st.ended {
-                                st.running = true;
-                                if let Some(c) = &st.crew {
-                                    c.tell(&st.session_id, "working", "");
+                            // turns hook: a steer that came too late for its turn
+                            // starts the next one: a turn runs again.
+                            if let Body::Command { command_uuid, state } = &e.body {
+                                if st.turns.steer_state(command_uuid, state).is_some() && state == "started" && !st.running && !st.ended {
+                                    st.running = true;
+                                    if let Some(c) = &st.crew {
+                                        c.tell(&st.session_id, "working", "");
+                                    }
                                 }
                             }
-                        }
-                        // turns hook: claude -p waits for its subagents, so
-                        // the Stop hook never lists them: crew hears the
-                        // background list from here, for the board's rows.
-                        // Only a changed list is told.
-                        if let Body::Background { tasks, .. } = &e.body {
-                            if let Some(list) = st.turns.background_news(tasks) {
-                                if let Some(c) = &st.crew {
+                            // turns hook: claude -p waits for its subagents, so
+                            // the Stop hook never lists them: crew hears the
+                            // background list from here, for the board's rows.
+                            // Only a changed list is told.
+                            if let Body::Background { tasks, .. } = &e.body {
+                                if let Some(list) = st.turns.background_news(tasks) {
+                                    if let Some(c) = &st.crew {
+                                        c.tell_background(&st.session_id, list);
+                                    }
+                                }
+                            }
+                            let turn_end = match &e.body {
+                                Body::TurnEnd { status, reason, result, .. } => Some((*status, result.clone().filter(|r| !r.is_empty()).unwrap_or_else(|| reason.clone()))),
+                                _ => None,
+                            };
+                            st.record(e);
+                            if let Some(b) = effort_after {
+                                let e = st.stamp(b);
+                                if let Some(l) = log_line(&e) {
+                                    log(&l);
+                                }
+                            }
+                            if let Some(b) = remote_after {
+                                let e = st.stamp(b);
+                                if let Some(l) = log_line(&e) {
+                                    log(&l);
+                                }
+                            }
+                            if let Some(b) = band_after {
+                                let e = st.stamp(b);
+                                if let Some(l) = log_line(&e) {
+                                    log(&l);
+                                }
+                            }
+                            if unknown_request {
+                                // A request the relay cannot serve: say so, so
+                                // claude does not wait on it.
+                                if let Ok(v) = serde_json::from_str::<Value>(&line) {
+                                    let id = v.get("request_id").cloned().unwrap_or(Value::Null);
+                                    let _ = write_claude(&stdin, &json!({"type": "control_response", "response": {"subtype": "error", "request_id": id, "error": "chat-relay does not serve this request"}}));
+                                }
+                            }
+                            if let Some((status, detail)) = turn_end {
+                                tell_turn(&st, status, &detail);
+                                // chat turns: /effort or /model in the turn may
+                                // have moved the effort.
+                                ask_settings(&mut st, &stdin, &*log);
+                                // turns hook: a list still open at the turn's end
+                                // is told again, in case a hook run was dropped.
+                                if let (Some(list), Some(c)) = (st.turns.background_open(), &st.crew) {
                                     c.tell_background(&st.session_id, list);
                                 }
+                                // turns hook: the turn's after snapshot, off the
+                                // lock; a queued message waits for it.
+                                let settle = st.turns.ended();
+                                after_turn(&mut st, status, &stdin, &*log);
+                                if let Some((cwd, turn)) = settle {
+                                    turn_settle(state.clone(), stdin.clone(), log.clone(), cwd, turn, status == TurnStatus::Completed);
+                                }
+                                // turns hook: a steer claude queued holds the
+                                // queue for a grace period, not for good.
+                                if status == TurnStatus::Completed && !st.turns.settling && st.turns.steer_waits() && !st.queue.is_empty() {
+                                    steer_grace(state.clone(), stdin.clone(), log.clone());
+                                }
                             }
                         }
-                        let turn_end = match &e.body {
-                            Body::TurnEnd { status, reason, result, .. } => Some((*status, result.clone().filter(|r| !r.is_empty()).unwrap_or_else(|| reason.clone()))),
-                            _ => None,
-                        };
-                        st.record(e);
-                        if let Some(b) = effort_after {
-                            let e = st.stamp(b);
-                            if let Some(l) = log_line(&e) {
-                                log(&l);
-                            }
+                        // chat band: asked again after a ui_invalidate, or when a
+                        // turn started or ended.
+                        band_ask(&mut st, &stdin, &*log);
+                    }
+                    // claude closed its stdout: it is gone or going.
+                    let status = child.lock().unwrap().wait().ok();
+                    // Told to sleep: the relay, its socket and windows stay.
+                    if sleep::fell(&mut state.lock().unwrap(), stopping.load(std::sync::atomic::Ordering::SeqCst), &*log) {
+                        return;
+                    }
+                    let code = status.and_then(|s| s.code()).unwrap_or(1);
+                    let signal = status.and_then(|s| std::os::unix::process::ExitStatusExt::signal(&s));
+                    let (crew, session, mid_turn, quit, settle, bg_open) = {
+                        let mut st = state.lock().unwrap();
+                        let mid_turn = st.running;
+                        // turns hook: a turn claude died in keeps its snapshots.
+                        let settle = st.turns.ended();
+                        st.ended = true;
+                        st.running = false;
+                        for c in st.clients.drain(..) {
+                            let _ = c.conn.shutdown(std::net::Shutdown::Both);
                         }
-                        if let Some(b) = remote_after {
-                            let e = st.stamp(b);
-                            if let Some(l) = log_line(&e) {
-                                log(&l);
-                            }
+                        (st.crew.clone(), st.session_id.clone(), mid_turn, st.quit, settle, st.turns.background_open().is_some())
+                    };
+                    // Only its before ref, in one quick git call: the relay is
+                    // going, and a stop or hangup must not wait on a snapshot.
+                    if let Some((cwd, turn)) = settle {
+                        super::turns::keep_before(&cwd, &turn, &session);
+                    }
+                    let how = signal.map_or(format!("code {code}"), |s| format!("signal {s}"));
+                    log(&format!("{} chat-relay: claude exited ({how}); closing the socket", clock()));
+                    if let Some(c) = crew {
+                        if !c.pane.is_empty() {
+                            crate::status::set_asleep(&c.panes, &c.pane, false);
                         }
-                        if let Some(b) = band_after {
-                            let e = st.stamp(b);
-                            if let Some(l) = log_line(&e) {
-                                log(&l);
-                            }
+                        // A turn it died in has no end to say so: the pane is
+                        // not left working (crew never reads a chat's screen).
+                        if mid_turn {
+                            c.tell_now(&session, "idle", &format!("claude exited mid-turn ({how})"));
                         }
-                        if unknown_request {
-                            // A request the relay cannot serve: say so, so
-                            // claude does not wait on it.
-                            if let Ok(v) = serde_json::from_str::<Value>(&line) {
-                                let id = v.get("request_id").cloned().unwrap_or(Value::Null);
-                                let _ = write_claude(&stdin, &json!({"type": "control_response", "response": {"subtype": "error", "request_id": id, "error": "chat-relay does not serve this request"}}));
-                            }
+                        // turns hook: its subagents went with it.
+                        if bg_open {
+                            c.clear_background_now(&session);
                         }
-                        if let Some((status, detail)) = turn_end {
-                            tell_turn(&st, status, &detail);
-                            // chat turns: /effort or /model in the turn may
-                            // have moved the effort.
-                            ask_settings(&mut st, &stdin, &*log);
-                            // turns hook: a list still open at the turn's end
-                            // is told again, in case a hook run was dropped.
-                            if let (Some(list), Some(c)) = (st.turns.background_open(), &st.crew) {
-                                c.tell_background(&st.session_id, list);
-                            }
-                            // turns hook: the turn's after snapshot, off the
-                            // lock; a queued message waits for it.
-                            let settle = st.turns.ended();
-                            after_turn(&mut st, status, &stdin, &*log);
-                            if let Some((cwd, turn)) = settle {
-                                turn_settle(state.clone(), stdin.clone(), log.clone(), cwd, turn, status == TurnStatus::Completed);
-                            }
-                            // turns hook: a steer claude queued holds the
-                            // queue for a grace period, not for good.
-                            if status == TurnStatus::Completed && !st.turns.settling && st.turns.steer_waits() && !st.queue.is_empty() {
-                                steer_grace(state.clone(), stdin.clone(), log.clone());
-                            }
+                        // A chat that ended on its own is news: the app posts it,
+                        // and the doctor offers to bring the chat back. Not when
+                        // someone stopped it: the relay's own stop (a closed
+                        // pane), or a TERM, HUP or INT sent to claude (the
+                        // doctor's restart, a kill by hand).
+                        let asked = quit || stopping.load(std::sync::atomic::Ordering::SeqCst)
+                            || signal.is_some_and(|s| [libc::SIGTERM, libc::SIGHUP, libc::SIGINT].contains(&s));
+                        if !asked {
+                            let body = format!("claude exited ({how}). Open the workspace to resume it as a chat or a terminal.");
+                            crate::notifications::write_note(&c.notes, "chat", "A chat ended", &body, &c.ws, &c.pane);
                         }
                     }
-                    // chat band: asked again after a ui_invalidate, or when a
-                    // turn started or ended.
-                    band_ask(&mut st, &stdin, &*log);
-                }
-                // claude closed its stdout: it is gone or going.
-                let status = child.lock().unwrap().wait().ok();
-                let code = status.and_then(|s| s.code()).unwrap_or(1);
-                let signal = status.and_then(|s| std::os::unix::process::ExitStatusExt::signal(&s));
-                let (crew, session, mid_turn, quit, settle, bg_open) = {
-                    let mut st = state.lock().unwrap();
-                    let mid_turn = st.running;
-                    // turns hook: a turn claude died in keeps its snapshots.
-                    let settle = st.turns.ended();
-                    st.ended = true;
-                    st.running = false;
-                    for c in st.clients.drain(..) {
-                        let _ = c.conn.shutdown(std::net::Shutdown::Both);
+                    let _ = std::fs::remove_file(&sock);
+                    {
+                        let (m, cv) = &*acp_ready;
+                        let mut g = m.lock().unwrap();
+                        if g.is_none() {
+                            *g = Some(Err(format!("ACP agent exited before ready ({how})")));
+                            cv.notify_all();
+                        }
                     }
-                    (st.crew.clone(), st.session_id.clone(), mid_turn, st.quit, settle, st.turns.background_open().is_some())
-                };
-                // Only its before ref, in one quick git call: the relay is
-                // going, and a stop or hangup must not wait on a snapshot.
-                if let Some((cwd, turn)) = settle {
-                    super::turns::keep_before(&cwd, &turn, &session);
-                }
-                let how = signal.map_or(format!("code {code}"), |s| format!("signal {s}"));
-                log(&format!("{} chat-relay: claude exited ({how}); closing the socket", clock()));
-                if let Some(c) = crew {
-                    // A turn it died in has no end to say so: the pane is
-                    // not left working (crew never reads a chat's screen).
-                    if mid_turn {
-                        c.tell_now(&session, "idle", &format!("claude exited mid-turn ({how})"));
-                    }
-                    // turns hook: its subagents went with it.
-                    if bg_open {
-                        c.clear_background_now(&session);
-                    }
-                    // A chat that ended on its own is news: the app posts it,
-                    // and the doctor offers to bring the chat back. Not when
-                    // someone stopped it: the relay's own stop (a closed
-                    // pane), or a TERM, HUP or INT sent to claude (the
-                    // doctor's restart, a kill by hand).
-                    let asked = quit || stopping.load(std::sync::atomic::Ordering::SeqCst)
-                        || signal.is_some_and(|s| [libc::SIGTERM, libc::SIGHUP, libc::SIGINT].contains(&s));
-                    if !asked {
-                        let body = format!("claude exited ({how}). Open the workspace to resume it as a chat or a terminal.");
-                        crate::notifications::write_note(&c.notes, "chat", "A chat ended", &body, &c.ws, &c.pane);
-                    }
-                }
-                let _ = std::fs::remove_file(&sock);
-                {
-                    let (m, cv) = &*acp_ready;
-                    let mut g = m.lock().unwrap();
-                    if g.is_none() {
-                        *g = Some(Err(format!("ACP agent exited before ready ({how})")));
-                        cv.notify_all();
-                    }
-                }
-                let (m, cv) = &*ended;
-                *m.lock().unwrap() = Some(code);
-                cv.notify_all();
-            });
-        }
+                    let (m, cv) = &*ended;
+                    *m.lock().unwrap() = Some(code);
+                    cv.notify_all();
+                });
+            }
+        };
+        read_out(stdout, child);
+        let zz = Arc::new(sleep::Sleeper {
+            argv: opts.argv.clone(),
+            cwd: opts.cwd.clone(),
+            pane: opts.crew.as_ref().filter(|c| !c.pane.is_empty()).map(|c| (c.panes.clone(), c.pane.clone())),
+            socket: sock.clone(),
+            able: !is_acp && !opts.stdio,
+            stopping: stopping.clone(),
+            ended: ended.clone(),
+            read_out: Box::new(read_out),
+            read_err: Box::new(read_err),
+        });
 
         // Wait for the ACP handshake (initialize + session/new or session/load)
         // so session_id, models, efforts and replayed history are ready before
@@ -1144,20 +1162,20 @@ impl Relay {
 
         // Clients.
         {
-            let (state, stdin, log) = (state.clone(), stdin.clone(), log.clone());
+            let (state, stdin, log, zz) = (state.clone(), stdin.clone(), log.clone(), zz.clone());
             std::thread::spawn(move || {
                 for conn in listener.incoming() {
                     let Ok(conn) = conn else { continue };
                     if state.lock().unwrap().ended {
                         break;
                     }
-                    let (state, stdin, log) = (state.clone(), stdin.clone(), log.clone());
-                    std::thread::spawn(move || serve(conn, state, stdin, log));
+                    let (state, stdin, log, zz) = (state.clone(), stdin.clone(), log.clone(), zz.clone());
+                    std::thread::spawn(move || serve(conn, state, stdin, log, zz));
                 }
             });
         }
 
-        Ok(Relay { state, ended, pid, stopping, socket: sock.clone(), stdin, log })
+        Ok(Relay { state, ended, stopping, socket: sock.clone(), stdin, log, zz })
     }
 
     /// Wait for claude to exit; its exit code.
@@ -1179,7 +1197,17 @@ impl Relay {
     /// grace period; the socket goes once claude does.
     pub fn stop(&self) {
         self.stopping.store(true, std::sync::atomic::Ordering::SeqCst);
-        let pid = self.pid;
+        // Asleep, there is no claude to stop: the relay closes by itself.
+        if sleep::close(&self.state, &self.zz, &*self.log) {
+            return;
+        }
+        let pid = self.claude_pid();
+        // It closed while asleep already. Never signal group 0: that is
+        // this process's own.
+        if pid <= 1 {
+            self.wait();
+            return;
+        }
         // The group: claude and the tools it started, which a pane's hangup
         // no longer reaches now that claude has a group of its own.
         unsafe { libc::kill(-pid, libc::SIGTERM) };
@@ -1216,8 +1244,9 @@ impl Relay {
     }
 
     /// claude's pid, which is also its process group's id.
+    /// 0 while the chat sleeps.
     pub fn claude_pid(&self) -> i32 {
-        self.pid
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).pid
     }
 
     /// The number the next event will get.
@@ -1527,8 +1556,29 @@ fn send(chan: &Option<Client>, out: &mut UnixStream, v: Value) {
     }
 }
 
+/// Holds the chat awake while a request that needs claude is served.
+struct Using(Arc<Mutex<State>>);
+
+impl Using {
+    fn new(state: &Arc<Mutex<State>>) -> Using {
+        state.lock().unwrap().nap.using += 1;
+        Using(state.clone())
+    }
+}
+
+impl Drop for Using {
+    fn drop(&mut self) {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).nap.using -= 1;
+    }
+}
+
+/// Whether Remote Control is off only because the chat sleeps.
+fn forget_remote(state: &Mutex<State>) -> bool {
+    state.lock().unwrap().nap.asleep.is_some()
+}
+
 /// One client: hello, then its requests.
-fn serve(conn: UnixStream, state: Arc<Mutex<State>>, stdin: Arc<Mutex<ChildStdin>>, log: Arc<dyn Fn(&str) + Send + Sync>) {
+fn serve(conn: UnixStream, state: Arc<Mutex<State>>, stdin: Arc<Mutex<ChildStdin>>, log: Arc<dyn Fn(&str) + Send + Sync>, zz: Arc<sleep::Sleeper>) {
     let Ok(mut out) = conn.try_clone() else { return };
     // Replies before hello are written here; after hello every line goes
     // through the client's writer, so replies and events keep their order.
@@ -1568,7 +1618,8 @@ fn serve(conn: UnixStream, state: Arc<Mutex<State>>, stdin: Arc<Mutex<ChildStdin
                 "turn_sender": st.turn_sender,
                 "waited_ms": st.asked.iter().map(|(k, t)| (k.clone(), json!(t.elapsed().as_millis() as u64))).collect::<serde_json::Map<_, _>>(),
                 "remote": {"state": st.remote.state, "url": st.remote.url, "detail": st.remote.detail},
-                "band": st.band.tree});
+                "band": st.band.tree,
+                "asleep": st.nap.asleep});
             if let Some(acp) = &st.acp {
                 if !acp.models.is_empty() {
                     hello["models"] = json!(acp.models);
@@ -1600,6 +1651,34 @@ fn serve(conn: UnixStream, state: Arc<Mutex<State>>, stdin: Arc<Mutex<ChildStdin
             send(&chan, &mut out, json!({"op": "error", "ref": op, "error": "this client is read-only"}));
             continue;
         }
+        if op == "sleep" {
+            let r = sleep::fall(&state, &zz, v.get("after_ms").and_then(Value::as_u64).unwrap_or(0), &*log);
+            send(&chan, &mut out, match r {
+                Ok(()) => json!({"op": "ok", "ref": op}),
+                Err(e) => json!({"op": "error", "ref": op, "error": e}),
+            });
+            continue;
+        }
+        // What claude itself must take: a chat asleep wakes for it, and one
+        // awake does not fall asleep under it.
+        let using = matches!(op.as_str(), "send" | "send_now" | "set" | "remote" | "band").then(|| Using::new(&state));
+        // Turning off a Remote Control that sleep already turned off only
+        // forgets to turn it back on.
+        let forget = op == "remote" && v.get("enabled").and_then(Value::as_bool) != Some(true) && forget_remote(&state);
+        if op == "remote" {
+            // This op says what it should be, not what it was before.
+            state.lock().unwrap().nap.remote_back = false;
+        }
+        if forget {
+            send(&chan, &mut out, json!({"op": "ok", "ref": op}));
+            continue;
+        }
+        if using.is_some() {
+            if let Err(e) = sleep::wake(&state, &stdin, &zz, &*log) {
+                send(&chan, &mut out, json!({"op": "error", "ref": op, "error": e}));
+                continue;
+            }
+        }
         // turns hook: the before snapshot for a send that starts a turn;
         // one the send did not use (it was queued) is let go.
         let token = if matches!(op.as_str(), "send" | "send_now") { turn_prepare(&state) } else { 0 };
@@ -1620,6 +1699,15 @@ fn serve(conn: UnixStream, state: Arc<Mutex<State>>, stdin: Arc<Mutex<ChildStdin
                 send(&chan, &mut out, ok)
             }
             Err(e) => send(&chan, &mut out, json!({"op": "error", "ref": op, "error": e})),
+        }
+        if op == "quit" {
+            // Asleep, no claude's exit will end the relay. A moment later,
+            // as quit does: the ok goes out first.
+            let (state, zz, log) = (state.clone(), zz.clone(), log.clone());
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(150));
+                sleep::close(&state, &zz, &*log);
+            });
         }
     }
     if let Some((id, _)) = me {
@@ -1761,6 +1849,7 @@ fn handle(op: &str, v: &Value, state: &Mutex<State>, stdin: &Mutex<ChildStdin>, 
             let mut request = json!({"subtype": "remote_control", "enabled": on});
             if let Some(n) = s("name").filter(|n| !n.trim().is_empty()) {
                 request["name"] = json!(n);
+                st.nap.remote_name = Some(n);
             }
             let id = uuid();
             st.sent_requests.insert(id.clone(), "remote_control".into());
@@ -1784,6 +1873,8 @@ fn handle(op: &str, v: &Value, state: &Mutex<State>, stdin: &Mutex<ChildStdin>, 
             write_claude(stdin, &json!({"type": "control_request", "request_id": id, "request": request}))?;
             Ok(Some(json!({"request_id": id})))
         }
+        // Asleep, nothing runs to stop.
+        "interrupt" if st.nap.asleep.is_some() => Ok(None),
         "interrupt" => {
             if let Some(acp) = &st.acp {
                 write_claude(stdin, &acp.cancel_notification())?;
@@ -1838,6 +1929,8 @@ fn handle(op: &str, v: &Value, state: &Mutex<State>, stdin: &Mutex<ChildStdin>, 
             write_claude(stdin, &json!({"type": "control_request", "request_id": id, "request": {"subtype": sub, key: val}}))?;
             if sub == "set_permission_mode" {
                 st.mode_asked = Some((id.clone(), val.clone()));
+            } else {
+                st.nap.model_asked = Some((id.clone(), val.clone()));
             }
             log(&format!("{} {sub} {val}", clock()));
             Ok(None)

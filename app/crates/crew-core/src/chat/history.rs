@@ -73,6 +73,11 @@ pub fn for_argv(argv: &[String], cwd: Option<&Path>) -> Vec<Body> {
     projects().map(|p| for_argv_in(&p, argv, cwd)).unwrap_or_default()
 }
 
+/// Whether session `id` has a transcript to resume from.
+pub fn on_disk(id: &str, cwd: Option<&Path>) -> bool {
+    projects().is_some_and(|p| transcript_in(&p, cwd, id).is_some())
+}
+
 /// `for_argv`, with the transcripts under `projects`.
 pub fn for_argv_in(projects: &Path, argv: &[String], cwd: Option<&Path>) -> Vec<Body> {
     let Some(id) = resumed_id(argv) else { return Vec::new() };

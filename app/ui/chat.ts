@@ -12,7 +12,7 @@ import "./chat.css";
 import {
   stableCut, textEdit, keyedDiff, toolShape, cardShape, nextPinned, REPIN_GAP, type CardShape, type Question,
   apply, contextGauge, oldRelay, settled, clipOutput, composerKey, endText, infoTone, infoLabel, tokens, permissionChoices, denyResponse, oldestWaiting, pinnedWaiting, waitingPosition, answeredCount, questionsOf, questionResponse,
-  hookParts, hookGroups, answerWords, answerPicks, refusedHook, slashMatches, slashRoute, BTW, VOYAGE, modeName, modelLabel, pillModes, pillModels, type Choice, type SlashItem, fresh, heldLine, queueCount, noteText, toolDiff, toolState, toolSummary,
+  hookParts, hookGroups, answerWords, answerPicks, refusedHook, slashMatches, slashRoute, BTW, VOYAGE, modeName, modelLabel, pillModes, pillModels, type Choice, type SlashItem, fresh, heldLine, sleepWords, queueCount, noteText, toolDiff, toolState, toolSummary,
   groupTurns, activitySummary, isEmptyThinking, busyStep, busyWord, isInFlight, rawName, type ActivitySummary, type Turn,
   type Chat, type Ev, type ExtItem, type Item, type Line, type Tool,
 } from "./chat_model";
@@ -666,6 +666,9 @@ export class ChatView {
   private seaFor = "";
   /** The status row's right slot: the gauges. */
   private gaugesEl = el("span", "chat-gauges");
+  /** Asleep's line, its own beside the sea's words (hidden while awake). */
+  private sleepS = el("span", "chat-asleep");
+  private sleepW = el("span");
   private frame = 0;
   /** A streaming reply drawn in place: its finished text and how many of
    *  the node's children draw it; the rest draw the block still coming. */
@@ -723,7 +726,8 @@ export class ChatView {
     this.held.hidden = true;
     this.held.setAttribute("role", "status");
     this.statusEl.setAttribute("aria-live", "polite");
-    this.statusEl.append(this.sea.lead, this.gaugesEl);
+    this.sleepS.hidden = true;
+    this.statusEl.append(this.sleepS, this.sea.lead, this.gaugesEl);
     const seabox = el("div", "chat-seabox");
     seabox.append(this.sea.el, this.statusEl, this.sea.cat.el);
     this.ext = chatTurns({
@@ -3418,6 +3422,22 @@ export class ChatView {
     });
   }
 
+  /** Asleep: two small z's and since when. Still, unlike Working's sea; the
+   *  words change only with the day. */
+  private drawSleep(c: Chat): void {
+    const at = c.running ? null : c.asleep;
+    this.sleepS.hidden = at === null;
+    if (at === null) return;
+    if (!this.sleepS.firstChild) {
+      const zz = icon("M1.5 6.5h4l-4 4h4M7.5 1.5h3l-3 3h3");
+      zz.classList.add("chat-zz");
+      this.sleepS.append(zz, this.sleepW);
+      this.sleepS.title = "Claude is stopped to save memory. Your next message starts it again where it left off.";
+    }
+    const words = sleepWords(at, Date.now());
+    if (this.sleepW.textContent !== words) this.sleepW.textContent = words;
+  }
+
   private drawDock(): void {
     // A chat swapping in keeps the outgoing chat's dock until reveal() draws
     // its own: a half-replayed one would flip through states ahead of its feed.
@@ -3491,6 +3511,7 @@ export class ChatView {
     // What the session is doing, the plugins' lines, and the last turn's use.
     this.drawSea(c);
     this.busy = this.seaSig();
+    this.drawSleep(c);
     this.plugsEl.replaceChildren(
       ...Object.entries(c.lines).map(([p, t]) => {
         const s = el("span", "chat-line plug", t);

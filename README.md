@@ -733,6 +733,15 @@ a profile keeps its own model.
   band takes room from the feed and never covers it. Any other mod that
   draws above the prompt shows there too
   ([ADR 0148](docs/adr/0148-the-chat-relay-attaches-as-a-desktop-surface-and-draws-the-band-mods-fill.md)).
+- **Quiet chats sleep.** After a day without use, or 10 minutes in a
+  worktree you tucked or snoozed, a chat's Claude stops and gives back its
+  memory. The chat stays open and readable, and says "Asleep since Tue 14:10 ·
+  send to wake" above the composer. Your next message starts Claude again on
+  the same session, with the mode, model, effort and Remote Control it had.
+  While it sleeps, Remote Control is off, so your phone can't wake it. A chat
+  never sleeps with a turn running, a card or message waiting, a background
+  task running or a scheduled prompt set
+  ([ADR 0154](docs/adr/0154-a-quiet-chat-stops-its-claude-and-the-relay-stays-to-wake-it.md)).
 
 | | |
 |---|---|
