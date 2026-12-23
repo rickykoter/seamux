@@ -78,6 +78,9 @@ pub enum NoteKind {
     /// the writer's revisions wait to be answered, from a note file
     /// `seamux notify --kind scenarios` writes (deep-plan lib/scenarios.mjs).
     Scenarios,
+    /// The sync session waits for the person's OK to write a voyage's living
+    /// page (voyage_session), once each time the app runs.
+    Voyage,
 }
 
 impl NoteKind {
@@ -98,6 +101,7 @@ impl NoteKind {
             NoteKind::Ship => "ship",
             NoteKind::Chat => "chat",
             NoteKind::Scenarios => "scenarios",
+            NoteKind::Voyage => "voyage",
         }
     }
 
@@ -117,6 +121,7 @@ impl NoteKind {
             NoteKind::Ship => "Morse",
             NoteKind::Chat => "Bottle",
             NoteKind::Scenarios => "Frog",
+            NoteKind::Voyage => "Ping",
         }
     }
 }
@@ -166,6 +171,9 @@ pub struct Note {
     /// A Bosun banner's target: the answer-log entry (a report run) a click
     /// opens in the Bosun tab. Empty otherwise.
     pub entry: String,
+    /// A voyage banner's target: the voyage a click opens in the Voyages
+    /// tab, at its Approve card. Empty otherwise.
+    pub voyage: String,
 }
 
 fn clip(s: &str, n: usize) -> String {
@@ -208,7 +216,7 @@ fn options_of(p: &PaneView) -> (Vec<String>, Option<u64>) {
 }
 
 fn note(kind: NoteKind, p: &PaneView, title: String, body: String) -> Note {
-    Note { kind, title, body, pane: p.id.clone(), ws: p.ws.clone(), options: Vec::new(), asked_at: None, review: String::new(), item: String::new(), entry: String::new() }
+    Note { kind, title, body, pane: p.id.clone(), ws: p.ws.clone(), options: Vec::new(), asked_at: None, review: String::new(), item: String::new(), entry: String::new(), voyage: String::new() }
 }
 
 pub fn waiting(p: &PaneView) -> Note {
@@ -328,6 +336,7 @@ pub fn merge(notes: Vec<Note>) -> Vec<Note> {
                 NoteKind::Ship => format!("{count} PR watches need you"),
                 NoteKind::Chat => format!("{count} chats ended"),
                 NoteKind::Scenarios => format!("{count} plans' scenarios need you"),
+                NoteKind::Voyage => format!("{count} pages wait for your OK"),
             };
             // Each one's label is the part of its title before " · ".
             let mut names: Vec<&str> = Vec::new();
@@ -652,7 +661,7 @@ pub fn post_knock(app: &AppHandle, knock: u64, name: &str, writes: bool) {
     let title = format!("{} wants to join your shared pane", clip(name, 40));
     let body = format!("They asked to {level}. The name is what they typed: only allow someone you expect.");
     let n = Note { kind: NoteKind::Waiting, title: title.clone(), body: body.clone(), pane: String::new(), ws: String::new(), options: Vec::new(),
-                   asked_at: None, review: String::new(), item: String::new(), entry: String::new() };
+                   asked_at: None, review: String::new(), item: String::new(), entry: String::new(), voyage: String::new() };
     crew_core::notifications::record(entry(&n, true));
     {
         let mut k = knocks().lock().unwrap_or_else(|p| p.into_inner());
@@ -671,6 +680,10 @@ pub fn post_knock(app: &AppHandle, knock: u64, name: &str, writes: bool) {
 /// Bring the app forward on the note's pane, or on its review in the Lookout tab.
 fn jump(app: &AppHandle, n: &Note) {
     crate::shell::summon(app);
+    if !n.voyage.is_empty() {
+        let _ = app.emit("notify:voyage", serde_json::json!({"slug": n.voyage}));
+        return;
+    }
     if !n.entry.is_empty() {
         let _ = app.emit("notify:bosun", serde_json::json!({"entry": n.entry}));
         return;
@@ -741,7 +754,7 @@ pub fn notify_review_looking(review: Option<String>) {
 /// screen with the app in front.
 pub fn review_note(kind: NoteKind, title: String, body: String, review: &str, item: &str) -> Note {
     Note { kind, title, body, pane: String::new(), ws: String::new(), options: Vec::new(), asked_at: None,
-           review: review.into(), item: item.into(), entry: String::new() }
+           review: review.into(), item: item.into(), entry: String::new(), voyage: String::new() }
 }
 /// A banner the app raises itself, not about a pane (land_watch.rs): logged
 /// and posted, its click going to its workspace.
@@ -750,10 +763,19 @@ pub fn post_note(app: &AppHandle, n: &Note) {
     post(app, n);
 }
 
+/// The banner for a sync that waits for the person's OK: its click opens the
+/// voyage at the card.
+pub fn voyage_note(slug: &str, title: &str) -> Note {
+    Note { kind: NoteKind::Voyage, title: format!("{} · its page waits for your OK", clip(title, 60)),
+           body: "Claude asks before it writes to claude.ai. One OK lasts until the app restarts.".into(),
+           pane: String::new(), ws: String::new(), options: Vec::new(), asked_at: None,
+           review: String::new(), item: String::new(), entry: String::new(), voyage: slug.into() }
+}
+
 /// A landing's banner for workspace `ws`.
 pub fn landing_note(ws: &str, title: String, body: String) -> Note {
     Note { kind: NoteKind::Landing, title, body, pane: String::new(), ws: ws.into(), options: Vec::new(), asked_at: None,
-           review: String::new(), item: String::new(), entry: String::new() }
+           review: String::new(), item: String::new(), entry: String::new(), voyage: String::new() }
 }
 
 pub fn post_review(app: &AppHandle, n: &Note) {
@@ -1235,6 +1257,14 @@ mod tests {
         let b = sent_note(&serde_json::json!({"kind": "ship", "title": "bosun-ux · watch found a red signal after the landing", "body": "x"}), &none).unwrap();
         let m = merge(vec![a, b]);
         assert_eq!((m[0].title.as_str(), m[0].body.as_str()), ("2 PR watches need you", "ship-watch, bosun-ux"));
+    }
+
+    #[test]
+    fn a_voyage_note_opens_its_voyage() {
+        let n = voyage_note("chat-search", "Chat search");
+        assert_eq!((n.kind.key(), n.voyage.as_str(), n.pane.as_str()), ("voyage", "chat-search", ""));
+        assert_eq!(n.title, "Chat search · its page waits for your OK");
+        assert!(n.options.is_empty(), "a banner never approves: only the card does");
     }
 
     #[test]

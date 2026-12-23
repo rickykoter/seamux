@@ -643,8 +643,8 @@ It has no Dock icon; a tray icon carries Show, Quit and the hotkey.
 The first tab is the **Dock**: the crew board on the left, the chosen
 workspace's Claude in the middle, and its Wake and open pages (its plan,
 reviews and questions) on the right. The middle is a real terminal: click
-into it and type. The other tabs are the Wake and Lookout; Usage and the Board sit
-behind the ⋯ menu.
+into it and type. The other tabs are [Voyages](#voyages), Lookout, Radar and
+the Bosun; Doctor, Usage and the Board sit behind the More menu.
 
 The **Wake** is what a workspace's sessions left behind, on shelves: Needs
 you, Reviews (each lookout review's stage and open findings, and past
@@ -666,7 +666,7 @@ folds included, Enter opens the picked one, Space opens its turn's whole
 prompt, `s` a picked plan's scenarios, and `?` lists the rest.
 
 The app also posts a notification when a Claude waits on you, finishes a
-turn, or is blocked by bash-guard. crew-sync keeps PR, CI and Jira chips on
+turn, or is blocked by bash-guard, and when a voyage's page needs your OK. crew-sync keeps PR, CI and Jira chips on
 the board's rows. After a restart it offers to bring back each session that was running in its tmux, with the
 same conversation.
 
@@ -746,6 +746,39 @@ a profile keeps its own model.
 [![the app tour: a chat's features, each turn's diff, revert, lanes and chips](docs/img/film/app-tour-chat-features.jpg)](https://github.com/rickykoter/seamux/releases/download/site-media/app-tour.mp4)
 
 **The app tour** (96 s). Click the poster to play it.
+
+#### Voyages
+
+A voyage collects everything one piece of work produced: its plans, reviews,
+charts and pages, across sessions and workspaces. Make one in the Voyages
+tab (⌘2) and add rows from the Wake, or feed it from a session or a workspace
+so new work joins as it appears. The tab shows each plan's progress and how
+its scenarios scored.
+
+**Publish to claude.ai** turns a voyage into a living page, so teammates can
+see where the work stands and what waits on them. The page is private until
+you share it on claude.ai, and the app shows what will leave before anything
+does. Screenshots, recordings and scenario text stay on your machine. When
+someone comments on the page, **Pull comments** brings the threads back to
+the tab.
+
+**Keep in sync** updates the page as the work moves. A finished increment or
+a picked chart goes at once; any other change goes two minutes after it
+settles. **Sync now** sends what changed right away.
+
+Claude Code asks a person before it writes to a page's data, so the first
+sync after the app starts waits for you:
+
+- A card opens in the voyage's Living page box, the Voyages tab gets a dot,
+  and you get one notification. The card names the page, says how many
+  changes are ready, and quotes what Claude Code says you are approving.
+- **Approve** covers every voyage's syncs until the app restarts. It leaves
+  out a page that is public or shared outside your organization: Claude Code
+  asks about that one separately.
+- **Not now** stops syncing until you press Sync now or restart the app. Keep
+  in sync stays on.
+
+![the Voyages tab: a voyage's charts, plans and scenarios, and in its Living page box a card asking whether to let Claude write to the page, with Approve and Not now](docs/demo/media/app-voyages-approve.png)
 
 ## Other vendors' agents
 

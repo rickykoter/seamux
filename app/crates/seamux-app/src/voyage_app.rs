@@ -47,6 +47,7 @@ fn shown(slug: &str) -> Result<Value, String> {
 }
 
 use seamux_app::voyage_live as live;
+use seamux_app::voyage_session::{self, Ask, Launch, Session};
 
 /// The voyage's page documents as a sync would build them now.
 fn built(slug: &str) -> Result<(Value, Vec<live::Doc>), String> {
@@ -87,10 +88,10 @@ pub async fn voyage_publish_preview(slug: String) -> Result<Value, String> {
 
 /// Publish after the person said yes to the ask whose `key` they saw: the
 /// living page, alone, with its database declared (in place when the
-/// voyage has a page, and taking an export's pictures off it), then a sync
-/// that writes every document. A first publish as a living page turns
-/// Keep in sync on. Answers {url, synced, error}: a page that
-/// landed and a first sync that did not still answers the URL.
+/// voyage has a page, and taking an export's pictures off it). A first
+/// publish as a living page turns Keep in sync on. Answers {url} once the
+/// page lands; its rows follow in a sync of their own, which may wait on
+/// the person (voyage_session).
 #[tauri::command]
 pub async fn voyage_publish(slug: String, key: String) -> Result<Value, String> {
     blocking(move || {
@@ -100,7 +101,7 @@ pub async fn voyage_publish(slug: String, key: String) -> Result<Value, String> 
         if publish_key(&url, &docs) != key {
             return Err("the voyage changed since you looked; press Publish again to see what would be sent".into());
         }
-        let _guard = SYNCING.lock().map_err(|_| "a sync broke; restart the app".to_string())?;
+        let guard = lock_unless_asking()?.ok_or("a sync is waiting for your OK; answer it, then publish")?;
         let dir = crew_store::voyage::hub_dir(&slug);
         std::fs::create_dir_all(&dir).map_err(|e| format!("the page could not be written: {e}"))?;
         let index = dir.join("index.html");
@@ -127,8 +128,12 @@ pub async fn voyage_publish(slug: String, key: String) -> Result<Value, String> 
         if url.is_empty() || landed != url {
             crew_store::voyage::keep_sync(&slug, true).map_err(err)?;
         }
-        let synced = sync_locked(&slug, true);
-        Ok(json!({"url": landed, "synced": synced.is_ok(), "error": synced.err()}))
+        drop(guard);
+        std::thread::spawn(move || {
+            let _ = sync(&slug, true, true);
+            crate::voyage_sync::poke();
+        });
+        Ok(json!({"url": landed}))
     })
     .await
 }
@@ -136,24 +141,112 @@ pub async fn voyage_publish(slug: String, key: String) -> Result<Value, String> 
 /// One sync at a time, app-wide: two would race on the same versions.
 static SYNCING: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+/// The sync lock, or None while a sync waits on the person: whoever holds it
+/// then may hold it all night, so a command says so instead of waiting.
+fn lock_unless_asking() -> Result<Option<std::sync::MutexGuard<'static, ()>>, String> {
+    loop {
+        match SYNCING.try_lock() {
+            Ok(g) => return Ok(Some(g)),
+            Err(std::sync::TryLockError::Poisoned(_)) => return Err("a sync broke; restart the app".into()),
+            Err(std::sync::TryLockError::WouldBlock) if session().waiting() => return Ok(None),
+            Err(std::sync::TryLockError::WouldBlock) => std::thread::sleep(std::time::Duration::from_millis(100)),
+        }
+    }
+}
+
+static SESSION: std::sync::OnceLock<Session> = std::sync::OnceLock::new();
+static APP: std::sync::OnceLock<crate::rt::AppHandle> = std::sync::OnceLock::new();
+
+/// The one session every sync goes through. Its claude starts at the first
+/// sync, and each state change goes to the pages as voyage:session.
+fn session() -> &'static Session {
+    SESSION.get_or_init(|| {
+        Session::new(
+            Box::new(|| {
+                let home = crew_core::py::home();
+                let settings = seamux_app::voyage_comments::settings(&crew_core::bosun::launch::seamux_bin());
+                let (tools, env) = live::sync_launch(&crew_store::voyage::session_dir());
+                let mut env: Vec<(String, String)> = env.into_iter().map(|(k, v)| (k.to_string(), v)).collect();
+                env.push(("PATH".into(), crate::shell::login_path()));
+                // Headless claude leaves the artifact tools out unless asked.
+                env.push(("CLAUDE_CODE_ARTIFACT".into(), "1".into()));
+                Ok(Launch { bin: "claude".into(), args: voyage_session::args(tools, &settings), env, cwd: home })
+            }),
+            Box::new(|state| {
+                if let Some(app) = APP.get() {
+                    use tauri::Emitter;
+                    let _ = app.emit("voyage:session", state);
+                    // One banner a run of the app; the tab's dot says the rest.
+                    static TOLD: std::sync::Once = std::sync::Once::new();
+                    if state["state"] == "waiting" {
+                        TOLD.call_once(|| {
+                            let s = |k: &str| state[k].as_str().unwrap_or("");
+                            crate::notify_app::post_note(app, &crate::notify_app::voyage_note(s("slug"), s("title")));
+                        });
+                    }
+                }
+            }),
+        )
+    })
+}
+
+/// Give the session the app its state goes to.
+pub fn session_start(app: crate::rt::AppHandle) {
+    let _ = APP.set(app);
+}
+
+/// Whether Not now is resting the session: no sync goes until Sync now.
+pub fn resting() -> bool {
+    session().resting()
+}
+
+/// The sync session's state (voyage_session::Session::state).
+#[tauri::command]
+pub async fn voyage_session_state() -> Result<Value, String> {
+    blocking(|| Ok(session().state())).await
+}
+
+/// The person's click on the card: Approve (`allow`) or Not now, to the ask
+/// `id` it showed. Only the page's buttons call this.
+#[tauri::command]
+pub async fn voyage_session_answer(id: String, allow: bool) -> Result<Value, String> {
+    blocking(move || {
+        // The guard hook must still be on for what an approval lets through:
+        // with it off the ask is taken back.
+        if let (true, Err(why)) = (allow, hooks_on()) {
+            let s = session().state();
+            if s["id"] == id.as_str() {
+                session().withdraw(s["slug"].as_str().unwrap_or(""));
+            }
+            return Err(why);
+        }
+        session().answer(&id, allow)?;
+        Ok(session().state())
+    })
+    .await
+}
+
 /// The env pairs as run_claude takes them.
 fn env_ref<'a>(env: &'a [(&'static str, String)]) -> Vec<(&'static str, &'a str)> {
     env.iter().map(|(k, v)| (*k, v.as_str())).collect()
 }
 
 /// Sync a voyage's page now: what changed since the last sync is written
-/// in one guarded run. Answers {written, deleted, summary, failed}; a
-/// failure is kept on the voyage for the tab.
-pub fn sync(slug: &str, force_summary: bool) -> Result<Value, String> {
+/// in one turn of the session. It blocks while the person is asked. Answers
+/// {written, deleted, summary, failed}, or {held: true} when the person said
+/// Not now (now or before), which is no failure; a failure is kept on the
+/// voyage for the tab. `by_hand` is a sync the person started (Sync now, a
+/// publish); any other goes only while Keep in sync is on. Turning that off
+/// takes the voyage's ask back whoever started its sync: nothing is written
+/// that the person may have meant to stop, and Sync now asks again.
+pub fn sync(slug: &str, force_summary: bool, by_hand: bool) -> Result<Value, String> {
     let _guard = SYNCING.lock().map_err(|_| "a sync broke; restart the app".to_string())?;
-    sync_locked(slug, force_summary)
-}
-
-fn sync_locked(slug: &str, force_summary: bool) -> Result<Value, String> {
-    let r = sync_run(slug, force_summary);
+    let r = sync_run(slug, force_summary, by_hand);
     if let Err(why) = &r {
         let _ = crew_store::voyage::sync_failed(slug, why);
     }
+    // Once what landed is on record.
+    session().tidy(voyage_session::COMPACT_AT);
     r
 }
 
@@ -198,8 +291,23 @@ pub fn pending(slug: &str) -> Result<Option<(String, bool)>, String> {
     Ok(Some((print, p.change.now)))
 }
 
-fn sync_run(slug: &str, force_summary: bool) -> Result<Value, String> {
-    let Prep { v, built, url, dir, mut last, versions, change } = prepare(slug)?;
+fn sync_run(slug: &str, force_summary: bool, by_hand: bool) -> Result<Value, String> {
+    if resting() {
+        return Ok(json!({"held": true}));
+    }
+    // The scheduler's list may be older than the switch: an ask before this
+    // one can have waited for hours, and an approved session asks no more.
+    if !by_hand && !crew_store::voyage::get(slug).map_err(|e| e.to_string())?.is_some_and(|v| v.keep_sync) {
+        return Ok(json!({"held": true}));
+    }
+    // The guard hook is what fences the session, and a running claude reads
+    // its settings again: with hooks off it ends.
+    if let Err(why) = hooks_on() {
+        session().stop();
+        return Err(why);
+    }
+    let Prep { v, built, url, dir, mut last, versions, mut change } = prepare(slug)?;
+    last.owe(&mut change, &built);
     let at = crew_store::voyage::clock();
     let mut activity = last.activity.clone();
     for l in change.lines.iter().rev() {
@@ -207,19 +315,48 @@ fn sync_run(slug: &str, force_summary: bool) -> Result<Value, String> {
     }
     activity.truncate(live::ACTIVITY_MAX);
     let act = (!change.lines.is_empty()).then(|| live::activity_doc(&activity));
-    let plan = live::plan(&change, &built, &versions, act, force_summary);
+    // A page with no summary yet gets one, whichever sync is its first (the
+    // publish's own may have met a Not now).
+    let plan = live::plan(&change, &built, &versions, act, force_summary || last.owed.is_some() || last.summary.is_empty());
     if plan.writes.is_empty() && plan.deletes.is_empty() {
         return Ok(json!({"written": 0, "deleted": 0, "summary": false, "failed": []}));
     }
-    live::write_sync(&dir, &url, &plan, &last.summary).map_err(|e| format!("the sync's files could not be written: {e}"))?;
     let counts = built.iter().find(|d| d.path() == "meta/page").map(|d| d.data["counts"].clone()).unwrap_or(Value::Null);
-    let prompt = live::sync_prompt(&url, &dir, &plan, v["title"].as_str().unwrap_or(""), &change.lines, &counts);
-    let (tools, env) = live::sync_launch(&url, &dir);
+    // The summary first, in a run of its own: it goes in meta/page's file.
+    // One that fails keeps the last summary and is owed to the next sync,
+    // and the rows still go.
+    let moves = last.moves(&change.lines);
+    let fresh = if plan.summary { summarize(v["title"].as_str().unwrap_or(""), &moves, &counts) } else { None };
+    let folder = crew_store::voyage::session_dir();
+    let prompt = live::sync_prompt(&url, &dir, &plan);
     // A minute more for each batch past the first.
     let batches = (plan.writes.len() + plan.deletes.len()).div_ceil(live::BATCH) as u64;
     let limit = RUN_LIMIT + std::time::Duration::from_secs(60 * batches.saturating_sub(1));
-    let answer = run_claude(&prompt, tools, tools, &env_ref(&env), limit, true)?;
-    let got = live::parse_synced(&answer)?;
+    let still = || crew_store::voyage::get(slug).ok().flatten().is_some_and(|v| v.hub_url == url && (by_hand || v.keep_sync));
+    // The summary can take a minute and a half: ask again before sending.
+    if !still() {
+        return Ok(json!({"held": true}));
+    }
+    let file = live::write_sync(&folder, &dir, &url, &plan, fresh.as_deref().unwrap_or(&last.summary)).map_err(|e| format!("the sync's files could not be written: {e}"))?;
+    let turn = session().turn(&Ask {
+        slug,
+        title: v["title"].as_str().unwrap_or(""),
+        url: &url,
+        rows: plan.writes.len() + plan.deletes.len(),
+        prompt: &prompt,
+        limit,
+        still: &still,
+    });
+    // Between syncs the guard has no page to open.
+    let _ = std::fs::remove_file(&file);
+    let _ = std::fs::remove_dir(&folder);
+    let got = match turn.answer.and_then(|a| live::parse_synced(&a)) {
+        Ok(got) if !turn.declined || !got.versions.is_empty() || !got.deleted.is_empty() => got,
+        // Not now, and nothing landed before it.
+        _ if turn.declined => return Ok(json!({"held": true})),
+        Ok(got) => got,
+        Err(why) => return Err(why),
+    };
     // What landed: a write the run gave a version for, a listed delete it named.
     let written: Vec<crew_store::voyage::Doc> = plan
         .writes
@@ -227,7 +364,7 @@ fn sync_run(slug: &str, force_summary: bool) -> Result<Value, String> {
         .filter_map(|(d, _, _)| got.versions.get(&d.path()).map(|n| crew_store::voyage::Doc { path: d.path(), hash: d.hash(), version: *n }))
         .collect();
     let deleted: Vec<String> = plan.deletes.iter().map(|(p, _)| p.clone()).filter(|p| got.deleted.contains(p)).collect();
-    let summary = plan.summary && !got.summary.is_empty();
+    let summary = fresh.is_some() && got.versions.contains_key("meta/page");
     crew_store::voyage::synced(slug, &written, &deleted, summary).map_err(err)?;
     // The record of what the page holds: a write that did not land keeps
     // its old data, so the next sync tells its move again.
@@ -241,7 +378,10 @@ fn sync_run(slug: &str, force_summary: bool) -> Result<Value, String> {
         last.docs.remove(p);
     }
     if summary {
-        last.summary = got.summary.clone();
+        last.summary = fresh.unwrap_or_default();
+        last.owed = None;
+    } else if plan.summary {
+        last.owed = Some(moves);
     }
     if landed.contains("meta/activity") {
         last.activity = activity;
@@ -259,6 +399,9 @@ fn sync_run(slug: &str, force_summary: bool) -> Result<Value, String> {
     }
     let _ = last.write(&dir);
     let missing: Vec<String> = plan.writes.iter().map(|(d, _, _)| d.path()).filter(|p| !landed.contains(p)).chain(plan.deletes.iter().map(|(p, _)| p.clone()).filter(|p| !deleted.contains(p))).collect();
+    if !missing.is_empty() && turn.declined {
+        return Ok(json!({"held": true}));
+    }
     if !missing.is_empty() {
         let why = got.failed.first().map(|(p, w)| format!("{p}: {w}")).unwrap_or_else(|| format!("{} not written", missing.join(", ")));
         let why = format!("{} of {} writes did not land ({why})", missing.len(), plan.writes.len() + plan.deletes.len());
@@ -268,14 +411,59 @@ fn sync_run(slug: &str, force_summary: bool) -> Result<Value, String> {
     Ok(json!({"written": written.len(), "deleted": deleted.len(), "summary": summary, "failed": []}))
 }
 
-/// Sync the voyage's page now, from the tab's Sync now.
+/// A new summary from a claude run with no tools, given one voyage's title,
+/// counts and what moved. None when it failed or said nothing.
+fn summarize(title: &str, lines: &[String], counts: &Value) -> Option<String> {
+    let answer = run_claude(&live::summary_prompt(title, lines, counts), "", "", &[], SUMMARY_LIMIT, false).ok()?;
+    live::summary_text(&answer)
+}
+
+/// The voyages whose Sync now has a sync under way or queued: a second press
+/// adds none.
+static BY_HAND: std::sync::Mutex<std::collections::BTreeSet<String>> = std::sync::Mutex::new(std::collections::BTreeSet::new());
+
+/// How long Sync now after a rest waits for a sync that needs no ask (up to
+/// date, or refused) before it says an ask is coming.
+const SOON: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Sync the voyage's page now, from the tab's Sync now. Answers as `sync`
+/// does, or {waiting: true} as soon as the person is needed: while a sync
+/// waits on the card (this one queues behind it), and after a rest, which
+/// this ends (the sync goes on by itself and asks again).
 #[tauri::command]
 pub async fn voyage_sync_now(slug: String) -> Result<Value, String> {
     blocking(move || {
-        let r = sync(&slug, false);
-        // The scheduler learns the page is up to date, or tries again later.
-        crate::voyage_sync::poke();
-        r
+        let queued = |s: &str, on: bool| {
+            let mut q = BY_HAND.lock().unwrap_or_else(|e| e.into_inner());
+            if on { q.insert(s.to_string()) } else { q.remove(s) }
+        };
+        let asked = session().state();
+        if asked["state"] == "waiting" && asked["slug"] == slug.as_str() {
+            return Ok(json!({"waiting": true}));
+        }
+        // A press that ends a rest always syncs: the one queued before it may
+        // be the declined turn, still winding down.
+        let rested = session().wake();
+        if !queued(&slug, true) && !rested {
+            return Ok(json!({"waiting": session().waiting(), "queued": true}));
+        }
+        let from = std::time::Instant::now();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let r = sync(&slug, false, true);
+            queued(&slug, false);
+            let _ = tx.send(r);
+            // The scheduler learns the page is up to date, or tries again later.
+            crate::voyage_sync::poke();
+        });
+        loop {
+            match rx.recv_timeout(std::time::Duration::from_millis(200)) {
+                Ok(r) => return r,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) if session().waiting() || (rested && from.elapsed() > SOON) => return Ok(json!({"waiting": true})),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return Err("the sync broke; restart the app".into()),
+            }
+        }
     })
     .await
 }
@@ -287,6 +475,8 @@ pub async fn voyage_keep_sync(slug: String, on: bool) -> Result<Value, String> {
         let v = crew_store::voyage::keep_sync(&slug, on).map_err(err)?;
         if on {
             crate::voyage_sync::poke();
+        } else {
+            session().withdraw(&slug);
         }
         Ok(v.to_json())
     })
@@ -410,6 +600,8 @@ pub async fn voyage_threads(slug: String) -> Result<Value, String> {
 
 /// How long a pull or reply run of claude may take before it is stopped.
 const RUN_LIMIT: std::time::Duration = std::time::Duration::from_secs(240);
+/// How long a summary may take; a sync waits for it.
+const SUMMARY_LIMIT: std::time::Duration = std::time::Duration::from_secs(90);
 /// How long a publish may take.
 const PUBLISH_LIMIT: std::time::Duration = std::time::Duration::from_secs(600);
 
@@ -419,19 +611,27 @@ fn run_guarded(prompt: &str, env: &[(&str, &str)]) -> Result<String, String> {
     run_claude(prompt, vc::TOOLS, vc::ALLOWED, env, RUN_LIMIT, false)
 }
 
+/// Refuses when the person's settings turn off the hook that guards a run.
+fn hooks_on() -> Result<(), String> {
+    use seamux_app::voyage_comments as vc;
+    let texts: Vec<String> = vc::settings_files(&crew_core::py::home()).iter().filter_map(|p| std::fs::read_to_string(p).ok()).collect();
+    if vc::hooks_off(&texts) {
+        return Err("your Claude settings turn hooks off, and this runs only with the guard hook on".into());
+    }
+    Ok(())
+}
+
 /// Run `claude -p` in the home folder with only `tools`, `allowed` of them
 /// without asking, and the guard hook reading `env`; give its answer or why
 /// it failed. Nothing opens: no pane, no workspace, no trust prompt.
-/// `publish` reads the answer even after a refused call (vc::answer).
+/// Empty `tools` is a run with none. `publish` reads the answer even after
+/// a refused call (vc::answer).
 fn run_claude(prompt: &str, tools: &str, allowed: &str, env: &[(&str, &str)], limit: std::time::Duration, publish: bool) -> Result<String, String> {
     use seamux_app::voyage_comments as vc;
     use std::io::Read;
     use std::process::{Command, Stdio};
     let home = crew_core::py::home();
-    let texts: Vec<String> = vc::settings_files(&home).iter().filter_map(|p| std::fs::read_to_string(p).ok()).collect();
-    if vc::hooks_off(&texts) {
-        return Err("your Claude settings turn hooks off, and this runs only with the guard hook on".into());
-    }
+    hooks_on()?;
     let seamux = crew_core::bosun::launch::seamux_bin();
     let mut cmd = Command::new("claude");
     cmd.args(["-p", prompt, "--model", "sonnet", "--output-format", "json", "--strict-mcp-config", "--settings", &vc::settings(&seamux)])

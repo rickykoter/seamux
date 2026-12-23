@@ -7,6 +7,10 @@
 //! any other change goes two minutes after it last moved. Syncs run one at
 //! a time (this thread, and voyage_app's lock against Sync now), and a
 //! failure waits 5, then 15, then 60 minutes before the next try.
+//!
+//! A sync may wait on the person (voyage_session): this thread waits with
+//! it, and the other voyages' syncs queue behind. Once they say Not now, no
+//! voyage is looked at until Sync now, which pokes. Neither is a failure.
 
 use std::collections::HashMap;
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
@@ -121,6 +125,9 @@ pub fn start() {
 
 /// One look at every voyage kept in sync; answers when the next is due.
 fn pass(states: &mut HashMap<String, State>) -> Option<Instant> {
+    if crate::voyage_app::resting() {
+        return None;
+    }
     let keeping = crew_store::voyage::keeping().unwrap_or_default();
     states.retain(|k, _| keeping.iter().any(|v| &v.slug == k));
     let mut next: Option<Instant> = None;
@@ -147,7 +154,9 @@ fn pass(states: &mut HashMap<String, State>) -> Option<Instant> {
             }
             Act::Idle => {}
             Act::Wait(t) => soonest(t),
-            Act::Sync => match crate::voyage_app::sync(&v.slug, false) {
+            Act::Sync => match crate::voyage_app::sync(&v.slug, false, false) {
+                // Not now: the change keeps its place for the next poke.
+                Ok(r) if r["held"] == true => {}
                 // sync keeps the failure on the voyage itself, for the tab.
                 Ok(r) if r["error"].is_null() => st.landed(),
                 _ => soonest(st.failed(Instant::now())),

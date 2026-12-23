@@ -3,7 +3,7 @@
 // check, where each item came from, and the voyage's lines. Node runs this
 // file as TypeScript.
 import {
-  ADDABLE, addSaid, feedSaid, findVoyage, listNote, recent, slugify, publishAsk, livingLine, keepLine, syncedSaid, feedLine, blockedNote, pullLine, wantsPull, pulledSaid, replyBlocked, threadTags, type PublishPreview,
+  ADDABLE, addSaid, feedSaid, findVoyage, listNote, recent, slugify, publishAsk, livingLine, keepLine, syncedSaid, approveCard, sessionLine, tabNote, SESSION_OFF, type SyncSession, feedLine, blockedNote, pullLine, wantsPull, pulledSaid, replyBlocked, threadTags, type PublishPreview,
   addsLine, ago, descLine, failingLine, fedCounts, feedLabel, itemMeta, mediaLine, pick, pills,
   scenarioCounts, sections, sourceLabel, verdictLine, type Feed, type Item, type Scenario, type Shown,
 } from "./voyages_model.ts";
@@ -140,12 +140,27 @@ ok("ago: steps", [ago("2026-12-18T11:59:30Z", NOW), ago("2026-12-18T11:55:00Z", 
   ok("ask: no rows yet", publishAsk(P({ rows: {} })).going === "Going: the voyage's title and summary; it has no rows yet.");
   const now = Date.parse("2026-12-18T12:00:00Z");
   ok("line: not published", livingLine({ hub_url: "" }, now) === "Not published. It stays on this machine.");
-  ok("line: an old export, never synced", livingLine({ hub_url: "u", synced_at: null }, now) === "On claude.ai, not synced yet: Sync now writes its rows.");
+  ok("line: an old export, never synced", livingLine({ hub_url: "u", synced_at: null }, now) === "On claude.ai, not synced yet.");
   ok("line: synced", livingLine({ hub_url: "u", synced_at: "2026-12-18T11:58:00Z" }, now) === "On claude.ai, synced 2m ago.");
-  ok("keep: on and off say what happens", keepLine(true).startsWith("The page follows on its own") && keepLine(false) === "Off: the page changes only when you press Sync now.");
+  ok("keep: on and off say what happens", keepLine(true).startsWith("Finished work goes at once") && keepLine(false) === "Off: the page changes only when you press Sync now.");
   ok("synced: nothing, some, in part", syncedSaid({ written: 0, deleted: 0 }) === "The page was up to date"
     && syncedSaid({ written: 2, deleted: 1 }) === "Synced 3 changes to the page"
+    && syncedSaid({ waiting: true }) === "The sync needs your OK first" && syncedSaid({ held: true }) === "Not synced: you said Not now"
+    && syncedSaid({ queued: true, waiting: false }) === "Already syncing"
     && syncedSaid({ written: 1, deleted: 0, error: "1 of 2 writes did not land (rows/x: stale)" }) === "Synced in part: 1 of 2 writes did not land (rows/x: stale)");
+}
+
+// ---- the sync session: the Approve card, the box's line, the tab's dot ------
+{
+  const S = (state: SyncSession["state"], more: Partial<SyncSession> = {}): SyncSession => ({ ...SESSION_OFF, state, slug: "a", title: "Alpha", url: "https://claude.ai/artifact/x", rows: 3, text: "Claude wants to edit.", id: "r1", ...more });
+  const c = approveCard(S("waiting"), "a");
+  ok("card: names the page and how many go, in Claude Code's words", c?.lead === "3 changes to Alpha" && c.page === "claude.ai/artifact/x" && c.quote === "Claude wants to edit.", c?.lead);
+  ok("card: one change", approveCard(S("waiting", { rows: 1 }), "a")!.lead.startsWith("1 change to"));
+  ok("card: only on the voyage that asks, only while it asks", approveCard(S("waiting"), "b") === null && (["off", "running", "resting", "ready"] as const).every((x) => approveCard(S(x), "a") === null));
+  ok("session line: another voyage's ask", sessionLine(S("waiting"), "b") === "Syncs wait: Alpha's page needs your OK first.");
+  ok("session line: resting says what ends it, on every voyage", sessionLine(S("resting"), "b").endsWith("Sync now asks again."));
+  ok("session line: running on its own voyage only", sessionLine(S("running"), "a").startsWith("Syncing") && sessionLine(S("running"), "b") === "" && sessionLine(S("ready"), "a") === "" && sessionLine(SESSION_OFF, "a") === "");
+  ok("tab dot: only while waiting", tabNote(S("waiting")) === "a page waits for your OK" && tabNote(S("resting")) === "" && tabNote(S("running")) === "");
 }
 
 // ---- came back: comments pulled from the page ------------------------------

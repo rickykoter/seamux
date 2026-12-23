@@ -1,0 +1,429 @@
+//! The sync session (plan voyage-sync-session): one headless `claude -p`,
+//! held open over stream-json, that writes every voyage's living page.
+//!
+//! Claude Code asks a person before a session's first write to an artifact's
+//! database, and that yes lasts as long as the process. So the app keeps one
+//! process for all syncs, one turn each. The ask arrives here as a
+//! `can_use_tool` request; it waits, with no time limit, for the person's
+//! click on the page's card (`answer`). Nothing here ever allows a write by
+//! itself: a request for anything but the page being synced is denied, and so
+//! is a second ask in a turn the person said Not now to.
+//!
+//! Not now rests the session: no sync starts until `wake` (Sync now) or a
+//! restart. The process ends with the app, whose pipe is its stdin.
+
+use std::io::{BufRead, BufReader, Write};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Value};
+
+/// The context size past which the session compacts itself. A fresh session
+/// holds about 22k tokens, and a sync adds a few thousand.
+pub const COMPACT_AT: u64 = 80_000;
+/// How long a /compact may take.
+const COMPACT_LIMIT: Duration = Duration::from_secs(180);
+/// How often a waiting ask looks whether its page is still there.
+const LOOK: Duration = Duration::from_secs(5);
+
+/// How the process starts.
+#[derive(Clone, Debug, Default)]
+pub struct Launch {
+    pub bin: String,
+    pub args: Vec<String>,
+    pub env: Vec<(String, String)>,
+    pub cwd: std::path::PathBuf,
+}
+
+/// The arguments of the held session: stream-json both ways, permission
+/// requests on its output, nothing kept on disk, only `tools`, and the guard
+/// hook in `settings`.
+pub fn args(tools: &str, settings: &str) -> Vec<String> {
+    let mut a: Vec<String> = [
+        "-p", "--model", "sonnet", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+        "--permission-prompt-tool", "stdio", "--strict-mcp-config", "--no-session-persistence", "--settings", settings, "--tools",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    a.extend(tools.split(' ').map(str::to_string));
+    a.push("--allowedTools".into());
+    a.extend(tools.split(' ').map(str::to_string));
+    a
+}
+
+/// One sync, as a turn: whose page, what it is told, how many rows go.
+pub struct Ask<'a> {
+    pub slug: &'a str,
+    pub title: &'a str,
+    pub url: &'a str,
+    pub rows: usize,
+    pub prompt: &'a str,
+    /// The time the turn may take, not counting time a person is asked.
+    pub limit: Duration,
+    /// Whether the sync should still go: the page is still the voyage's, and
+    /// Keep in sync still on for one it started. A request made or waiting
+    /// once it should not is taken back.
+    pub still: &'a dyn Fn() -> bool,
+}
+
+/// What a turn came to: claude's answer, and whether the person said Not now.
+#[derive(Debug, PartialEq)]
+pub struct Turn {
+    pub answer: Result<String, String>,
+    pub declined: bool,
+}
+
+enum Ev {
+    Line(Value),
+    Eof,
+    /// The answer to the request it names, never to a later one.
+    Answer(String, bool),
+    Withdraw(String),
+}
+
+/// The request on the card.
+#[derive(Clone)]
+struct Asked {
+    id: String,
+    text: String,
+}
+
+#[derive(Default)]
+struct Shown {
+    asked: Option<Asked>,
+    slug: String,
+    title: String,
+    url: String,
+    rows: usize,
+    running: bool,
+    resting: bool,
+    /// The live process, by number, and where its turn hears from outside.
+    live: Option<u64>,
+    tx: Option<Sender<Ev>>,
+}
+
+struct Proc {
+    child: Child,
+    stdin: ChildStdin,
+    rx: Receiver<Ev>,
+    /// The context's size after the last turn.
+    tokens: u64,
+}
+
+impl Drop for Proc {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+type Tell = Box<dyn Fn(&Value) + Send + Sync>;
+type Start = Box<dyn Fn() -> Result<Launch, String> + Send + Sync>;
+
+pub struct Session {
+    start: Start,
+    tell: Tell,
+    shown: std::sync::Arc<Mutex<Shown>>,
+    proc: Mutex<Option<Proc>>,
+    made: std::sync::atomic::AtomicU64,
+}
+
+fn held<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// What claude is told when the sync should no longer go.
+const GONE: &str = "this sync is no longer wanted: write nothing, and answer with the error";
+
+/// The ArtifactData actions that write.
+const WRITES: [&str; 4] = ["set", "update", "delete", "batch"];
+
+impl Session {
+    /// `start` says how to run claude, asked each time a process starts;
+    /// `tell` hears the state each time it changes.
+    pub fn new(start: Start, tell: Tell) -> Session {
+        Session { start, tell, shown: Default::default(), proc: Mutex::new(None), made: Default::default() }
+    }
+
+    /// The session as the tab reads it: {state, slug, title, url, rows, text,
+    /// id}. `state` is off, running, waiting (on the person; `text` is Claude
+    /// Code's own words, `id` what an answer names), resting (Not now) or
+    /// ready.
+    pub fn state(&self) -> Value {
+        let s = held(&self.shown);
+        let state = if s.asked.is_some() {
+            "waiting"
+        } else if s.resting {
+            "resting"
+        } else if s.running {
+            "running"
+        } else if s.live.is_some() {
+            "ready"
+        } else {
+            "off"
+        };
+        let a = s.asked.clone();
+        json!({"state": state, "slug": s.slug, "title": s.title, "url": s.url, "rows": s.rows,
+               "text": a.as_ref().map(|a| a.text.as_str()).unwrap_or(""), "id": a.as_ref().map(|a| a.id.as_str()).unwrap_or("")})
+    }
+
+    pub fn waiting(&self) -> bool {
+        held(&self.shown).asked.is_some()
+    }
+
+    pub fn resting(&self) -> bool {
+        held(&self.shown).resting
+    }
+
+    /// End a rest: the next sync asks again. Answers whether it was resting.
+    pub fn wake(&self) -> bool {
+        let was = std::mem::replace(&mut held(&self.shown).resting, false);
+        if was {
+            (self.tell)(&self.state());
+        }
+        was
+    }
+
+    /// The person's answer to the ask `id`. An ask that is gone (answered,
+    /// or taken back) refuses it, so a late click allows nothing else.
+    pub fn answer(&self, id: &str, allow: bool) -> Result<(), String> {
+        {
+            let mut s = held(&self.shown);
+            if s.asked.as_ref().is_none_or(|a| a.id != id) {
+                return Err("that ask is over; the page shows a new one if it still needs you".into());
+            }
+            s.tx.as_ref().ok_or("the sync session stopped")?.send(Ev::Answer(id.to_string(), allow)).map_err(|_| "the sync session stopped")?;
+            s.asked = None;
+            s.resting = !allow;
+        }
+        (self.tell)(&self.state());
+        Ok(())
+    }
+
+    /// Take back a waiting ask for `slug` (Keep in sync went off): denied,
+    /// with no rest.
+    pub fn withdraw(&self, slug: &str) {
+        {
+            let mut s = held(&self.shown);
+            if s.slug != slug {
+                return;
+            }
+            let Some(a) = s.asked.take() else { return };
+            if let Some(tx) = &s.tx {
+                let _ = tx.send(Ev::Withdraw(a.id));
+            }
+        }
+        (self.tell)(&self.state());
+    }
+
+    /// End the process, if one runs: the next sync starts a new one.
+    pub fn stop(&self) {
+        *held(&self.proc) = None;
+        {
+            let mut s = held(&self.shown);
+            s.live = None;
+            s.tx = None;
+        }
+        (self.tell)(&self.state());
+    }
+
+    /// Run one sync. Blocks until claude answers, however long the person
+    /// takes. A process that is not there is started; one that dies or runs
+    /// past the limit is dropped, and the next sync starts another.
+    pub fn turn(&self, ask: &Ask) -> Turn {
+        let mut slot = held(&self.proc);
+        {
+            let mut s = held(&self.shown);
+            s.slug = ask.slug.into();
+            s.title = ask.title.into();
+            s.url = ask.url.into();
+            s.rows = ask.rows;
+            s.running = true;
+        }
+        (self.tell)(&self.state());
+        let mut declined = false;
+        let ran = self.ready(&mut slot).and_then(|_| self.run(slot.as_mut().expect("a ready session"), ask.prompt, ask.limit, Some(ask), &mut declined));
+        self.end(&mut slot, ran.is_err());
+        // A result that says it failed (a usage limit, say) is claude's own
+        // answer: the process, and the approval with it, stays.
+        Turn { answer: ran.and_then(|v| crate::voyage_comments::answer(&v.to_string())), declined }
+    }
+
+    /// Compact the context once it is past `at` tokens. Clearing or
+    /// restarting would lose the approval; compacting keeps the process.
+    pub fn tidy(&self, at: u64) {
+        let mut slot = held(&self.proc);
+        let Some(p) = slot.as_mut().filter(|p| p.tokens > at) else { return };
+        // Measured again after the next sync, so one compaction is one.
+        p.tokens = 0;
+        let r = self.run(p, "/compact", COMPACT_LIMIT, None, &mut false);
+        self.end(&mut slot, r.is_err());
+    }
+
+    /// Settle after a turn. One that broke off with no result may have left
+    /// claude at work on it, so its process goes too.
+    fn end(&self, slot: &mut Option<Proc>, broke: bool) {
+        if broke {
+            *slot = None;
+        }
+        {
+            let mut s = held(&self.shown);
+            s.running = false;
+            s.asked = None;
+            if slot.is_none() {
+                s.live = None;
+                s.tx = None;
+            }
+        }
+        (self.tell)(&self.state());
+    }
+
+    /// A live process in `slot`, its old lines dropped.
+    fn ready(&self, slot: &mut Option<Proc>) -> Result<(), String> {
+        if let Some(p) = slot.as_mut() {
+            while p.rx.try_recv().is_ok() {}
+            if matches!(p.child.try_wait(), Ok(None)) {
+                return Ok(());
+            }
+        }
+        *slot = None;
+        let l = (self.start)()?;
+        let mut cmd = Command::new(&l.bin);
+        cmd.args(&l.args).current_dir(&l.cwd).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+        // The app may itself run under a Claude session or in a pane: the
+        // session is neither's.
+        for k in ["CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_ENTRYPOINT", "SEAMUX_PANE_ID", "SEAMUX_WORKSPACE_ID"] {
+            cmd.env_remove(k);
+        }
+        cmd.envs(l.env.iter().map(|(k, v)| (k, v)));
+        let mut child = cmd.spawn().map_err(|e| format!("could not run claude: {e}"))?;
+        let (stdin, out) = (child.stdin.take().ok_or("claude takes no input")?, child.stdout.take().ok_or("claude gave no output")?);
+        let (tx, rx) = channel();
+        let n = self.made.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        {
+            let mut s = held(&self.shown);
+            s.live = Some(n);
+            s.tx = Some(tx.clone());
+        }
+        let shown = self.shown.clone();
+        std::thread::spawn(move || {
+            for line in BufReader::new(out).lines() {
+                let Ok(line) = line else { break };
+                if let Ok(v) = serde_json::from_str::<Value>(&line) {
+                    if tx.send(Ev::Line(v)).is_err() {
+                        return;
+                    }
+                }
+            }
+            // It ended, perhaps between syncs: this process is no longer live.
+            {
+                let mut s = held(&shown);
+                if s.live == Some(n) {
+                    s.live = None;
+                }
+            }
+            let _ = tx.send(Ev::Eof);
+        });
+        *slot = Some(Proc { child, stdin, rx, tokens: 0 });
+        Ok(())
+    }
+
+    /// Send `prompt` and read until its result line. `ask` is None for a turn
+    /// that may write nothing. An error is a turn with no result.
+    fn run(&self, p: &mut Proc, prompt: &str, limit: Duration, ask: Option<&Ask>, declined: &mut bool) -> Result<Value, String> {
+        send(&mut p.stdin, &json!({"type": "user", "message": {"role": "user", "content": prompt}}))?;
+        let mut left = limit;
+        // The request on the card: its id and input, sent back unchanged.
+        let mut open: Option<(String, Value)> = None;
+        loop {
+            let from = Instant::now();
+            let ev = p.rx.recv_timeout(if open.is_some() { LOOK } else { left });
+            if open.is_none() {
+                left = left.saturating_sub(from.elapsed());
+            }
+            match ev {
+                Err(RecvTimeoutError::Timeout) if open.is_some() => {
+                    if ask.is_some_and(|a| !(a.still)()) {
+                        self.close_ask();
+                        *declined = true;
+                        let (id, _) = open.take().expect("an open ask");
+                        send(&mut p.stdin, &deny(&id, GONE))?;
+                    }
+                }
+                Err(RecvTimeoutError::Timeout) => return Err(format!("claude did not finish in {}s", limit.as_secs())),
+                Err(RecvTimeoutError::Disconnected) | Ok(Ev::Eof) => return Err("claude stopped before it answered".into()),
+                Ok(Ev::Answer(to, true)) => {
+                    if let Some((id, input)) = open.take_if(|(id, _)| *id == to) {
+                        send(&mut p.stdin, &respond(&id, json!({"behavior": "allow", "updatedInput": input})))?;
+                    }
+                }
+                Ok(Ev::Answer(to, false) | Ev::Withdraw(to)) => {
+                    if let Some((id, _)) = open.take_if(|(id, _)| *id == to) {
+                        *declined = true;
+                        send(&mut p.stdin, &deny(&id, "the person said not now: write nothing more, and answer with the error"))?;
+                    }
+                }
+                Ok(Ev::Line(v)) => match v["type"].as_str().unwrap_or("") {
+                    "assistant" => {
+                        let u = &v["message"]["usage"];
+                        let n: u64 = ["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"].iter().filter_map(|k| u[*k].as_u64()).sum();
+                        if ask.is_some() && n > 0 {
+                            p.tokens = n;
+                        }
+                    }
+                    "control_request" => {
+                        let id = v["request_id"].as_str().unwrap_or("").to_string();
+                        let r = &v["request"];
+                        if r["subtype"].as_str() != Some("can_use_tool") {
+                            send(&mut p.stdin, &json!({"type": "control_response", "response": {"subtype": "error", "request_id": id, "error": "not supported here"}}))?;
+                            continue;
+                        }
+                        let input = &r["input"];
+                        let ours = ask.is_some_and(|a| {
+                            r["tool_name"] == "ArtifactData" && input["url"].as_str() == Some(a.url) && WRITES.contains(&input["action"].as_str().unwrap_or(""))
+                        });
+                        if !ours || *declined || open.is_some() || id.is_empty() {
+                            send(&mut p.stdin, &deny(&id, "this session only writes the page it is syncing, as the person allows"))?;
+                            continue;
+                        }
+                        if ask.is_some_and(|a| !(a.still)()) {
+                            *declined = true;
+                            send(&mut p.stdin, &deny(&id, GONE))?;
+                            continue;
+                        }
+                        open = Some((id.clone(), input.clone()));
+                        held(&self.shown).asked = Some(Asked { id, text: r["description"].as_str().unwrap_or("").chars().take(600).collect() });
+                        (self.tell)(&self.state());
+                    }
+                    // Claude took its request back: the card goes.
+                    "control_cancel_request" if open.as_ref().is_some_and(|(id, _)| v["request_id"].as_str() == Some(id)) => {
+                        open = None;
+                        self.close_ask();
+                    }
+                    "result" => return Ok(v),
+                    _ => {}
+                },
+            }
+        }
+    }
+
+    fn close_ask(&self) {
+        held(&self.shown).asked = None;
+        (self.tell)(&self.state());
+    }
+}
+
+fn send(stdin: &mut ChildStdin, v: &Value) -> Result<(), String> {
+    stdin.write_all(format!("{v}\n").as_bytes()).and_then(|_| stdin.flush()).map_err(|_| "claude stopped before it answered".to_string())
+}
+
+fn respond(id: &str, response: Value) -> Value {
+    json!({"type": "control_response", "response": {"subtype": "success", "request_id": id, "response": response}})
+}
+
+fn deny(id: &str, why: &str) -> Value {
+    respond(id, json!({"behavior": "deny", "message": why}))
+}

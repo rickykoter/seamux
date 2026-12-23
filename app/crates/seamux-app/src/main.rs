@@ -148,6 +148,8 @@ macro_rules! handlers {
             crate::voyage_app::voyage_publish,
             crate::voyage_app::voyage_sync_now,
             crate::voyage_app::voyage_keep_sync,
+            crate::voyage_app::voyage_session_state,
+            crate::voyage_app::voyage_session_answer,
             crate::voyage_app::voyage_threads,
             crate::voyage_app::voyage_pull,
             crate::voyage_app::voyage_reply,
@@ -376,7 +378,9 @@ fn start_background(app: &rt::AppHandle) {
     update_watch::start(app.clone());
     // Parked worktrees, closed once their turns end.
     park_watch::start(app.clone());
-    // Voyages' living pages, kept in sync (plan voyage-living-page).
+    // Voyages' living pages, kept in sync (plan voyage-living-page) by one
+    // claude session (plan voyage-sync-session).
+    voyage_app::session_start(app.clone());
     voyage_sync::start();
 }
 
