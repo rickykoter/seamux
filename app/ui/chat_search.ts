@@ -9,7 +9,7 @@
 // Keys, in the bar: Enter / ⇧Enter (and ⌘G / ⇧⌘G anywhere in the chat)
 // step, ↑ ↓ step while the results list shows, ⌥C ⌥W ⌥R ⌥Z toggle the
 // options, Esc closes and gives focus back.
-import { endText, noteText, questionsOf, toolSummary, type FeedUnit } from "./chat_model";
+import { endText, noteText, isInFlight, questionsOf, toolSummary, type FeedUnit } from "./chat_model";
 import {
   chipOf, countText, docsOf, find, keepCurrent, nthIndex, readOpts, snippet, toggleOpt, withChip, CHIPS,
   type ChipId, type Doc, type Hit, type Opts, type Result,
@@ -44,7 +44,7 @@ export type Searchable = { units: FeedUnit[]; docs: Doc[] };
 
 /** Build the docs for `units` (the host keeps the result until it draws again). */
 export function searchable(units: FeedUnit[]): Searchable {
-  return { units, docs: docsOf(units, { toolSummary, endText, noteText, questionsOf }) };
+  return { units, docs: docsOf(units, { toolSummary, endText, noteText, questionsOf, isInFlight }) };
 }
 
 const SVG = "http://www.w3.org/2000/svg";

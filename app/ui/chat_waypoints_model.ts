@@ -6,20 +6,26 @@
 import type { FeedUnit } from "./chat_model";
 import type { Doc } from "./chat_search_model";
 
-export type WpKind = "prompt" | "edit" | "error" | "card" | "bosun" | "compact" | "pin";
+export type WpKind = "run" | "prompt" | "edit" | "error" | "card" | "bosun" | "compact" | "pin";
 
 /** One landmark: the entry a jump lands on (`key`), the fold it sits in
- *  (`act`, a turn key, "" outside one), its turn, and what its label says. */
-export type Waypoint = { kind: WpKind; key: string; act: string; turn: string; turnNo: number; label: string };
+ *  (`act`, a turn key, "" outside one), its turn, and what its label says; `tool`, the tool of
+ *  a running call. */
+export type Waypoint = { kind: WpKind; key: string; act: string; turn: string; turnNo: number; label: string; tool?: string };
 
 export const EDIT_TOOLS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
 
+/** Calls no running mark is drawn for: file reads and edits end too soon to
+ *  watch, and a question waits on the person. */
+const BRIEF = new Set([...EDIT_TOOLS, "Read", "Grep", "Glob", "LS", "NotebookRead", "ToolSearch", "TodoWrite", "AskUserQuestion", "ExitPlanMode"]);
+const RUNNING = "Running · ";
+
 /** Which kind shows when marks merge: the most pressing first. */
-export const RANK: WpKind[] = ["error", "pin", "card", "bosun", "edit", "prompt", "compact"];
+export const RANK: WpKind[] = ["run", "error", "pin", "card", "bosun", "edit", "prompt", "compact"];
 
 /** The marks' words, for a merged mark's label. */
 export const NAMES: Record<WpKind, [one: string, many: string]> = {
-  prompt: ["prompt", "prompts"], edit: ["edit", "edits"], error: ["error", "errors"],
+  run: ["running", "running"], prompt: ["prompt", "prompts"], edit: ["edit", "edits"], error: ["error", "errors"],
   card: ["card", "cards"], bosun: ["Bosun aside", "Bosun asides"], compact: ["compaction", "compactions"], pin: ["pin", "pins"],
 };
 
@@ -30,8 +36,9 @@ const firstLine = (s: string, n = 80): string => {
 const base = (p: string): string => p.split("/").filter(Boolean).pop() ?? p;
 
 /** The waypoints of a chat, in feed order. A pinned prompt or reply is a
- *  pin as well as what it is; a turn's diff card is an edit. */
-export function waypointsOf(docs: Doc[], units: FeedUnit[], pins: ReadonlySet<string>): Waypoint[] {
+ *  pin as well as what it is; a turn's diff card is an edit. `waiting`: the
+ *  calls a permission card waits on, by entry key: they are not running. */
+export function waypointsOf(docs: Doc[], units: FeedUnit[], pins: ReadonlySet<string>, waiting: ReadonlySet<string> = new Set()): Waypoint[] {
   const out: Waypoint[] = [];
   const at = (d: Doc, kind: WpKind, label: string) =>
     out.push({ kind, key: d.target, act: d.act, turn: d.turn, turnNo: d.turnNo, label });
@@ -58,6 +65,10 @@ export function waypointsOf(docs: Doc[], units: FeedUnit[], pins: ReadonlySet<st
     if (d.kind === "you") at(d, "prompt", firstLine(d.text) || "(an empty prompt)");
     if (pins.has(d.key) && (d.kind === "you" || d.kind === "claude")) at(d, "pin", `Pinned · ${firstLine(d.text, 60)}`);
     if (d.kind === "tool" && EDIT_TOOLS.has(d.tool) && !d.error) at(d, "edit", `${d.tool} · ${d.files.length ? base(d.files[0]) : d.label}`);
+    if (d.running && !BRIEF.has(d.tool) && !waiting.has(d.key)) {
+      at(d, "run", RUNNING + d.label);
+      out[out.length - 1].tool = d.tool;
+    }
     if (d.error) at(d, "error", d.kind === "end" ? firstLine(d.text) : `${d.label.split(" · ")[0]} failed · ${firstLine(d.label.split(" · ").slice(1).join(" · ") || d.text, 60)}`);
     if (d.kind === "card") at(d, "card", d.label);
     if (d.kind === "bosun") at(d, "bosun", d.label);
@@ -87,12 +98,17 @@ export function marksOf(placed: { y: number; wp: Waypoint }[], gap = 4): Mark[] 
   return out;
 }
 
-/** A mark's label: its one waypoint's words, or a count of each kind. */
+/** A mark's label: its one waypoint's words, or what runs and a
+ *  count of each other kind. */
 export function markLabel(items: Waypoint[]): string {
   if (items.length === 1) return items[0].label;
   const n = new Map<WpKind, number>();
   for (const w of items) n.set(w.kind, (n.get(w.kind) ?? 0) + 1);
-  return RANK.filter((k) => n.has(k)).map((k) => `${n.get(k)} ${NAMES[k][n.get(k)! > 1 ? 1 : 0]}`).join(", ");
+  // What runs is named, up to three of it: the mark is there to say so.
+  const names = items.filter((w) => w.kind === "run").map((w) => w.label.slice(RUNNING.length));
+  const running = !names.length ? [] : names.length === 1 ? [RUNNING + names[0]]
+    : [`${names.length} running · ${names.slice(0, 3).join(", ")}${names.length > 3 ? ` +${names.length - 3}` : ""}`];
+  return [...running, ...RANK.filter((k) => k !== "run" && n.has(k)).map((k) => `${n.get(k)} ${NAMES[k][n.get(k)! > 1 ? 1 : 0]}`)].join(", ");
 }
 
 /** Where a waypoint sits on a rail `track` px tall, given its entry's top

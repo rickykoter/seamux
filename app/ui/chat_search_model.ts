@@ -17,6 +17,7 @@ export type Fmt = {
   endText: (status: string, reason: string, result: string, code?: number) => string;
   noteText: (text: string) => string;
   questionsOf: (ev: Ev) => Question[];
+  isInFlight: (t: Tool) => boolean;
 };
 
 /** What kind of entry a hit is in: the search types' scopes. */
@@ -40,6 +41,8 @@ export type Doc = {
   text: string;
   /** Whether it is an error: a failed tool, a refusal, a non-zero exit, a bad end. */
   error: boolean;
+  /** A tool call still at work (chat_model.ts isInFlight). */
+  running?: boolean;
   /** Files a tool call read or wrote (file_path, notebook_path, path). */
   files: string[];
 };
@@ -100,7 +103,7 @@ function toolDoc(f: Fmt, t: Tool, base: Omit<Doc, "key" | "target" | "kind" | "t
   return {
     ...base, key: t.key, target, kind: "tool", tool: t.name,
     label: sum ? `${t.name} · ${sum.split("\n")[0].slice(0, 60)}` : t.name,
-    text: cap(parts.filter(Boolean).join("\n")), error, files: filesOf(t),
+    text: cap(parts.filter(Boolean).join("\n")), error, running: f.isInFlight(t), files: filesOf(t),
   };
 }
 

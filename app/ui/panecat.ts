@@ -3,6 +3,7 @@
 // with a heart when a long turn ends. It is the sprite chosen for the shelf
 // (sprite.ts), drawn from the same grids as the board's (sprites.gen.ts,
 // generated from crew/board/sprites by `seamux sprites`).
+import "./panecat.css";
 import { Choice, catMove } from "./sprite";
 import { DEFAULT_SPRITE, H, SPRITES, SPRITE_IDS, W, type Frame, type SpriteId } from "./sprites.gen";
 
@@ -95,11 +96,12 @@ export class PaneCat {
 
   /** The pane's state (wall.rs's Tile.state) and when it entered it. The
    *  first call only learns the state: a pane opened mid-wait peeks, but no
-   *  turn ended in front of it, so no hop. */
-  update(state: string, since: number): void {
+   *  turn ended in front of it, so no hop. `worked` is how long the turn
+   *  took, ms, where the caller knows better than when it was first seen. */
+  update(state: string, since: number, worked?: number): void {
     if (state === this.state) return;
     const first = this.state === "";
-    const move = first ? (state === "needs_input" ? "peek" : "away") : catMove(this.state, state, Date.now() - this.since);
+    const move = first ? (state === "needs_input" ? "peek" : "away") : catMove(this.state, state, worked ?? Date.now() - this.since);
     this.state = state;
     this.since = since || Date.now();
     this.clear();

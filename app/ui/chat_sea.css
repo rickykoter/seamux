@@ -1,0 +1,306 @@
+/* The sea behind the status row (chat_sea.ts). It fills the row's own room
+   edge to edge, 25px, and takes none of its own; the row's words and gauges
+   sit over it. `data-scene` says what plays; `on-<scene>` keeps a scene's own
+   motion going while its parts fade. Only transforms, opacity, clips and two
+   dash offsets move. */
+
+/* The dock's parts keep the chat column's gutter themselves, so the strip can
+   run the pane's whole width. */
+.chat-seabox { position: relative; }
+.chat-seabox > .chat-status { position: relative; }
+.chat-sea[hidden] { display: none; }
+.chat-sea {
+  --sea-sky: linear-gradient(#1f2330, #33282f);
+  --sea-orb: #e3c4a8; --sea-stars: 0; --sea-wash: transparent;
+  --sea-far: #48707a99; --sea-near: #5e949abf;
+  --sea-sail: #d3c6aa; --sea-jib: #bac2bc; --sea-mast: #bac2bc;
+  --sea-mate0: var(--ef-purple); --sea-mate1: var(--ef-green); --sea-mate2: var(--ef-yellow, #dbbc7f);
+  --sea-beam: #ffe9a8; --sea-glint: #f3e6bd; --sea-spray: #bfe3df; --sea-rain: #bac2bc55;
+  --sea-iron: #dfe5e2; --sea-shaving: #f0d29a; --sea-skin: #e8cfa8;
+  --sea-ink: #d3c6aa; --sea-paper: #2d353b; --sea-coast: #a7c080; --sea-depth: #a0a9ad; --sea-line: #e69875;
+  position: absolute; inset: -6px 0 -1px; overflow: hidden; pointer-events: none; opacity: 0;
+  background: var(--sea-sky); container-type: inline-size; transition: opacity 200ms ease-out;
+}
+/* A card or a band above it: only the gap between is the strip's. */
+.chat-dock:has(> :is(.chat-pin, .chat-band):not([hidden])) .chat-sea { top: -4px; }
+.chat-sea.in { opacity: 1; transition-duration: 240ms; }
+.chat-sea.set, .chat-sea.set * { transition: none !important; }
+
+/* The Dock shelf's hours and skies (crew/board/board.html --sky-*). */
+.chat-sea[data-sky="day"] { --sea-sky: linear-gradient(#1d2a33, #22313a); --sea-orb: #efe6c8; }
+.chat-sea[data-sky="dusk"] { --sea-sky: linear-gradient(#22202b, #3a2b27); --sea-orb: #d9a99a; --sea-stars: 0.35; }
+.chat-sea[data-sky="night"] { --sea-sky: linear-gradient(#13181c, #1b242c); --sea-orb: #cfc7b0; --sea-stars: 0.7; }
+
+/* The words and the gauges read on a quiet stretch of water and rain. */
+.chat-sea :is(.sea-wave, .sea-rain) {
+  --fade: linear-gradient(90deg, #000 calc(var(--chat-gutter) - 40px), #0003 var(--chat-gutter), #0003 calc(var(--chat-gutter) + 150px), #000 calc(var(--chat-gutter) + 230px), #000 calc(100% - var(--chat-gutter) - 150px), #0004 calc(100% - var(--chat-gutter) - 90px), #0004 calc(100% - var(--chat-gutter)), #000 calc(100% - var(--chat-gutter) + 40px));
+  -webkit-mask-image: var(--fade); mask-image: var(--fade);
+}
+.sea-wave { position: absolute; left: 0; right: 0; bottom: 0; overflow: hidden; transition: opacity 280ms ease-out; }
+/* Pale skies need more under the text: the page's own colour, washed in. */
+.chat-sea::after {
+  content: ""; position: absolute; inset: 0;
+  background: linear-gradient(90deg, transparent calc(var(--chat-gutter) - 40px), var(--sea-wash) calc(var(--chat-gutter) - 8px), var(--sea-wash) calc(var(--chat-gutter) + 160px), transparent calc(var(--chat-gutter) + 230px), transparent calc(100% - var(--chat-gutter) - 130px), var(--sea-wash) calc(100% - var(--chat-gutter) - 92px), var(--sea-wash) calc(100% - var(--chat-gutter) + 4px), transparent calc(100% - var(--chat-gutter) + 40px));
+}
+.sea-wave1 { height: 13px; }
+.sea-wave2 { height: 6px; }
+.sea-wave > i { position: absolute; inset: 0 -40px 0 0; animation: chat-sea-drift linear infinite; -webkit-mask-repeat: repeat-x; mask-repeat: repeat-x; }
+.sea-wave1 > i {
+  background: var(--sea-far); animation-duration: 5s;
+  --w: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='13'%3E%3Cpath d='M0 3q10-5 20 0t20 0V13H0z'/%3E%3C/svg%3E");
+  -webkit-mask-image: var(--w); mask-image: var(--w);
+}
+.sea-wave2 > i {
+  background: var(--sea-near); animation-duration: 3.2s;
+  --w: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='6'%3E%3Cpath d='M0 3q10-4 20 0t20 0V6H0z'/%3E%3C/svg%3E");
+  -webkit-mask-image: var(--w); mask-image: var(--w);
+}
+@keyframes chat-sea-drift { to { transform: translateX(-40px); } }
+
+/* Between the words and the gauges, in the chat's column. */
+.chat-sea .sea-stage { position: absolute; top: 0; bottom: 0; left: calc(var(--chat-gutter) + 190px); right: calc(var(--chat-gutter) + 120px); container-type: inline-size; }
+.sea-stage > * { position: absolute; }
+.sea-stage svg { display: block; overflow: visible; }
+
+.chat-sea .sea-orb { right: 58px; top: 4px; width: 8px; height: 8px; border-radius: 50%; background: var(--sea-orb); box-shadow: 0 0 8px color-mix(in srgb, var(--sea-orb) 40%, transparent); transition: opacity 280ms ease-out; }
+.chat-sea:is([data-sky="dawn"], [data-sky="dusk"]) .sea-orb { top: 9px; }
+.sea-star { width: 2px; height: 2px; background: var(--sea-orb); opacity: var(--sea-stars); transition: opacity 280ms ease-out; }
+.sea-star0 { left: 8%; top: 5px; }
+.sea-star1 { left: 66%; top: 10px; }
+.sea-star2 { left: 78%; top: 3px; }
+
+/* ---- the boat: one place, all turn ---- */
+.sea-ship { left: 28%; bottom: 0; width: 136px; height: 25px; transition: transform 900ms cubic-bezier(0.45, 0.05, 0.2, 1), opacity 280ms ease-out; }
+.sea-ship svg { position: absolute; left: 0; top: 0; }
+.sea-squall, .sea-ride { position: absolute; inset: 0; transform-origin: 56px 22px; }
+.sea-ride { animation: chat-sea-ride 3.2s ease-in-out var(--sea, 0s) infinite; }
+.sea-sail { fill: var(--sea-sail); transform-box: fill-box; transform-origin: 50% 100%; transition: transform 420ms cubic-bezier(0.4, 0, 0.2, 1); }
+.sea-sail.sea-jib { fill: var(--sea-jib); }
+.chat-sea:is([data-scene="run"], [data-scene="edit"], [data-scene="write"]) .sea-sail { transform: scaleY(0.09); }
+.sea-hand0 { transform: translate(12px, 15.5px); }
+.sea-hand1 { transform: translate(42px, 15.5px); opacity: 0; }
+.sea-iron { fill: none; stroke: var(--sea-iron); }
+.sea-shaving { fill: none; stroke: var(--sea-shaving); }
+.sea-arm { fill: none; stroke: var(--sea-skin); stroke-width: 1.5; stroke-linecap: round; opacity: 0; transition: opacity 140ms ease-out; }
+.sea-arm-rope { opacity: 1; }
+.sea-flag { fill: var(--role-attend); stroke: none; }
+.sea-rope { fill: none; stroke: #e69875; stroke-width: 1.4; stroke-dasharray: 3 1.4; }
+.sea-gear, .sea-plane, .sea-rough { opacity: 0; transition: opacity 280ms ease-out; }
+
+/* A command: the anchor comes up in four heaves. */
+.chat-sea[data-scene="run"] .sea-gear { opacity: 1; }
+.chat-sea[data-scene="run"] .sea-hand0 { transform: translate(20px, 15.5px); }
+.chat-sea[data-scene="run"] .sea-hand1 { opacity: 1; }
+.chat-sea[data-scene="run"] .sea-lean { animation: chat-sea-heave 4.8s infinite; }
+.chat-sea.on-run .sea-anchor { animation: chat-sea-anchor 4.8s infinite; }
+.chat-sea.on-run .sea-hawser { animation: chat-sea-hawser 4.8s infinite; }
+.sea-splash { fill: none; stroke: var(--sea-spray); stroke-width: 1.1; opacity: 0; transform-box: fill-box; transform-origin: 50% 90%; }
+.chat-sea.on-run .sea-splash { animation: chat-sea-splash 4.8s infinite; }
+
+/* An edit: the plane goes over the rail, stem to stern. */
+.sea-rough { position: absolute; left: 14px; top: 0; width: 78px; height: 25px; }
+.chat-sea[data-scene="edit"] :is(.sea-plane, .sea-rough, .sea-arm-push), .chat-sea[data-scene="write"] .sea-arm-mallet { opacity: 1; }
+.chat-sea:is([data-scene="edit"], [data-scene="write"], [data-scene="needs"]) .sea-hand0 .sea-arm-rope { opacity: 0; }
+.chat-sea.on-edit .sea-rough { animation: chat-sea-rough 5.4s infinite; }
+.chat-sea[data-scene="edit"] .sea-hand0 { transform: translate(0, 15.5px); animation: chat-sea-plane-walk 5.4s infinite; }
+.chat-sea[data-scene="edit"] .sea-hand0 .sea-lean { animation: chat-sea-plane-push 5.4s infinite; }
+.sea-curl { opacity: 0; transform-box: fill-box; transform-origin: center; }
+.chat-sea.on-edit .sea-curl { animation: chat-sea-curl 1.08s ease-out infinite; }
+.chat-sea.on-edit .sea-curl1 { animation-delay: 180ms; }
+.chat-sea.on-edit .sea-curl2 { animation-delay: 340ms; }
+
+/* A new file: a board and a tap at a time. */
+.chat-sea[data-scene="write"] .sea-hand0 { transform: translate(4px, 15.5px); animation: chat-sea-plank-walk 5.8s ease-in-out infinite; }
+.chat-sea[data-scene="write"] .sea-rail { animation: chat-sea-rail 5.8s infinite; }
+.sea-arm-mallet { transform-box: view-box; transform-origin: 1px -8.6px; }
+.chat-sea.on-write .sea-arm-mallet { animation: chat-sea-mallet 5.8s infinite; }
+.chat-sea[data-scene="write"] .sea-plank0 { animation: chat-sea-plank0 5.8s infinite; }
+.chat-sea[data-scene="write"] .sea-plank1 { animation: chat-sea-plank1 5.8s infinite; }
+.chat-sea[data-scene="write"] .sea-plank2 { animation: chat-sea-plank2 5.8s infinite; }
+.chat-sea[data-scene="write"] .sea-plank3 { animation: chat-sea-plank3 5.8s infinite; }
+.chat-sea[data-scene="write"] .sea-plank4 { animation: chat-sea-plank4 5.8s infinite; }
+.chat-sea[data-scene="write"] .sea-plank5 { animation: chat-sea-plank5 5.8s infinite; }
+.chat-sea[data-scene="write"] .sea-plank6 { animation: chat-sea-plank6 5.8s infinite; }
+.chat-sea[data-scene="write"] .sea-plank7 { animation: chat-sea-plank7 5.8s infinite; }
+
+/* A card waits: the only time the boat shows a flag. */
+.sea-arm-flag { transform-box: view-box; transform-origin: 4px -7px; }
+.chat-sea[data-scene="needs"] .sea-arm-flag { opacity: 1; }
+.chat-sea.on-needs .sea-arm-flag { animation: chat-sea-flag 750ms ease-in-out infinite alternate; }
+
+/* The API is being retried: rain, and a rougher boat on top of its ride. */
+.sea-rain { position: absolute; inset: 0; opacity: 0; transition: opacity 280ms ease-out; overflow: hidden; }
+.sea-rain::before { content: ""; position: absolute; inset: -36px 0 0 -10px; background: repeating-linear-gradient(105deg, transparent 0 9px, var(--sea-rain) 9px 10px); }
+.chat-sea[data-scene="squall"] .sea-rain { opacity: 1; }
+/* Its line is the longest there is: the boat gives it room. */
+.chat-sea[data-scene="squall"] .sea-ship { transform: translateX(22cqw); }
+.chat-sea[data-scene="squall"] .sea-mate { opacity: 0; }
+.chat-sea.on-squall .sea-rain::before { animation: chat-sea-rain 500ms linear infinite; }
+.chat-sea.on-squall .sea-squall { animation: chat-sea-squall 1.1s ease-in-out infinite; }
+
+/* The turn came in: land slides up, the boat runs to the jetty, the sails
+   come down and the sailor walks to the bow. */
+.sea-land { left: calc(28% + 16cqw + 98px); right: 0; bottom: 0; height: 25px; overflow: hidden; opacity: 0; transform: translateX(56px); transition: opacity 240ms ease-out, transform 280ms cubic-bezier(0.4, 0, 0.2, 1); -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 50px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 50px), transparent); }
+.chat-sea[data-scene="port"] .sea-land { opacity: 1; transform: none; transition: opacity 400ms ease-out, transform 1500ms cubic-bezier(0.23, 1, 0.32, 1); }
+.chat-sea[data-scene="port"] .sea-ship { transform: translateX(16cqw); transition-duration: 1700ms, 280ms; }
+.chat-sea[data-scene="port"] .sea-sail { transform: scaleY(0.09); transition-delay: 1500ms; }
+.chat-sea[data-scene="port"] .sea-hand0 { transform: translate(86px, 15.5px); animation: chat-sea-ashore 1.1s ease-in-out 1.7s both; }
+.sea-frond { transform-box: fill-box; transform-origin: 50% 100%; animation: chat-sea-frond 2.6s ease-in-out infinite alternate; }
+
+/* What runs beside Claude: a boat an agent, and a buoy for the rest. */
+.sea-mate { bottom: 2px; opacity: 0; transform: translateX(var(--from)); transition: opacity 180ms ease-out, transform 180ms ease-out; }
+.sea-mate.out { opacity: 1; transform: none; transition: opacity 260ms ease-out, transform 1200ms cubic-bezier(0.23, 1, 0.32, 1); }
+.sea-mate0 { left: calc(28% + 136px); --from: -44px; --hue: var(--sea-mate0); }
+.sea-mate1 { left: 12%; --from: 60px; --hue: var(--sea-mate1); }
+.sea-mate2 { left: 1%; --from: 90px; --hue: var(--sea-mate2); }
+.sea-mate svg { animation: chat-sea-bob 3.2s ease-in-out calc(var(--sea, 0s) - 1.1s) infinite; }
+.sea-mate1 svg { animation-delay: calc(var(--sea, 0s) - 2.3s); }
+.sea-mate-mast { fill: none; stroke: var(--sea-mast); }
+.sea-mate-sail { fill: var(--hue); }
+.sea-mate-jib { fill: color-mix(in srgb, var(--hue) 65%, var(--sea-mast)); }
+.sea-buoy { right: 6px; bottom: 3px; width: 7px; height: 12px; opacity: 0; transform-origin: 50% 100%; background: var(--ef-orange); clip-path: polygon(50% 0, 65% 45%, 100% 100%, 0 100%, 35% 45%); animation: chat-sea-tilt 2.6s ease-in-out infinite; transition: opacity 280ms ease-out; }
+.sea-buoy.out { opacity: 1; }
+.chat-sea[data-scene="port"] :is(.sea-mate, .sea-buoy, .sea-orb, .sea-star) { opacity: 0; }
+
+/* A search: the beam goes out and back, and what it passes glints. */
+.sea-light { inset: 0 -60px 0 0; overflow: hidden; opacity: 0; transition: opacity 280ms ease-out; -webkit-mask-image: linear-gradient(90deg, transparent, #000 40px); mask-image: linear-gradient(90deg, transparent, #000 40px); }
+.sea-light > svg { position: absolute; right: 32px; top: 0; }
+.chat-sea[data-scene="search"] .sea-light { opacity: 1; }
+.chat-sea[data-scene="search"] :is(.sea-orb, .sea-star, .sea-buoy) { opacity: 0; }
+.sea-beam-a { stop-color: var(--sea-beam); stop-opacity: 0.8; }
+.sea-beam-b { stop-color: var(--sea-beam); stop-opacity: 0.3; }
+.sea-beam-c { stop-color: var(--sea-beam); stop-opacity: 0; }
+.sea-beam { transform-origin: 0 0; transform: scaleX(-1); }
+.sea-flare { opacity: 0; transform-box: fill-box; transform-origin: center; }
+.sea-glint { fill: var(--sea-glint); opacity: 0.8; transform-box: fill-box; transform-origin: center; }
+.chat-sea.on-search .sea-beam { animation: chat-sea-beam 2.1s cubic-bezier(0.37, 0, 0.63, 1) infinite alternate; }
+.chat-sea.on-search .sea-flare { animation: chat-sea-flare 4.2s linear infinite; }
+.chat-sea.on-search .sea-glint { animation: chat-sea-glint 4.2s linear infinite; }
+.chat-sea.on-search .sea-glint1 { animation-delay: 90ms; }
+.chat-sea.on-search .sea-glint2 { animation-delay: 180ms; }
+
+/* A thought: the sea gives way to a chart, and a course is plotted on it. */
+.sea-stage-map { overflow: hidden; opacity: 0; transition: opacity 280ms ease-out; -webkit-mask-image: linear-gradient(90deg, transparent, #000 20px calc(100% - 20px), transparent); mask-image: linear-gradient(90deg, transparent, #000 20px calc(100% - 20px), transparent); }
+.chat-sea[data-scene="think"] .sea-stage-map { opacity: 1; }
+.chat-sea[data-scene="think"] :is(.sea-wave, .sea-ship, .sea-mate, .sea-buoy, .sea-orb, .sea-star) { opacity: 0; }
+.sea-map { left: 4px; top: 0; }
+.sea-grid { stroke: var(--sea-ink); stroke-opacity: 0.13; }
+.sea-coast { fill: var(--sea-coast); fill-opacity: 0.2; stroke: var(--sea-coast); stroke-opacity: 0.55; stroke-width: 0.8; }
+.sea-depths { fill: var(--sea-depth); font: 6.5px var(--ef-mono); opacity: 0.75; }
+.sea-course { fill: none; stroke: var(--sea-line); stroke-width: 1.6; stroke-dasharray: 5 3.5; }
+.sea-wpt { fill: var(--sea-paper); stroke: var(--sea-ink); stroke-width: 1.3; transform-box: fill-box; transform-origin: center; }
+.sea-wpt4 { fill: none; stroke: var(--ef-red); stroke-width: 2; stroke-linecap: round; }
+.sea-plot { stroke-dasharray: 100 100; }
+.sea-pen { opacity: 0; }
+.chat-sea.on-think .sea-plot { animation: chat-sea-plot 5.4s linear infinite; }
+.chat-sea.on-think .sea-pen { offset-path: path("M14 18 L112 7 L206 17 L318 8 L432 15"); offset-rotate: 0deg; animation: chat-sea-pen 5.4s linear infinite; }
+.chat-sea.on-think .sea-wpt0 { animation: chat-sea-mark0 5.4s linear infinite; }
+.chat-sea.on-think .sea-wpt1 { animation: chat-sea-mark1 5.4s linear infinite; }
+.chat-sea.on-think .sea-wpt2 { animation: chat-sea-mark2 5.4s linear infinite; }
+.chat-sea.on-think .sea-wpt3 { animation: chat-sea-mark3 5.4s linear infinite; }
+.chat-sea.on-think .sea-wpt4 { animation: chat-sea-mark4 5.4s linear infinite; }
+
+/* ---- a narrow pane: what has no room goes, the boat and the words stay ---- */
+@container (max-width: 440px) {
+  /* The chart shows its end: the last legs and the X. */
+  .sea-map { left: auto; right: calc(100% - 100cqw - 100px); }
+  .sea-mate2 { display: none; }
+}
+@container (max-width: 330px) {
+  .sea-ship { left: 0; }
+  .sea-land { left: 98px; right: -28px; }
+  .chat-sea .sea-orb { right: auto; left: 164px; }
+  .chat-sea[data-scene="port"] .sea-ship { transform: none; }
+  .sea-mate0 { left: 134px; }
+  .sea-mate1 { display: none; }
+  .sea-light > svg { right: -12px; }
+  .chat-sea[data-scene="squall"] .sea-ship { opacity: 0; }
+}
+@container (max-width: 170px) { .sea-mate { display: none; } }
+@container (max-width: 118px) { .sea-ship, .sea-land, .sea-light, .sea-buoy, .sea-orb, .sea-star { display: none; } }
+/* No open water between the words and the gauges: it is quiet all the way. */
+@container (max-width: 470px) {
+  .chat-sea :is(.sea-wave, .sea-rain) { --fade: linear-gradient(#0004, #0004); }
+  .chat-sea::after { background: var(--sea-wash); }
+}
+
+/* ---- light themes: the shelf's pale skies, and darker ink ---- */
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) .chat-sea {
+    --sea-sky: linear-gradient(#eadbd0, #f0cdb6); --sea-orb: #ffe9d2; --sea-stars: 0; --sea-wash: color-mix(in srgb, var(--ef-bg) 72%, transparent);
+    --sea-far: #7fa9b8a6; --sea-near: #5b93a8bf;
+    --sea-sail: #fffaf0; --sea-jib: #f1ead9; --sea-mast: #6b5a45;
+    --sea-beam: #ffd866; --sea-glint: #c98a00; --sea-spray: #3d7f96; --sea-rain: #59636e66; --sea-iron: #4b5a66; --sea-shaving: #a8702c; --sea-skin: #b98a5e;
+    --sea-ink: #59636e; --sea-paper: #fffaf0; --sea-coast: #4f7a3a; --sea-depth: #59636e; --sea-line: #b8551a;
+  }
+  :root:not([data-theme="dark"]) .chat-sea[data-sky="day"] { --sea-sky: linear-gradient(#ddeaf5, #c9dcec); --sea-orb: #ffe9a0; }
+  :root:not([data-theme="dark"]) .chat-sea[data-sky="dusk"] { --sea-sky: linear-gradient(#dccbd8, #eac4aa); --sea-orb: #fbe0cf; }
+  :root:not([data-theme="dark"]) .chat-sea[data-sky="night"] { --sea-sky: linear-gradient(#d3dbe7, #cbd6e4); --sea-orb: #fffbef; }
+}
+:root[data-theme="light"] .chat-sea {
+  --sea-sky: linear-gradient(#eadbd0, #f0cdb6); --sea-orb: #ffe9d2; --sea-stars: 0; --sea-wash: color-mix(in srgb, var(--ef-bg) 72%, transparent);
+  --sea-far: #7fa9b8a6; --sea-near: #5b93a8bf;
+  --sea-sail: #fffaf0; --sea-jib: #f1ead9; --sea-mast: #6b5a45;
+  --sea-beam: #ffd866; --sea-glint: #c98a00; --sea-spray: #3d7f96; --sea-rain: #59636e66; --sea-iron: #4b5a66; --sea-shaving: #a8702c; --sea-skin: #b98a5e;
+  --sea-ink: #59636e; --sea-paper: #fffaf0; --sea-coast: #4f7a3a; --sea-depth: #59636e; --sea-line: #b8551a;
+}
+:root[data-theme="light"] .chat-sea[data-sky="day"] { --sea-sky: linear-gradient(#ddeaf5, #c9dcec); --sea-orb: #ffe9a0; }
+:root[data-theme="light"] .chat-sea[data-sky="dusk"] { --sea-sky: linear-gradient(#dccbd8, #eac4aa); --sea-orb: #fbe0cf; }
+:root[data-theme="light"] .chat-sea[data-sky="night"] { --sea-sky: linear-gradient(#d3dbe7, #cbd6e4); --sea-orb: #fffbef; }
+
+/* ---- the row over it ---- */
+.chat-words { position: relative; display: inline-flex; }
+.chat-word { color: var(--ef-text); animation: chat-word-in 160ms ease-out; white-space: pre; }
+.chat-word.chat-wait-st { color: var(--role-attend-t); }
+.chat-word.now { animation: none; }
+.chat-word.gone { position: absolute; left: 0; top: 0; opacity: 0; transition: opacity 120ms ease-out; }
+@keyframes chat-word-in { from { opacity: 0; } }
+.chat-seabox:has(> .chat-sea.in) .chat-gauges { color: var(--ef-text-dim); }
+
+/* ---- the cat at the composer's edge (panecat.css) ---- */
+.chat-seabox > .pane-cat-box { inset: auto calc(var(--chat-gutter) + var(--gauges, 90px)) -4px auto; width: 64px; height: 78px; z-index: 1; }
+.chat-seabox .pane-cat, .chat-seabox .pane-cat-heart { right: 8px; }
+
+@keyframes chat-sea-anchor { 0% { transform: translateY(14px); } 6% { transform: translateY(14px); animation-timing-function: cubic-bezier(.3,0,.2,1); } 15% { transform: translateY(10.5px); } 21% { transform: translateY(10.5px); animation-timing-function: cubic-bezier(.3,0,.2,1); } 30% { transform: translateY(7px); } 36% { transform: translateY(7px); animation-timing-function: cubic-bezier(.3,0,.2,1); } 45% { transform: translateY(3.5px); } 51% { transform: translateY(3.5px); animation-timing-function: cubic-bezier(.3,0,.2,1); } 60% { transform: translateY(0); } 88% { transform: translateY(0); animation-timing-function: cubic-bezier(.6,0,1,.7); } 95%,100% { transform: translateY(14px); } }
+@keyframes chat-sea-heave { 0% { rotate: 7deg; } 6% { rotate: 9deg; animation-timing-function: cubic-bezier(.3,0,.2,1); } 15% { rotate: -24deg; } 21% { rotate: 9deg; animation-timing-function: cubic-bezier(.3,0,.2,1); } 30% { rotate: -24deg; } 36% { rotate: 9deg; animation-timing-function: cubic-bezier(.3,0,.2,1); } 45% { rotate: -24deg; } 51% { rotate: 9deg; animation-timing-function: cubic-bezier(.3,0,.2,1); } 60% { rotate: -24deg; } 67%,88% { rotate: -4deg; } 100% { rotate: 7deg; } }
+@keyframes chat-sea-hawser { 0% { stroke-dashoffset: 0; } 6% { stroke-dashoffset: 0; animation-timing-function: cubic-bezier(.3,0,.2,1); } 15% { stroke-dashoffset: 8.8; } 21% { stroke-dashoffset: 8.8; animation-timing-function: cubic-bezier(.3,0,.2,1); } 30% { stroke-dashoffset: 17.6; } 36% { stroke-dashoffset: 17.6; animation-timing-function: cubic-bezier(.3,0,.2,1); } 45% { stroke-dashoffset: 26.4; } 51% { stroke-dashoffset: 26.4; animation-timing-function: cubic-bezier(.3,0,.2,1); } 60% { stroke-dashoffset: 35.2; } 88% { stroke-dashoffset: 35.2; } 95%,100% { stroke-dashoffset: 0; } }
+@keyframes chat-sea-splash { 0%,91% { opacity: 0; scale: .4; } 94% { opacity: 1; scale: .8; } 100% { opacity: 0; scale: 1.3; } }
+@keyframes chat-sea-rough { 0%,4% { clip-path: inset(0 0 0 0); } 6% { clip-path: inset(0 0 0 0); animation-timing-function: cubic-bezier(.45,0,.3,1); } 20% { clip-path: inset(0 0 0 25%); } 26% { clip-path: inset(0 0 0 25%); animation-timing-function: cubic-bezier(.45,0,.3,1); } 40% { clip-path: inset(0 0 0 50%); } 46% { clip-path: inset(0 0 0 50%); animation-timing-function: cubic-bezier(.45,0,.3,1); } 60% { clip-path: inset(0 0 0 75%); } 66% { clip-path: inset(0 0 0 75%); animation-timing-function: cubic-bezier(.45,0,.3,1); } 80% { clip-path: inset(0 0 0 100%); } 94% { clip-path: inset(0 0 0 100%); opacity: 1; } 95% { clip-path: inset(0 0 0 100%); opacity: 0; } 96% { clip-path: inset(0 0 0 0); opacity: 0; } 100% { clip-path: inset(0 0 0 0); opacity: 1; } }
+@keyframes chat-sea-plane-walk { 0%,4% { transform: translate(0,15.5px); } 6% { transform: translate(0,15.5px); animation-timing-function: cubic-bezier(.45,0,.3,1); } 20% { transform: translate(19.5px,15.5px); } 26% { transform: translate(19.5px,15.5px); animation-timing-function: cubic-bezier(.45,0,.3,1); } 40% { transform: translate(39px,15.5px); } 46% { transform: translate(39px,15.5px); animation-timing-function: cubic-bezier(.45,0,.3,1); } 60% { transform: translate(58.5px,15.5px); } 66% { transform: translate(58.5px,15.5px); animation-timing-function: cubic-bezier(.45,0,.3,1); } 80% { transform: translate(78px,15.5px); } 86% { transform: translate(78px,15.5px); animation-timing-function: ease-in-out; } 100% { transform: translate(0,15.5px); } }
+@keyframes chat-sea-plane-push { 0% { rotate: 6deg; } 6% { rotate: 2deg; } 15% { rotate: 20deg; } 20% { rotate: 12deg; } 26% { rotate: 2deg; } 35% { rotate: 20deg; } 40% { rotate: 12deg; } 46% { rotate: 2deg; } 55% { rotate: 20deg; } 60% { rotate: 12deg; } 66% { rotate: 2deg; } 75% { rotate: 20deg; } 80% { rotate: 12deg; } 90%,100% { rotate: 0deg; } }
+@keyframes chat-sea-curl { 0%,24% { opacity: 0; transform: translate(5px,0) scale(.2); } 45% { opacity: 1; transform: translate(-1px,-3px) scale(1); } 100% { opacity: 0; transform: translate(-20px,7px) rotate(-250deg) scale(.95); } }
+@keyframes chat-sea-rail { 0%,82% { opacity: .35; } 88%,96% { opacity: 1; } 100% { opacity: .35; } }
+@keyframes chat-sea-plank-walk { 0% { transform: translate(4px,15.5px); } 4.5%,9.5% { transform: translate(4px,15.5px); } 14.5%,19.5% { transform: translate(23px,15.5px); } 24.5%,29.5% { transform: translate(47px,15.5px); } 34.5%,39.5% { transform: translate(71px,15.5px); } 44.5%,49.5% { transform: translate(71px,15.5px); } 54.5%,59.5% { transform: translate(47px,15.5px); } 64.5%,69.5% { transform: translate(23px,15.5px); } 74.5%,79.5% { transform: translate(4px,15.5px); } 100% { transform: translate(4px,15.5px); } }
+@keyframes chat-sea-mallet { 0% { rotate: -14deg; } 6.6% { rotate: -14deg; animation-timing-function: cubic-bezier(.6,0,1,.6); } 8% { rotate: 46deg; } 9.8% { rotate: -8deg; } 16.6% { rotate: -14deg; animation-timing-function: cubic-bezier(.6,0,1,.6); } 18% { rotate: 46deg; } 19.8% { rotate: -8deg; } 26.6% { rotate: -14deg; animation-timing-function: cubic-bezier(.6,0,1,.6); } 28% { rotate: 46deg; } 29.8% { rotate: -8deg; } 36.6% { rotate: -14deg; animation-timing-function: cubic-bezier(.6,0,1,.6); } 38% { rotate: 46deg; } 39.8% { rotate: -8deg; } 46.6% { rotate: -14deg; animation-timing-function: cubic-bezier(.6,0,1,.6); } 48% { rotate: 46deg; } 49.8% { rotate: -8deg; } 56.6% { rotate: -14deg; animation-timing-function: cubic-bezier(.6,0,1,.6); } 58% { rotate: 46deg; } 59.8% { rotate: -8deg; } 66.6% { rotate: -14deg; animation-timing-function: cubic-bezier(.6,0,1,.6); } 68% { rotate: 46deg; } 69.8% { rotate: -8deg; } 76.6% { rotate: -14deg; animation-timing-function: cubic-bezier(.6,0,1,.6); } 78% { rotate: 46deg; } 79.8% { rotate: -8deg; } 100% { rotate: -14deg; } }
+@keyframes chat-sea-plank0 { 0%,2% { transform: translateY(-20px); opacity: 0; animation-timing-function: cubic-bezier(.5,0,.9,.6); } 5% { transform: translateY(-1.3px); opacity: 1; } 7.4% { transform: translateY(-1.3px); } 8.2%,95% { transform: translateY(0); opacity: 1; } 100% { opacity: 0; transform: translateY(0); } }
+@keyframes chat-sea-plank1 { 0%,12% { transform: translateY(-20px); opacity: 0; animation-timing-function: cubic-bezier(.5,0,.9,.6); } 15% { transform: translateY(-1.3px); opacity: 1; } 17.4% { transform: translateY(-1.3px); } 18.2%,95% { transform: translateY(0); opacity: 1; } 100% { opacity: 0; transform: translateY(0); } }
+@keyframes chat-sea-plank2 { 0%,22% { transform: translateY(-20px); opacity: 0; animation-timing-function: cubic-bezier(.5,0,.9,.6); } 25% { transform: translateY(-1.3px); opacity: 1; } 27.4% { transform: translateY(-1.3px); } 28.2%,95% { transform: translateY(0); opacity: 1; } 100% { opacity: 0; transform: translateY(0); } }
+@keyframes chat-sea-plank3 { 0%,32% { transform: translateY(-20px); opacity: 0; animation-timing-function: cubic-bezier(.5,0,.9,.6); } 35% { transform: translateY(-1.3px); opacity: 1; } 37.4% { transform: translateY(-1.3px); } 38.2%,95% { transform: translateY(0); opacity: 1; } 100% { opacity: 0; transform: translateY(0); } }
+@keyframes chat-sea-plank4 { 0%,42% { transform: translateY(-20px); opacity: 0; animation-timing-function: cubic-bezier(.5,0,.9,.6); } 45% { transform: translateY(-1.3px); opacity: 1; } 47.4% { transform: translateY(-1.3px); } 48.2%,95% { transform: translateY(0); opacity: 1; } 100% { opacity: 0; transform: translateY(0); } }
+@keyframes chat-sea-plank5 { 0%,52% { transform: translateY(-20px); opacity: 0; animation-timing-function: cubic-bezier(.5,0,.9,.6); } 55% { transform: translateY(-1.3px); opacity: 1; } 57.4% { transform: translateY(-1.3px); } 58.2%,95% { transform: translateY(0); opacity: 1; } 100% { opacity: 0; transform: translateY(0); } }
+@keyframes chat-sea-plank6 { 0%,62% { transform: translateY(-20px); opacity: 0; animation-timing-function: cubic-bezier(.5,0,.9,.6); } 65% { transform: translateY(-1.3px); opacity: 1; } 67.4% { transform: translateY(-1.3px); } 68.2%,95% { transform: translateY(0); opacity: 1; } 100% { opacity: 0; transform: translateY(0); } }
+@keyframes chat-sea-plank7 { 0%,72% { transform: translateY(-20px); opacity: 0; animation-timing-function: cubic-bezier(.5,0,.9,.6); } 75% { transform: translateY(-1.3px); opacity: 1; } 77.4% { transform: translateY(-1.3px); } 78.2%,95% { transform: translateY(0); opacity: 1; } 100% { opacity: 0; transform: translateY(0); } }
+@keyframes chat-sea-beam { from { transform: scaleX(-1); } to { transform: scaleX(.42); } }
+@keyframes chat-sea-flare { 0%,24%,40%,60%,76%,100% { opacity: 0; scale: .5; } 31.7%,68.3% { opacity: .95; scale: 1.3; } }
+@keyframes chat-sea-glint { 0% { opacity: 1; scale: 1.15; } 16%,84% { opacity: 0; scale: .3; } 94% { opacity: 1; scale: 1; } 100% { opacity: 1; scale: 1.15; } }
+@keyframes chat-sea-plot { 0% { stroke-dashoffset: 100; } 2%,5% { stroke-dashoffset: 100; animation-timing-function: cubic-bezier(.45,0,.2,1); } 17%,23% { stroke-dashoffset: 76.5; animation-timing-function: cubic-bezier(.45,0,.2,1); } 35%,42% { stroke-dashoffset: 53.98; animation-timing-function: cubic-bezier(.45,0,.2,1); } 54%,60% { stroke-dashoffset: 27.21; animation-timing-function: cubic-bezier(.45,0,.2,1); } 73%,92% { stroke-dashoffset: 0; animation-timing-function: cubic-bezier(.45,0,.2,1); } 92% { opacity: 1; } 98%,100% { stroke-dashoffset: 0; opacity: 0; } }
+@keyframes chat-sea-pen { 0% { offset-distance: 0%; opacity: 0; } 2%,5% { offset-distance: 0%; opacity: 1; animation-timing-function: cubic-bezier(.45,0,.2,1); } 17%,23% { offset-distance: 23.5%; opacity: 1; animation-timing-function: cubic-bezier(.45,0,.2,1); } 35%,42% { offset-distance: 46.02%; opacity: 1; animation-timing-function: cubic-bezier(.45,0,.2,1); } 54%,60% { offset-distance: 72.79%; opacity: 1; animation-timing-function: cubic-bezier(.45,0,.2,1); } 73% { offset-distance: 100%; opacity: 1; animation-timing-function: cubic-bezier(.45,0,.2,1); } 80%,100% { offset-distance: 100%; opacity: 0; } }
+@keyframes chat-sea-mark0 { 0%,1% { scale: 0; opacity: 0; } 4% { scale: 1.5; opacity: 1; } 7%,92% { scale: 1; opacity: 1; } 98%,100% { scale: 1; opacity: 0; } }
+@keyframes chat-sea-mark1 { 0%,16% { scale: 0; opacity: 0; } 19% { scale: 1.5; opacity: 1; } 22%,92% { scale: 1; opacity: 1; } 98%,100% { scale: 1; opacity: 0; } }
+@keyframes chat-sea-mark2 { 0%,34% { scale: 0; opacity: 0; } 37% { scale: 1.5; opacity: 1; } 40%,92% { scale: 1; opacity: 1; } 98%,100% { scale: 1; opacity: 0; } }
+@keyframes chat-sea-mark3 { 0%,53% { scale: 0; opacity: 0; } 56% { scale: 1.5; opacity: 1; } 59%,92% { scale: 1; opacity: 1; } 98%,100% { scale: 1; opacity: 0; } }
+@keyframes chat-sea-mark4 { 0%,72% { scale: 0; opacity: 0; } 75% { scale: 1.5; opacity: 1; } 78%,92% { scale: 1; opacity: 1; } 98%,100% { scale: 1; opacity: 0; } }
+@keyframes chat-sea-flag { from { rotate: -13deg; } to { rotate: 15deg; } }
+@keyframes chat-sea-frond { from { rotate: -4deg; } to { rotate: 5deg; } }
+@keyframes chat-sea-ride { 0%,100% { transform: translateY(.4px) rotate(-1.1deg); } 50% { transform: translateY(-.4px) rotate(1.1deg); } }
+@keyframes chat-sea-rain { to { transform: translate(-9.3px, 34.8px); } }
+@keyframes chat-sea-squall { 0%, 100% { transform: translateY(0.8px) rotate(-3.6deg); } 50% { transform: translateY(-0.8px) rotate(3deg); } }
+@keyframes chat-sea-bob { 0%, 100% { translate: 0 0.8px; rotate: -4deg; } 50% { translate: 0 -0.8px; rotate: 4deg; } }
+@keyframes chat-sea-tilt { 0%, 100% { rotate: -6deg; } 50% { rotate: 6deg; } }
+@keyframes chat-sea-ashore { from { transform: translate(12px, 15.5px); } }
+
+/* Reduced motion: each scene is one still picture, whole: the course is
+   plotted, the hull planked, the boat already at the jetty. */
+@media (prefers-reduced-motion: reduce) {
+  .chat-sea, .chat-sea *, .chat-sea *::before, .chat-word { animation: none !important; transition: none !important; }
+}

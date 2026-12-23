@@ -408,7 +408,11 @@ code.chat-card-sumarg { font-family: var(--ef-mono); font-size: 0.92em; }
 @media (prefers-reduced-motion: reduce) { .chat-band { animation: none; } .chat-band .band-btn { transition: none; } .chat-band .band-btn:active { transform: none; } }
 
 /* Below the feed. */
-.chat-dock { position: relative; flex: 0 1 auto; min-height: 0; border-top: 1px solid var(--ef-line); padding: 6px var(--chat-gutter) 7px; display: flex; flex-direction: column; gap: 4px; background: var(--ef-bg); }
+.chat-dock { position: relative; flex: 0 1 auto; min-height: 0; border-top: 1px solid var(--ef-line); padding: 6px 0 7px; display: flex; flex-direction: column; gap: 4px; background: var(--ef-bg); }
+/* Each part keeps the column's gutter itself, not the dock: the sea behind
+   the status row (chat_sea.css) runs the pane's whole width. */
+.chat-dock > :not(.chat-float):not(.chat-seabox) { margin-left: var(--chat-gutter); margin-right: var(--chat-gutter); }
+.chat-seabox { padding: 0 var(--chat-gutter); }
 .chat-dock > :not(.chat-pin):not(.chat-float) { flex: none; }
 .chat-dock:has(> .chat-pin:not([hidden])) { box-shadow: 0 -6px 16px var(--shade, rgb(0 0 0 / 0.22)); }
 /* Floats over the feed's foot, never in the dock's flow: a banner, the held
@@ -478,12 +482,13 @@ code.chat-card-sumarg { font-family: var(--ef-mono); font-size: 0.92em; }
    even when empty so a line appearing never moves the feed. */
 .chat-plugs { display: flex; flex-wrap: nowrap; align-items: center; gap: 12px; height: 16px; overflow: hidden; white-space: nowrap; font: var(--fs-1)/16px var(--ef-mono); color: var(--ef-text-faint); }
 .chat-plugs > .chat-line { flex: 0 1 auto; min-width: 3ch; overflow: hidden; text-overflow: ellipsis; }
-/* Working: a small boat rocks on a drifting wave (the working blue) beside
-   a sailor's word for what Claude is doing (chat_model busyWord). */
+/* The swap loader: a small boat rocks on a drifting wave (the working blue)
+   beside "Loading…". A turn's words ride the same swell over the status row's
+   own sea (chat_sea.css). */
 .chat-busy { display: inline-flex; align-items: center; gap: 6px; color: var(--ef-text); }
 /* One sea for the boat, the water and the word: --sea-t a swell, and --sea
-   (set from the page clock, chat.ts seaPhase) the phase each starts at. */
-.chat-busy { --sea-t: 3.2s; }
+   (set from the page clock, chat_sea.ts seaPhase, whose SEA_S is --sea-t) the phase each starts at. */
+.chat-busy, .chat-seabox { --sea-t: 3.2s; }
 .chat-busy-w { display: inline-flex; white-space: pre; }
 .chat-busy-c { display: inline-block; animation: chat-busy-wave var(--sea-t) ease-in-out infinite; animation-delay: calc(var(--sea, 0s) - var(--i) * 0.6s); }
 @keyframes chat-busy-wave { 0%, 100% { translate: 0 0.75px; } 50% { translate: 0 -0.75px; } }

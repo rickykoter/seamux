@@ -2,7 +2,8 @@
    feed's right edge, its marks and label, the floating pin button, and a
    pinned entry's star. Marks are shapes in the theme's colours: a dot for a
    prompt, a diamond for an edit, a triangle for an error, a square for a
-   card, a bar for a compaction, a star for a pin. */
+   card, a bar for a compaction, a star for a pin. What is running wears its
+   lane waymarker (chat_lanes.css .lm) and breathes. */
 .chat-map { flex: none; position: relative; width: 8px; margin: 6px 2px 6px 0; border-radius: 4px; }
 .chat-map:not(.on) { visibility: hidden; }
 .chat-map.on { background: color-mix(in oklab, var(--ef-line) 55%, transparent); }
@@ -27,8 +28,25 @@
 .chat-map-mark.pin { --wp: var(--ef-purple); }
 .chat-map-mark.pin > i { clip-path: polygon(50% 0, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%); }
 .chat-map-mark.pin > i { width: 9px; height: 9px; }
+/* Running: a command's play, an agent's two cards, a dot for the rest, over a
+   soft glow that swells with it. Motion here means work in flight, only. */
+.chat-map-mark.run { --wp: var(--ef-blue); z-index: 2; }
+.chat-map-mark.run[data-run="run"] { --wp: var(--ef-orange); }
+.chat-map-mark.run[data-run="spawn"] { --wp: var(--ef-purple); }
+.chat-map-mark.run[data-run="web"] { --wp: var(--ef-aqua); }
+.chat-map-mark.run > i { width: 8px; height: 8px; border-radius: 50%; }
+.chat-map-mark.run[data-run="run"] > i { width: 9px; height: 10px; border-radius: 0; clip-path: polygon(8% 0, 100% 50%, 8% 100%); }
+.chat-map-mark.run[data-run="spawn"] > i { width: 10px; height: 10px; border-radius: 0; clip-path: polygon(30% 0, 100% 0, 100% 70%, 70% 70%, 70% 100%, 0 100%, 0 30%, 30% 30%); }
+.chat-map-mark.run::before {
+  content: ""; position: absolute; left: 50%; top: 50%; width: 18px; height: 18px; margin: -9px 0 0 -9px; border-radius: 50%; pointer-events: none;
+  background: radial-gradient(circle, color-mix(in oklab, var(--wp) 60%, transparent) 20%, transparent 70%);
+  animation: chat-map-glow 2.2s ease-in-out var(--breath, 0s) infinite;
+}
+.chat-map-mark.run > i { position: relative; animation: chat-map-breathe 2.2s ease-in-out var(--breath, 0s) infinite; }
+@keyframes chat-map-breathe { 0%, 100% { opacity: 0.6; scale: 0.88; } 50% { opacity: 1; scale: 1.12; } }
+@keyframes chat-map-glow { 0%, 100% { opacity: 0.15; scale: 0.7; } 50% { opacity: 0.9; scale: 1.15; } }
 /* A merged mark: a ring around its shape. */
-.chat-map-mark.many > i { box-shadow: 0 0 0 1.5px var(--ef-bg), 0 0 0 2.5px var(--wp); }
+.chat-map-mark.many:not(.run) > i { box-shadow: 0 0 0 1.5px var(--ef-bg), 0 0 0 2.5px var(--wp); }
 .chat-map-mark.error.many > i, .chat-map-mark.pin.many > i { box-shadow: none; outline: 1px solid var(--wp); outline-offset: 1px; }
 
 .chat-map-tip { position: absolute; right: 18px; z-index: 4; max-width: min(320px, 70%); padding: 4px 8px; border: 1px solid var(--ef-line2); border-radius: 6px; background: var(--ef-card); color: var(--ef-text); font-size: var(--fs-1); line-height: 1.35; box-shadow: 0 4px 14px rgb(0 0 0 / 0.25); pointer-events: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -55,6 +73,8 @@
 @media (prefers-reduced-motion: reduce) {
   .chat-wp-flash { animation: none; outline: 2px solid color-mix(in oklab, var(--ef-accent) 55%, transparent); }
   .chat-map-mark > i { transition: none; }
+  .chat-map-mark.run > i, .chat-map-mark.run::before { animation: none; }
+  .chat-map-mark.run::before { opacity: 0.7; }
 }
 
 /* Touch: a wider rail, marks that take a finger, a full-size pin button. */
