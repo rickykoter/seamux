@@ -732,14 +732,15 @@ fn cache_line(payload: &str) -> R<String> {
 
     let Some(facts) = facts.filter(truthy) else { return Ok(String::new()) };
     let ttl = or0(get(&facts, "ttl")?);
-    let mut last = json!(0.0);
-    if let Some(Value::String(tp)) = get(&p, "transcript_path")?.filter(|v| truthy(v)) {
-        last = pyval_float(crew_core::cachefacts::last_request_at(Path::new(&tp)));
-    }
-    // max(last, x): x replaces last only when greater.
-    let req = or0(get(&facts, "lastRequestAt")?);
-    if gt(&req, &last)? {
-        last = req;
+    // No request in the facts means none used the cache: nothing to look for.
+    let mut last = or0(get(&facts, "lastRequestAt")?);
+    if truthy(&last) {
+        if let Some(Value::String(tp)) = get(&p, "transcript_path")?.filter(|v| truthy(v)) {
+            let live = pyval_float(crew_core::cachefacts::last_request_at(Path::new(&tp)));
+            if gt(&live, &last)? {
+                last = live;
+            }
+        }
     }
     if !truthy(&ttl) || !truthy(&last) {
         return Ok(String::new());

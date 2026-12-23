@@ -749,6 +749,10 @@ export class ChatView {
     });
     this.compactEl.hidden = true;
     this.compactEl.append(this.compactW, compactBtn);
+    // A turn can run whole while the window is hidden and draws nothing.
+    document.addEventListener("visibilitychange", () => {
+      if (this.cacheTimer) void this.readCache();
+    });
     this.statusEl.append(this.sleepS, this.sea.lead, this.compactEl, this.gaugesEl);
     const seabox = el("div", "chat-seabox");
     seabox.append(this.sea.el, this.statusEl, this.sea.cat.el);
