@@ -1,7 +1,7 @@
 // Small modal prompt to rename a workspace (sets its sticky custom_title via
 // workspace_rename). Shared by the Dock's board ⋯ menu, the Sheet's ⋯ menu,
 // and bare /rename in a chat composer.
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./chat_transport";
 import { say } from "./tuck";
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] {

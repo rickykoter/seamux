@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./chat_transport";
 import "./tuck.css";
 
 /** How a workspace is put away. People read one verb, Hide, with when it
