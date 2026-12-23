@@ -139,7 +139,8 @@ function pick(rows: SeamuxPlan[], me: Me, pin: string): { plan: SeamuxPlan | nul
 // reads every plan (~0.3s of CPU), so with dozens of sessions open the timer
 // runs it only when a plan that could be this session's moved, or as a
 // backstop for what the files do not show (a dead check runner, a removed
-// root): every 30s with a plan in progress, else every 5 minutes. Module
+// root): every 30s with a plan in progress or no plan file in sight (a remote
+// host keeps them in the repo), else every 5 minutes. Module
 // variables: a reload starts them over, which only costs one extra run.
 const BACKSTOP_MS = 30000
 const IDLE_BACKSTOP_MS = 300000
@@ -196,7 +197,7 @@ async function tick($: EngineInterface): Promise<void> {
   lastFiles = files
   lastCwd = me.cwd
   const seen = await read($, view)
-  const backstop = seen && !seen.problem && (!seen.plan || seen.plan.phase === 'done') ? IDLE_BACKSTOP_MS : BACKSTOP_MS
+  const backstop = files.size && seen && !seen.problem && (!seen.plan || seen.plan.phase === 'done') ? IDLE_BACKSTOP_MS : BACKSTOP_MS
   const changed = was ? [...new Set([...was.keys(), ...files.keys()])].filter(n => was.get(n) !== files.get(n)) : []
   if (!was || !seen || moved || now - lastRunAt >= backstop || await concerns($, dir, changed, me, seen)) {
     lastRunAt = now

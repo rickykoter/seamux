@@ -281,7 +281,8 @@ describe('seamux-mods', () => {
   })
 
   test('a session with no plan in progress runs the engine every 5 minutes, not every 30s', async ($, on) => {
-    const w = world(on, { demoOff: true, extra: [plan('old', ROOT, 'done', 5)] })
+    const states: NonNullable<WorldOpts['states']> = { 'old.json': { mtimeMs: 1, body: { root: ROOT } } }
+    const w = world(on, { states, demoOff: true, extra: [plan('old', ROOT, 'done', 5)] })
     on('command.register', (_$, e) => ({ value: { command: e.name } }) as never)
     on('session.start', () => ({ cwd: ROOT }) as never)
     await $.session.start({ cwd: ROOT, source: 'startup' } as never)
