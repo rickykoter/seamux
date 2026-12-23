@@ -48,6 +48,9 @@ type WorldOpts = {
   tmux?: boolean
   /** rows `status --json` answers after demo's; `demoOff` drops demo itself */
   extra?: object[]; demoOff?: boolean
+  /** the state directory, by file name: when each changed, and what it holds;
+   * a test moves an entry to stand for a transition */
+  states?: Record<string, { mtimeMs: number; body: object }>
   /** no intent-server port file */
   noPort?: boolean
   /** an engine older than checks: one obs verdict per increment, no checks */
@@ -100,6 +103,8 @@ function world(on: On, opts: WorldOpts = {}) {
       return { value: JSON.stringify({ id: '20261004-120000-ab12', cwd: opts.cwd ?? `${ROOT}/src` }) }
     if (e.path === `${HOME}/.claude/plans/asks/20261004-120010-cd34.json` && opts.otherAskAgeMs !== undefined)
       return { value: JSON.stringify({ id: '20261004-120010-cd34', cwd: '/other/repo' }) }
+    const state = opts.states?.[e.path.replace(`${HOME}/.claude/deep-plan/state/`, '')]
+    if (state) return { value: JSON.stringify(state.body) }
     if (e.path === `${HOME}/.cache/cmux-crew/board-intent.port` && !opts.noPort) return { value: '7345\n' }
     return { deny: `ENOENT ${e.path}` }
   })
@@ -109,7 +114,9 @@ function world(on: On, opts: WorldOpts = {}) {
           ...(opts.askAgeMs === undefined ? [] : [{ name: '20261004-120000-ab12.json', kind: 'file', size: 10, mtimeMs: 1_000_000 - opts.askAgeMs, isLink: false }]),
           ...(opts.otherAskAgeMs === undefined ? [] : [{ name: '20261004-120010-cd34.json', kind: 'file', size: 10, mtimeMs: 1_000_000 - opts.otherAskAgeMs, isLink: false }]),
         ]
-      : [],
+      : e.path === `${HOME}/.claude/deep-plan/state`
+        ? Object.entries(opts.states ?? {}).map(([name, f]) => ({ name, kind: 'file', size: 10, mtimeMs: f.mtimeMs, isLink: false }))
+        : [],
   }) as never)
   // The engine's own band, beneath the plugin: an empty box keyed so a test
   // can tell it from the plugin's.
@@ -215,6 +222,77 @@ describe('seamux-mods', () => {
     const r = await $.command.run({ command: 'plan-pane', args: '' } as never)
     expect(r.text).toBe('Plan pane opened.')
     expect(w.opened).toEqual(['plan'])
+  })
+
+  test("another session's plan moving does not run the engine; this one's does", async ($, on) => {
+    const states: NonNullable<WorldOpts['states']> = {
+      'demo.json': { mtimeMs: 1, body: { root: ROOT } },
+      'far.json': { mtimeMs: 1, body: { root: '/other/repo', owner: { session: 'sess-9', workspace: '' } } },
+    }
+    const w = world(on, { states })
+    on('command.register', (_$, e) => ({ value: { command: e.name } }) as never)
+    on('session.start', () => ({ cwd: ROOT }) as never)
+    await $.session.start({ cwd: ROOT, source: 'startup' } as never)
+    const runs = () => w.calls.filter(c => c[0] === 'status').length
+    await w.clock.advance(5000)
+    const base = runs()
+    states['far.json'] = { ...states['far.json']!, mtimeMs: 2 }
+    await w.clock.advance(5000)
+    expect(runs()).toBe(base)
+    states['demo.json'] = { ...states['demo.json']!, mtimeMs: 2 }
+    await w.clock.advance(5000)
+    expect(runs()).toBe(base + 1)
+    // A plan this session takes over, and a new one in its repo, count.
+    states['far.json'] = { mtimeMs: 3, body: { root: '/other/repo', owner: { session: 'sess-1', workspace: '' } } }
+    await w.clock.advance(5000)
+    expect(runs()).toBe(base + 2)
+    states['new.json'] = { mtimeMs: 3, body: { root: ROOT } }
+    await w.clock.advance(5000)
+    expect(runs()).toBe(base + 3)
+  })
+
+  test("a plan in this one's family moving runs the engine; one outside it does not", async ($, on) => {
+    const elsewhere = { root: '/other/repo', owner: { session: 'sess-9', workspace: '' } }
+    const states: NonNullable<WorldOpts['states']> = {
+      'auth-revamp.json': { mtimeMs: 1, body: elsewhere },
+      'auth-api.json': { mtimeMs: 1, body: elsewhere },
+      'far.json': { mtimeMs: 1, body: elsewhere },
+    }
+    const w = world(on, { states, family: {
+      role: 'child', parent: 'auth-revamp', owns: [], after: [1], waitingOn: [],
+      members: [{ slug: 'auth-api', role: 'child', phase: 'implementing', done: 2, total: 5 }],
+      trespasses: { total: 0, pairs: [] }, news: 0, done: false,
+    } })
+    on('command.register', (_$, e) => ({ value: { command: e.name } }) as never)
+    on('session.start', () => ({ cwd: ROOT }) as never)
+    await $.session.start({ cwd: ROOT, source: 'startup' } as never)
+    const runs = () => w.calls.filter(c => c[0] === 'status').length
+    await w.clock.advance(5000)
+    const base = runs()
+    states['far.json'] = { ...states['far.json']!, mtimeMs: 2 }
+    await w.clock.advance(5000)
+    expect(runs()).toBe(base)
+    states['auth-revamp.json'] = { ...states['auth-revamp.json']!, mtimeMs: 2 }
+    await w.clock.advance(5000)
+    expect(runs()).toBe(base + 1)
+    states['auth-api.json'] = { ...states['auth-api.json']!, mtimeMs: 2 }
+    await w.clock.advance(5000)
+    expect(runs()).toBe(base + 2)
+  })
+
+  test('a session with no plan in progress runs the engine every 5 minutes, not every 30s', async ($, on) => {
+    const states: NonNullable<WorldOpts['states']> = { 'old.json': { mtimeMs: 1, body: { root: ROOT } } }
+    const w = world(on, { states, demoOff: true, extra: [plan('old', ROOT, 'done', 5)] })
+    on('command.register', (_$, e) => ({ value: { command: e.name } }) as never)
+    on('session.start', () => ({ cwd: ROOT }) as never)
+    await $.session.start({ cwd: ROOT, source: 'startup' } as never)
+    const runs = () => w.calls.filter(c => c[0] === 'status').length
+    await w.clock.advance(5000)
+    const base = runs()
+    await w.clock.advance(240000)
+    expect(runs()).toBe(base)
+    await w.clock.advance(60000)
+    expect(runs()).toBe(base + 1)
   })
 
   for (const surface of ['terminal', 'desktop'] as const) test(`the pane draws every increment and its buttons press the engine (${surface})`, async ($, on) => {

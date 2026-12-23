@@ -133,30 +133,73 @@ function pick(rows: SeamuxPlan[], me: Me, pin: string): { plan: SeamuxPlan | nul
 
 // ---------------------------------------------------------------- refresh
 
-// The state directory's listing, as a fingerprint: every transition rewrites a
-// plan's file by rename, so an unchanged listing means an unchanged plan. The
-// timer runs the engine (a node start, ~70ms) only when this moves, or every
-// 30s regardless. Module variables: a reload starts them over, which only
-// costs one extra run.
-let lastPrint = ''
+// The state directory's plan files and their times: every transition rewrites
+// a plan's file by rename, so an unchanged time means an unchanged plan. The
+// directory is the whole machine's, and an engine run is a node start that
+// reads every plan (~0.3s of CPU), so with dozens of sessions open the timer
+// runs it only when a plan that could be this session's moved, or as a
+// backstop for what the files do not show (a dead check runner, a removed
+// root): every 30s with a plan in progress or no plan file in sight (a remote
+// host keeps them in the repo), else every 5 minutes. Module
+// variables: a reload starts them over, which only costs one extra run.
+const BACKSTOP_MS = 30000
+const IDLE_BACKSTOP_MS = 300000
+let lastFiles: Map<string, number> | null = null
+let lastCwd = ''
 let lastRunAt = 0
 
-async function stateFingerprint($: EngineInterface): Promise<string> {
-  const dir = (await $.env.get('DEEP_PLAN_STATE_DIR')) || `${await home($)}/.claude/deep-plan/state`
+async function stateDir($: EngineInterface): Promise<string> {
+  return (await $.env.get('DEEP_PLAN_STATE_DIR')) || `${await home($)}/.claude/deep-plan/state`
+}
+
+async function stateFiles($: EngineInterface, dir: string): Promise<Map<string, number>> {
   try {
-    return (await $.fs.list(dir)).map(f => `${f.name}:${f.mtimeMs}`).sort().join('|')
+    return new Map((await $.fs.list(dir)).filter(f => f.name.endsWith('.json')).map(f => [f.name, f.mtimeMs]))
   } catch {
-    return ''
+    return new Map()
   }
 }
 
-// The timer's refresh: the engine only when the state moved, the cwd moved, or
-// 30s passed; the status entry always, because the cache clock moves.
+// Whether any of the changed state files could change what this session shows:
+// a plan it shows, pinned or was refused by, one in its plan's family (a
+// parent's step can open its gate), or one whose file says it is this
+// session's now. A file that cannot be read counts.
+async function concerns($: EngineInterface, dir: string, changed: string[], me: Me, v: SeamuxView): Promise<boolean> {
+  if (!changed.length) return false
+  const family = v.plan?.family
+  const shown = new Set([
+    v.plan?.slug, ...v.others.map(o => o.slug), await read($, pinned), (await read($, denied))?.slug,
+    family?.parent, ...(family?.members ?? []).map(m => m.slug),
+  ])
+  if (changed.some(name => shown.has(name.slice(0, -'.json'.length)))) return true
+  for (const name of changed) {
+    try {
+      const st = JSON.parse(String(await $.fs.read(`${dir}/${name}`))) as SeamuxPlan
+      const root = st.root ?? ''
+      // realRoot is the engine's to work out; here, macOS's /tmp and /var.
+      if (owns(st, me) || holds(root, me.cwd) || holds(root && `/private${root}`, me.cwd)) return true
+    } catch {
+      return true
+    }
+  }
+  return false
+}
+
+// The timer's refresh: the engine only when it could say something new (see
+// above); the status entry always, because the cache clock moves.
 async function tick($: EngineInterface): Promise<void> {
   const now = await $.clock.now()
-  const print = `${await stateFingerprint($)}#${await $.session.cwd()}`
-  if (print !== lastPrint || now - lastRunAt >= 30000) {
-    lastPrint = print
+  const dir = await stateDir($)
+  const files = await stateFiles($, dir)
+  const me: Me = { cwd: await $.session.cwd(), session: await $.session.id(), workspace: await workspaceId($) }
+  const was = lastFiles
+  const moved = me.cwd !== lastCwd
+  lastFiles = files
+  lastCwd = me.cwd
+  const seen = await read($, view)
+  const backstop = files.size && seen && !seen.problem && (!seen.plan || seen.plan.phase === 'done') ? IDLE_BACKSTOP_MS : BACKSTOP_MS
+  const changed = was ? [...new Set([...was.keys(), ...files.keys()])].filter(n => was.get(n) !== files.get(n)) : []
+  if (!was || !seen || moved || now - lastRunAt >= backstop || await concerns($, dir, changed, me, seen)) {
     lastRunAt = now
     await refresh($)
   } else {

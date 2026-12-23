@@ -369,6 +369,50 @@ impl TmuxBackend {
         self.pane_target(p)
     }
 
+    /// Whether a Claude runs on each pane, by pane id in upper case, from one
+    /// look at each tmux server and one at the processes, where `target` and
+    /// `claude_on` start three processes a pane. Holds only the panes that
+    /// look settles: ask about any other by itself.
+    pub fn claude_by_pane(&self) -> HashMap<String, bool> {
+        let Ok(reg) = self.read() else { return HashMap::new() };
+        let panes: Vec<(String, Target)> = list(&reg, "panes").iter().map(|p| (s(p, "id").to_ascii_uppercase(), self.pane_target(p))).collect();
+        let sockets: HashSet<&str> = panes.iter().map(|(_, t)| t.socket.as_str()).collect();
+        // (socket, session) -> its main pane's terminal, picked as main_pane does.
+        let mut ttys: HashMap<(String, String), String> = HashMap::new();
+        for socket in sockets {
+            let Ok(o) = tmux(socket, &["list-panes", "-a", "-F", "#{window_active}|#{@seamux_role}|#{pane_tty}|#{session_name}"]) else { continue };
+            if !o.status.success() {
+                continue;
+            }
+            for l in String::from_utf8_lossy(&o.stdout).lines() {
+                let mut f = l.splitn(4, '|');
+                let (Some(active), Some(role), Some(tty), Some(session)) = (f.next(), f.next(), f.next(), f.next()) else { continue };
+                let tty = tty.trim().trim_start_matches("/dev/");
+                if active == "1" && role != "shell" && !tty.is_empty() && tty.chars().all(|c| c.is_ascii_alphanumeric()) {
+                    ttys.entry((socket.to_string(), session.to_string())).or_insert_with(|| tty.to_string());
+                }
+            }
+        }
+        if ttys.is_empty() {
+            return HashMap::new();
+        }
+        let ps = crate::py::env_or("CREW_PS").unwrap_or_else(|| "/bin/ps".into());
+        let Ok(o) = Command::new(ps).args(["-ax", "-o", "tty=,comm="]).output() else { return HashMap::new() };
+        if !o.status.success() {
+            return HashMap::new();
+        }
+        let mut claude: HashMap<String, bool> = HashMap::new();
+        for l in String::from_utf8_lossy(&o.stdout).lines() {
+            if let Some((tty, comm)) = l.trim().split_once(char::is_whitespace) {
+                *claude.entry(tty.to_string()).or_default() |= is_claude(comm);
+            }
+        }
+        panes
+            .into_iter()
+            .filter_map(|(id, t)| Some((id, *claude.get(ttys.get(&(t.socket, t.session))?)?)))
+            .collect()
+    }
+
     /// Whether the session behind `t` exists (false when tmux cannot say).
     pub fn has_session(&self, t: &Target) -> bool {
         self.alive(t)
@@ -1711,6 +1755,42 @@ mod tests {
         b.close_pane(&p2).unwrap();
         assert!(b.target(&p2).unwrap().is_none());
         assert_eq!(b.panes(None).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn one_look_says_what_asking_each_pane_says() {
+        if !have_tmux() {
+            return;
+        }
+        let f = Fixture::new("look");
+        let b = &f.0;
+        let cwd = f.1.to_string_lossy().into_owned();
+        // ps names a process by the file it runs: a link to sleep is a claude.
+        let fake = f.1.join("claude");
+        std::os::unix::fs::symlink("/bin/sleep", &fake).unwrap();
+        let run = format!("{} 600", sh_quote(&fake.to_string_lossy()));
+        let (ws, _) = b.open_workspace(&f.1, &run).unwrap();
+        let with = b.panes(Some(&ws)).unwrap()[0].id.clone();
+        let without = b.start_session(&ws, &cwd, "sleep 600").unwrap();
+        let split = b.start_session(&ws, &cwd, "sleep 600").unwrap();
+        // A Claude in a companion shell is not the pane's agent.
+        let t = b.target(&split).unwrap().unwrap();
+        let shell = tmux_ok(&t.socket, &["split-window", "-P", "-F", "#{pane_id}", "-t", &pane_of(&t), &run]).unwrap();
+        tmux_ok(&t.socket, &["set-option", "-p", "-t", shell.trim(), "@seamux_role", "shell"]).unwrap();
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while claude_on(&b.target(&with).unwrap().unwrap()) != Some(true) {
+            assert!(std::time::Instant::now() < end, "the stand-in claude never started");
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        let look = b.claude_by_pane();
+        for (p, want) in [(&with, true), (&without, false), (&split, false)] {
+            assert_eq!(claude_on(&b.target(p).unwrap().unwrap()), Some(want));
+            assert_eq!(look.get(&p.to_ascii_uppercase()), Some(&want), "{p}");
+        }
+        // A session that ended is left out: the caller asks about it.
+        let t = b.target(&with).unwrap().unwrap();
+        tmux(&t.socket, &["kill-session", "-t", &format!("={}", t.session)]).unwrap();
+        assert_eq!(b.claude_by_pane().get(&with.to_ascii_uppercase()), None);
     }
 
     #[test]

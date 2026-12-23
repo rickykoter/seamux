@@ -145,19 +145,25 @@ pub fn agent_sessions() -> Option<Vec<Value>> {
     let dir = crate::status::pane_dir();
     let mut out = Vec::new();
     let mut asked = false;
-    for p in t.panes(None).ok()? {
+    let panes = t.panes(None).ok()?;
+    // Every pane in one look; only a pane it leaves out is asked by itself.
+    let known = t.claude_by_pane();
+    for p in panes {
         let file = crate::status::read(&dir, &p.id);
-        let runs = match t.target(&p.id).ok()? {
-            // tmux or ps not answering is "could not tell", not "no Claude".
-            Some(target) => crate::backend::tmux::claude_on(&target)?,
-            // No session: gone, unless tmux itself is not answering (asked once).
-            None => {
-                if !asked && !t.answers() {
-                    return None;
+        let runs = match known.get(&p.id.to_ascii_uppercase()) {
+            Some(runs) => *runs,
+            None => match t.target(&p.id).ok()? {
+                // tmux or ps not answering is "could not tell", not "no Claude".
+                Some(target) => crate::backend::tmux::claude_on(&target)?,
+                // No session: gone, unless tmux itself is not answering (asked once).
+                None => {
+                    if !asked && !t.answers() {
+                        return None;
+                    }
+                    asked = true;
+                    false
                 }
-                asked = true;
-                false
-            }
+            },
         };
         if let Some(r) = tmux_record(&p.workspace, file.as_ref().map(|f| (f.session.as_str(), f.state.as_str())), runs) {
             out.push(r);
