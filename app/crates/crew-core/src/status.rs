@@ -439,6 +439,28 @@ pub fn remove(dir: &Path, key: &str) {
     let _ = fs::remove_file(path(dir, key));
     let _ = fs::remove_file(hold_path(dir, key));
     let _ = fs::remove_file(bgonly_path(dir, key));
+    let _ = fs::remove_file(asleep_path(dir, key));
+}
+
+fn asleep_path(dir: &Path, key: &str) -> PathBuf {
+    dir.join(format!("asleep-{}", key.to_ascii_uppercase()))
+}
+
+/// The chat in this pane sleeps: its relay stopped claude and waits to start
+/// it again (chat::relay's sleep). The mark names the relay's process, and
+/// holds only while that runs, so one left by a crash says nothing.
+pub fn asleep(dir: &Path, key: &str) -> bool {
+    fs::read_to_string(asleep_path(dir, key)).ok().and_then(|t| t.trim().parse::<i32>().ok()).is_some_and(|pid| pid > 1 && unsafe { libc::kill(pid, 0) } == 0)
+}
+
+/// Mark the pane asleep under this process, or clear the mark.
+pub fn set_asleep(dir: &Path, key: &str, on: bool) {
+    if on {
+        let _ = fs::create_dir_all(dir);
+        let _ = fs::write(asleep_path(dir, key), std::process::id().to_string());
+    } else {
+        let _ = fs::remove_file(asleep_path(dir, key));
+    }
 }
 
 /// Mark a pane file `ended` whose Claude is gone without a SessionEnd (it
@@ -454,7 +476,7 @@ pub fn end_stale(dir: &Path, key: &str, seen_at: u64) -> bool {
 /// prune): a second flock from the same process would wait on itself.
 pub fn end_stale_locked(dir: &Path, key: &str, seen_at: u64) -> bool {
     let Some(mut p) = read(dir, key) else { return false };
-    if p.at != seen_at || p.state == "ended" {
+    if p.at != seen_at || p.state == "ended" || asleep(dir, key) {
         return false;
     }
     p.state = "ended".into();

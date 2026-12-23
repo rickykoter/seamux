@@ -338,6 +338,8 @@ impl Doctor {
                 // by the name the launch line called it.
                 let chat = file.as_ref().is_some_and(|f| f.is_chat());
                 let relay = if alive && chat { relay_on(&t) } else { None };
+                // Asleep, its relay alone is how it should be.
+                let claude = if relay == Some(true) && status::asleep(&files_dir, &id) { Some(true) } else { claude };
                 Seen { file, ws: s(&rec, "ws"), id, alive, claude, relay, rec }
             })
             .collect();
@@ -1300,6 +1302,11 @@ mod tests {
         assert_eq!((ra.class, ra.session.as_str()), (Class::Confirm, sid));
         assert_eq!(ra.fixes.iter().map(|x| x.verb).collect::<Vec<_>>(), vec!["restart", "fresh"]);
         assert!(scan.findings.iter().all(|x| x.kind != "claude-exited"), "not a bare shell: {:?}", scan.findings);
+        // Asleep, its relay alone is how it should be (chat::relay's sleep).
+        status::set_asleep(&f.d.tmux.pane_files(), &pane, true);
+        let found = f.d.scan().findings;
+        assert!(found.iter().all(|x| !x.kind.starts_with("chat-") && x.kind != "claude-exited"), "{found:?}");
+        status::set_asleep(&f.d.tmux.pane_files(), &pane, false);
         // A terminal pane running the same is no chat finding.
         let term = status::Pane { session: sid.into(), state: "working".into(), at: 1, ..status::Pane::new(&ws, &pane) };
         status::write(&f.d.tmux.pane_files(), &term);

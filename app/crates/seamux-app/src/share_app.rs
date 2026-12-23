@@ -302,7 +302,9 @@ fn hold_now(surface: &str, t: &seamux_app::pty::Target) -> String {
     // The terminal's processes first: a Claude started again in the pane
     // runs before any hook rewrites an "ended" record. The record speaks
     // only when ps or tmux can't.
-    let claude = crew_core::backend::tmux::claude_on(t).or_else(|| pane.as_ref().filter(|p| p.state == "ended").map(|_| false));
+    // A chat asleep takes a message as one awake does: it wakes for it.
+    let asleep = crew_core::status::asleep(&crew_core::status::pane_dir(), surface);
+    let claude = if asleep { Some(true) } else { crew_core::backend::tmux::claude_on(t) }.or_else(|| pane.as_ref().filter(|p| p.state == "ended").map(|_| false));
     // The screen's last rows, where a permission prompt or a menu draws.
     let screen = crew_core::tmuxutil::tmux_out(&t.socket, &["capture-pane", "-p", "-t", &format!("={}:", t.session)]).unwrap_or_default();
     let tail: Vec<&str> = screen.lines().rev().take(20).collect::<Vec<_>>().into_iter().rev().collect();

@@ -166,6 +166,9 @@ pub enum Body {
     /// (get_settings' applied effort): from settings, a model's own
     /// setting, /effort or the chat's pill. The relay makes it, on a change.
     Effort { level: String },
+    /// The chat fell asleep (its claude is stopped until something needs
+    /// it) or woke, and when (ms since the epoch). The relay makes it.
+    Sleep { asleep: bool, at: u64 },
     /// Remote Control: claude's bridge state ("ready", "connected",
     /// "failed", "policy_disabled"; the relay adds "connecting" and "off"),
     /// and the claude.ai link once one is known. An empty state keeps the

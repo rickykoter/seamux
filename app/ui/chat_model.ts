@@ -13,7 +13,7 @@ export type Ev = { seq: number; kind: string; [k: string]: unknown };
 export type ModelOption = { id: string; name: string };
 
 export type Line =
-  | { op: "hello"; next_seq: number; protocol?: number; replay_from?: number; started?: number; session_id?: string | null; pending?: Ev[]; queue?: Queued[]; running?: boolean; effort?: string | null; models?: ModelOption[]; efforts?: string[]; remote?: Partial<Remote> | null; band?: unknown }
+  | { op: "hello"; next_seq: number; protocol?: number; replay_from?: number; started?: number; session_id?: string | null; pending?: Ev[]; queue?: Queued[]; running?: boolean; effort?: string | null; models?: ModelOption[]; efforts?: string[]; remote?: Partial<Remote> | null; band?: unknown; asleep?: number | null }
   | { op: "event"; event: Ev }
   | { op: "relay_gone" }
   /** A mod filled the composer (chat_band): never part of a replay. */
@@ -196,6 +196,9 @@ export type Chat = {
   queue: Queued[];
   /** The relay closed: the chat has no claude until it is resumed. */
   gone: boolean;
+  /** Asleep since (ms since the epoch): its claude is stopped until the
+   *  next message. null while awake. */
+  asleep: number | null;
   /** The relay's socket protocol, from its hello (0 before one). */
   protocol: number;
   /** Remote Control, from the hello and remote events. */
@@ -242,7 +245,7 @@ export function fresh(): Chat {
   return {
     items: [], last: -1, session: "", model: "", mode: "", firstMode: "", effort: "", models: [], efforts: [], cwd: "", version: "",
     commands: [], slash: [], terminalOnly: [], running: false, status: "", retryWhy: "", apiError: null, lastEnd: null, liveFrom: 0, lines: {},
-    pending: new Map(), queue: [], gone: false, protocol: 0, remote: { state: "off", url: "", detail: "" }, started: 0, usage: null, background: 0, shells: 0, tasks: {},
+    pending: new Map(), queue: [], gone: false, asleep: null, protocol: 0, remote: { state: "off", url: "", detail: "" }, started: 0, usage: null, background: 0, shells: 0, tasks: {},
     index: new Map(), open: new Set(), hookRows: new Map(), serial: 0, extHeld: new Map(),
     turnClosed: false, turnBreaks: new Set(), skipping: false, band: null,
   };
@@ -255,6 +258,19 @@ export const RELAY_PROTOCOL = 3;
  *  restart, once Claude is idle and no card waits. */
 export function oldRelay(c: Chat): boolean {
   return !c.gone && c.protocol > 0 && c.protocol < RELAY_PROTOCOL;
+}
+
+/** The status row's words for a chat asleep since `at`: the time today,
+ *  the weekday within a week, else the date. */
+export function sleepWords(at: number, now: number, tz?: string): string {
+  const d = new Date(at);
+  const day = (t: number) => new Date(t).toLocaleDateString("en-CA", { timeZone: tz });
+  const time = d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: tz });
+  const when =
+    day(at) === day(now) ? time
+    : now - at < 6 * 86_400_000 ? `${d.toLocaleDateString("en-GB", { weekday: "short", timeZone: tz })} ${time}`
+    : d.toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: tz });
+  return `Asleep since ${when} · send to wake`;
 }
 
 /** Whether a restart (or a hand-over) can go now with nothing lost. */
@@ -564,6 +580,7 @@ export function apply(c: Chat, line: Line): Change {
     }
     c.gone = false;
     c.liveFrom = num(h.next_seq);
+    c.asleep = typeof h.asleep === "number" ? h.asleep : null;
     c.running = !!h.running;
     c.effort = typeof h.effort === "string" ? h.effort : "";
     if (Array.isArray(h.models)) {
@@ -590,6 +607,7 @@ export function apply(c: Chat, line: Line): Change {
   }
   if (line.op === "relay_gone") {
     c.gone = true;
+    c.asleep = null;
     c.running = false;
     c.band = null;
     c.status = "";
@@ -656,6 +674,10 @@ function event(c: Chat, e: Ev, ch: Change): void {
     }
     case "remote":
       c.remote = remoteFrom(e, c.remote);
+      ch.state = true;
+      return;
+    case "sleep":
+      c.asleep = e.asleep ? num(e.at) : null;
       ch.state = true;
       return;
     case "effort":

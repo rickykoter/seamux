@@ -236,6 +236,7 @@ mod update_watch;
 mod review_app;
 mod shell;
 mod share_app;
+mod sleep_watch;
 mod stop_app;
 mod sync_watch;
 mod tuck_app;
@@ -378,6 +379,8 @@ fn start_background(app: &rt::AppHandle) {
     update_watch::start(app.clone());
     // Parked worktrees, closed once their turns end.
     park_watch::start(app.clone());
+    // Quiet chats put to sleep: their claude stops until the next message.
+    sleep_watch::start();
     // Voyages' living pages, kept in sync (plan voyage-living-page) by one
     // claude session (plan voyage-sync-session).
     voyage_app::session_start(app.clone());

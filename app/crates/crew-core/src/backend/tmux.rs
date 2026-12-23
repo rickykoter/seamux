@@ -588,7 +588,7 @@ impl TmuxBackend {
                 // is, and so is one tmux or ps would not say about.
                 let running = list(reg, "panes").into_iter().find(|q| {
                     crate::status::read(&files, &s(q, "id")).is_some_and(|f| f.session == sid && f.state != "ended")
-                        && claude_on(&self.pane_target(q)) != Some(false)
+                        && (crate::status::asleep(&files, &s(q, "id")) || claude_on(&self.pane_target(q)) != Some(false))
                 });
                 if let Some(q) = running {
                     return Err(format!("session {sid} already runs in pane {}", s(&q, "id")));

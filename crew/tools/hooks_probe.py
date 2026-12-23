@@ -810,6 +810,21 @@ thook("end")
 check("end releases the lane and the pane ends",
       not marker("lane-ws-1") and tstate() == "ended", tpane())
 
+# A chat falling asleep (chat::relay's sleep) stops its claude, whose
+# SessionEnd is then no end: the mark names the relay, which still runs.
+treset("ci:green")
+thook("prompt")
+thook("stop")
+mark = os.path.join(STATE, f"asleep-{P.upper()}")
+was = tpane()
+open(mark, "w").write(str(os.getpid()))
+thook("end")
+check("the end hook of a chat falling asleep leaves its pane as it was", tstate() == "idle" and tpane() == was, tpane())
+open(mark, "w").write("999999")
+thook("end")
+check("a mark left by a relay that is gone holds nothing back", tstate() == "ended", tpane())
+os.remove(mark)
+
 # --- two panes in one workspace --------------------------------------------------------
 # Each pane writes its own pane-<pane>.json and the workspace's markers are
 # their roll-up.

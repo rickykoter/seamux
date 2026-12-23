@@ -582,6 +582,7 @@ fn the_relay_tells_crew_a_chats_running_subagents() {
         notes: dir.join("notes"),
         ws: "ws-1".into(),
         pane: "P1".into(),
+        panes: dir.join("panes"),
     };
     let s = sock();
     let relay = Relay::start(Opts { socket: s.clone(), argv: vec!["python3".into(), fake.to_string_lossy().into()], cwd: None, log_to_stderr: true, quiet: true, stdio: false, crew: Some(crew) }).unwrap();

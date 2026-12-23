@@ -909,6 +909,8 @@ pub fn main(args: &[String]) -> i32 {
             chat(&mut h);
             String::new()
         }
+        // A chat falling asleep: its claude stops, the chat does not end.
+        "end" if status::asleep(&h.state, &surface()) => String::new(),
         "end" => {
             // The session is over: nothing it asked waits any more.
             h.history("ended", "end");
