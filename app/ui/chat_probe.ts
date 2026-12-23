@@ -7,7 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  apply, contextGauge, ownPrompts, recallStep, editBack, canEditQueued, compactOffer, answerWithFiles, oldRelay, settled, stableCut, textEdit, keyedDiff, toolShape, cardShape, nextPinned, REPIN_GAP, sleepWords, RELAY_PROTOCOL, clipOutput, composerKey, tokens, permissionChoices, denyResponse, oldestWaiting, pinnedWaiting, waitingPosition, answeredCount, questionsOf, questionResponse, hookParts, hookGroups, refusedHook, answerWords, answerPicks, modelName, slashMatches, slashRoute, needsTerminal, modeName, PILL_MODES, pillModes, endText, infoTone, infoLabel, apiErrorText, fresh, heldLine, queueCount, noteText, senderName, toolDiff, toolState, toolSummary, localAside, asideEnd,
+  apply, contextGauge, ownPrompts, recallStep, editBack, canEditQueued, compactOffer, answerWithFiles, oldRelay, settled, stableCut, textEdit, keyedDiff, toolShape, cardShape, nextPinned, REPIN_GAP, sleepWords, RELAY_PROTOCOL, clipOutput, composerKey, tokens, permissionChoices, denyResponse, oldestWaiting, pinnedWaiting, waitingPosition, answeredCount, questionsOf, questionResponse, hookParts, refusalParts, refusedTitle, hookGroups, refusedHook, answerWords, answerPicks, modelName, slashMatches, slashRoute, needsTerminal, modeName, PILL_MODES, pillModes, endText, infoTone, infoLabel, apiErrorText, fresh, heldLine, queueCount, noteText, senderName, toolDiff, toolState, toolSummary, localAside, asideEnd,
   groupTurns, activitySummary, isRefusedTool, isRunningTask, isActivityItem, busyWord, rawName, type Turn,
   type Chat, type Ev, type Item, type Tool,
 } from "./chat_model.ts";
@@ -1084,6 +1084,41 @@ ok("end: a failed turn says why", endText("failed", "error_max_turns", "") === "
   const units = groupTurns(c.items, { breaks: c.turnBreaks });
   ok("informational: post-turn notice stays attached to the turn outside the fold", units.length === 1 && units[0].k === "turn" && units[0].body.some((x) => x.k === "info") && units[0].activity.length === 0, units);
   ok("informational: tone and label helpers", infoTone("notice") === "info" && infoTone("warning") === "warn" && infoTone("error") === "bad" && infoLabel("notice") === "Notice" && infoLabel("") === "Notice");
+}
+
+// permission_denied: Claude Code refused a call without asking. The call's
+// card says who refused it, in that decider's words.
+{
+  const c = fresh();
+  let seq = 0;
+  const ev = (e: Record<string, unknown>) => apply(c, { op: "event", event: { seq: seq++, ...e } as Ev });
+  const why = "Dangerous rm operation on possibly-empty variable path: $S/* in `rm -f $S/*`";
+  ev({ kind: "tool_call", id: "p1", name: "Bash", input: { command: "rm -f $S/*" } });
+  ev({ kind: "permission_denied", tool_use_id: "p1", tool: "Bash", by: "safetyCheck", reason: why, raw: "{}" });
+  ev({ kind: "tool_result", tool_use_id: "p1", content: "Permission for this command was denied", is_error: true });
+  const t = c.items[0];
+  ok("denied: one entry, a refusal card, nothing raw", c.items.length === 1 && t.k === "tool" && isRefusedTool(t) && toolShape(t, false) === "deny", c.items);
+  if (t.k === "tool") {
+    ok("denied: it names the safety check, not a hook", toolState(t).word === "refused by Claude Code's safety check" && refusedTitle(t.hook!, t.name) === "Claude Code's safety check refused this Bash call", toolState(t));
+    ok("denied: the reason is whole, and raw keeps the line", refusalParts(t.hook!).message === why && refusalParts(t.hook!).on === "" && t.hook!.raw === "{}", t.hook);
+  }
+  const who = (by: string) => refusedTitle({ by }, "Edit");
+  ok("denied: each decider is named", who("classifier") === "Auto mode refused this Edit call" && who("rule") === "A permission rule refused this Edit call" && who("mode") === "The permission mode refused this Edit call");
+  ok("denied: a decider this page does not know is Claude Code", who("brand_new") === "Claude Code refused this Edit call" && who("") === "Claude Code refused this Edit call");
+  // Inside a subagent the card sits under its call.
+  ev({ kind: "tool_call", id: "a1", name: "Agent", input: {} });
+  ev({ kind: "tool_call", id: "p2", name: "Bash", input: { command: "x" }, parent: "a1" });
+  const ch = ev({ kind: "permission_denied", tool_use_id: "p2", tool: "Bash", by: "classifier", reason: "no" });
+  ok("denied: a subagent's refusal redraws its Agent call", ch.items.has("tool:a1") && c.items.length === 2, [...ch.items]);
+  // A hook's words win, and a refusal with no call here is still said.
+  ev({ kind: "tool_call", id: "p3", name: "Bash", input: {} });
+  ev({ kind: "hook_outcome", tool_use_id: "p3", decision: "deny", reason: "PreToolUse:Bash hook error: guard: no" });
+  ev({ kind: "permission_denied", tool_use_id: "p3", tool: "Bash", by: "other", reason: "denied" });
+  const p3 = c.items[2];
+  ok("denied: a hook's own words stay", p3.k === "tool" && toolState(p3).word === "refused by a hook", p3);
+  ev({ kind: "permission_denied", tool_use_id: "gone", tool: "Write", by: "rule", reason: "Write is denied" });
+  const last = c.items[c.items.length - 1];
+  ok("denied: without its call it is a warning", last.k === "info" && last.level === "warning" && last.content === "A permission rule refused this Write call: Write is denied", last);
 }
 
 console.log(`chat probe: ${pass} passed, ${fail} failed`);

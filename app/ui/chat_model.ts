@@ -35,8 +35,9 @@ export type Tool = {
   name: string;
   input: Record<string, unknown>;
   result: { text: string; error: boolean } | null;
-  /** A hook refused it (PreToolUse and kin). */
-  hook: { decision: string; reason: string; raw: string } | null;
+  /** A hook refused it (PreToolUse and kin), or Claude Code itself did
+   *  without asking: then `by` is its word for what decided (refuser). */
+  hook: { decision: string; reason: string; raw: string; by?: string } | null;
   /** A subagent's or background task's state, from its task events. */
   task: Task | null;
   children: Item[];
@@ -783,6 +784,21 @@ function event(c: Chat, e: Ev, ch: Change): void {
       if (next?.k === "hooks") touched(next.key);
       return;
     }
+    case "permission_denied": {
+      // Claude Code refused a call without asking: the call's card says so,
+      // as for a hook. A hook's own words for the same call win.
+      const t = findTool(c, str(e.tool_use_id));
+      if (!t) {
+        // No call here to say it on: a notice, so it is not lost.
+        const h = { by: str(e.by) };
+        add({ k: "info", key: serial("info"), content: `${refusedTitle(h, str(e.tool) || "tool")}: ${str(e.reason)}`, level: "warning" });
+        return;
+      }
+      if (t.hook) return;
+      t.hook = { decision: "deny", reason: str(e.reason), raw: rawOf(e), by: str(e.by) || "other" };
+      touched(t.key);
+      return;
+    }
     case "hook": {
       // Lifecycle hooks in a row share one line of chips; a finished hook
       // updates the chip its start made.
@@ -1096,10 +1112,36 @@ export function clipOutput(text: string, max = 24): { text: string; more: number
   return { text: lines.slice(0, max).join("\n"), more: Math.max(0, lines.length - max) };
 }
 
-/** A tool card's state word: running, done, failed, refused by a hook, or
- *  a subagent's status. */
+/** What refused a call, for the middle of a sentence. */
+export function refuser(h: { by?: string }): string {
+  switch (h.by) {
+    case undefined: case "hook": return "a hook";
+    case "safetyCheck": return "Claude Code's safety check";
+    case "classifier": return "auto mode";
+    case "rule": return "a permission rule";
+    case "mode": return "the permission mode";
+    default: return h.by.startsWith("auto_mode") ? "auto mode" : "Claude Code";
+  }
+}
+
+/** A refusal card's title. */
+export function refusedTitle(h: { by?: string }, tool: string): string {
+  const who = refuser(h);
+  return `${who.charAt(0).toUpperCase()}${who.slice(1)} refused this ${tool} call`;
+}
+
+/** A refusal's words for its card: a hook's split from the event it ran on
+ *  (hookParts), Claude Code's own as they are. */
+export function refusalParts(h: { decision: string; reason: string; by?: string }): { on: string; message: string } {
+  if (h.by) return { on: "", message: h.reason.trim() || "Claude Code gave no reason." };
+  const p = hookParts(h.reason);
+  return { on: p.on, message: p.message || `The hook said ${h.decision}.` };
+}
+
+/** A tool card's state word: running, done, failed, refused (and by what),
+ *  or a subagent's status. */
 export function toolState(t: Tool): { word: string; cls: "run" | "ok" | "bad" } {
-  if (t.hook && t.hook.decision !== "allow" && t.hook.decision !== "approve") return { word: `refused by a hook`, cls: "bad" };
+  if (t.hook && t.hook.decision !== "allow" && t.hook.decision !== "approve") return { word: `refused by ${refuser(t.hook)}`, cls: "bad" };
   // A subagent or background task: its own status, whatever its call
   // returned (a background one returns at once and runs on).
   if (t.task) {
@@ -1652,7 +1694,7 @@ export function hookGroups(chips: HookChip[], skip = ""): { label: string; n: nu
 export function refusedHookAt(items: Item[], i: number): string {
   const t = i > 0 ? items[i - 1] : undefined;
   if (t?.k !== "tool" || !isRefusedTool(t)) return "";
-  return hookParts(t.hook!.reason).on;
+  return refusalParts(t.hook!).on;
 }
 
 /** The hook a refused call's card already names, when `row` is the hooks
@@ -1665,7 +1707,8 @@ export function refusedHook(c: Chat, row: Item): string {
 
 const DONE_TASKS = new Set(["completed", "failed", "killed", "stopped"]);
 
-/** Whether a hook refused this tool call (it draws its own refusal card). */
+/** Whether a hook or Claude Code refused this tool call (it draws its own
+ *  refusal card). */
 export function isRefusedTool(t: Tool): boolean {
   return !!(t.hook && t.hook.decision !== "allow" && t.hook.decision !== "approve");
 }

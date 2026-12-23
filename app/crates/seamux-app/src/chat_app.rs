@@ -102,13 +102,13 @@ pub fn pump(mut c: Conn, emit: impl Fn(&str) -> bool) -> bool {
 }
 
 /// An event without its `raw` stream-json line: the page reads it only for
-/// a hook's outcome (its Show raw), and it is most of a replay's bytes.
+/// a refusal (its Show raw), and it is most of a replay's bytes.
 fn lean(v: &mut Value) {
     if v.get("op").and_then(Value::as_str) != Some("event") {
         return;
     }
     if let Some(e) = v.get_mut("event").and_then(Value::as_object_mut) {
-        if e.get("kind").and_then(Value::as_str) != Some("hook_outcome") {
+        if !matches!(e.get("kind").and_then(Value::as_str), Some("hook_outcome" | "permission_denied")) {
             e.remove("raw");
         }
     }

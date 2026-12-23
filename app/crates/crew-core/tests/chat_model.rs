@@ -371,6 +371,76 @@ fn informational_system_line_is_its_own_event_not_raw() {
 }
 
 #[test]
+fn a_denied_permission_is_its_own_event_not_raw() {
+    let mut p = Parser::default();
+    let line = r#"{"type":"system","subtype":"permission_denied","tool_name":"Bash","tool_use_id":"toolu_1","decision_reason_type":"safetyCheck","decision_reason":"\u001b[31mDangerous rm operation\u001b[0m on `rm -f $S/*`","message":"Permission for this command was denied by a built-in Claude Code safety check, not by the user.","uuid":"u","session_id":"s","written_at":"2026-12-23T12:39:49.063Z"}"#;
+    let e = p.line(line);
+    assert_eq!(e.len(), 1);
+    assert_eq!(
+        e[0].body,
+        Body::PermissionDenied { tool_use_id: "toolu_1".into(), tool: "Bash".into(), by: "safetyCheck".into(), reason: "Dangerous rm operation on `rm -f $S/*`".into() }
+    );
+    assert_eq!(e[0].raw.as_deref(), Some(line), "Show raw has the whole message");
+    let v = serde_json::to_value(&e[0]).unwrap();
+    assert_eq!(v["kind"], "permission_denied");
+    assert_eq!(serde_json::from_value::<Event>(v).unwrap(), e[0]);
+    // Without a reason of its own, what Claude was told.
+    let e = p.line(r#"{"type":"system","subtype":"permission_denied","tool_name":"Edit","tool_use_id":"t2","message":"Denied."}"#);
+    assert_eq!(e[0].body, Body::PermissionDenied { tool_use_id: "t2".into(), tool: "Edit".into(), by: String::new(), reason: "Denied.".into() });
+}
+
+#[test]
+fn claude_codes_other_notices_are_cards_not_raw() {
+    let mut p = Parser::default();
+    let mut said = |line: &str| -> Vec<(String, String)> {
+        p.line(line)
+            .into_iter()
+            .map(|e| match e.body {
+                Body::Informational { content, level } => (level.unwrap_or_default(), content),
+                b => panic!("{line}: {b:?}"),
+            })
+            .collect()
+    };
+    let one = |level: &str, text: &str| vec![(level.to_string(), text.to_string())];
+
+    // A notification says a thing once, until its words change; a tip never.
+    let note = |text: &str, rest: &str| format!(r#"{{"type":"system","subtype":"notification","key":"k","text":"{text}"{rest}}}"#);
+    assert_eq!(said(&note("Context is low", r#","priority":"high","color":"warning""#)), one("warning", "Context is low"));
+    assert!(said(&note("Context is low", r#","priority":"high","color":"warning""#)).is_empty());
+    assert_eq!(said(&note("Context is fine", r#","priority":"medium""#)), one("notice", "Context is fine"));
+    assert!(said(&note("Try /help", r#","priority":"low""#)).is_empty());
+
+    // A refusal in Claude Code's words, or in ours when it sent none.
+    let r = r#"{"type":"system","subtype":"model_refusal_fallback","original_model":"a","fallback_model":"b","content":"B is answering instead."}"#;
+    assert_eq!(said(r), one("warning", "B is answering instead."));
+    let r = r#"{"type":"system","subtype":"model_refusal_fallback","original_model":"a","fallback_model":"b","content":""}"#;
+    assert_eq!(said(r), one("warning", "a declined this message. b is answering instead."));
+    let r = r#"{"type":"system","subtype":"model_refusal_no_fallback","original_model":"a","content":""}"#;
+    assert_eq!(said(r), one("warning", "a declined this message, and no other model took it up."));
+
+    // What was lost, and why.
+    let r = r#"{"type":"system","subtype":"session_writes_lost","error_code":"ENOSPC","lost":["transcript","global_config"]}"#;
+    assert_eq!(said(r), one("error", "Part of this conversation was not saved, so a resume may miss it. Changes to ~/.claude.json were not saved: the disk was full."));
+    assert_eq!(said(r#"{"type":"system","subtype":"mirror_error","error":"timed out"}"#), one("warning", "Part of this session's transcript copy was lost: timed out"));
+
+    // An install speaks up only when it failed.
+    assert_eq!(said(r#"{"type":"system","subtype":"plugin_install","status":"failed","name":"acme","error":"no network"}"#), one("warning", "Plugins from acme could not be installed: no network"));
+    for st in ["started", "installed", "completed"] {
+        assert!(said(&format!(r#"{{"type":"system","subtype":"plugin_install","status":"{st}"}}"#)).is_empty(), "{st}");
+    }
+
+    // A goal: set, not met yet, gone; no goal before one was set says nothing.
+    let goal = |v: &str| format!(r#"{{"type":"active_goal","value":{v}}}"#);
+    assert!(said(&goal("null")).is_empty());
+    assert_eq!(said(&goal(r#"{"condition":"tests pass","iterations":0}"#)), one("goal", "tests pass"));
+    assert_eq!(said(&goal(r#"{"condition":"tests pass","iterations":2,"last_reason":"one fails"}"#)), one("goal", "Not met yet (try 2): one fails"));
+    assert_eq!(said(&goal("null")), one("goal", "The goal is met or cleared."));
+    assert!(said(&goal("null")).is_empty());
+
+    assert!(said(r#"{"type":"conversation_reset","new_conversation_id":"n","trigger":"clear"}"#).is_empty());
+}
+
+#[test]
 fn an_api_retry_is_its_own_event_not_raw() {
     let mut p = Parser::default();
     let e = p.line(r#"{"type":"system","subtype":"api_retry","attempt":2,"max_retries":10,"retry_delay_ms":1200,"error_status":529,"error":"overloaded_error","session_id":"s"}"#);
@@ -430,6 +500,8 @@ fn bookkeeping_system_lines_draw_nothing() {
         "memory_recall",
         "stop_hook_summary",
         "turn_duration",
+        "control_request_progress",
+        "worker_shutting_down",
     ] {
         let line = format!(r#"{{"type":"system","subtype":"{sub}","uuid":"u1"}}"#);
         assert!(p.line(&line).is_empty(), "{sub} draws nothing");
