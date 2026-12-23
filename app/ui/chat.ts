@@ -676,9 +676,6 @@ export class ChatView {
   private compactEl = el("span", "chat-compact");
   private compactW = el("span", "chat-compact-w");
   private cacheClock: CacheClock | null = null;
-  /** When this page saw the shown chat's newest turn begin (0: not here). */
-  private ranFrom = 0;
-  private ranNow = false;
   private cacheTimer = 0;
   /** Each open Other form, and what takes a file dropped on it. */
   private fileDrops = new WeakMap<Element, (paths: string[]) => void>();
@@ -1135,8 +1132,6 @@ export class ChatView {
     clearInterval(this.cacheTimer);
     this.cacheTimer = 0;
     this.cacheClock = null;
-    this.ranFrom = 0;
-    this.ranNow = false;
     this.compactEl.hidden = true;
     clearTimeout(this.retry);
     cancelAnimationFrame(this.frame);
@@ -3573,8 +3568,8 @@ export class ChatView {
    *  writes them as a turn ends, so they are read again on a slow clock,
    *  and only for an idle chat big enough to offer. */
   private drawCompact(c: Chat): void {
-    if (c.running && !this.ranNow) this.ranFrom = Date.now();
-    this.ranNow = c.running;
+    // The turn moves the clock: read it again once it ends.
+    if (c.running) this.cacheClock = null;
     const big = !c.running && !c.gone && (c.usage?.context ?? 0) >= COMPACT_FROM && transport().kind === "app";
     if (!big) {
       clearInterval(this.cacheTimer);
@@ -3583,7 +3578,7 @@ export class ChatView {
       this.cacheTimer = window.setInterval(() => void this.readCache(), 15_000);
       void this.readCache();
     }
-    const offer = big ? compactOffer(c, this.cacheClock, this.ranFrom, Date.now()) : null;
+    const offer = big ? compactOffer(c, this.cacheClock, Date.now()) : null;
     this.compactEl.hidden = !offer;
     if (!offer) return;
     if (this.compactW.textContent !== offer.words) this.compactW.textContent = offer.words;

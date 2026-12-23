@@ -1223,14 +1223,13 @@ export const COMPACT_LEAD_MS = 10 * 60_000;
 export type CacheClock = { asked: number; stale: number };
 
 /** The Compact button's words beside the context ring, or null when there is
- *  nothing to offer. `ranFrom` is when this page saw the newest turn begin: a
- *  turn that was stopped writes no facts, so an older clock runs from there. */
-export function compactOffer(c: Pick<Chat, "usage" | "running" | "gone">, clock: CacheClock | null, ranFrom: number, now: number): { words: string; title: string } | null {
+ *  nothing to offer. */
+export function compactOffer(c: Pick<Chat, "usage" | "running" | "gone">, clock: CacheClock | null, now: number): { words: string; title: string } | null {
   if (c.running || c.gone || !clock || !c.usage || c.usage.context < COMPACT_FROM) return null;
   const life = clock.stale - clock.asked;
   // A five-minute cache offers in its last half, not all of its life.
   const lead = Math.min(COMPACT_LEAD_MS, life / 2);
-  const left = Math.max(clock.asked, ranFrom) + life - now;
+  const left = clock.stale - now;
   if (left > lead) return null;
   const size = tokens(c.usage.context);
   if (left <= 0) return { words: "cache cold", title: `Claude's cache of this chat has expired, so your next message re-reads all ${size} tokens. Compact first to make the turns after it smaller.` };

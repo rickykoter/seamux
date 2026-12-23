@@ -204,25 +204,34 @@ pub fn record_ttl(r: &Value) -> Option<i64> {
     (n("ephemeral_5m_input_tokens") > 0).then_some(FIVE_MIN)
 }
 
-/// The newest time (seconds) of a main-thread record of one of `types` near
+/// The newest time (seconds) of a main-thread record that `want` takes near
 /// the end of a transcript, or 0. The file's own time is no guide: Claude
 /// Code appends bookkeeping after a turn ends.
-fn last_record_at(path: &Path, tail: u64, types: &[&str]) -> f64 {
+fn last_record_at(path: &Path, tail: u64, want: impl Fn(&Value) -> bool) -> f64 {
     let Ok(text) = py::read_tail(path, tail) else { return 0.0 };
     let main = |k: &str, r: &Value| is_falsy(r.get(k).unwrap_or(&Value::Null));
     splitlines(&text)
         .into_iter()
         .rev()
         .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-        .find(|r| r.get("type").and_then(Value::as_str).is_some_and(|t| types.contains(&t)) && main("isSidechain", r) && main("isMeta", r))
+        .find(|r| want(r) && main("isSidechain", r) && main("isMeta", r))
         .map_or(0.0, |r| epoch(r.get("timestamp")).f())
+}
+
+fn is(r: &Value, ty: &str) -> bool {
+    r.get("type").and_then(Value::as_str) == Some(ty)
 }
 
 /// When a session's newest request ran, for a turn still going: the facts
 /// know only up to the last turn's end. A picture or a long tool result can
-/// fill the short tail, so it looks further back until it finds one.
+/// fill the short tail, so it looks further back until it finds one. A reply
+/// Claude Code wrote itself (a local command's) used no cache and is no request.
 pub fn last_request_at(path: &Path) -> f64 {
-    [64 * 1024, 1024 * 1024, 16 * 1024 * 1024].into_iter().map(|n| last_record_at(path, n, &["assistant"])).find(|t| *t > 0.0).unwrap_or(0.0)
+    let asked = |r: &Value| {
+        let n = |k: &str| r.pointer("/message/usage").and_then(|u| u.get(k)).and_then(Value::as_u64).unwrap_or(0);
+        is(r, "assistant") && n("cache_read_input_tokens") + n("cache_creation_input_tokens") > 0
+    };
+    [64 * 1024, 1024 * 1024, 16 * 1024 * 1024].into_iter().map(|n| last_record_at(path, n, asked)).find(|t| *t > 0.0).unwrap_or(0.0)
 }
 
 /// The lifetime of the newest cache write in `recs` (the usage's
@@ -231,16 +240,19 @@ fn written_ttl(recs: &[Value]) -> Option<i64> {
     recs.iter().rev().find_map(record_ttl)
 }
 
-/// When `session`'s prompt cache goes cold, from the facts its last turn's
-/// end wrote: (that request's time, the time it goes cold), in ms since the
-/// epoch. None with no facts yet.
-pub fn stale_ms(session: &str) -> Option<(i64, i64)> {
+/// When `session`'s prompt cache goes cold: (its newest request's time, the
+/// time it goes cold), in ms since the epoch. The lifetime is from the facts
+/// its last finished turn wrote; `transcript` has the requests of a turn that
+/// was stopped since. None with no facts yet.
+pub fn stale_ms(session: &str, transcript: Option<&Path>) -> Option<(i64, i64)> {
     if session.is_empty() || !session.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
         return None;
     }
     let f = read_prior(session)?;
-    let ms = |k: &str| f.get(k).and_then(Value::as_f64).filter(|v| *v > 0.0).map(|v| (v * 1000.0) as i64);
-    Some((ms("lastRequestAt")?, ms("staleAt")?))
+    let n = |k: &str| f.get(k).and_then(Value::as_f64).filter(|v| *v > 0.0);
+    let (told, ttl) = (n("lastRequestAt")?, n("ttl")?);
+    let asked = told.max(transcript.map_or(0.0, last_request_at));
+    Some(((asked * 1000.0) as i64, ((asked + ttl) * 1000.0) as i64))
 }
 
 /// One pass over a transcript -> the facts (not yet written). Sidechain
@@ -383,6 +395,8 @@ pub fn stop_mode(transcript: &Path, session_id: &str, label: &str) -> std::io::R
     let prior = read_prior(session_id);
     let mut facts = read_facts(transcript, None, false)?;
     facts.insert("generatedAt".into(), pyjson::float(py::now()));
+    // A break in these facts is one this hook's message told of.
+    facts.insert("atStop".into(), json!(true));
     if !label.is_empty() {
         facts.insert("label".into(), json!(label));
     }
@@ -437,7 +451,7 @@ pub fn sleep_mode(session_id: &str, transcript: &Path, label: &str) -> i32 {
         Ok(t) if t.trim() == me => {}
         _ => return 0,
     }
-    if !transcript.exists() || last_record_at(transcript, TAIL_BYTES, &["user", "assistant"]) > ended {
+    if !transcript.exists() || last_record_at(transcript, TAIL_BYTES, |r| is(r, "user") || is(r, "assistant")) > ended {
         return 0;
     }
     let title: String = if label.is_empty() { session_id.chars().take(8).collect() } else { label.to_string() };
@@ -560,7 +574,17 @@ mod tests {
 
     #[test]
     fn a_session_id_never_leaves_the_facts_folder() {
-        assert_eq!(stale_ms("../x"), None);
-        assert_eq!(stale_ms(""), None);
+        assert_eq!(stale_ms("../x", None), None);
+        assert_eq!(stale_ms("", None), None);
+    }
+
+    #[test]
+    fn only_a_reply_that_used_the_cache_is_a_request() {
+        let p = std::env::temp_dir().join(format!("cachefacts-asked-{}.jsonl", std::process::id()));
+        let at = |m: u8, read: u64| json!({"type": "assistant", "timestamp": format!("2026-12-23T10:{m:02}:00Z"), "message": {"usage": {"cache_read_input_tokens": read}}});
+        // A stopped turn's request, then a local command's own reply.
+        std::fs::write(&p, format!("{}\n{}\n{}\n", at(5, 900), json!({"type": "user"}), at(50, 0))).unwrap();
+        assert_eq!(last_request_at(&p), iso_timestamp("2026-12-23T10:05:00Z").unwrap());
+        let _ = std::fs::remove_file(&p);
     }
 }

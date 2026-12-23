@@ -750,7 +750,7 @@ fn cache_line(payload: &str) -> R<String> {
 
 /// Whether the facts a turn's end wrote already hold this break.
 fn told(facts: Option<&Value>, creation: &Value) -> bool {
-    let Some(f) = facts.filter(|f| f.get("generatedAt").is_some()) else { return false };
+    let Some(f) = facts.filter(|f| f.get("atStop").is_some()) else { return false };
     let last = f.get("breaks").and_then(Value::as_array).and_then(|b| b.last());
     last.and_then(|b| b.get("recachedTokens")).and_then(Value::as_f64).is_some_and(|t| Some(t) == creation.as_f64())
 }

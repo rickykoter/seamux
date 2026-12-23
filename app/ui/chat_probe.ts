@@ -602,16 +602,14 @@ ok("end: a failed turn says why", endText("failed", "error_max_turns", "") === "
   const M = 60_000, H = 60 * M;
   const c = (context: number, mods = {}) => ({ usage: { input: 0, output: 0, cost: 0, context, window: 1e6 }, running: false, gone: false, ...mods });
   const hour = { asked: 0, stale: H };
-  const words = (at: number, chat = c(240_000), clock = hour, from = 0) => compactOffer(chat, clock, from, at)?.words ?? null;
+  const words = (at: number, chat = c(240_000), clock = hour) => compactOffer(chat, clock, at)?.words ?? null;
   ok("compact: nothing while the cache has long to live", words(49 * M) === null);
   ok("compact: offered in the last ten minutes", words(52 * M) === "cache cold in 8m", words(52 * M));
   ok("compact: still offered once cold", words(3 * H) === "cache cold");
   ok("compact: a small chat never offers", words(3 * H, c(199_999)) === null);
   ok("compact: not while a turn runs or the chat is gone", words(3 * H, c(240_000, { running: true })) === null && words(3 * H, c(240_000, { gone: true })) === null);
   ok("compact: a five-minute cache offers in its last half", words(2 * M, c(240_000), { asked: 0, stale: 5 * M }) === null && words(3 * M, c(240_000), { asked: 0, stale: 5 * M }) === "cache cold in 2m");
-  ok("compact: a stopped turn leaves the turn before's facts, so the clock runs from its start",
-    words(56 * M, c(240_000), hour, 55 * M) === null && words(107 * M, c(240_000), hour, 55 * M) === "cache cold in 8m");
-  ok("compact: no clock, no offer", compactOffer(c(240_000), null, 0, 3 * H) === null);
+  ok("compact: no clock, no offer", compactOffer(c(240_000), null, 3 * H) === null);
   ok("answer files: words and a file", answerWithFiles(" like this ", ["/t/a b.png"]) === "like this [attached file: /t/a b.png]");
   ok("answer files: files alone", answerWithFiles(" ", ["/t/a", "/t/b"]) === "[attached files: /t/a; /t/b]");
   ok("answer files: words alone", answerWithFiles(" hi ", []) === "hi");
