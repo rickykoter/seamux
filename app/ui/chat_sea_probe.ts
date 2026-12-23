@@ -134,6 +134,9 @@ const result = (c: Chat, id: string) => ev(c, { kind: "tool_result", tool_use_id
   for (let t = 1000; t < 20000; t += 2000) flit.push([t, cue("think")], [t + 1000, cue("sail")]);
   const flits = play(flit, 20000);
   ok("pace: short thoughts and pauses in turn still end a command's scene", flits.length === 2 && flits[1].endsWith(`@${2 * L.run}`), flits);
+  eq("pace: a blink of a thought as work ends does not get out the chart",
+    play([[0, cue("run")], [100, cue("sail")], [9550, cue("think")], [9700, cue("sail")]], 16000), ["run@0", `sail@${2 * L.run}`]);
+  eq("pace: a thought that lasts does", play([[0, cue("run")], [100, cue("sail")], [5000, cue("think")]], 16000), ["run@0", `think@${2 * L.run}`]);
   eq("pace: compacting waits for the story, not for a pause", play([[0, cue("run")], [100, { ...cue("sail"), steady: true }]], 6000), ["run@0", `sail@${L.run}`]);
   // The stories' lengths here are the stylesheet's.
   const css = fs.readFileSync(new URL("./chat_sea.css", import.meta.url), "utf8");

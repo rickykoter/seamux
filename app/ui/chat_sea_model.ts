@@ -85,6 +85,8 @@ export class Pacer {
   private wantedAt = 0;
   /** When Claude last went from work to a pause or a thought. */
   private restAt = 0;
+  /** The last pause since then. */
+  private idle: Cue | null = null;
   /** The newest work not shown yet, though it may be over. */
   private work: Cue | null = null;
 
@@ -92,8 +94,12 @@ export class Pacer {
   ask(cue: Cue, now: number): void {
     if (cue.scene !== this.want.scene) {
       this.wantedAt = now;
-      if (this.want.scene !== "sail" && this.want.scene !== "think") this.restAt = now;
+      if (this.want.scene !== "sail" && this.want.scene !== "think") {
+        this.restAt = now;
+        this.idle = null;
+      }
     }
+    if (cue.scene === "sail") this.idle = cue;
     this.want = cue;
     if (WORK.has(cue.scene)) this.work = cue;
     else if (NOW.has(cue.scene)) this.work = null;
@@ -116,19 +122,27 @@ export class Pacer {
     }
     if (NOW.has(cue.scene) || NOW.has(cur.scene)) return { cue };
     if (cue.scene === cur.scene) return this.after(this.worded + WORD_MS, now, cue);
+    // Work, or something with no wait of its own.
+    if (cue !== want || cue.steady || (cue.scene !== "sail" && cue.scene !== "think")) return this.after(this.end(now, now), now, cue);
     // Nothing but a pause so far: it must last to end a scene.
-    let from = now;
-    if (cue === want && !cue.steady && (cue.scene === "sail" || cue.scene === "think")) {
-      from = this.wantedAt + (cue.scene === "sail" ? GAP_MS : THINK_MS);
-      // Short thoughts and pauses in turn still add up to the end of work.
-      if (WORK.has(cur.scene)) from = Math.min(from, this.restAt + GAP_MS);
+    const at = this.end(this.wantedAt + (cue.scene === "sail" ? GAP_MS : THINK_MS), now);
+    // Short thoughts and pauses in turn still add up to the end of work, but
+    // to a pause: only a thought that lasts gets out the chart.
+    if (WORK.has(cur.scene) && this.idle) {
+      const rest = this.end(this.restAt + GAP_MS, now);
+      if (rest < at) return this.after(rest, now, this.idle);
     }
-    const loop = LOOP_MS[cur.scene] ?? 0;
+    return this.after(at, now, cue);
+  }
+
+  /** When the scene on now can be left, from `from` on. Sailing can be at any
+   *  time after its least; a story, as it ends (a timer may be a little late
+   *  for that), and never before its first end. */
+  private end(from: number, now: number): number {
+    const loop = LOOP_MS[this.cur.scene] ?? 0;
     const at = Math.max(from, now) - this.since;
-    // Sailing can be left at any time after its least; a story, as it ends
-    // (a timer may be a little late for that), and never before its first end.
-    const ends = cur.scene === "sail" ? Math.max(at, loop) : at % loop < 150 && at >= loop ? at : Math.max(1, Math.ceil(at / loop)) * loop;
-    return this.after(this.since + ends, now, cue);
+    if (this.cur.scene === "sail") return this.since + Math.max(at, loop);
+    return this.since + (at % loop < 150 && at >= loop ? at : Math.max(1, Math.ceil(at / loop)) * loop);
   }
 
   private after(at: number, now: number, cue: Cue): { cue: Cue } | { wait: number } {
