@@ -166,10 +166,34 @@ async function words() {
     });
     check(r.ship === null || (r.word <= r.ship && r.bow <= r.gauges), `${what}: the boat keeps clear of the words and the gauges`, r);
   };
+  // The strip's top and both ends are the page's own colour: a bar with edges
+  // sits out of line with the Dock's shelf beside it.
+  const edgeless = async (what) => {
+    const clip = await page.locator(".chat-view .chat-sea").first().boundingBox();
+    const png = (await page.screenshot({ clip })).toString("base64");
+    const off = await page.evaluate(async (png) => {
+      const img = new Image();
+      img.src = `data:image/png;base64,${png}`;
+      await img.decode();
+      const cv = document.createElement("canvas");
+      cv.width = img.width;
+      cv.height = img.height;
+      const g = cv.getContext("2d");
+      const dock = document.querySelector(".chat-view .chat-dock");
+      g.fillStyle = getComputedStyle(dock).backgroundColor;
+      g.fillRect(0, 0, 1, 1);
+      const bg = g.getImageData(0, 0, 1, 1).data;
+      g.drawImage(img, 0, 0);
+      const most = (x, y, w, h) => g.getImageData(x, y, w, h).data.reduce((m, v, i) => Math.max(m, Math.abs(v - bg[i % 4])), 0);
+      return { top: most(0, 0, cv.width, 1), left: most(0, 0, 1, cv.height), right: most(cv.width - 1, 0, 1, cv.height), line: getComputedStyle(dock).borderTopColor };
+    }, png);
+    check(Math.max(off.top, off.left, off.right) <= 12 && off.line === "rgba(0, 0, 0, 0)", `${what}: the strip has no edge`, off);
+  };
   await o.tool("Read");
   for (const width of [2100, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     await clear(`reading, ${width} wide`);
+    await edgeless(`reading, ${width} wide`);
   }
   await page.setViewportSize({ width: 2100, height: 900 });
   await o.send([{ kind: "status", status: "retrying · attempt 2 of 10" }]);

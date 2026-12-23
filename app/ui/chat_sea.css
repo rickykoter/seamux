@@ -20,8 +20,21 @@
   --sea-iron: #dfe5e2; --sea-shaving: #f0d29a; --sea-skin: #e8cfa8;
   --sea-ink: #d3c6aa; --sea-paper: #2d353b; --sea-coast: #a7c080; --sea-depth: #a0a9ad; --sea-line: #e69875;
   position: absolute; inset: -6px 0 -1px; overflow: hidden; pointer-events: none; opacity: 0;
-  background: var(--sea-sky); container-type: inline-size; transition: opacity 200ms ease-out;
+  container-type: inline-size; transition: opacity 200ms ease-out;
 }
+/* No edges of its own: the sky fades out at the top and both ends, the water at
+   the ends. A bar here would sit out of line with the Dock's shelf beside it. */
+.chat-sea::before {
+  content: ""; position: absolute; inset: 0; background: var(--sea-sky);
+  --ends: linear-gradient(90deg, transparent, #000 calc(var(--chat-gutter) + 200px), #000 calc(100% - var(--chat-gutter) - 130px), transparent);
+  --top: linear-gradient(transparent, #000 12px);
+  -webkit-mask-image: var(--ends), var(--top); mask-image: var(--ends), var(--top);
+  -webkit-mask-composite: source-in; mask-composite: intersect;
+}
+.chat-sea > .sea-stage:not(.sea-stage-map) { -webkit-mask-image: linear-gradient(#0000 1px, #000 5px); mask-image: linear-gradient(#0000 1px, #000 5px); }
+/* The dock's own line would draw the edge again. */
+.chat-dock { transition: border-color 240ms ease-out; }
+.chat-dock:has(.chat-sea.in):not(:has(> :is(.chat-pin, .chat-band):not([hidden]))) { border-top-color: transparent; }
 /* A card or a band above it: only the gap between is the strip's. */
 .chat-dock:has(> :is(.chat-pin, .chat-band):not([hidden])) .chat-sea { top: -4px; }
 /* News comes in faster than a change of work does. */
@@ -36,7 +49,7 @@
 
 /* The words and the gauges read on a quiet stretch of water and rain. */
 .chat-sea :is(.sea-wave, .sea-rain) {
-  --fade: linear-gradient(90deg, #000 calc(var(--chat-gutter) - 40px), #0003 var(--chat-gutter), #0003 calc(var(--chat-gutter) + 150px), #000 calc(var(--chat-gutter) + 230px), #000 calc(100% - var(--chat-gutter) - 150px), #0004 calc(100% - var(--chat-gutter) - 90px), #0004 calc(100% - var(--chat-gutter)), #000 calc(100% - var(--chat-gutter) + 40px));
+  --fade: linear-gradient(90deg, transparent, #0003 var(--chat-gutter), #0003 calc(var(--chat-gutter) + 150px), #000 calc(var(--chat-gutter) + 230px), #000 calc(100% - var(--chat-gutter) - 150px), #0004 calc(100% - var(--chat-gutter) - 90px), #0004 calc(100% - var(--chat-gutter)), transparent);
   -webkit-mask-image: var(--fade); mask-image: var(--fade);
 }
 .sea-wave { position: absolute; left: 0; right: 0; bottom: 0; overflow: hidden; transition: opacity var(--sea-fade) ease-in-out; }
@@ -183,7 +196,7 @@
 .chat-sea.on-search .sea-glint2 { animation-delay: 180ms; }
 
 /* A thought: the sea gives way to a chart, and a course is plotted on it. */
-.sea-stage-map { overflow: hidden; opacity: 0; transition: opacity var(--sea-fade) ease-in-out; -webkit-mask-image: linear-gradient(90deg, transparent, #000 20px calc(100% - 20px), transparent); mask-image: linear-gradient(90deg, transparent, #000 20px calc(100% - 20px), transparent); }
+.sea-stage-map { overflow: hidden; opacity: 0; transition: opacity var(--sea-fade) ease-in-out; --ends: linear-gradient(90deg, transparent, #000 20px calc(100% - 20px), transparent); --top: linear-gradient(transparent 1px, #000 7px); -webkit-mask-image: var(--ends), var(--top); mask-image: var(--ends), var(--top); -webkit-mask-composite: source-in; mask-composite: intersect; }
 .chat-sea[data-scene="think"] .sea-stage-map { opacity: 1; }
 .chat-sea[data-scene="think"] :is(.sea-wave, .sea-ship, .sea-mate, .sea-buoy, .sea-orb, .sea-star) { opacity: 0; }
 .sea-map { left: 4px; top: 0; }
@@ -223,8 +236,9 @@
 @container (max-width: 118px) { .sea-ship, .sea-land, .sea-light, .sea-buoy, .sea-orb, .sea-star { display: none; } }
 /* No open water between the words and the gauges: it is quiet all the way. */
 @container (max-width: 470px) {
-  .chat-sea :is(.sea-wave, .sea-rain) { --fade: linear-gradient(#0004, #0004); }
-  .chat-sea::after { background: var(--sea-wash); }
+  .chat-sea :is(.sea-wave, .sea-rain) { --fade: linear-gradient(90deg, transparent, #0004 var(--chat-gutter), #0004 calc(100% - var(--chat-gutter)), transparent); }
+  .chat-sea::before { --ends: linear-gradient(90deg, transparent, #000 calc(var(--chat-gutter) + 40px), #000 calc(100% - var(--chat-gutter) - 40px), transparent); }
+  .chat-sea::after { background: linear-gradient(90deg, transparent, var(--sea-wash) calc(var(--chat-gutter) - 8px), var(--sea-wash) calc(100% - var(--chat-gutter) + 4px), transparent); }
 }
 
 /* ---- light themes: the shelf's pale skies, and darker ink ---- */
@@ -306,5 +320,5 @@
 /* Reduced motion: each scene is one still picture, whole: the course is
    plotted, the hull planked, the boat already at the jetty. */
 @media (prefers-reduced-motion: reduce) {
-  .chat-sea, .chat-sea *, .chat-sea *::before, .chat-word { animation: none !important; transition: none !important; }
+  .chat-dock, .chat-sea, .chat-sea *, .chat-sea *::before, .chat-word { animation: none !important; transition: none !important; }
 }
