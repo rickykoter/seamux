@@ -20,4 +20,4 @@ While a chat sleeps, `asleep-<pane>` beside its pane file holds the relay's pid.
 
 ## Consequences
 
-The first message after a sleep waits for claude to start and resume, about a second in one try. Remote Control goes off with claude, so a sleeping chat cannot be woken from a phone; that was the person's choice. The Bosun, ACP agents and terminal panes never sleep. A relay started before this change refuses the op as unknown and stays awake until its chat is restarted.
+The first message after a sleep waits for claude to start and resume, one to four seconds in three tries. Remote Control goes off with claude, so a sleeping chat cannot be woken from a phone; that was the person's choice. The Bosun, ACP agents and terminal panes never sleep. A relay started before this change refuses the op as unknown and stays awake until its chat is restarted.

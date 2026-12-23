@@ -57,6 +57,7 @@ pub(super) struct Nap {
     pub model_asked: Option<(String, String)>,
     /// An effort picked in this chat.
     pub effort: Option<String>,
+    /// A level is known: from the command line, or an earlier event.
     pub effort_said: bool,
     /// Remote Control's name, and whether to turn it back on.
     pub remote_name: Option<String>,
@@ -86,8 +87,9 @@ impl Nap {
                 self.model_seen = Some(model.clone());
                 self.set_mode(permission_mode);
             }
-            // The first level a claude says is its own; a later one, or one
-            // after a pick, is somebody's change (/effort).
+            // An event comes only for a level other than the one known. With
+            // none known it is what claude started with; else it is somebody's
+            // change (/effort), after a wake too.
             Body::Effort { level } => {
                 if self.effort_said || self.effort.is_some() {
                     self.effort = Some(level.clone());
@@ -444,7 +446,6 @@ pub(super) fn wake(state: &Arc<Mutex<State>>, stdin: &Mutex<ChildStdin>, zz: &Sl
     st.nap.asleep = None;
     st.nap.touched = at;
     st.nap.model_seen = None;
-    st.nap.effort_said = false;
     zz.mark(false);
     let e = st.stamp(Body::Sleep { asleep: false, at });
     if let Some(l) = log_line(&e) {
@@ -586,6 +587,10 @@ mod tests {
         n.note(&init("claude-sonnet-5-6"));
         n.note(&Body::Effort { level: "low".into() });
         assert_eq!((n.model.as_deref(), n.effort.as_deref()), (Some("claude-sonnet-5-6"), Some("low")));
+        // With a level on the command line, the first event is a change.
+        let mut given = Nap { effort_said: true, ..Nap::default() };
+        given.note(&Body::Effort { level: "max".into() });
+        assert_eq!(given.effort.as_deref(), Some("max"));
         // Straight after a pick, before claude said it ran it.
         n.model_asked = Some(("r2".into(), "opus".into()));
         n.acked("r2", true);

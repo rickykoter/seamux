@@ -750,7 +750,8 @@ impl Relay {
             }
         };
         let is_acp = acp_state.is_some();
-        let state = Arc::new(Mutex::new(State { crew: opts.crew.clone(), pid, started, turns, acp: acp_state, nap: sleep::Nap { touched: started, ..Default::default() }, ..State::default() }));
+        let nap = sleep::Nap { touched: started, effort_said: turns.effort.is_some(), ..Default::default() };
+        let state = Arc::new(Mutex::new(State { crew: opts.crew.clone(), pid, started, turns, acp: acp_state, nap, ..State::default() }));
         let stopping = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let ended = Arc::new((Mutex::new(None), Condvar::new()));
         let acp_ready = Arc::new((Mutex::new(None::<Result<(), String>>), Condvar::new()));
