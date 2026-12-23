@@ -6,6 +6,18 @@ an entry is live after `/reload-plugins`, and crew's after `crew apply`.
 
 ## Unreleased
 
+- **The chat's divider catches where the chat is full.** Dragging it, the
+  divider stops where the chat's reading column reaches its full width
+  (813px), holds until you pull about 20px past, then catches up. Left there,
+  the chat keeps that width as the window resizes. Arrow keys and a trackpad
+  stroke stop on it too.
+- **Lookout and deep-plan pages fit the pane beside a full-width chat** (about
+  575px on a 16-inch Mac, 360 on a 14-inch). Lookout's file list folds to one
+  bar with the file's place and a step each way, line numbers take less room,
+  a wrapped line of code hangs under its own indent, and the Overview's
+  headlines get two lines. A plan's wide diagrams keep a readable size and
+  scroll, its End state map opens on the plan's own files, and lists lose
+  half their indent.
 - **Refs in chat replies are chips.** A GitHub `#412` (the chat's own repo)
   or `owner/repo#412`, a Shortcut `sc-1234` and a Jira `ABC-123` in a
   chat reply show as small pills that open in the browser, and so does a

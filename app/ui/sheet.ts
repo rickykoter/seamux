@@ -59,6 +59,15 @@ function mark(d: string): SVGSVGElement {
 
 /** Where the chat's share of the width was kept before splitter.ts. */
 const SPLIT_KEY = "seamux.sheet.chat";
+/** The chat pane at its full reading column: chat.css's 780px column, its two
+ *  16px gutters and the pane's 1px edge. Wider only adds gutter, so the
+ *  divider catches here. */
+const CHAT_FIT = 780 + 2 * 16 + 1;
+/** The most of the sheet a drag gives the chat: CHAT_FIT is in reach on a
+ *  14-inch Mac (1512px, the board at its default width). */
+const CHAT_MOST = 0.7;
+/** How far the pointer pulls before the divider lets go of it, in px. */
+const CHAT_HOLD = 22;
 
 /** sessions.rs SessionRow. */
 type SessionRow = { id: string; cwd: string; updated: number; active: boolean; label: string };
@@ -1505,6 +1514,8 @@ export class Sheet {
       this.picked = surface;
       this.drawChat();
     };
+    this.body.style.setProperty("--chat-fit", `${CHAT_FIT}px`);
+    this.body.style.setProperty("--chat-most", `${CHAT_MOST * 100}%`);
     this.body.append(this.chat.el, this.divider, this.pageEl);
     // The chat's share of the width, beside the page.
     splitter(this.divider, {
@@ -1516,11 +1527,22 @@ export class Sheet {
         return (x - b.left) / b.width;
       },
       min: 0.2,
-      max: 0.7,
+      max: CHAT_MOST,
       initial: 0.5,
       step: 0.02,
-      apply: (v) => this.body.style.setProperty("--chat", String(v)),
+      apply: (v, snapped) => {
+        this.body.style.setProperty("--chat", String(v));
+        this.body.classList.toggle("chat-fit", snapped);
+      },
       label: "Resize the chat",
+      measure: () => {
+        const w = this.body.getBoundingClientRect().width;
+        return w ? this.chat.el.getBoundingClientRect().width / w : 0;
+      },
+      snap: () => {
+        const w = this.body.getBoundingClientRect().width;
+        return w ? { at: CHAT_FIT / w, hold: CHAT_HOLD / w } : null;
+      },
     });
     this.card.append(this.kin, this.body);
     this.el.append(this.card);

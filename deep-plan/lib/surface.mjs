@@ -269,6 +269,17 @@ body{max-width:none;margin:0;padding:0}
 /* Prose stops near 70 characters a line; diagrams, tables, code and a check
    row carrying its live filmstrip keep the column. */
 #dp-main :is(p,blockquote,dd,li:not(.dp-check)):not(td *,th *){max-width:70ch}
+/* Beside a chat at its full column the page gets about 575px on a 16-inch
+   Mac and 360 on a 14-inch: less of it goes to list indents and the top.
+   :where, so a list with its own padding keeps it. */
+@media (max-width:760px){
+  #dp-main{padding:8px 18px 96px 28px}
+  :where(#dp-main) :is(ul,ol){padding-left:22px}
+}
+@media (max-width:479px){
+  #dp-main{padding-right:14px}
+  .dp-hu{padding:14px 12px 10px}
+}
 .dp-sec{scroll-margin-top:64px}
 .dp-sec>h2{display:flex;align-items:center;gap:6px}
 .dp-fold{background:none;border:0;color:var(--faint);padding:2px;margin-left:-26px;width:24px;height:24px;
@@ -447,6 +458,9 @@ body{max-width:none;margin:0;padding:0}
 .dp-dg-view[hidden]{display:none}
 .dp-dg .mermaid{border:0;margin:0;border-radius:0;background:transparent;overflow:hidden;padding:14px}
 .dp-dg .mermaid svg{transform-origin:0 0;display:block;margin:0 auto}
+/* Held above its smallest readable size (keepLegible), a wide drawing in a
+   narrow page scrolls sideways; zoomed, a drag pans it instead. */
+.dp-dg-view:not(.dp-zoomed) .mermaid{overflow-x:auto;overscroll-behavior-x:contain}
 .dp-dg-view.dp-zoomed{cursor:grab}
 .dp-dg-view.dp-drag{cursor:grabbing}
 .dp-dg-hint{position:absolute;right:10px;bottom:8px;font:500 var(--fs-1)/1 var(--mono);color:var(--faint);pointer-events:none;
@@ -1003,6 +1017,15 @@ addEventListener("message", function (e) {
     if (lb.fig === fig) lbShow(name);
     relayout();
   }
+  // Mermaid shrinks a drawing to the column, so a wide one in a narrow page
+  // had words of 7px. Its inline max-width is its natural width: hold it to
+  // 0.72 of that (16px words at 11.5) and let it scroll past the column.
+  function keepLegible() {
+    Array.prototype.forEach.call(main.querySelectorAll(".dp-dg .mermaid > svg"), function (g) {
+      var w = parseFloat(g.style.maxWidth);
+      if (w > 0 && !g.style.minWidth) g.style.minWidth = Math.round(w * 0.72) + "px";
+    });
+  }
   function setupDiagrams() {
     Array.prototype.forEach.call(main.querySelectorAll("figure.dp-dg"), function (fig) {
       var views = fig.querySelectorAll(".dp-dg-view");
@@ -1402,7 +1425,7 @@ addEventListener("message", function (e) {
   }
   function closePopover() { if (openNote) { openNote = null; layoutNotes(); setActive(null); } }
   var layoutQueued = false;
-  function relayout() { if (!layoutQueued) { layoutQueued = true; requestAnimationFrame(function () { layoutQueued = false; layoutNotes(); spy(); }); } }
+  function relayout() { if (!layoutQueued) { layoutQueued = true; requestAnimationFrame(function () { layoutQueued = false; keepLegible(); layoutNotes(); spy(); }); } }
   function layoutNotes() {
     var base = margin.getBoundingClientRect(), wide = WIDE.matches;
     var items = [];

@@ -8,6 +8,11 @@
 // A scroll along the handle's axis moves it too: a touch panel's one-finger
 // stroke (mactouch) and a trackpad's two-finger one arrive as wheel events,
 // all aimed where the stroke began, so a stroke on the grip resizes at once.
+//
+// A zone may name one size worth stopping at (snap). The handle catches there
+// and holds until the pointer has pulled a little past, then catches up: a
+// detent, felt from both sides. A size left on it is kept as "snapped", not as
+// a number, so the caller's CSS can hold it while the window resizes.
 
 export type Split = {
   /** The zone's name: kept as seamux.split.<zone>. */
@@ -26,14 +31,39 @@ export type Split = {
   initial: number;
   /** One arrow-key nudge. */
   step: number;
-  apply: (v: number) => void;
+  apply: (v: number, snapped: boolean) => void;
   label: string;
   /** The size the layout gives now, when CSS can cap it below the kept
    *  value: a drag starts from what is on screen. */
   measure?: () => number;
+  /** A size to catch on: where it is, and how far the pointer pulls before it
+   *  lets go, both in the value's own units. Asked as the handle moves, since
+   *  a share of a window moves with it; null while there is none. */
+  snap?: () => { at: number; hold: number } | null;
 };
 
+/** Where a pointer at `raw` puts the handle, with a detent at `at`: still for
+ *  `hold` either side, then twice the pointer's pace for another `hold` until
+ *  it has caught up, so nothing jumps. */
+export function detent(raw: number, at: number, hold: number): number {
+  const d = raw - at;
+  const far = Math.abs(d);
+  if (far <= hold) return at;
+  if (far >= 2 * hold) return raw;
+  return at + Math.sign(d) * 2 * (far - hold);
+}
+
+/** The pointer place that shows the handle at `shown`: detent, backwards. A
+ *  drag that begins beside the detent starts from here, so it never jumps. */
+export function undetent(shown: number, at: number, hold: number): number {
+  const d = shown - at;
+  const far = Math.abs(d);
+  if (far === 0 || far >= 2 * hold) return shown;
+  return at + Math.sign(d) * (hold + far / 2);
+}
+
 const KEY = (zone: string) => `seamux.split.${zone}`;
+const SNAP_KEY = (zone: string) => `${KEY(zone)}.snapped`;
 
 function read(key: string): number | null {
   try {
@@ -61,6 +91,34 @@ export function splitter(handle: HTMLElement, s: Split): { value: () => number }
   const clamp = (v: number) => Math.min(hi(), Math.max(lo(), v));
   let value = clamp(read(KEY(s.zone)) ?? (s.legacyKey ? read(s.legacyKey) : null) ?? s.initial);
 
+  // On the detent. What is on screen is then the caller's CSS, so every move
+  // starts from the detent as it is now, not from the kept number.
+  let snapped = !!s.snap && read(SNAP_KEY(s.zone)) === 1;
+  const snapAt = () => {
+    const p = s.snap?.() ?? null;
+    return p && p.at > lo() && p.at < hi() ? p : null;
+  };
+  const pulled = (raw: number) => {
+    const p = snapAt();
+    return p ? detent(raw, p.at, p.hold) : raw;
+  };
+  /** The pointer place that shows the handle at `v` (undetent). */
+  const placeOf = (v: number) => {
+    const p = snapAt();
+    return p ? undetent(v, p.at, p.hold) : v;
+  };
+  /** Where a drag or a stroke begins, in the pointer's terms. */
+  const grasp = () => placeOf(from());
+  /** What a move starts from: the size on screen, or the kept one. */
+  const from = () => {
+    if (snapped) {
+      const p = snapAt();
+      if (p) return p.at;
+    }
+    const shown = s.measure?.();
+    return shown !== undefined && shown > 0 ? clamp(shown) : value;
+  };
+
   handle.classList.add("split-handle", s.axis === "x" ? "split-x" : "split-y");
   handle.setAttribute("role", "separator");
   handle.setAttribute("aria-orientation", s.axis === "x" ? "vertical" : "horizontal");
@@ -68,15 +126,25 @@ export function splitter(handle: HTMLElement, s: Split): { value: () => number }
   handle.title = `${s.label} (double-click resets)`;
   handle.tabIndex = 0;
 
-  const set = (v: number, keep: boolean) => {
-    value = clamp(v);
-    s.apply(value);
+  const save = () => {
+    write(KEY(s.zone), value);
+    if (s.snap) write(SNAP_KEY(s.zone), snapped ? 1 : 0);
+  };
+  const draw = () => {
+    s.apply(value, snapped);
+    handle.classList.toggle("snapped", snapped);
     handle.setAttribute("aria-valuenow", String(Math.round(value * 100) / 100));
     handle.setAttribute("aria-valuemin", String(lo()));
     handle.setAttribute("aria-valuemax", String(hi()));
-    if (keep) write(KEY(s.zone), value);
   };
-  set(value, false);
+  const set = (v: number, keep: boolean) => {
+    value = clamp(v);
+    snapped = value === snapAt()?.at;
+    draw();
+    if (keep) save();
+  };
+  // As kept: the panel may have no width yet to find the detent in.
+  draw();
 
   handle.addEventListener("pointerdown", (e) => {
     if (e.button !== 0) return;
@@ -86,16 +154,15 @@ export function splitter(handle: HTMLElement, s: Split): { value: () => number }
     // By the pointer's travel from where it took hold, so grabbing never jumps.
     const at = (m: PointerEvent) => (s.axis === "x" ? m.clientX : m.clientY);
     // Start from what is on screen: a CSS cap (85vh, 60%) may hold it below the kept value.
-    const shown = s.measure?.();
-    const start = shown !== undefined && shown > 0 ? clamp(shown) : value;
+    const start = grasp();
     const from0 = s.from(at(e));
-    const move = (m: PointerEvent) => set(start + s.from(at(m)) - from0, false);
+    const move = (m: PointerEvent) => set(pulled(start + s.from(at(m)) - from0), false);
     const done = () => {
       handle.removeEventListener("pointermove", move);
       handle.removeEventListener("pointerup", done);
       handle.removeEventListener("lostpointercapture", done);
       document.body.classList.remove("splitting", "splitting-x", "splitting-y");
-      write(KEY(s.zone), value);
+      save();
     };
     handle.addEventListener("pointermove", move);
     handle.addEventListener("pointerup", done);
@@ -109,6 +176,9 @@ export function splitter(handle: HTMLElement, s: Split): { value: () => number }
   // wheel over it is a scroll of what lies under it, as it always was.
   let keepTimer = 0;
   let stroke = false;
+  // Where the stroke alone would have put it: the detent holds the handle
+  // back, and the stroke still adds up to pull it off.
+  let raw = 0;
   handle.addEventListener(
     "wheel",
     (e) => {
@@ -119,16 +189,17 @@ export function splitter(handle: HTMLElement, s: Split): { value: () => number }
       if (s.axis === "y" && document.documentElement.dataset.density !== "touch") return;
       e.preventDefault();
       // The first event of a stroke starts from what is on screen, as a drag does.
-      const shown = stroke ? undefined : s.measure?.();
+      if (!stroke) raw = grasp();
       stroke = true;
       const r = handle.getBoundingClientRect();
       const at = s.axis === "x" ? r.left + r.width / 2 : r.top + r.height / 2;
-      const start = shown !== undefined && shown > 0 ? clamp(shown) : value;
-      set(start + s.from(at - along) - s.from(at), false);
+      // Bounded in the pointer's terms too: beside a detent they lie past min and max.
+      raw = Math.min(placeOf(hi()), Math.max(placeOf(lo()), raw + s.from(at - along) - s.from(at)));
+      set(pulled(raw), false);
       window.clearTimeout(keepTimer);
       keepTimer = window.setTimeout(() => {
         stroke = false;
-        write(KEY(s.zone), value);
+        save();
       }, 200);
     },
     { passive: false },
@@ -139,7 +210,12 @@ export function splitter(handle: HTMLElement, s: Split): { value: () => number }
     if (e.key !== back && e.key !== fwd) return;
     e.preventDefault();
     e.stopPropagation(); // the views' own arrow keys stay out of it
-    set(value + (e.key === fwd ? 1 : -1) * s.step * (e.shiftKey ? 4 : 1), true);
+    // A press that would pass the detent stops on it; the next one leaves.
+    const was = snapped ? from() : value;
+    const to = was + (e.key === fwd ? 1 : -1) * s.step * (e.shiftKey ? 4 : 1);
+    const stop = snapAt()?.at;
+    const passes = stop !== undefined && (was - stop) * (to - stop) < 0;
+    set(passes ? stop : to, true);
   });
   return { value: () => value };
 }
