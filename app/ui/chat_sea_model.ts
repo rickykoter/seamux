@@ -56,20 +56,83 @@ export function company(c: Chat, inFlight: (t: Tool) => boolean): { mates: numbe
 /** What the row shows at a time: the scene, and the word that goes with it. */
 export type Cue = { scene: Scene; word: string };
 
-/** A scene stays at least this long, so a run of quick reads and edits
- *  plays as one or two scenes and not a flicker of them. */
-export const SCENE_MS = 1800;
-/** A new word in the same scene waits less: only the text changes. */
-export const WORD_MS = 700;
+/** How long each scene takes to tell itself once, ms (chat_sea.css: its
+ *  keyframes' own length). A scene is only left as it ends one: the anchor is
+ *  up, the plane is back at the stern. Sailing has no story, only a least. */
+export const LOOP_MS: Partial<Record<Scene, number>> = { sail: 3200, think: 5400, search: 4200, edit: 5400, write: 5800, run: 4800 };
+/** A pause between calls this short is part of the work: the scene goes on. */
+export const GAP_MS = 5000;
+/** A thought this short is a pause too; a longer one gets out the chart. */
+export const THINK_MS = 3000;
+/** A new word in the same scene waits this long: only the text changes. */
+export const WORD_MS = 1500;
 
 /** Scenes that are news to the person: they cut in, and end, at once. */
 const NOW = new Set<Scene>(["", "needs", "port", "squall"]);
+/** Scenes of work on something: even a call that returned at once earns one. */
+const WORK = new Set<Scene>(["search", "edit", "write", "run"]);
 
-/** How long `next` must still wait when `cur` has shown for `shown` ms; 0 is now. */
-export function holdFor(cur: Cue, next: Cue, shown: number): number {
-  if (cur.scene === next.scene && cur.word === next.word) return 0;
-  if (NOW.has(cur.scene) || NOW.has(next.scene)) return 0;
-  return Math.max(0, (cur.scene === next.scene ? WORD_MS : SCENE_MS) - shown);
+/** Turns what Claude does, which may change several times a second, into
+ *  scenes a person can watch. Most calls return in under a second: shown as
+ *  they come, more than half the scenes were cut off before they had done
+ *  anything. Times are the caller's clock, in ms. */
+export class Pacer {
+  cur: Cue = { scene: "", word: "" };
+  private since = 0;
+  private worded = 0;
+  private want: Cue = { scene: "", word: "" };
+  private wantedAt = 0;
+  /** The newest work not shown yet, though it may be over. */
+  private work: Cue | null = null;
+
+  /** What Claude does now. */
+  ask(cue: Cue, now: number): void {
+    if (cue.scene !== this.want.scene) this.wantedAt = now;
+    this.want = cue;
+    if (WORK.has(cue.scene)) this.work = cue;
+    else if (NOW.has(cue.scene)) this.work = null;
+  }
+
+  /** Forget the turn: another chat shows next. */
+  reset(): void {
+    this.work = null;
+  }
+
+  /** What to show at `now`, or how long until that may change. */
+  due(now: number): { cue: Cue } | { wait: number } | null {
+    const { cur, want } = this;
+    const cue = NOW.has(want.scene) ? want : this.work ?? want;
+    if (cue.scene === cur.scene && cue.word === cur.word) {
+      if (!this.work) return null;
+      // Its scene is on already: what Claude does since is next.
+      this.work = null;
+      return this.due(now);
+    }
+    if (NOW.has(cue.scene) || NOW.has(cur.scene)) return { cue };
+    if (cue.scene === cur.scene) return this.after(this.worded + WORD_MS, now, cue);
+    // Nothing but a pause so far: it must last to end a scene.
+    let from = now;
+    if (cue === want && cue.scene === "sail") from = this.wantedAt + GAP_MS;
+    else if (cue === want && cue.scene === "think") from = this.wantedAt + THINK_MS;
+    const loop = LOOP_MS[cur.scene] ?? 0;
+    const at = Math.max(from, now) - this.since;
+    // Sailing can be left at any time after its least; a story, as it ends
+    // (a timer may be a little late for that), and never before its first end.
+    const ends = cur.scene === "sail" ? Math.max(at, loop) : at % loop < 150 && at >= loop ? at : Math.max(1, Math.ceil(at / loop)) * loop;
+    return this.after(this.since + ends, now, cue);
+  }
+
+  private after(at: number, now: number, cue: Cue): { cue: Cue } | { wait: number } {
+    return at <= now ? { cue } : { wait: at - now };
+  }
+
+  /** `cue` shows from `now`. */
+  shown(cue: Cue, now: number): void {
+    if (cue.scene !== this.cur.scene) this.since = now;
+    this.worded = now;
+    this.cur = cue;
+    this.work = null;
+  }
 }
 
 /** How long the boat lies at the jetty before the row goes quiet. */

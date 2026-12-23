@@ -44,7 +44,8 @@ async function open({ width = 1440, still = false } = {}) {
       if (name) ev.push({ kind: "tool_call", id: last, name, input: { command: "x", file_path: "a.ts", pattern: "x" }, message_id: "q" });
       await send(ev);
     },
-    scene: (s, timeout = 4000) => page.locator(`.chat-view .chat-sea[data-scene="${s}"]`).first().waitFor({ state: "attached", timeout }).then(() => true, () => false),
+    /** A scene comes once the one before has ended its story. */
+    scene: (s, timeout = 14000) => page.locator(`.chat-view .chat-sea[data-scene="${s}"]`).first().waitFor({ state: "attached", timeout }).then(() => true, () => false),
     word: () => page.evaluate(() => document.querySelector(".chat-view .chat-word:not(.gone)")?.textContent ?? ""),
     heights: () => page.evaluate(() => ["chat-feed", "chat-dock"].map((c) => document.querySelector(`.chat-view .${c}`).getBoundingClientRect().height)),
     end: (status = "completed") => send([...done(), { kind: "turn_end", status, reason: status, result: "", duration_ms: 72300, num_turns: 1 }]),
@@ -79,7 +80,7 @@ async function moving() {
   await o.wait(150);
   check((await ride()) === t0, "a redraw keeps the boat's ride going");
 
-  // A flurry: five calls in under a second.
+  // A flurry: five calls in under a second, each over as the next begins.
   await page.evaluate(() => {
     window.__scenes = [];
     new MutationObserver((r) => r.forEach(() => window.__scenes.push(document.querySelector(".chat-view .chat-sea").dataset.scene))).observe(document.querySelector(".chat-view .chat-sea"), { attributeFilter: ["data-scene"] });
@@ -90,6 +91,14 @@ async function moving() {
   }
   check(await o.scene("run"), "a flurry settles on the last call");
   const seen = await page.evaluate(() => window.__scenes);
+  // The call returns and a short thought follows: the work goes on.
+  await o.tool("");
+  await o.send([{ kind: "thinking_delta", message_id: "t0", index: 0, text: "hm" }]);
+  await o.wait(1500);
+  await o.send([{ kind: "thinking", message_id: "t0", index: 0, text: "hm" }]);
+  await o.tool("Bash");
+  await o.wait(3600);
+  check((await page.evaluate(() => document.querySelector(".chat-view .chat-sea").dataset.scene)) === "run" && (await page.evaluate(() => window.__scenes)).length === seen.length, "a pause between calls does not end a scene");
   check(seen.length <= 2, "and does not flicker through the rest", seen);
 
   // A thought, then a card: news cuts in at once.

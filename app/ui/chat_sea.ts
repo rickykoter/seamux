@@ -9,7 +9,7 @@
 import "./chat_sea.css";
 import { PaneCat } from "./panecat";
 import type { Chat } from "./chat_model";
-import { MAX_MATES, PORT_MS, holdFor, portWord, skyAt, type Cue, type Scene } from "./chat_sea_model";
+import { MAX_MATES, PORT_MS, Pacer, portWord, skyAt, type Cue, type Scene } from "./chat_sea_model";
 
 /** What the chat is doing, as chat.ts reads it at each dock redraw. */
 export type SeaState = {
@@ -47,9 +47,9 @@ export function seaLetters(word: string): HTMLElement[] {
 }
 
 /** A scene's parts fade over this long; their own motion runs on until then. */
-const LINGER_MS = 320;
+const LINGER_MS = 640;
 /** The crew walks back to its place over this long. */
-const CARRY_MS = 280;
+const CARRY_MS = 600;
 /** The boat reaches the jetty this long after the turn ends; the cat hops then. */
 const LAND_MS = 1500;
 const OUT_MS = 220;
@@ -117,10 +117,7 @@ export class ChatSea {
   private crew: SVGElement[] = [];
   private mates: HTMLElement[] = [];
   private buoy: HTMLElement;
-  private cur: Cue = { scene: "", word: "" };
-  private since = 0;
-  /** The last thing asked for, while it waits its turn. */
-  private next: Cue | null = null;
+  private pace = new Pacer();
   private turn = 0;
   private rest = 0;
   private hide = 0;
@@ -149,7 +146,7 @@ export class ChatSea {
   /** Another chat is about to show in this view: forget the last one's turn. */
   swapped(): void {
     this.was = null;
-    this.next = null;
+    this.pace.reset();
     for (const t of [this.turn, this.rest, this.hop]) clearTimeout(t);
     this.turn = this.rest = this.hop = 0;
     this.cat.reset();
@@ -175,7 +172,7 @@ export class ChatSea {
     if (s.waiting) this.want({ scene: "needs", word: "Waiting for you" }, first);
     else if (s.running) this.want({ scene: s.scene, word: `${s.word}…` }, first);
     else if (landed) this.want({ scene: "port", word: portWord(landed.ms) }, false);
-    else if (this.cur.scene !== "port" || first) this.want({ scene: "", word: "" }, first);
+    else if (this.pace.cur.scene !== "port" || first) this.want({ scene: "", word: "" }, first);
     // The cat: up while Claude asks, a hop when a long turn comes in.
     if (s.waiting) this.catTo("needs_input", 0);
     else if (s.running) this.catTo("working", 0);
@@ -193,30 +190,37 @@ export class ChatSea {
     this.cat.update(state, 0, worked);
   }
 
-  /** Show `cue` now, or once what shows has had its time. */
+  /** `cue` is what Claude does now: shown now, or when the pacer says. */
   private want(cue: Cue, first: boolean): void {
+    this.pace.ask(cue, performance.now());
+    if (first) {
+      clearTimeout(this.turn);
+      this.turn = 0;
+      this.show(cue, true);
+    } else this.step();
+  }
+
+  private step(): void {
     clearTimeout(this.turn);
     this.turn = 0;
-    const wait = first ? 0 : holdFor(this.cur, cue, performance.now() - this.since);
-    if (!wait) return this.show(cue, first);
-    this.next = cue;
-    this.turn = window.setTimeout(() => {
-      this.turn = 0;
-      if (this.next) this.show(this.next, false);
-    }, wait);
+    const due = this.pace.due(performance.now());
+    if (!due) return;
+    if ("cue" in due) {
+      this.show(due.cue, false);
+      // A quick call's scene came late: what Claude does by now is next.
+      this.step();
+    } else this.turn = window.setTimeout(() => this.step(), due.wait);
   }
 
   private show(cue: Cue, first: boolean): void {
-    this.next = null;
-    const was = this.cur;
+    const was = this.pace.cur;
+    this.pace.shown(cue, performance.now());
     if (was.scene === cue.scene && was.word === cue.word) return;
-    this.cur = cue;
-    this.since = performance.now();
     clearTimeout(this.rest);
     this.rest = 0;
     if (was.word !== cue.word) this.say(cue, first);
     if (was.scene !== cue.scene) this.play(cue.scene, first);
-    if (cue.scene === "port") this.rest = window.setTimeout(() => this.show({ scene: "", word: "" }, false), PORT_MS);
+    if (cue.scene === "port") this.rest = window.setTimeout(() => this.want({ scene: "", word: "" }, false), PORT_MS);
   }
 
   /** The new word fades in as the old one fades out, in the same place. */
@@ -239,7 +243,7 @@ export class ChatSea {
       if (first || still() || c !== old) c.remove();
       else {
         c.classList.add("gone");
-        window.setTimeout(() => c.remove(), 140);
+        window.setTimeout(() => c.remove(), 200);
       }
     }
   }
