@@ -160,13 +160,16 @@ async function stateFiles($: EngineInterface, dir: string): Promise<Map<string, 
 }
 
 // Whether any of the changed state files could change what this session shows:
-// a plan it shows, pinned or was refused by, any plan while its own is in a
-// family (a parent's step can open its gate), or one whose file says it is
-// this session's now. A file that cannot be read counts.
+// a plan it shows, pinned or was refused by, one in its plan's family (a
+// parent's step can open its gate), or one whose file says it is this
+// session's now. A file that cannot be read counts.
 async function concerns($: EngineInterface, dir: string, changed: string[], me: Me, v: SeamuxView): Promise<boolean> {
   if (!changed.length) return false
-  if (v.plan?.family) return true
-  const shown = new Set([v.plan?.slug, ...v.others.map(o => o.slug), await read($, pinned), (await read($, denied))?.slug])
+  const family = v.plan?.family
+  const shown = new Set([
+    v.plan?.slug, ...v.others.map(o => o.slug), await read($, pinned), (await read($, denied))?.slug,
+    family?.parent, ...(family?.members ?? []).map(m => m.slug),
+  ])
   if (changed.some(name => shown.has(name.slice(0, -'.json'.length)))) return true
   for (const name of changed) {
     try {

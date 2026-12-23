@@ -251,6 +251,35 @@ describe('seamux-mods', () => {
     expect(runs()).toBe(base + 3)
   })
 
+  test("a plan in this one's family moving runs the engine; one outside it does not", async ($, on) => {
+    const elsewhere = { root: '/other/repo', owner: { session: 'sess-9', workspace: '' } }
+    const states: NonNullable<WorldOpts['states']> = {
+      'auth-revamp.json': { mtimeMs: 1, body: elsewhere },
+      'auth-api.json': { mtimeMs: 1, body: elsewhere },
+      'far.json': { mtimeMs: 1, body: elsewhere },
+    }
+    const w = world(on, { states, family: {
+      role: 'child', parent: 'auth-revamp', owns: [], after: [1], waitingOn: [],
+      members: [{ slug: 'auth-api', role: 'child', phase: 'implementing', done: 2, total: 5 }],
+      trespasses: { total: 0, pairs: [] }, news: 0, done: false,
+    } })
+    on('command.register', (_$, e) => ({ value: { command: e.name } }) as never)
+    on('session.start', () => ({ cwd: ROOT }) as never)
+    await $.session.start({ cwd: ROOT, source: 'startup' } as never)
+    const runs = () => w.calls.filter(c => c[0] === 'status').length
+    await w.clock.advance(5000)
+    const base = runs()
+    states['far.json'] = { ...states['far.json']!, mtimeMs: 2 }
+    await w.clock.advance(5000)
+    expect(runs()).toBe(base)
+    states['auth-revamp.json'] = { ...states['auth-revamp.json']!, mtimeMs: 2 }
+    await w.clock.advance(5000)
+    expect(runs()).toBe(base + 1)
+    states['auth-api.json'] = { ...states['auth-api.json']!, mtimeMs: 2 }
+    await w.clock.advance(5000)
+    expect(runs()).toBe(base + 2)
+  })
+
   test('a session with no plan in progress runs the engine every 5 minutes, not every 30s', async ($, on) => {
     const w = world(on, { demoOff: true, extra: [plan('old', ROOT, 'done', 5)] })
     on('command.register', (_$, e) => ({ value: { command: e.name } }) as never)
