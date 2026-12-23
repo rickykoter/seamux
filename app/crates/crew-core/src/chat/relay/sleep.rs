@@ -73,7 +73,11 @@ impl Nap {
     pub fn note(&mut self, b: &Body) {
         let now = now_ms();
         match b {
+            // The first lines of a turn, one Remote Control started too:
+            // the chat is in use before claude's reply opens the turn.
+            Body::Status { status: Some(_) } => self.touched = now,
             Body::Init { model, permission_mode, .. } => {
+                self.touched = now;
                 // Not the one it ran, or not the one picked since (by its
                 // short name: "opus" for "claude-opus-..."): /model.
                 let other = match (&self.model_seen, &self.model) {
@@ -603,6 +607,15 @@ mod tests {
         assert_eq!(mode_said(r#"{"type":"system","subtype":"status","status":null,"permissionMode":"plan"}"#).as_deref(), Some("plan"));
         assert_eq!(mode_said(r#"{"type":"system","subtype":"status","status":"requesting"}"#), None);
         assert_eq!(mode_said(r#"{"type":"user","text":"\"permissionMode\""}"#), None);
+    }
+
+    #[test]
+    fn a_turn_s_first_lines_count_as_use() {
+        let mut n = Nap::default();
+        n.note(&Body::Status { status: None });
+        assert_eq!(n.touched, 0, "idle is no use");
+        n.note(&Body::Status { status: Some("requesting".into()) });
+        assert!(n.touched > 0);
     }
 
     #[test]
