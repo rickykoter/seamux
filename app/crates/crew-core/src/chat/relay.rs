@@ -905,6 +905,9 @@ impl Relay {
                         if super::band::is_invalidate(&line) {
                             st.band.again = true;
                         }
+                        if let Some(m) = sleep::mode_said(&line) {
+                            st.nap.set_mode(&m);
+                        }
                         let events = st.parser.line(&line);
                         for e in events {
                             if st.status_same(&e.body) {

@@ -49,6 +49,7 @@ pub(super) struct Nap {
     pub mode: Option<String>,
     pub before_plan: Option<String>,
     pub plan_exit: Option<String>,
+    pub plan_enter: Option<String>,
     /// A model picked in this chat, the one claude last said it runs, and a
     /// pick it has not acknowledged.
     pub model: Option<String>,
@@ -56,6 +57,7 @@ pub(super) struct Nap {
     pub model_asked: Option<(String, String)>,
     /// An effort picked in this chat.
     pub effort: Option<String>,
+    pub effort_said: bool,
     /// Remote Control's name, and whether to turn it back on.
     pub remote_name: Option<String>,
     pub remote_back: bool,
@@ -71,11 +73,26 @@ impl Nap {
         let now = now_ms();
         match b {
             Body::Init { model, permission_mode, .. } => {
-                if self.model_seen.as_ref().is_some_and(|m| m != model) {
+                // Not the one it ran, or not the one picked since (by its
+                // short name: "opus" for "claude-opus-..."): /model.
+                let other = match (&self.model_seen, &self.model) {
+                    (Some(seen), _) => seen != model,
+                    (None, Some(picked)) => !model.contains(picked.split('[').next().unwrap_or("")),
+                    (None, None) => false,
+                };
+                if other {
                     self.model = Some(model.clone());
                 }
                 self.model_seen = Some(model.clone());
                 self.set_mode(permission_mode);
+            }
+            // The first level a claude says is its own; a later one, or one
+            // after a pick, is somebody's change (/effort).
+            Body::Effort { level } => {
+                if self.effort_said || self.effort.is_some() {
+                    self.effort = Some(level.clone());
+                }
+                self.effort_said = true;
             }
             Body::MessageStart { parent: None, .. } => {
                 self.turn_open = true;
@@ -103,12 +120,19 @@ impl Nap {
                         let s = input.get("delaySeconds").and_then(Value::as_f64).unwrap_or(0.0).max(0.0);
                         self.wakeup = if stop { 0 } else { now + (s * 1000.0) as u64 + WAKEUP_SLACK_MS };
                     }
+                    "EnterPlanMode" => self.plan_enter = Some(id.clone()),
                     "ExitPlanMode" => self.plan_exit = Some(id.clone()),
                     _ => {}
                 }
             }
             Body::ToolResult { tool_use_id, content, is_error, .. } => {
                 self.touched = now;
+                if self.plan_enter.as_ref() == Some(tool_use_id) {
+                    self.plan_enter = None;
+                    if !is_error {
+                        self.set_mode("plan");
+                    }
+                }
                 if self.plan_exit.as_ref() == Some(tool_use_id) {
                     self.plan_exit = None;
                     // Out of plan mode, unless the answer already set one.
@@ -133,7 +157,7 @@ impl Nap {
                 self.touched = now;
                 // A cleared chat has no session of its own until claude
                 // replies in it; resuming would bring the old one back.
-                if text.trim_start().starts_with("/clear") {
+                if matches!(text.split_whitespace().next(), Some("/clear" | "/new" | "/reset")) {
                     self.kept = false;
                 }
             }
@@ -255,6 +279,17 @@ pub(super) fn resuming(argv: &[String], session: &str) -> Vec<String> {
     out
 }
 
+/// The permission mode a status line says claude moved to by itself
+/// (EnterPlanMode, a pick made through Remote Control).
+pub(super) fn mode_said(line: &str) -> Option<String> {
+    if !line.contains("\"permissionMode\"") {
+        return None;
+    }
+    let v: Value = serde_json::from_str(line).ok()?;
+    let is = |k: &str, want: &str| v.get(k).and_then(Value::as_str) == Some(want);
+    (is("type", "system") && is("subtype", "status")).then(|| v.get("permissionMode")?.as_str().map(str::to_string)).flatten()
+}
+
 /// The session claude would be resumed on.
 fn session_of(st: &State, zz: &Sleeper) -> Option<String> {
     Some(st.session_id.clone()).filter(|s| !s.is_empty()).or_else(|| super::super::history::resumed_id(&zz.argv))
@@ -278,7 +313,7 @@ fn needed(st: &State, zz: &Sleeper, after_ms: u64) -> Option<&'static str> {
     if !st.pending.is_empty() {
         return Some("a request waits for an answer");
     }
-    if !st.queue.is_empty() || !st.turns.steers.is_empty() {
+    if !st.queue.is_empty() || st.turns.steer_waits() {
         return Some("a message is queued");
     }
     if n.background > 0 || st.turns.background_open().is_some() {
@@ -344,6 +379,7 @@ pub(super) fn fell(st: &mut State, stopping: bool, log: &dyn Fn(&str)) -> bool {
     st.nap.asleep = Some(at);
     st.pid = 0;
     st.sent_requests.clear();
+    st.turns.steers.clear();
     let mut gone = Vec::new();
     // What only a running claude can draw or answer goes with it.
     if std::mem::take(&mut st.band).tree.is_some() {
@@ -395,6 +431,12 @@ pub(super) fn wake(state: &Arc<Mutex<State>>, stdin: &Mutex<ChildStdin>, zz: &Sl
     }
     let session = session_of(&st, zz).ok_or("the chat has no session to resume")?;
     let mut child = spawn_claude(&resuming(&zz.argv, &session), zz.cwd.as_deref())?;
+    // A hangup or kill that reached the start thread was only noted: send it
+    // on to the thread that waits for one (run), which stops the relay.
+    let sig = EARLY_SIGNAL.swap(0, std::sync::atomic::Ordering::SeqCst);
+    if sig != 0 {
+        unsafe { libc::kill(std::process::id() as i32, sig) };
+    }
     let (out, err) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
     *stdin.lock().unwrap_or_else(|e| e.into_inner()) = child.stdin.take().unwrap();
     st.pid = child.id() as i32;
@@ -402,6 +444,7 @@ pub(super) fn wake(state: &Arc<Mutex<State>>, stdin: &Mutex<ChildStdin>, zz: &Sl
     st.nap.asleep = None;
     st.nap.touched = at;
     st.nap.model_seen = None;
+    st.nap.effort_said = false;
     zz.mark(false);
     let e = st.stamp(Body::Sleep { asleep: false, at });
     if let Some(l) = log_line(&e) {
@@ -521,14 +564,49 @@ mod tests {
         n.note(&Body::Sent { id: "m1".into(), text: "/clear".into(), sender: None, images: vec![], steer: false });
         assert!(!n.kept, "resuming would bring the cleared conversation back");
         n.note(&reply);
+        n.note(&Body::Sent { id: "m2".into(), text: "/new".into(), sender: None, images: vec![], steer: false });
+        assert!(!n.kept, "by its other names too");
+        n.note(&reply);
         assert!(n.kept);
+    }
+
+    #[test]
+    fn a_change_typed_in_the_chat_wins_over_an_earlier_pick() {
+        let init = |model: &str| Body::Init { session_id: "s".into(), model: model.into(), cwd: String::new(), permission_mode: "default".into(), claude_code_version: String::new(), tools: vec![], slash_commands: vec![], terminal_slash_commands: vec![] };
+        let mut n = Nap::default();
+        n.note(&init("claude-haiku-5-5"));
+        n.note(&Body::Effort { level: "medium".into() });
+        assert_eq!((&n.model, &n.effort), (&None, &None), "what it started with is not a pick");
+        n.model_asked = Some(("r".into(), "opus[1m]".into()));
+        n.acked("r", true);
+        n.effort = Some("high".into());
+        n.note(&init("claude-opus-5-6[1m]"));
+        assert_eq!(n.model.as_deref(), Some("opus[1m]"));
+        // /model and /effort.
+        n.note(&init("claude-sonnet-5-6"));
+        n.note(&Body::Effort { level: "low".into() });
+        assert_eq!((n.model.as_deref(), n.effort.as_deref()), (Some("claude-sonnet-5-6"), Some("low")));
+        // Straight after a pick, before claude said it ran it.
+        n.model_asked = Some(("r2".into(), "opus".into()));
+        n.acked("r2", true);
+        n.note(&init("claude-haiku-5-5"));
+        assert_eq!(n.model.as_deref(), Some("claude-haiku-5-5"));
+    }
+
+    #[test]
+    fn a_mode_claude_moved_to_by_itself_is_read_from_its_status_line() {
+        assert_eq!(mode_said(r#"{"type":"system","subtype":"status","status":null,"permissionMode":"plan"}"#).as_deref(), Some("plan"));
+        assert_eq!(mode_said(r#"{"type":"system","subtype":"status","status":"requesting"}"#), None);
+        assert_eq!(mode_said(r#"{"type":"user","text":"\"permissionMode\""}"#), None);
     }
 
     #[test]
     fn an_approved_plan_goes_back_to_the_mode_before_it() {
         let mut n = Nap::default();
         n.set_mode("auto");
-        n.set_mode("plan");
+        n.note(&call("EnterPlanMode", json!({})));
+        n.note(&result("ok"));
+        assert_eq!(n.mode.as_deref(), Some("plan"));
         n.note(&call("ExitPlanMode", json!({})));
         n.note(&result("approved"));
         assert_eq!(n.mode.as_deref(), Some("auto"));
