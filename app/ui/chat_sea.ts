@@ -170,7 +170,7 @@ export class ChatSea {
     if (this.said.textContent !== said) this.said.textContent = said;
     this.lead.title = s.waiting || !s.running ? "" : s.scene === "squall" || s.word === "Compacting" ? s.word : `Working: ${s.word.toLowerCase()}`;
     if (s.waiting) this.want({ scene: "needs", word: "Waiting for you" }, first);
-    else if (s.running) this.want({ scene: s.scene, word: `${s.word}…` }, first);
+    else if (s.running) this.want({ scene: s.scene, word: `${s.word}…`, steady: s.word === "Compacting" }, first);
     else if (landed) this.want({ scene: "port", word: portWord(landed.ms) }, false);
     else if (this.pace.cur.scene !== "port" || first) this.want({ scene: "", word: "" }, first);
     // The cat: up while Claude asks, a hop when a long turn comes in.

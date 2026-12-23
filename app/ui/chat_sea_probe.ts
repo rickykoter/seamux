@@ -130,6 +130,11 @@ const result = (c: Chat, id: string) => ev(c, { kind: "tool_result", tool_use_id
   late.shown(cue("run"), L.search);
   const next = late.due(L.search);
   ok("pace: a scene that comes on late still plays its story", !!next && "wait" in next && next.wait === L.run, next);
+  const flit: [number, Cue][] = [[0, cue("run")], [100, cue("sail")]];
+  for (let t = 1000; t < 20000; t += 2000) flit.push([t, cue("think")], [t + 1000, cue("sail")]);
+  const flits = play(flit, 20000);
+  ok("pace: short thoughts and pauses in turn still end a command's scene", flits.length === 2 && flits[1].endsWith(`@${2 * L.run}`), flits);
+  eq("pace: compacting waits for the story, not for a pause", play([[0, cue("run")], [100, { ...cue("sail"), steady: true }]], 6000), ["run@0", `sail@${L.run}`]);
   // The stories' lengths here are the stylesheet's.
   const css = fs.readFileSync(new URL("./chat_sea.css", import.meta.url), "utf8");
   for (const [scene, anim] of [["think", "plot"], ["search", "glint"], ["edit", "plane-walk"], ["write", "plank-walk"], ["run", "anchor"]]) {

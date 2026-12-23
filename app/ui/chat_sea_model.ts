@@ -53,8 +53,9 @@ export function company(c: Chat, inFlight: (t: Tool) => boolean): { mates: numbe
   return { mates, buoy };
 }
 
-/** What the row shows at a time: the scene, and the word that goes with it. */
-export type Cue = { scene: Scene; word: string };
+/** What the row shows at a time: the scene, and the word that goes with it.
+ *  `steady` is a sail that is no pause, though it has no story: compacting. */
+export type Cue = { scene: Scene; word: string; steady?: boolean };
 
 /** How long each scene takes to tell itself once, ms (chat_sea.css: its
  *  keyframes' own length). A scene is only left as it ends one: the anchor is
@@ -82,12 +83,17 @@ export class Pacer {
   private worded = 0;
   private want: Cue = { scene: "", word: "" };
   private wantedAt = 0;
+  /** When Claude last went from work to a pause or a thought. */
+  private restAt = 0;
   /** The newest work not shown yet, though it may be over. */
   private work: Cue | null = null;
 
   /** What Claude does now. */
   ask(cue: Cue, now: number): void {
-    if (cue.scene !== this.want.scene) this.wantedAt = now;
+    if (cue.scene !== this.want.scene) {
+      this.wantedAt = now;
+      if (this.want.scene !== "sail" && this.want.scene !== "think") this.restAt = now;
+    }
     this.want = cue;
     if (WORK.has(cue.scene)) this.work = cue;
     else if (NOW.has(cue.scene)) this.work = null;
@@ -112,8 +118,11 @@ export class Pacer {
     if (cue.scene === cur.scene) return this.after(this.worded + WORD_MS, now, cue);
     // Nothing but a pause so far: it must last to end a scene.
     let from = now;
-    if (cue === want && cue.scene === "sail") from = this.wantedAt + GAP_MS;
-    else if (cue === want && cue.scene === "think") from = this.wantedAt + THINK_MS;
+    if (cue === want && !cue.steady && (cue.scene === "sail" || cue.scene === "think")) {
+      from = this.wantedAt + (cue.scene === "sail" ? GAP_MS : THINK_MS);
+      // Short thoughts and pauses in turn still add up to the end of work.
+      if (WORK.has(cur.scene)) from = Math.min(from, this.restAt + GAP_MS);
+    }
     const loop = LOOP_MS[cur.scene] ?? 0;
     const at = Math.max(from, now) - this.since;
     // Sailing can be left at any time after its least; a story, as it ends
