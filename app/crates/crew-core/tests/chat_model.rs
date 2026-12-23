@@ -434,10 +434,16 @@ fn claude_codes_other_notices_are_cards_not_raw() {
     assert!(said(&goal("null")).is_empty());
     assert_eq!(said(&goal(r#"{"condition":"tests pass","iterations":0}"#)), one("goal", "tests pass"));
     assert_eq!(said(&goal(r#"{"condition":"tests pass","iterations":2,"last_reason":"one fails"}"#)), one("goal", "Not met yet (try 2): one fails"));
+    // One that takes another's place is said, with no null between them.
+    assert_eq!(said(&goal(r#"{"condition":"lint passes","iterations":0}"#)), one("goal", "lint passes"));
     assert_eq!(said(&goal("null")), one("goal", "The goal is met or cleared."));
     assert!(said(&goal("null")).is_empty());
 
+    // A fresh conversation forgets the old one's goal and notifications.
+    said(&goal(r#"{"condition":"lint passes","iterations":0}"#));
     assert!(said(r#"{"type":"conversation_reset","new_conversation_id":"n","trigger":"clear"}"#).is_empty());
+    assert!(said(&goal("null")).is_empty());
+    assert_eq!(said(&note("Context is fine", r#","priority":"medium""#)), one("notice", "Context is fine"));
 }
 
 #[test]

@@ -779,8 +779,9 @@ pub struct Parser {
     /// The last text of each notification, by its key: Claude Code sends
     /// one again while it still holds.
     notified: std::collections::HashMap<String, String>,
-    /// A /goal is set: its line comes again on every try.
-    goal: bool,
+    /// The /goal set now, by its condition: its line comes again on every
+    /// try.
+    goal: Option<String>,
 }
 
 impl Parser {
@@ -850,9 +851,14 @@ impl Parser {
             "tool_progress" => tool_progress(v, parent),
             "auth_status" => Some(auth_status(v)),
             "active_goal" => Some(self.goal(v.get("value").unwrap_or(&Value::Null))),
-            // conversation_reset: the init after it carries the new session's
-            // id, and the page marks the seam there.
-            "tool_use_summary" | "keep_alive" | "conversation_reset" => Some(Vec::new()),
+            // The init after it carries the new session's id, and the page
+            // marks the seam there. What was said before it can be said again.
+            "conversation_reset" => {
+                self.notified.clear();
+                self.goal = None;
+                Some(Vec::new())
+            }
+            "tool_use_summary" | "keep_alive" => Some(Vec::new()),
             _ => None,
         }
     }
@@ -860,15 +866,16 @@ impl Parser {
     /// A /goal set, tried once more, or gone (met or cleared: the line does
     /// not say which).
     fn goal(&mut self, g: &Value) -> Vec<Body> {
-        let had = std::mem::replace(&mut self.goal, g.is_object());
-        let text = match (had, g.is_object()) {
-            (false, false) => return Vec::new(),
-            (true, false) => "The goal is met or cleared.".to_string(),
-            (false, true) => s(g, "condition"),
-            (true, true) => match os(g, "last_reason").filter(|r| !r.trim().is_empty()) {
+        let now = g.is_object().then(|| s(g, "condition"));
+        let had = std::mem::replace(&mut self.goal, now.clone());
+        let text = match (had, now) {
+            (None, None) => return Vec::new(),
+            (Some(_), None) => "The goal is met or cleared.".to_string(),
+            (Some(a), Some(b)) if a == b => match os(g, "last_reason").filter(|r| !r.trim().is_empty()) {
                 Some(r) => format!("Not met yet (try {}): {r}", n(g, "iterations")),
                 None => return Vec::new(),
             },
+            (_, Some(new)) => new,
         };
         informational(text, Some("goal".into()))
     }
