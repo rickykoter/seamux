@@ -20,8 +20,9 @@ export type SeaState = {
   word: string;
   mates: number;
   buoy: boolean;
-  /** The turn before this one, once it ended: whether it ended well, its ms. */
-  ended: { ok: boolean; ms: number } | null;
+  /** How the last turn that ended did (chat_model's lastEnd, the object
+   *  itself: a new one means a turn has ended since). */
+  ended: { status: string; ms: number } | null;
 };
 
 /** One swell, in seconds (chat.css --sea-t); chat.ts's words ride the same. */
@@ -125,7 +126,7 @@ export class ChatSea {
   private hop = 0;
   private linger = new Map<Scene, number>();
   /** The state as of the last update; null before one (a chat just shown). */
-  private was: { running: boolean } | null = null;
+  private was: { running: boolean; ended: SeaState["ended"] } | null = null;
 
   constructor() {
     const id = `chat-sea-${++made}`;
@@ -160,8 +161,10 @@ export class ChatSea {
 
   update(s: SeaState): void {
     const first = this.was === null;
-    const ran = !!this.was?.running;
-    this.was = { running: s.running };
+    // The turn that ran came in well. One that stopped with no end of its own
+    // (claude died) leaves the end of the turn before it.
+    const landed = this.was?.running && !s.running && s.ended !== this.was.ended && s.ended?.status === "completed" ? s.ended : null;
+    this.was = { running: s.running, ended: s.ended };
     this.mates.forEach((m, i) => m.classList.toggle("out", s.running && i < s.mates));
     this.buoy.classList.toggle("out", s.running && s.buoy);
     // A screen reader hears the state once, not every change of word.
@@ -170,13 +173,13 @@ export class ChatSea {
     this.lead.title = s.waiting || !s.running ? "" : s.scene === "squall" || s.word === "Compacting" ? s.word : `Working: ${s.word.toLowerCase()}`;
     if (s.waiting) this.want({ scene: "needs", word: "Waiting for you" }, first);
     else if (s.running) this.want({ scene: s.scene, word: `${s.word}…` }, first);
-    else if (ran && s.ended?.ok) this.want({ scene: "port", word: portWord(s.ended.ms) }, false);
+    else if (landed) this.want({ scene: "port", word: portWord(landed.ms) }, false);
     else if (this.cur.scene !== "port" || first) this.want({ scene: "", word: "" }, first);
     // The cat: up while Claude asks, a hop when a long turn comes in.
     if (s.waiting) this.catTo("needs_input", 0);
     else if (s.running) this.catTo("working", 0);
-    else if (ran && s.ended?.ok) {
-      const ms = s.ended.ms;
+    else if (landed) {
+      const ms = landed.ms;
       // A card answered as the turn ended: down first, then the hop.
       this.catTo("working", 0);
       this.hop = window.setTimeout(() => this.catTo("idle", ms), still() ? 0 : LAND_MS);

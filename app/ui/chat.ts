@@ -3414,7 +3414,7 @@ export class ChatView {
       scene: sceneOf(step),
       word: c.running ? busyWord(c, step) : "",
       ...(c.running ? company(c, isInFlight) : { mates: 0, buoy: false }),
-      ended: c.lastEnd && { ok: c.lastEnd.status === "completed", ms: c.lastEnd.ms },
+      ended: c.lastEnd,
     });
   }
 

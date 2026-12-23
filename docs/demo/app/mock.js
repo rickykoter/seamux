@@ -3721,4 +3721,11 @@ function chat(events) {
     } else chatEmit(c, e);
   }
 }
+/** The long chat's claude dies mid-turn: its relay's last line, no turn_end. */
+chat.dies = () => {
+  const c = [...chats.values()].find((x) => !x.own);
+  c.running = false;
+  c.rest = [];
+  for (const on of c.listeners.values()) on({ op: "relay_gone" });
+};
 window.__seamuxDemo = { chat, answer, reply, push, ws, panes, handlers, opened, print, knock, prompt, turn, guestsPrompting, serverDies, monitor };

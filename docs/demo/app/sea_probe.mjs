@@ -128,6 +128,17 @@ async function moving() {
   await o.end("interrupted");
   await o.wait(400);
   check(await page.evaluate(() => document.querySelector(".chat-view .chat-sea").hidden), "a stopped turn makes no port");
+
+  // One claude died in has no end of its own: not the last good turn's.
+  await o.send([{ kind: "sent", id: "good", text: "Go on" }]);
+  await o.scene("sail");
+  await o.end();
+  check(await o.scene("port", 400), "a turn that completes does");
+  await o.send([{ kind: "sent", id: "doomed", text: "And on" }]);
+  await o.scene("sail");
+  await page.evaluate(() => window.__seamuxDemo.chat.dies());
+  await o.wait(400);
+  check(await page.evaluate(() => document.querySelector(".chat-view .chat-sea").hidden), "nor does one claude died in, after a good one", await o.word());
   check(!o.errors.length, "no page errors", o.errors);
   await o.browser.close();
 }
