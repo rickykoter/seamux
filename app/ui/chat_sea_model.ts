@@ -43,18 +43,14 @@ const AGENTS = new Set(["Agent", "Task", "Workflow"]);
  *  `inFlight` is chat_model's isInFlight. */
 export function company(c: Chat, inFlight: (t: Tool) => boolean): { mates: number; buoy: boolean } {
   let mates = 0;
-  let known = 0;
-  let shells = 0;
+  let buoy = c.shells > 0;
   for (const it of c.items) {
     if (it.k !== "tool" || !inFlight(it)) continue;
     if (AGENTS.has(it.name)) {
-      known++;
       mates += Math.max(1, (it.task?.workflow?.agents ?? []).filter((a) => a.state === "start" || a.state === "progress").length);
-    } else if (it.result) shells++;
+    } else if (it.result) buoy = true; // its call returned and it runs on
   }
-  // The relay's own count covers agents and shells alike, and one started
-  // before this page's first event has no call here.
-  return { mates, buoy: shells > 0 || c.background > known + shells };
+  return { mates, buoy };
 }
 
 /** What the row shows at a time: the scene, and the word that goes with it. */

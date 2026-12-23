@@ -55,28 +55,27 @@ const result = (c: Chat, id: string) => ev(c, { kind: "tool_result", tool_use_id
 {
   const c = turn();
   const who = () => company(c, isInFlight);
+  const relay = (...types: string[]) => ev(c, { kind: "background", count: types.length, tasks: types.map((t, i) => ({ task_id: `b${i}`, task_type: t })) });
   ok("company: none at first", who().mates === 0 && !who().buoy, who());
-  call(c, "b", "Bash", { command: "npm run dev", run_in_background: true });
-  ev(c, { kind: "background", count: 1 });
-  ok("company: a background server is a buoy", who().mates === 0 && who().buoy, who());
   call(c, "a1", "Agent", { description: "x" });
-  ok("company: an agent is a boat", who().mates === 1, who());
+  ok("company: an agent is a boat", who().mates === 1 && !who().buoy, who());
+  relay("local_bash");
+  ok("company: a server with no call here is a buoy, beside a foreground agent", who().mates === 1 && who().buoy, who());
+  relay("local_agent");
+  ok("company: an agent the relay lists is no buoy", !who().buoy, who());
   call(c, "a2", "Agent", { description: "y", run_in_background: true });
   ev(c, { kind: "task", phase: "started", task_id: "t2", tool_use_id: "a2", description: "y", task_type: "local_agent" });
   result(c, "a2");
-  ev(c, { kind: "background", count: 3 });
-  ok("company: a background agent is a boat too, and not a second buoy", who().mates === 2 && who().buoy, who());
-  ev(c, { kind: "background", count: 2 });
+  ok("company: a background agent is a boat too", who().mates === 2 && !who().buoy, who());
   result(c, "a1");
-  ok("company: an agent that finished sails off", who().mates === 1 && who().buoy, who());
-  const w = turn();
-  call(w, "a", "Agent");
-  ev(w, { kind: "background", count: 1 });
-  ok("company: an agent the relay counts too is no buoy", company(w, isInFlight).mates === 1 && !company(w, isInFlight).buoy, company(w, isInFlight));
-  call(w, "d", "Bash", { command: "npm run dev", run_in_background: true });
-  ev(w, { kind: "task", phase: "started", task_id: "td", tool_use_id: "d", description: "dev", task_type: "local_bash" });
-  result(w, "d");
-  ok("company: a server its own events name is a buoy", company(w, isInFlight).buoy, company(w, isInFlight));
+  ok("company: an agent that finished sails off", who().mates === 1, who());
+  call(c, "d", "Bash", { command: "npm run dev", run_in_background: true });
+  ok("company: a command Claude waits on is no buoy", !who().buoy, who());
+  ev(c, { kind: "task", phase: "started", task_id: "td", tool_use_id: "d", description: "dev", task_type: "local_bash" });
+  result(c, "d");
+  ok("company: a server its own events name is a buoy", who().buoy, who());
+  apply(c, { op: "relay_gone" } as Line);
+  ok("company: all of it ends with claude", who().mates === 0 && !who().buoy, who());
   ok("company: the row has room for a few", MAX_MATES === 3);
 }
 
@@ -98,7 +97,22 @@ const result = (c: Chat, id: string) => ev(c, { kind: "tool_result", tool_use_id
   const c = turn();
   ok("end: none yet", c.lastEnd === null);
   ev(c, { kind: "turn_end", status: "completed", reason: "completed", result: "", duration_ms: 72_300 });
-  ok("end: how it ended and its time are kept", c.lastEnd?.status === "completed" && c.lastEnd.ms === 72_300, c.lastEnd);
+  ok("end: how it ended and its time are kept", c.lastEnd?.ok === true && c.lastEnd.ms === 72_300, c.lastEnd);
+  for (const [status, reason] of [["interrupted", "stop"], ["failed", "x"], ["completed", "refusal"], ["completed", "max_turn_requests"]]) {
+    const d = turn();
+    ev(d, { kind: "turn_end", status, reason, result: "", duration_ms: 9 });
+    ok(`end: ${status} (${reason}) did not end well`, d.lastEnd?.ok === false, d.lastEnd);
+  }
+  const r = fresh();
+  apply(r, { op: "hello", next_seq: 4, replay_from: 0, running: true } as Line);
+  seq = 0;
+  ev(r, { kind: "sent", id: "u", text: "go" });
+  ev(r, { kind: "turn_end", status: "completed", reason: "completed", result: "", duration_ms: 9 });
+  ok("end: a replayed one is not news", r.lastEnd === null, r.lastEnd);
+  ev(r, { kind: "sent", id: "u2", text: "go" });
+  seq = 4;
+  ev(r, { kind: "turn_end", status: "completed", reason: "completed", result: "", duration_ms: 9 });
+  ok("end: a live one after it is", r.lastEnd?.ok === true, r.lastEnd);
   ok("end: the row says both", portWord(72_300) === "Made port · 1m 12s", portWord(72_300));
   ok("end: with no time, only that", portWord(0) === "Made port", portWord(0));
   ok("took", ["", "12s", "1m", "1m 5s", "59m 59s", "1h", "1h 1m"].join() === [400, 12_000, 60_000, 65_000, 3_599_000, 3_600_000, 3_660_000].map(tookWord).join());

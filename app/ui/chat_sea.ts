@@ -8,6 +8,7 @@
 // scene was moving is carried to where the next one has it.
 import "./chat_sea.css";
 import { PaneCat } from "./panecat";
+import type { Chat } from "./chat_model";
 import { MAX_MATES, PORT_MS, holdFor, portWord, skyAt, type Cue, type Scene } from "./chat_sea_model";
 
 /** What the chat is doing, as chat.ts reads it at each dock redraw. */
@@ -22,7 +23,7 @@ export type SeaState = {
   buoy: boolean;
   /** How the last turn that ended did (chat_model's lastEnd, the object
    *  itself: a new one means a turn has ended since). */
-  ended: { status: string; ms: number } | null;
+  ended: Chat["lastEnd"];
 };
 
 /** One swell, in seconds (chat.css --sea-t); chat.ts's words ride the same. */
@@ -163,7 +164,7 @@ export class ChatSea {
     const first = this.was === null;
     // The turn that ran came in well. One that stopped with no end of its own
     // (claude died) leaves the end of the turn before it.
-    const landed = this.was?.running && !s.running && s.ended !== this.was.ended && s.ended?.status === "completed" ? s.ended : null;
+    const landed = this.was?.running && !s.running && s.ended !== this.was.ended && s.ended?.ok ? s.ended : null;
     this.was = { running: s.running, ended: s.ended };
     this.mates.forEach((m, i) => m.classList.toggle("out", s.running && i < s.mates));
     this.buoy.classList.toggle("out", s.running && s.buoy);

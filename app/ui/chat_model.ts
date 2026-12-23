@@ -183,9 +183,12 @@ export type Chat = {
   /** The text of the API error this turn already drew, or null: an end
    *  that fails with the same error needs no second line. */
   apiError: string | null;
-  /** How the last turn ended ("completed", "interrupted"…) and how long it
-   *  took in ms (0 unknown); null before one has. */
-  lastEnd: { status: string; ms: number } | null;
+  /** How the last turn that ended with this page watching did: whether it
+   *  ended well, and how long it took in ms (0 unknown). Null before one
+   *  has, and after one a replay brought: that turn is not news. */
+  lastEnd: { ok: boolean; ms: number } | null;
+  /** The seq events are live from (the hello's next_seq): below it, a replay. */
+  liveFrom: number;
   /** The plugins' status lines, by plugin. */
   lines: Record<string, string>;
   /** The permission and question cards still waiting, by request id. */
@@ -203,6 +206,8 @@ export type Chat = {
   usage: { input: number; output: number; cost: number; context: number; window: number } | null;
   /** Background tasks still running. */
   background: number;
+  /** Those of them that are not agents or workflows: a server, a watcher. */
+  shells: number;
   /** Each task's tool call, by task id: a later task event may carry only
    *  the task's id. */
   tasks: Record<string, string>;
@@ -236,8 +241,8 @@ export type Chat = {
 export function fresh(): Chat {
   return {
     items: [], last: -1, session: "", model: "", mode: "", firstMode: "", effort: "", models: [], efforts: [], cwd: "", version: "",
-    commands: [], slash: [], terminalOnly: [], running: false, status: "", retryWhy: "", apiError: null, lastEnd: null, lines: {},
-    pending: new Map(), queue: [], gone: false, protocol: 0, remote: { state: "off", url: "", detail: "" }, started: 0, usage: null, background: 0, tasks: {},
+    commands: [], slash: [], terminalOnly: [], running: false, status: "", retryWhy: "", apiError: null, lastEnd: null, liveFrom: 0, lines: {},
+    pending: new Map(), queue: [], gone: false, protocol: 0, remote: { state: "off", url: "", detail: "" }, started: 0, usage: null, background: 0, shells: 0, tasks: {},
     index: new Map(), open: new Set(), hookRows: new Map(), serial: 0, extHeld: new Map(),
     turnClosed: false, turnBreaks: new Set(), skipping: false, band: null,
   };
@@ -558,6 +563,7 @@ export function apply(c: Chat, line: Line): Change {
       c.last = h.replay_from - 1;
     }
     c.gone = false;
+    c.liveFrom = num(h.next_seq);
     c.running = !!h.running;
     c.effort = typeof h.effort === "string" ? h.effort : "";
     if (Array.isArray(h.models)) {
@@ -599,6 +605,7 @@ export function apply(c: Chat, line: Line): Change {
     c.extHeld.clear();
     // Subagents and background tasks ran in that claude: they end with it.
     c.background = 0;
+    c.shells = 0;
     for (const { it, top } of c.index.values()) {
       if (it.k === "tool" && it.task && !["completed", "failed", "killed", "stopped"].includes(it.task.status)) {
         it.task.status = "stopped";
@@ -789,6 +796,7 @@ function event(c: Chat, e: Ev, ch: Change): void {
     }
     case "background":
       c.background = num(e.count);
+      c.shells = (Array.isArray(e.tasks) ? e.tasks : []).filter((t) => !["", "local_agent", "local_workflow"].includes(str(obj(t).task_type))).length;
       ch.state = true;
       return;
     case "permission":
@@ -871,7 +879,8 @@ function event(c: Chat, e: Ev, ch: Change): void {
       c.running = false;
       c.status = "";
       c.retryWhy = "";
-      c.lastEnd = { status: str(e.status), ms: num(e.duration_ms) };
+      c.lastEnd = typeof e.seq === "number" && e.seq < c.liveFrom ? null
+        : { ok: str(e.status) === "completed" && !CUT_SHORT.has(str(e.reason)), ms: num(e.duration_ms) };
       endCalls(c, ch);
       // A queued message stays queued; after a stop the relay marks it held.
       if (str(e.status) === "interrupted") for (const q of c.queue) q.held = true;
@@ -1431,6 +1440,9 @@ export function oldestWaiting(c: Chat): string | null {
   for (const id of c.pending.keys()) return id;
   return null;
 }
+
+/** Reasons an ACP relay gives a "completed" turn that did not do the work. */
+const CUT_SHORT = new Set(["refusal", "max_turn_requests", "max_tokens"]);
 
 /** A sailor's word for each tool Claude may be running. */
 export const BUSY_WORDS: Record<string, string> = {
