@@ -10,7 +10,8 @@
 //! ```text
 //! -> {"op":"hello","after":41,"role":"full"|"read","client":"dock"}
 //!    ("replay":false: no events replayed, for a client that only sends)
-//! <- {"op":"hello","protocol":2,"model":1,"next_seq":57,"session_id":..,"pending":[..],"queue":[..],"running":true}
+//! <- {"op":"hello","protocol":2,"model":1,"next_seq":57,"session_id":..,"pending":[..],"queue":[..],"running":true,
+//!     "turn_sender":{"name":"dock"},"waited_ms":{"<request_id>":61000}}
 //! <- {"op":"event","event":{seq,kind,..}}   (the replay after `after`, then live)
 //! -> {"op":"send","text":"..","sender":{..}}  queued while a turn runs
 //!    (+ "images":[{"media_type":"image/png","data":"<base64>","name":".."}])
@@ -296,6 +297,15 @@ struct State {
     started: u64,
     /// Requests waiting for an answer, by request id.
     pending: HashMap<String, Event>,
+    /// When each of those was asked (hello's `waited_ms`). An Instant stands
+    /// still while the Mac sleeps, so a night's sleep is no wait.
+    asked: HashMap<String, std::time::Instant>,
+    /// Who the running turn is for: its message's sender, or the last person
+    /// to steer it. None between turns.
+    turn_sender: Option<Value>,
+    /// The status line each plugin shows, with its event's seq: the replay
+    /// keeps only that one (`status_same`, `record`).
+    status_lines: HashMap<String, (u64, String)>,
     /// Request ids already answered or withdrawn: a late answer is refused.
     closed: std::collections::HashSet<String>,
     closed_order: std::collections::VecDeque<String>,
@@ -420,6 +430,13 @@ fn uuid() -> String {
     format!("{}-{}-{}-{}-{}", &h[0..8], &h[8..12], &h[12..16], &h[16..20], &h[20..32])
 }
 
+/// Print a line, or don't: println! panics once the pane's terminal is
+/// gone, and a panic in the thread that reads claude left the relay (and
+/// claude's exit) waiting for good.
+fn say(out: &mut dyn Write, s: &str) {
+    let _ = writeln!(out, "{s}");
+}
+
 fn clock() -> String {
     let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
@@ -510,14 +527,38 @@ fn log_line(e: &Event) -> Option<String> {
 }
 
 impl State {
+    /// Whether `b` is a status line saying what its plugin's line says
+    /// already. A plugin may redraw on a timer: a chat left open for days
+    /// kept 41,000 of these (15 MB), sent to every window that opened it.
+    fn status_same(&self, b: &Body) -> bool {
+        let Body::StatusLine { plugin, text } = b else { return false };
+        self.status_lines.get(plugin).map(|x| x.1.as_str()).unwrap_or("") == text.as_deref().unwrap_or("")
+    }
+
     /// Record an event: the replay log, pending requests, broadcast.
     fn record(&mut self, e: Event) {
+        if self.status_same(&e.body) {
+            return;
+        }
         match &e.body {
+            Body::StatusLine { plugin, text } => {
+                // The newest replaces the one before it in the replay.
+                if let Some((seq, _)) = self.status_lines.insert(plugin.clone(), (e.seq, text.clone().unwrap_or_default())) {
+                    let at = self.log.partition_point(|x| x.0.seq < seq);
+                    if self.log.get(at).is_some_and(|x| x.0.seq == seq) {
+                        if let Some((_, l)) = self.log.remove(at) {
+                            self.log_bytes -= l.len();
+                        }
+                    }
+                }
+            }
             Body::Permission { request_id, .. } | Body::Question { request_id, .. } => {
+                self.asked.insert(request_id.clone(), std::time::Instant::now());
                 self.pending.insert(request_id.clone(), e.clone());
             }
             Body::Cancelled { request_id } | Body::Answered { request_id, .. } => {
                 self.pending.remove(request_id);
+                self.asked.remove(request_id);
                 if self.closed.insert(request_id.clone()) {
                     self.closed_order.push_back(request_id.clone());
                     if self.closed_order.len() > CLOSED_MAX {
@@ -573,6 +614,12 @@ impl State {
             if let Some((old, l)) = self.log.pop_front() {
                 self.log_bytes -= l.len();
                 self.log_from = old.seq + 1;
+                // A trimmed status line is said again when it next comes.
+                if let Body::StatusLine { plugin, .. } = &old.body {
+                    if self.status_lines.get(plugin).is_some_and(|x| x.0 == old.seq) {
+                        self.status_lines.remove(plugin);
+                    }
+                }
             }
         }
     }
@@ -753,9 +800,9 @@ impl Relay {
                     return;
                 }
                 if err {
-                    eprintln!("{s}");
+                    say(&mut std::io::stderr(), s);
                 } else {
-                    println!("{s}");
+                    say(&mut std::io::stdout(), s);
                 }
             })
         };
@@ -874,6 +921,9 @@ impl Relay {
                     }
                     let events = st.parser.line(&line);
                     for e in events {
+                        if st.status_same(&e.body) {
+                            continue;
+                        }
                         if let Some(l) = log_line(&e) {
                             log(&l);
                         }
@@ -1310,6 +1360,7 @@ fn band_fill(st: &mut State, stdin: &Mutex<ChildStdin>, id: Value, req: &Value, 
 /// the queue when it was stopped.
 fn after_turn(st: &mut State, status: TurnStatus, stdin: &Mutex<ChildStdin>, log: &dyn Fn(&str)) {
     st.running = false;
+    st.turn_sender = None;
     if let Some(acp) = st.acp.as_mut() {
         acp.clear_pending_perms();
     }
@@ -1446,6 +1497,7 @@ fn send_now(st: &mut State, q: Queued, stdin: &Mutex<ChildStdin>, log: &dyn Fn(&
     if q.id.starts_with('q') {
         st.stamp(Body::Unqueued { id: q.id.clone(), sent: true });
     }
+    st.turn_sender = q.sender.clone();
     let sent_id = q.id.clone();
     let e = st.stamp(Body::Sent { images: q.metas(), id: q.id, text: q.text, sender: q.sender, steer: false });
     if let Some(l) = log_line(&e) {
@@ -1513,6 +1565,8 @@ fn serve(conn: UnixStream, state: Arc<Mutex<State>>, stdin: Arc<Mutex<ChildStdin
             let mut hello = json!({"op": "hello", "protocol": PROTOCOL, "model": VERSION, "next_seq": st.parser.next_seq(),
                 "replay_from": st.log_from, "started": st.started, "session_id": st.session_id, "pending": pending, "queue": queue, "running": st.running,
                 "effort": st.turns.effort,
+                "turn_sender": st.turn_sender,
+                "waited_ms": st.asked.iter().map(|(k, t)| (k.clone(), json!(t.elapsed().as_millis() as u64))).collect::<serde_json::Map<_, _>>(),
                 "remote": {"state": st.remote.state, "url": st.remote.url, "detail": st.remote.detail},
                 "band": st.band.tree});
             if let Some(acp) = &st.acp {
@@ -1620,6 +1674,8 @@ fn handle(op: &str, v: &Value, state: &Mutex<State>, stdin: &Mutex<ChildStdin>, 
             write_claude(stdin, &super::turns::user_line(&text, &images, Some(&u)))?;
             st.turns.steers.push((u, id.clone(), false));
             let metas = images.iter().map(super::turns::Image::meta).collect();
+            // Whoever steers a turn is here for it.
+            st.turn_sender = v.get("sender").cloned();
             let e = st.stamp(Body::Sent { id: id.clone(), text, sender: v.get("sender").cloned(), images: metas, steer: true });
             if let Some(l) = log_line(&e) {
                 log(&format!("{l} (steer)"));
@@ -1873,23 +1929,23 @@ pub fn run_first_with(opts: Opts, protocol: Protocol, prompt: Option<String>, re
     let relay = match Relay::start_with(opts, protocol) {
         Ok(r) => Arc::new(r),
         Err(e) => {
-            eprintln!("{e}");
+            say(&mut std::io::stderr(), &e);
             return 1;
         }
     };
     if let Some(m) = mode.filter(|m| !m.trim().is_empty()) {
         if let Err(e) = relay.mode(&m) {
-            eprintln!("chat-relay: permission mode {m} was not asked for: {e}");
+            say(&mut std::io::stderr(), &format!("chat-relay: permission mode {m} was not asked for: {e}"));
         }
     }
     if let Some(name) = remote.filter(|n| !n.trim().is_empty()) {
         if let Err(e) = relay.remote(&name) {
-            eprintln!("chat-relay: Remote Control was not turned on: {e}");
+            say(&mut std::io::stderr(), &format!("chat-relay: Remote Control was not turned on: {e}"));
         }
     }
     if let Some(p) = prompt.filter(|p| !p.trim().is_empty()) {
         if let Err(e) = relay.send(&p) {
-            eprintln!("chat-relay: the first prompt was not sent: {e}");
+            say(&mut std::io::stderr(), &format!("chat-relay: the first prompt was not sent: {e}"));
         }
     }
     if stdio {
@@ -1906,7 +1962,7 @@ pub fn run_first_with(opts: Opts, protocol: Protocol, prompt: Option<String>, re
                             break;
                         }
                     }
-                    Err(e) if !line.trim().is_empty() => eprintln!("chat-relay: stdin line is not JSON, not sent ({e}): {}", clip(&line, 120)),
+                    Err(e) if !line.trim().is_empty() => say(&mut std::io::stderr(), &format!("chat-relay: stdin line is not JSON, not sent ({e}): {}", clip(&line, 120))),
                     Err(_) => {}
                 }
             }

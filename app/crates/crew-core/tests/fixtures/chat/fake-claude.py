@@ -7,6 +7,8 @@ It answers initialize, and each user message by its text:
   PERM    asks permission to run Bash, then finishes when answered
   ASK     asks one AskUserQuestion, then replies "picked: <answer>"
   DIE     exits with code 3 at once
+  STATUS  sets a plugin's status line: "a" three times, "b" twice, then
+          clears it twice, and replies "echo: STATUS"
   FILL    asks the client to fill its composer (ui_prompt_fill), then
           replies "filled: <true|false>" with the client's answer
   other   replies "echo: <text>" in two deltas and finishes
@@ -152,6 +154,9 @@ def turn(text):
         message(f"msg_{ids()}", ["picked: ", answers.get("Ship it now?", "?")])
         result()
         return
+    if text == "STATUS":
+        for t in ["a", "a", "a", "b", "b", None, None]:
+            emit({"type": "system", "subtype": "ui_status", "plugin": "p", "text": t, "session_id": "sess-1"})
     if text == "FILL":
         rid = f"fill-{ids()}"
         ev = threading.Event()

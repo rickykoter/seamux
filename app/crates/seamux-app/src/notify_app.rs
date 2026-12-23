@@ -679,6 +679,11 @@ fn jump(app: &AppHandle, n: &Note) {
         let _ = app.emit("notify:review", serde_json::json!({"review": n.review, "item": n.item}));
         return;
     }
+    // The Bosun's pane is on no Dock row: its own tab shows it.
+    if !n.pane.is_empty() && TmuxBackend::default().kind_of_pane(&n.pane) == crew_core::bosun::KIND {
+        let _ = app.emit("notify:bosun", serde_json::json!({"entry": ""}));
+        return;
+    }
     let _ = app.emit("notify:jump", serde_json::json!({"ws": n.ws, "pane": n.pane}));
 }
 
@@ -839,6 +844,19 @@ pub fn setup(app: &AppHandle) {
     });
 }
 
+/// The Bosun's pane as the notifier looks at it, from its pane file in `dir`.
+pub fn bosun_view(dir: &Path, pane: &str, ws: &str) -> Option<PaneView> {
+    let s = crew_core::status::read(dir, pane)?;
+    Some(PaneView { id: pane.into(), ws: ws.into(), title: "The Bosun".into(), dot: String::new(), state: s.state, question: s.question, asked: s.asked, review: false })
+}
+
+/// Whether to say `n`, when it may be about the Bosun's pane `bosun`: not
+/// that a turn of its ended, since reports and loops end turns all day and
+/// a report that needs the person has a banner of its own.
+pub fn bosun_note(n: &Note, bosun: &str) -> bool {
+    n.kind != NoteKind::Finished || !n.pane.eq_ignore_ascii_case(bosun)
+}
+
 /// The notifier between passes: what it saw, and each workspace's dot.
 pub struct Banners {
     n: Notifier,
@@ -871,7 +889,7 @@ impl Banners {
                 (w.id.to_ascii_uppercase(), (w.title, d))
             })
             .collect();
-        let views: Vec<PaneView> = panes
+        let mut views: Vec<PaneView> = panes
             .into_iter()
             .filter_map(|p| {
                 let s = crew_core::status::read(&self.state, &p.id)?;
@@ -879,9 +897,17 @@ impl Banners {
                 Some(PaneView { id: p.id, ws: p.workspace, title, dot, state: s.state, question: s.question, asked: s.asked, review: s.review })
             })
             .collect();
+        // The Bosun is in no list of rows, so it is looked at by its kind: a
+        // prompt left waiting there holds up every report queued behind it.
+        let bosun = self.t.kind_row(crew_core::bosun::KIND).ok().flatten().and_then(|r| bosun_view(&self.state, &r.live?, &r.ws));
+        views.extend(bosun.clone());
         let on_screen = looking().lock().unwrap_or_else(|p| p.into_inner()).clone().filter(|_| crate::shell::in_front(app));
         let mut notes = self.n.tick(crew_core::history::now_ms(), &views, on_screen.as_deref());
         let mut skipped = self.n.take_skipped();
+        if let Some(b) = &bosun {
+            notes.retain(|n| bosun_note(n, &b.id));
+            skipped.retain(|n| bosun_note(n, &b.id));
+        }
         let find = |id: &str| views.iter().find(|v| v.id.eq_ignore_ascii_case(id)).cloned();
         let here = |n: &Note| on_screen.as_deref().is_some_and(|l| l.eq_ignore_ascii_case(&n.pane));
         let (seen, blocked): (Vec<Note>, Vec<Note>) = take_blocked(&self.state, &find).into_iter().partition(|n| here(n));
@@ -985,6 +1011,30 @@ mod tests {
         assert_eq!(out[0].asked_at, Some(42));
         assert_eq!(out[0].kind.sound(), "Ping");
         assert!(n.tick(2_000, &[ask(pane("P1", "needs_input"), one_question())], None).is_empty(), "still waiting: once");
+    }
+
+    #[test]
+    fn a_bosun_left_waiting_posts_and_its_finished_turns_do_not() {
+        let d = std::env::temp_dir().join(format!("notify-bosun-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let say = |state: &str| crew_core::status::update(&d, "WB", "PB", "", 1, |p| {
+            p.state = state.into();
+            p.asked = (state == "needs_input").then(|| "Allow Claude Docs?".into());
+        });
+        say("working");
+        let look = || bosun_view(&d, "PB", "WB").unwrap();
+        let mut n = primed(&[look()]);
+        say("needs_input");
+        let out = n.tick(1_000, &[look()], None);
+        assert_eq!((out.len(), out[0].title.as_str(), out[0].body.as_str()), (1, "The Bosun · needs you", "Allow Claude Docs?"));
+        assert!(bosun_note(&out[0], "pb"));
+        say("idle");
+        n.tick(2_000, &[look()], None);
+        let done = n.tick(2_000 + SETTLE_MAX_MS, &[look()], None);
+        assert!(done.iter().all(|x| !bosun_note(x, "PB")), "{done:?}");
+        assert!(bosun_note(&finished(&pane("P1", "idle")), "PB"), "another pane's finish is said");
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

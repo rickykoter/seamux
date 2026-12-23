@@ -1682,9 +1682,10 @@ function bosunChat() {
   if (!c.log.length) {
     chatEmit(c, { kind: "history", phase: "start", session_id: c.session, turns: 1 });
     chatEmit(c, { kind: "sent", id: "h1", text: "What merged in shop yesterday?", sender: { name: "dock" } });
-    chatEmit(c, { kind: "text", message_id: "bh1", index: 0, text: "Two PRs merged in **shop**: #212 (coupon field) and #214 (pricing retries). Sources: `gh pr list --state merged`." });
+    chatEmit(c, { kind: "text", message_id: "bh1", index: 0, text: `Two PRs merged in **shop**: #212 (coupon field) and #214 (pricing retries). Sources: \`gh pr list --state merged\`, [release notes](http://localhost:8099/releases), [the preview](http://localhost:8099/coupons), [the plan](${STUB || "http://localhost:8099"}/plan/coupons-ui).` });
     chatEmit(c, { kind: "turn_end", status: "completed", reason: "history", duration_ms: 0, num_turns: 0 });
     chatEmit(c, { kind: "history", phase: "end", session_id: c.session, turns: 1 });
+    chatEmit(c, { kind: "init", session_id: c.session, model: "claude-opus-5-5", cwd: `${HOME}/code`, permission_mode: "auto", terminal_slash_commands: ["hooks"] });
   }
   return c;
 }

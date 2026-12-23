@@ -181,15 +181,18 @@ void listen<{ review: string; item: string }>("notify:review", (e) => {
 // notify_app.rs) lands on that run's card, open in the Bosun tab's reading pane.
 void listen<{ entry: string }>("notify:bosun", (e) => {
   tabs.select("bosun");
-  void bosunView.openEntry(e.payload.entry);
+  // No entry: the Bosun itself waits on the person, so its prompt takes the focus.
+  if (e.payload.entry) void bosunView.openEntry(e.payload.entry);
+  else bosunView.showPrompt();
 });
 
 // Ask the Bosun from Radar or Lookout (bosun_ask.ts) queued a question: the
 // Bosun drops down so the answer can be watched.
 window.addEventListener("seamux:bosun-asked", () => bosunView.afterAsk());
 
-// A pane's link opens its page in the Dock's side column, and only there
-// (sheet.ts linkSheet): with another view up, the Dock comes forward first.
+// A pane's link opens its page in the Dock's side column (sheet.ts
+// dockSheet), except one followed in the Bosun, which opens beside it: with
+// another view up, the Dock comes forward first.
 // The Bosun's drop-down goes away first, so what opened is in view.
 window.addEventListener("seamux:show-dock", () => {
   if (bosunView.isDown()) bosunView.setDrop(false);
