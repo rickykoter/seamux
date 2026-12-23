@@ -19,6 +19,8 @@ const FALL: std::time::Duration = std::time::Duration::from_secs(3);
 const FALLING_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 /// How long a scheduled prompt (CronCreate) lives in Claude Code.
 const CRON_MS: u64 = 7 * 24 * 3600 * 1000;
+/// The names /model takes that stand for a model, or for two.
+const MODEL_NAMES: [&str; 4] = ["opus", "sonnet", "haiku", "opusplan"];
 /// Slack on a ScheduleWakeup's delay.
 const WAKEUP_SLACK_MS: u64 = 60_000;
 
@@ -54,6 +56,9 @@ pub(super) struct Nap {
     /// and a pick it has not acknowledged.
     pub model: Option<String>,
     pub model_applied: Option<String>,
+    /// The name it was picked by, until the next applied model: "opusplan"
+    /// applies as one of its two models, and only the name brings back both.
+    pub model_name: Option<String>,
     pub model_asked: Option<(String, String)>,
     /// An effort picked in this chat.
     pub effort: Option<String>,
@@ -155,6 +160,11 @@ impl Nap {
                 if matches!(text.split_whitespace().next(), Some("/clear" | "/new" | "/reset")) {
                     self.kept = false;
                 }
+                // Only a name Claude Code knows: a typo changes nothing there.
+                let mut words = text.split_whitespace();
+                if words.next() == Some("/model") {
+                    self.model_name = words.next().filter(|m| MODEL_NAMES.contains(&m.trim_end_matches("[1m]"))).map(str::to_string);
+                }
             }
             Body::TurnEnd { .. } => {
                 self.turn_open = false;
@@ -184,7 +194,9 @@ impl Nap {
     /// before its /model runs, and names the model before it.
     pub fn applied_model(&mut self, line: &str) {
         let Some(m) = serde_json::from_str::<Value>(line).ok().and_then(|v| v.pointer("/response/response/applied/model")?.as_str().map(str::to_string)).filter(|m| !m.is_empty()) else { return };
-        if self.model_applied.as_ref().is_some_and(|was| *was != m) {
+        if let Some(name) = self.model_name.take() {
+            self.model = Some(name);
+        } else if self.model_applied.as_ref().is_some_and(|was| *was != m) {
             self.model = Some(m.clone());
         }
         self.model_applied = Some(m);
@@ -195,6 +207,7 @@ impl Nap {
         if self.model_asked.as_ref().is_some_and(|(r, _)| r == id) {
             let (_, m) = self.model_asked.take().unwrap();
             if ok {
+                self.model_name = Some(m.clone());
                 self.model = Some(m);
             }
         }
@@ -590,6 +603,17 @@ mod tests {
         n.applied_model(&applied("claude-sonnet-5-6"));
         n.note(&Body::Effort { level: "low".into() });
         assert_eq!((n.model.as_deref(), n.effort.as_deref()), (Some("claude-sonnet-5-6"), Some("low")));
+        // A name typed is kept as typed, when what it applies is no news.
+        let typed = |t: &str| Body::Sent { id: "m".into(), text: t.into(), sender: None, images: vec![], steer: false };
+        n.note(&typed("/model opusplan"));
+        n.applied_model(&applied("claude-sonnet-5-6"));
+        assert_eq!(n.model.as_deref(), Some("opusplan"));
+        n.note(&typed("/model sonet"));
+        n.applied_model(&applied("claude-sonnet-5-6"));
+        assert_eq!(n.model.as_deref(), Some("opusplan"), "a typo changes nothing");
+        n.note(&typed("/model claude-sonnet-5-6"));
+        n.applied_model(&applied("claude-haiku-5-5"));
+        n.applied_model(&applied("claude-sonnet-5-6"));
         n.applied_model("{}");
         assert_eq!(n.model.as_deref(), Some("claude-sonnet-5-6"), "an answer without one changes nothing");
         // With a level on the command line, the first event is a change.
