@@ -513,6 +513,15 @@ pub fn hub_dir(slug: &str) -> std::path::PathBuf {
     std::path::Path::new(&crate::Paths::from_env().crew_home).join("voyages").join(slug)
 }
 
+/// The folder the sync guard reads: <crew home>/voyages/.session-<pid>,
+/// whose sync.json lists the one sync under way. One for every voyage, since
+/// an app runs one sync at a time, and one per process, since two apps (a
+/// dev build beside the installed one) do not share that lock. The leading
+/// dot keeps it apart from any slug.
+pub fn session_dir() -> std::path::PathBuf {
+    hub_dir(&format!(".session-{}", std::process::id()))
+}
+
 /// The voyage's hub page in the index, with its latest time: the Artifact
 /// row whose file is this voyage's index.html. The newest wins, so a
 /// republish that made a new page moves the voyage to it.
@@ -1086,7 +1095,8 @@ pub fn replied(slug: &str, tid: &str, text: &str) -> Res<()> {
 /// ArtifactComments read on `url` (and loading that tool). Mode "reply":
 /// only ArtifactComments reply on `url`, to `thread`, with `text` exactly as
 /// the person wrote it. Mode "publish": the living page in `dir`, alone.
-/// Mode "sync": the writes `dir`/sync.json lists, and the summary.
+/// Mode "sync": the writes `dir`/sync.json lists, to the page it names; the
+/// run's own `url` is not read, since one session syncs every voyage.
 pub fn guard(call: &Value, mode: &str, url: &str, thread: &str, text: &str, dir: &str) -> std::result::Result<(), String> {
     let tool = call["tool_name"].as_str().unwrap_or("");
     let inp = &call["tool_input"];
@@ -1094,7 +1104,7 @@ pub fn guard(call: &Value, mode: &str, url: &str, thread: &str, text: &str, dir:
         return guard_publish(tool, inp, url, dir);
     }
     if mode == "sync" {
-        return guard_sync(tool, inp, url, dir);
+        return guard_sync(tool, inp, dir);
     }
     if tool == "ToolSearch" {
         return if inp["query"].as_str().map(str::trim) == Some("select:ArtifactComments") {
@@ -1207,28 +1217,26 @@ fn listed(sync: &Value) -> Vec<(String, String, String, String)> {
         .collect()
 }
 
-/// The most characters Claude's summary may hold.
+/// The most characters of Claude's summary the page keeps.
 pub const SUMMARY_MAX: usize = 600;
 
 /// A sync run (mode "sync") may load the ArtifactData tool, read the listed
-/// files and the page's own documents, and write to the voyage's page only
-/// what `dir`/sync.json lists: each entry's op, collection and doc_id, a set
-/// or update from exactly the file the app wrote, a delete by name. The one
-/// free write is the summary, an update of meta/page with only a summary of
-/// up to SUMMARY_MAX characters, when sync.json says Claude writes it.
+/// files and the page's own documents, and write only what `dir`/sync.json
+/// lists, to the page it names: each entry's op, collection and doc_id, a
+/// set or update from exactly the file the app wrote, a delete by name.
+/// Nothing goes as data. With no sync.json, between syncs, every call is
+/// refused.
 /// ArtifactData's actions are the ops themselves (get, list, query, set,
 /// update, delete, batch); the Artifact tool itself is refused.
-fn guard_sync(tool: &str, inp: &Value, url: &str, dir: &str) -> std::result::Result<(), String> {
-    if dir.is_empty() || !url.starts_with("https://claude.ai/") {
-        return Err("no voyage page to sync".into());
+fn guard_sync(tool: &str, inp: &Value, dir: &str) -> std::result::Result<(), String> {
+    if dir.is_empty() {
+        return Err("no sync folder".into());
     }
     let sync: Value = std::fs::read_to_string(std::path::Path::new(dir).join("sync.json"))
         .ok()
         .and_then(|t| serde_json::from_str(&t).ok())
         .ok_or("no sync file")?;
-    if sync["url"].as_str() != Some(url) {
-        return Err("the sync file is for another page".into());
-    }
+    let url = sync["url"].as_str().filter(|u| u.starts_with("https://claude.ai/")).ok_or("no voyage page to sync")?;
     let writes = listed(&sync);
     match tool {
         "ToolSearch" if inp["query"].as_str().map(str::trim) == Some("select:ArtifactData") => Ok(()),
@@ -1260,7 +1268,6 @@ fn guard_sync(tool: &str, inp: &Value, url: &str, dir: &str) -> std::result::Res
                     }
                 }
                 "set" | "update" | "delete" | "batch" => {
-                    let summary = sync["summary"] == Value::Bool(true);
                     let batch = action == "batch";
                     // A batch carries its documents in its writes, a single
                     // write in its own fields: nothing on the other side.
@@ -1278,7 +1285,7 @@ fn guard_sync(tool: &str, inp: &Value, url: &str, dir: &str) -> std::result::Res
                         return Err("a batch needs its writes".into());
                     }
                     for e in entries {
-                        sync_entry(e, &writes, summary, batch)?;
+                        sync_entry(e, &writes, batch)?;
                     }
                     Ok(())
                 }
@@ -1291,22 +1298,13 @@ fn guard_sync(tool: &str, inp: &Value, url: &str, dir: &str) -> std::result::Res
 
 /// One write of a sync, against what the app listed. In a batch the op is
 /// the entry's `op`; a single write's op is its action.
-fn sync_entry(e: &Value, writes: &[(String, String, String, String)], summary: bool, batch: bool) -> std::result::Result<(), String> {
+fn sync_entry(e: &Value, writes: &[(String, String, String, String)], batch: bool) -> std::result::Result<(), String> {
     let s = |k: &str| e[k].as_str().unwrap_or("");
     let op = if batch { s("op") } else { s("action") };
     let (c, id) = (s("collection"), s("doc_id"));
     let keys: &[&str] = if batch { &["op", "collection", "doc_id", "data", "file_path", "if_version"] } else { &["action", "url", "collection", "doc_id", "data", "file_path", "if_version"] };
     if let Some(k) = e.as_object().and_then(|o| o.keys().find(|k| !keys.contains(&k.as_str()))) {
         return Err(format!("this run does not use {k}"));
-    }
-    // The summary: meta/page's summary field alone, as text, short.
-    if summary && op == "update" && c == "meta" && id == "page" && e["file_path"].is_null() {
-        let fields = e["data"].as_object().ok_or("the summary goes as data")?;
-        return match (fields.len(), fields.get("summary").and_then(Value::as_str)) {
-            (1, Some(t)) if t.chars().count() <= SUMMARY_MAX => Ok(()),
-            (1, Some(_)) => Err(format!("the summary is at most {SUMMARY_MAX} characters")),
-            _ => Err("only the summary is Claude's to write".into()),
-        };
     }
     if !e["data"].is_null() {
         return Err("rows go from the files the app wrote, never as data".into());

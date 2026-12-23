@@ -179,6 +179,16 @@ Either way it runs in auto mode on the latest Sonnet. `model` in `bosun.json`
 picks another: an alias (`"opus"`, `"haiku"`) or a full model id. A model
 picked in the chat's own menu lasts until the Bosun's Claude next restarts.
 
+A link followed in the Bosun opens in a side column beside it, in the tab and
+in the ⌘B drop-down; the column's Dock button moves the page to the Dock.
+
+When the Bosun waits on you, the app posts a banner, and a click opens its
+tab. In a chat, a permission or question card in a turn nobody started (a
+report, a loop, a queued ask) is declined after 10 minutes, so it can't hold
+up what is queued behind it; the Bosun is told to say what it could not check.
+A card in a turn you started or steered waits for you. A terminal Bosun only
+gets the banner.
+
 Each morning after `resetHour` the Bosun starts a fresh conversation. In a
 terminal it types `/clear`. A chat has no `/clear`, so the Bosun restarts its
 Claude on a new session instead.

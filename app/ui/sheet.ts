@@ -11,7 +11,7 @@ import { splitter } from "./splitter";
 import { familyOf, memberState, type FamilyBrief } from "./family";
 import { pointNub } from "./menunub";
 import { face, GROUPS, groupOf, jump, ordered, round, WAKE, type GroupId } from "./sheetgroups";
-import { drawBpmn, xmlOf } from "./bpmnview";
+import { fileBody, pageBody, webBody, webLabel, type IntentServer } from "./page_body";
 import { GLYPH, glyphSvg, UNGATED, vendorOf, vendorTip, type Vendor } from "./glyphs";
 import { placeFor } from "./linkroute";
 
@@ -26,8 +26,6 @@ import { awayLabel, openElsewhere, openFramed, type Away } from "./panelinks";
 import { chatFlow } from "./chat_rail";
 import { promptRenameWorkspace } from "./renamews";
 
-type IntentServer = { origin: string | null; up: boolean; reason: string | null };
-
 /** An intent-server page: a plan, a review, an ask, a sub-agent's transcript or a run. */
 export type Page = {
   /** /plan/<slug>, /review/<id>, /ask/<id>, /agent/<session>/<id> or /run/<session>/<id>. */
@@ -38,17 +36,6 @@ export type Page = {
   /** A worktree directory, when the workspace is not known (a Wake row): the pane working in it. */
   dir?: string;
 };
-
-/** A frame shows once its page has loaded (or is slow to): until then the
- *  column's own ground does. In dark, WebKit paints a frame white before the
- *  first paint of a page that declares no color-scheme. A color-scheme on the
- *  frame would stop that, but the page would then read as light. */
-function fadeIn(f: HTMLIFrameElement): void {
-  const show = () => f.classList.remove("coming");
-  f.classList.add("coming");
-  f.addEventListener("load", show, { once: true });
-  window.setTimeout(show, 2000);
-}
 
 /** A file the sheet shows itself: an image, a sandboxed HTML page or a PDF. */
 export type Shown = { kind: "image" | "video" | "html" | "pdf" | "bpmn"; title: string; data: string };
@@ -1508,29 +1495,7 @@ export class Sheet {
     window.addEventListener("blur", () => this.closeGroupMenu());
     this.tabsEl.addEventListener("scroll", () => this.closeGroupMenu(), { passive: true });
     this.tabsEl.addEventListener("keydown", (e) => this.stripKey(e));
-    // A page framed here asks for its GitHub links to open (lookout's
-    // review page: the webview opens no windows). Only from a frame of this
-    // sheet, at the intent server's origin, and only a github.com link.
-    window.addEventListener("message", (e) => {
-      const d = e.data as { lookout?: unknown; url?: unknown } | null;
-      if (!d || typeof d !== "object" || d.lookout !== "open" || typeof d.url !== "string") return;
-      if (!/^https:\/\/github\.com\//.test(d.url)) return;
-      const f = [...this.stack.querySelectorAll("iframe")].find((x) => x.contentWindow === e.source);
-      if (!f || e.origin !== new URL(f.src, location.href).origin) return;
-      void invoke("open_url", { url: d.url }).catch((err) => (this.say.textContent = String(err)));
-    });
-    // Any seamux page framed here hands over its other links (deep-plan's
-    // plan page: its trace and proof): a frame of this sheet, and
-    // openFramed takes it only from the intent server's origin.
-    window.addEventListener("message", (e) => {
-      const d = e.data as { seamux?: unknown } | null;
-      if (!d || typeof d !== "object" || d.seamux !== "open") return;
-      const f = [...this.stack.querySelectorAll("iframe")].find((x) => x.contentWindow === e.source);
-      // A seamux page's frame only: a web tab is framed from the intent
-      // origin too (/plan-evidence/), and its scripts are not the plan's.
-      if (!f || !/^\/(plan|review|ask|agent|run|runs)\//.test(new URL(f.src, location.href).pathname)) return;
-      void openFramed(d, e.origin);
-    });
+    framedLinks(this.stack, (m) => (this.say.textContent = m));
     this.noteEl.className = "sheet-tabs-note";
     this.noteEl.setAttribute("role", "status");
     const strip = document.createElement("div");
@@ -1869,15 +1834,7 @@ export class Sheet {
     const key = `web:${url}`;
     this.drop(key);
     // A caller's title (a chat visual's), else the page's host and path.
-    let label = title || url;
-    if (!title) {
-      try {
-        const u = new URL(url);
-        label = u.host + (u.pathname === "/" ? "" : u.pathname);
-      } catch {
-        /* shown as written */
-      }
-    }
+    const label = title || webLabel(url);
     this.addTab({ key, kind: "web", label, state: "", waiting: false, now: false, el: null, web: url, sandbox, away: { kind: "web", url } });
     this.select(key, true);
   }
@@ -2659,117 +2616,11 @@ export class Sheet {
       box.append(t.own);
       return;
     }
-    if (t.web) {
-      const url = t.web;
-      const bar = document.createElement("div");
-      bar.className = "sheet-webbar";
-      const where = document.createElement("span");
-      where.className = "sheet-weburl";
-      where.textContent = url;
-      where.title = url;
-      const reload = document.createElement("button");
-      reload.type = "button";
-      reload.className = "sheet-btn";
-      reload.textContent = "Reload";
-      const out = document.createElement("button");
-      out.type = "button";
-      out.className = "sheet-btn";
-      out.textContent = "Open in browser";
-      out.addEventListener("click", () => void invoke("open_url", { url }).catch(() => {}));
-      bar.append(where, reload, out);
-      const frame = document.createElement("iframe");
-      frame.title = t.label;
-      // A dev server's page runs its scripts and forms in its own origin, but
-      // never navigates the app's window or reaches past its frame.
-      // An opener's own sandbox (a chat visual's) is kept as it set it.
-      frame.setAttribute("sandbox", t.sandbox ?? "allow-scripts allow-forms allow-same-origin allow-popups allow-modals allow-downloads");
-      frame.setAttribute("referrerpolicy", "no-referrer");
-      frame.src = url;
-      reload.addEventListener("click", () => (frame.src = url));
-      box.classList.add("web");
-      box.append(bar, frame);
-      return;
-    }
-    const s = t.shown;
-    if (s) {
-      if (s.kind === "image") {
-        const img = document.createElement("img");
-        img.className = "sheet-img";
-        img.alt = s.title;
-        img.src = s.data;
-        const ib = document.createElement("div");
-        ib.className = "sheet-imgbox";
-        ib.append(img);
-        box.append(ib);
-      } else if (s.kind === "video") {
-        const v = document.createElement("video");
-        v.className = "sheet-img";
-        v.controls = true;
-        v.preload = "metadata";
-        v.src = s.data;
-        const ib = document.createElement("div");
-        ib.className = "sheet-imgbox";
-        ib.append(v);
-        box.append(ib);
-      } else if (s.kind === "bpmn") {
-        const bb = document.createElement("div");
-        bb.className = "sheet-bpmn";
-        box.append(bb);
-        drawBpmn(bb, xmlOf(s.data)).catch((e) => {
-          const n = document.createElement("p");
-          n.className = "note";
-          n.textContent = `${s.title} is not a diagram bpmn-js can draw (${e instanceof Error ? e.message : String(e)}).`;
-          bb.replaceChildren(n);
-        });
-      } else {
-        const frame = document.createElement("iframe");
-        frame.title = s.title;
-        if (s.kind === "html") {
-          // No scripts, no forms, no top navigation: a page to look at.
-          frame.setAttribute("sandbox", "");
-          const bin = atob(s.data.slice(s.data.indexOf(",") + 1));
-          frame.srcdoc = new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0)));
-        } else frame.src = s.data;
-        fadeIn(frame);
-        box.append(frame);
-      }
-      return;
-    }
-    // Asked each time a page is framed: the server can come back on a new port.
-    const down = (why: string, text?: string) => {
-      const n = document.createElement("p");
-      n.className = "note";
-      n.textContent = text ?? `The intent server is down (${why}), so this page can't be shown here. `;
-      const retry = document.createElement("button");
-      retry.type = "button";
-      retry.className = "sheet-btn";
-      retry.textContent = "Retry";
-      // Selecting a page that failed builds it again (see select).
-      retry.addEventListener("click", () => this.select(t.key, true));
-      n.append(retry);
-      box.replaceChildren(n);
-      box.dataset.failed = "1";
-    };
-    invoke<IntentServer>("intent_server").then(async (server) => {
-      if (!server.up || !server.origin) return down(server.reason ?? "no answer");
-      // The page's own address, query and all (a lookout ?t=); the tab is its bare path.
-      let src = server.origin + (t.want?.path ?? t.page?.path ?? t.key);
-      // A plan's scenarios page asks for its key, which only the app reads
-      // (shell.rs scenarios_key): the intent server never hands it out.
-      const scn = /^\/scenarios\/([a-z0-9][a-z0-9._-]*)$/.exec(t.key);
-      if (scn) {
-        try {
-          src += "?k=" + encodeURIComponent(await invoke<string>("scenarios_key", { slug: scn[1] }));
-        } catch (e) {
-          return down(String(e), `This plan's scenarios page can't be opened: ${String(e)}. `);
-        }
-      }
-      const f = document.createElement("iframe");
-      f.src = src;
-      f.title = t.label;
-      fadeIn(f);
-      box.append(f);
-    }, (e) => down(String(e)));
+    if (t.web) return webBody(box, t.web, t.label, t.sandbox);
+    if (t.shown) return fileBody(box, t.shown);
+    // The page's own address, query and all (a lookout ?t=); the tab is its
+    // bare path. Selecting a page that failed builds it again (see select).
+    pageBody(box, t.want?.path ?? t.page?.path ?? t.key, t.key, t.label, () => this.select(t.key, true));
   }
 
   /** The icon says where the shown tab goes elsewhere. With the page side
@@ -2823,7 +2674,7 @@ function needsYou(n = 1): HTMLElement {
 
 /** Where a page tab goes elsewhere: the page, beside its workspace. A plan's
  *  scenarios page goes nowhere else, since only this app holds its key. */
-function pageAway(p: { path: string; workspace?: string } | null): Away | null {
+export function pageAway(p: { path: string; workspace?: string } | null): Away | null {
   if (!p || p.path.startsWith("/scenarios/")) return null;
   return { kind: "page", path: p.path, workspace: p.workspace };
 }
@@ -2835,7 +2686,7 @@ function planTab<T extends { kind: string; key: string }>(tabs: T[]): T | undefi
 }
 
 /** A page path without its query or fragment: the tab it is. */
-function bareOf(path: string): string {
+export function bareOf(path: string): string {
   return path.split("#")[0].split("?")[0];
 }
 
@@ -2857,6 +2708,34 @@ export async function openInVSCode(dir: string, say: (m: string) => void): Promi
   }
 }
 
+/** The links framed pages hand over, for the frames in `stack`: the Dock's
+ *  side column's, and the Bosun's (bosun_side.ts). */
+export function framedLinks(stack: HTMLElement, say: (m: string) => void): void {
+  // A page framed here asks for its GitHub links to open (lookout's
+  // review page: the webview opens no windows). Only from a frame of this
+  // column, at the intent server's origin, and only a github.com link.
+  window.addEventListener("message", (e) => {
+    const d = e.data as { lookout?: unknown; url?: unknown } | null;
+    if (!d || typeof d !== "object" || d.lookout !== "open" || typeof d.url !== "string") return;
+    if (!/^https:\/\/github\.com\//.test(d.url)) return;
+    const f = [...stack.querySelectorAll("iframe")].find((x) => x.contentWindow === e.source);
+    if (!f || e.origin !== new URL(f.src, location.href).origin) return;
+    void invoke("open_url", { url: d.url }).catch((err) => say(String(err)));
+  });
+  // Any seamux page framed here hands over its other links (deep-plan's
+  // plan page: its trace and proof): a frame of this column, and
+  // openFramed takes it only from the intent server's origin.
+  window.addEventListener("message", (e) => {
+    const d = e.data as { seamux?: unknown } | null;
+    if (!d || typeof d !== "object" || d.seamux !== "open") return;
+    const f = [...stack.querySelectorAll("iframe")].find((x) => x.contentWindow === e.source);
+    // A seamux page's frame only: a web tab is framed from the intent
+    // origin too (/plan-evidence/), and its scripts are not the plan's.
+    if (!f || !/^\/(plan|review|ask|agent|run|runs)\//.test(new URL(f.src, location.href).pathname)) return;
+    void openFramed(d, e.origin);
+  });
+}
+
 /** The Dock's own sheet, its side column, once the Dock has made it. */
 let docked: Sheet | null = null;
 
@@ -2865,9 +2744,21 @@ export function setDockSheet(s: Sheet): void {
   docked = s;
 }
 
-/** Say a failed open in the Dock's side column (Sheet.notice). */
+/** What a link opens in: the Dock's side column, or the Bosun's. */
+export type PageHost = Pick<Sheet, "show" | "openWeb" | "open" | "notice">;
+
+/** The Bosun's own side column while the Bosun shows (bosun.ts), else null:
+ *  a link followed there opens beside it, and the Dock stays where it is. */
+let aside: (() => PageHost | null) | null = null;
+export function setAside(f: () => PageHost | null): void {
+  aside = f;
+}
+
+/** Say a failed open where links open now (Sheet.notice). */
 export function noticeInDock(text: string): void {
-  docked?.notice(text);
+  const a = aside?.();
+  if (a) a.notice(text);
+  else docked?.notice(text);
 }
 
 /** The workspace a link belongs to, without moving the Dock. */
@@ -2875,11 +2766,18 @@ export function peekPlace(target: { page?: string; file?: string }): string | un
   return docked?.placeOfLink(target);
 }
 
-/** Where a link opens a page: the Dock's side column, in the workspace the
+/** Where a link opens a page: beside the Bosun while it shows, else the
+ *  Dock's side column (dockSheet). */
+export function linkSheet(place: { workspace?: string; dir?: string }, target: { page?: string; file?: string } = {}): { sheet: PageHost; place: { workspace?: string; dir?: string } } | null {
+  const a = aside?.();
+  return a ? { sheet: a, place } : dockSheet(place, target);
+}
+
+/** The Dock's side column, in the workspace the
  *  link belongs to (linkroute.ts placeFor), else the one it came from, else
  *  the one the Dock shows. The Dock comes forward first (main.ts), and the
- *  Bosun's drop-down goes away: a page never opens anywhere else. */
-export function linkSheet(place: { workspace?: string; dir?: string }, target: { page?: string; file?: string } = {}): { sheet: Sheet; place: { workspace?: string; dir?: string } } | null {
+ *  Bosun's drop-down goes away. */
+export function dockSheet(place: { workspace?: string; dir?: string }, target: { page?: string; file?: string } = {}): { sheet: Sheet; place: { workspace?: string; dir?: string } } | null {
   if (!docked) return null;
   // The Dock comes forward, and the Bosun's drop-down goes away (main.ts),
   // before the link opens: what opens is then in view and keeps the focus.

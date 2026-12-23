@@ -114,7 +114,12 @@ fn settings_with(cfg: &Config, dir: &Path, seamux: &str, certs: Option<String>) 
     let mut s = json!({
         "permissions": {
             "deny": deny,
-            "allow": [format!("Edit({})", rule_path(dir)), format!("Read({})", rule_path(dir))],
+            // Claude Docs' reading tools, for a report that ends up in a doc:
+            // its writes still ask (or go by auto mode).
+            "allow": [
+                format!("Edit({})", rule_path(dir)), format!("Read({})", rule_path(dir)),
+                "mcp__claude_ai_Claude_Docs__guide", "mcp__claude_ai_Claude_Docs__read", "mcp__claude_ai_Claude_Docs__query",
+            ],
             // A working directory too: shell input redirection reads only from
             // those, so `bosun answer <id> < <dir>/drafts/<id>.md` works.
             "additionalDirectories": [own.clone()],

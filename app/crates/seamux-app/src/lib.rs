@@ -27,4 +27,6 @@ pub mod views;
 pub mod voyage_comments;
 // The voyage's living page: its database documents and what moved (plan voyage-living-page).
 pub mod voyage_live;
+// The one claude session that writes every living page (plan voyage-sync-session).
+pub mod voyage_session;
 pub mod wall;

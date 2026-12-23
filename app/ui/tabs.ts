@@ -149,6 +149,17 @@ export class Tabs {
     this.onSelect(id);
   }
 
+  /** Put a dot on a tab, saying in words what waits there; "" takes it off. */
+  mark(id: string, why: string): void {
+    const b = this.buttons.get(id);
+    const label = TABS.find((t) => t.id === id)?.label;
+    if (!b || !label) return;
+    b.classList.toggle("asks", !!why);
+    b.title = why ? `${label}: ${why}` : "";
+    if (why) b.setAttribute("aria-label", `${label}, ${why}`);
+    else b.removeAttribute("aria-label");
+  }
+
   /** Command-1 to Command-5 pick the views. */
   selectIndex(i: number): void {
     const tab = TABS[i];

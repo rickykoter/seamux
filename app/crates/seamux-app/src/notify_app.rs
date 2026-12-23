@@ -78,6 +78,9 @@ pub enum NoteKind {
     /// the writer's revisions wait to be answered, from a note file
     /// `seamux notify --kind scenarios` writes (deep-plan lib/scenarios.mjs).
     Scenarios,
+    /// The sync session waits for the person's OK to write a voyage's living
+    /// page (voyage_session), once each time the app runs.
+    Voyage,
 }
 
 impl NoteKind {
@@ -98,6 +101,7 @@ impl NoteKind {
             NoteKind::Ship => "ship",
             NoteKind::Chat => "chat",
             NoteKind::Scenarios => "scenarios",
+            NoteKind::Voyage => "voyage",
         }
     }
 
@@ -117,6 +121,7 @@ impl NoteKind {
             NoteKind::Ship => "Morse",
             NoteKind::Chat => "Bottle",
             NoteKind::Scenarios => "Frog",
+            NoteKind::Voyage => "Ping",
         }
     }
 }
@@ -166,6 +171,9 @@ pub struct Note {
     /// A Bosun banner's target: the answer-log entry (a report run) a click
     /// opens in the Bosun tab. Empty otherwise.
     pub entry: String,
+    /// A voyage banner's target: the voyage a click opens in the Voyages
+    /// tab, at its Approve card. Empty otherwise.
+    pub voyage: String,
 }
 
 fn clip(s: &str, n: usize) -> String {
@@ -208,7 +216,7 @@ fn options_of(p: &PaneView) -> (Vec<String>, Option<u64>) {
 }
 
 fn note(kind: NoteKind, p: &PaneView, title: String, body: String) -> Note {
-    Note { kind, title, body, pane: p.id.clone(), ws: p.ws.clone(), options: Vec::new(), asked_at: None, review: String::new(), item: String::new(), entry: String::new() }
+    Note { kind, title, body, pane: p.id.clone(), ws: p.ws.clone(), options: Vec::new(), asked_at: None, review: String::new(), item: String::new(), entry: String::new(), voyage: String::new() }
 }
 
 pub fn waiting(p: &PaneView) -> Note {
@@ -328,6 +336,7 @@ pub fn merge(notes: Vec<Note>) -> Vec<Note> {
                 NoteKind::Ship => format!("{count} PR watches need you"),
                 NoteKind::Chat => format!("{count} chats ended"),
                 NoteKind::Scenarios => format!("{count} plans' scenarios need you"),
+                NoteKind::Voyage => format!("{count} pages wait for your OK"),
             };
             // Each one's label is the part of its title before " · ".
             let mut names: Vec<&str> = Vec::new();
@@ -652,7 +661,7 @@ pub fn post_knock(app: &AppHandle, knock: u64, name: &str, writes: bool) {
     let title = format!("{} wants to join your shared pane", clip(name, 40));
     let body = format!("They asked to {level}. The name is what they typed: only allow someone you expect.");
     let n = Note { kind: NoteKind::Waiting, title: title.clone(), body: body.clone(), pane: String::new(), ws: String::new(), options: Vec::new(),
-                   asked_at: None, review: String::new(), item: String::new(), entry: String::new() };
+                   asked_at: None, review: String::new(), item: String::new(), entry: String::new(), voyage: String::new() };
     crew_core::notifications::record(entry(&n, true));
     {
         let mut k = knocks().lock().unwrap_or_else(|p| p.into_inner());
@@ -671,12 +680,21 @@ pub fn post_knock(app: &AppHandle, knock: u64, name: &str, writes: bool) {
 /// Bring the app forward on the note's pane, or on its review in the Lookout tab.
 fn jump(app: &AppHandle, n: &Note) {
     crate::shell::summon(app);
+    if !n.voyage.is_empty() {
+        let _ = app.emit("notify:voyage", serde_json::json!({"slug": n.voyage}));
+        return;
+    }
     if !n.entry.is_empty() {
         let _ = app.emit("notify:bosun", serde_json::json!({"entry": n.entry}));
         return;
     }
     if !n.review.is_empty() {
         let _ = app.emit("notify:review", serde_json::json!({"review": n.review, "item": n.item}));
+        return;
+    }
+    // The Bosun's pane is on no Dock row: its own tab shows it.
+    if !n.pane.is_empty() && TmuxBackend::default().kind_of_pane(&n.pane) == crew_core::bosun::KIND {
+        let _ = app.emit("notify:bosun", serde_json::json!({"entry": ""}));
         return;
     }
     let _ = app.emit("notify:jump", serde_json::json!({"ws": n.ws, "pane": n.pane}));
@@ -736,7 +754,7 @@ pub fn notify_review_looking(review: Option<String>) {
 /// screen with the app in front.
 pub fn review_note(kind: NoteKind, title: String, body: String, review: &str, item: &str) -> Note {
     Note { kind, title, body, pane: String::new(), ws: String::new(), options: Vec::new(), asked_at: None,
-           review: review.into(), item: item.into(), entry: String::new() }
+           review: review.into(), item: item.into(), entry: String::new(), voyage: String::new() }
 }
 /// A banner the app raises itself, not about a pane (land_watch.rs): logged
 /// and posted, its click going to its workspace.
@@ -745,10 +763,19 @@ pub fn post_note(app: &AppHandle, n: &Note) {
     post(app, n);
 }
 
+/// The banner for a sync that waits for the person's OK: its click opens the
+/// voyage at the card.
+pub fn voyage_note(slug: &str, title: &str) -> Note {
+    Note { kind: NoteKind::Voyage, title: format!("{} · its page waits for your OK", clip(title, 60)),
+           body: "Claude asks before it writes to claude.ai. One OK lasts until the app restarts.".into(),
+           pane: String::new(), ws: String::new(), options: Vec::new(), asked_at: None,
+           review: String::new(), item: String::new(), entry: String::new(), voyage: slug.into() }
+}
+
 /// A landing's banner for workspace `ws`.
 pub fn landing_note(ws: &str, title: String, body: String) -> Note {
     Note { kind: NoteKind::Landing, title, body, pane: String::new(), ws: ws.into(), options: Vec::new(), asked_at: None,
-           review: String::new(), item: String::new(), entry: String::new() }
+           review: String::new(), item: String::new(), entry: String::new(), voyage: String::new() }
 }
 
 pub fn post_review(app: &AppHandle, n: &Note) {
@@ -839,6 +866,19 @@ pub fn setup(app: &AppHandle) {
     });
 }
 
+/// The Bosun's pane as the notifier looks at it, from its pane file in `dir`.
+pub fn bosun_view(dir: &Path, pane: &str, ws: &str) -> Option<PaneView> {
+    let s = crew_core::status::read(dir, pane)?;
+    Some(PaneView { id: pane.into(), ws: ws.into(), title: "The Bosun".into(), dot: String::new(), state: s.state, question: s.question, asked: s.asked, review: false })
+}
+
+/// Whether to say `n`, when it may be about the Bosun's pane `bosun`: not
+/// that a turn of its ended, since reports and loops end turns all day and
+/// a report that needs the person has a banner of its own.
+pub fn bosun_note(n: &Note, bosun: &str) -> bool {
+    n.kind != NoteKind::Finished || !n.pane.eq_ignore_ascii_case(bosun)
+}
+
 /// The notifier between passes: what it saw, and each workspace's dot.
 pub struct Banners {
     n: Notifier,
@@ -871,7 +911,7 @@ impl Banners {
                 (w.id.to_ascii_uppercase(), (w.title, d))
             })
             .collect();
-        let views: Vec<PaneView> = panes
+        let mut views: Vec<PaneView> = panes
             .into_iter()
             .filter_map(|p| {
                 let s = crew_core::status::read(&self.state, &p.id)?;
@@ -879,9 +919,17 @@ impl Banners {
                 Some(PaneView { id: p.id, ws: p.workspace, title, dot, state: s.state, question: s.question, asked: s.asked, review: s.review })
             })
             .collect();
+        // The Bosun is in no list of rows, so it is looked at by its kind: a
+        // prompt left waiting there holds up every report queued behind it.
+        let bosun = self.t.kind_row(crew_core::bosun::KIND).ok().flatten().and_then(|r| bosun_view(&self.state, &r.live?, &r.ws));
+        views.extend(bosun.clone());
         let on_screen = looking().lock().unwrap_or_else(|p| p.into_inner()).clone().filter(|_| crate::shell::in_front(app));
         let mut notes = self.n.tick(crew_core::history::now_ms(), &views, on_screen.as_deref());
         let mut skipped = self.n.take_skipped();
+        if let Some(b) = &bosun {
+            notes.retain(|n| bosun_note(n, &b.id));
+            skipped.retain(|n| bosun_note(n, &b.id));
+        }
         let find = |id: &str| views.iter().find(|v| v.id.eq_ignore_ascii_case(id)).cloned();
         let here = |n: &Note| on_screen.as_deref().is_some_and(|l| l.eq_ignore_ascii_case(&n.pane));
         let (seen, blocked): (Vec<Note>, Vec<Note>) = take_blocked(&self.state, &find).into_iter().partition(|n| here(n));
@@ -985,6 +1033,30 @@ mod tests {
         assert_eq!(out[0].asked_at, Some(42));
         assert_eq!(out[0].kind.sound(), "Ping");
         assert!(n.tick(2_000, &[ask(pane("P1", "needs_input"), one_question())], None).is_empty(), "still waiting: once");
+    }
+
+    #[test]
+    fn a_bosun_left_waiting_posts_and_its_finished_turns_do_not() {
+        let d = std::env::temp_dir().join(format!("notify-bosun-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let say = |state: &str| crew_core::status::update(&d, "WB", "PB", "", 1, |p| {
+            p.state = state.into();
+            p.asked = (state == "needs_input").then(|| "Allow Claude Docs?".into());
+        });
+        say("working");
+        let look = || bosun_view(&d, "PB", "WB").unwrap();
+        let mut n = primed(&[look()]);
+        say("needs_input");
+        let out = n.tick(1_000, &[look()], None);
+        assert_eq!((out.len(), out[0].title.as_str(), out[0].body.as_str()), (1, "The Bosun · needs you", "Allow Claude Docs?"));
+        assert!(bosun_note(&out[0], "pb"));
+        say("idle");
+        n.tick(2_000, &[look()], None);
+        let done = n.tick(2_000 + SETTLE_MAX_MS, &[look()], None);
+        assert!(done.iter().all(|x| !bosun_note(x, "PB")), "{done:?}");
+        assert!(bosun_note(&finished(&pane("P1", "idle")), "PB"), "another pane's finish is said");
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
@@ -1185,6 +1257,14 @@ mod tests {
         let b = sent_note(&serde_json::json!({"kind": "ship", "title": "bosun-ux · watch found a red signal after the landing", "body": "x"}), &none).unwrap();
         let m = merge(vec![a, b]);
         assert_eq!((m[0].title.as_str(), m[0].body.as_str()), ("2 PR watches need you", "ship-watch, bosun-ux"));
+    }
+
+    #[test]
+    fn a_voyage_note_opens_its_voyage() {
+        let n = voyage_note("chat-search", "Chat search");
+        assert_eq!((n.kind.key(), n.voyage.as_str(), n.pane.as_str()), ("voyage", "chat-search", ""));
+        assert_eq!(n.title, "Chat search · its page waits for your OK");
+        assert!(n.options.is_empty(), "a banner never approves: only the card does");
     }
 
     #[test]

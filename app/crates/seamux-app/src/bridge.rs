@@ -39,8 +39,8 @@ use tauri::{Listener, WebviewWindow};
 
 /// The events the pages listen for (app/ui), passed on to /events.
 pub const EVENTS: &[&str] = &[
-    "app:summoned", "app:seen", "notify:jump", "notify:review", "notify:bosun", "sheet:key", "search:open",
-    "wall:frame", "views:frame", "review:frame",
+    "app:summoned", "app:seen", "notify:jump", "notify:review", "notify:bosun", "notify:voyage", "sheet:key", "search:open",
+    "wall:frame", "views:frame", "review:frame", "voyage:session",
 ];
 
 /// The biggest request body read: commands take small arguments.

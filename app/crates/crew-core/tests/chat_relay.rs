@@ -737,3 +737,43 @@ fn a_claude_without_a_band_draws_none_and_says_nothing() {
     assert!(!evs.iter().any(|e| e["kind"] == "band"), "no band event for the engine's own tree");
     relay.stop();
 }
+
+#[test]
+fn a_status_line_said_again_is_dropped_and_only_the_newest_is_replayed() {
+    let s = sock();
+    let relay = start(&s);
+    let (mut a, _) = Client::hello(&s, json!({}));
+    a.send(json!({"op": "send", "text": "STATUS"}));
+    assert!(a.event("turn_end", 5).is_some());
+    let lines = |evs: Vec<Value>| evs.iter().filter(|e| e["kind"] == "status_line").map(|e| e["text"].clone()).collect::<Vec<_>>();
+    assert_eq!(lines(a.drain(200)), vec![json!("a"), json!("b"), Value::Null], "each change once, live");
+    // A window that opens now gets the last word only.
+    let (mut b, _) = Client::hello(&s, json!({}));
+    assert_eq!(lines(b.drain(300)), vec![Value::Null]);
+    relay.stop();
+}
+
+#[test]
+fn hello_says_who_the_turn_is_for_and_how_long_a_card_has_waited() {
+    let s = sock();
+    let relay = start(&s);
+    let (mut a, h) = Client::hello(&s, json!({}));
+    assert_eq!((&h["turn_sender"], &h["waited_ms"]), (&Value::Null, &json!({})));
+    a.send(json!({"op": "send", "text": "PERM", "sender": {"name": "bosun"}}));
+    let id = a.event("permission", 5).unwrap()["request_id"].as_str().unwrap().to_string();
+    std::thread::sleep(Duration::from_millis(60));
+    let (_b, h) = Client::hello(&s, json!({"replay": false}));
+    assert_eq!(h["turn_sender"]["name"], "bosun");
+    assert!(h["waited_ms"][&id].as_u64().unwrap() >= 50, "{h}");
+    // The Bosun's own turn, nobody there: past the limit it is declined.
+    assert_eq!(crew_core::bosun::supervise::unattended(&h, 50), vec![id.clone()]);
+    assert!(crew_core::bosun::supervise::unattended(&h, 60_000).is_empty());
+    // Someone steers: they are here, so the card is theirs to answer.
+    a.send(json!({"op": "steer", "text": "wait for me", "sender": {"name": "dock"}}));
+    assert_eq!(a.reply("steer")["op"], "ok");
+    let (_c, h) = Client::hello(&s, json!({"replay": false}));
+    assert!(crew_core::bosun::supervise::unattended(&h, 0).is_empty(), "{h}");
+    a.send(json!({"op": "answer", "request_id": id, "response": {"behavior": "deny", "message": "no"}}));
+    assert!(a.event("turn_end", 5).is_some());
+    relay.stop();
+}
