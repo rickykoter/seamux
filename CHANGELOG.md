@@ -6,6 +6,12 @@ an entry is live after `/reload-plugins`, and crew's after `crew apply`.
 
 ## Unreleased
 
+- **Many open sessions cost much less in the background.** An idle session's
+  status entry asked deep-plan about its plan every 30 seconds, and whenever
+  any plan on the machine moved. It now asks when a plan of its own moves,
+  and every 5 minutes when it has none in progress. A worktree waiting to
+  park no longer starts three processes per open pane every 4 seconds, and a
+  turn's diff no longer starts git once per remote branch.
 - **The chat's divider catches where the chat is full.** Dragging it, the
   divider stops where the chat's reading column reaches its full width
   (813px), holds until you pull about 20px past, then catches up. Left there,

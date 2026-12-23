@@ -246,13 +246,34 @@ fn lines(s: &str) -> std::collections::BTreeSet<String> {
     s.lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_string).collect()
 }
 
+/// Whether the reflog of `r` can hold an entry from `from_s` (unix seconds)
+/// on: git appends to the ref's file under `logs`, so one last written before
+/// then cannot, and one with no file has no reflog. True whenever the file
+/// does not settle it (another ref format, a time that cannot be read).
+fn log_since(common: &Path, r: &str, from_s: u64) -> bool {
+    if common.join("reftable").exists() || !common.join("logs").is_dir() {
+        return true;
+    }
+    match std::fs::metadata(common.join("logs").join(r)) {
+        Ok(m) => m
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .is_none_or(|t| t.as_secs() >= from_s),
+        Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+    }
+}
+
 /// The commits that arrived by a fetch between `from_s` and `to_s` (unix
 /// seconds, inclusive): each remote-tracking ref's reflog entries in that
 /// window, other than a push's own update, give old..new ranges.
 fn fetched(cwd: &Path, from_s: u64, to_s: u64, start: &str) -> Result<std::collections::BTreeSet<String>, String> {
     let refs = git(cwd, &["for-each-ref", "--format=%(refname)", "refs/remotes"], &[], AFTER_BUDGET)?;
+    let common = cwd.join(git(cwd, &["rev-parse", "--git-common-dir"], &[], AFTER_BUDGET)?.trim());
     let mut out = std::collections::BTreeSet::new();
-    for r in refs.lines().map(str::trim).filter(|r| !r.is_empty() && !r.ends_with("/HEAD")) {
+    // A git run per ref, so only for the refs that moved since: a repository
+    // can have hundreds of remote branches, nearly all of them still.
+    for r in refs.lines().map(str::trim).filter(|r| !r.is_empty() && !r.ends_with("/HEAD") && log_since(&common, r, from_s)) {
         let log = git(cwd, &["reflog", "show", "--date=unix", "--format=%H%x09%gd%x09%gs", r, "--"], &[], AFTER_BUDGET).unwrap_or_default();
         let rows: Vec<(String, u64, String)> = log
             .lines()
@@ -1097,6 +1118,25 @@ mod tests {
     use super::*;
 
     const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+
+    #[test]
+    fn only_a_ref_whose_reflog_was_written_since_is_asked_about() {
+        let d = std::env::temp_dir().join(format!("sx-logsince-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let r = "refs/remotes/origin/main";
+        std::fs::create_dir_all(&d).unwrap();
+        assert!(log_since(&d, r, 0), "no logs folder: cannot tell, so ask");
+        std::fs::create_dir_all(d.join("logs/refs/remotes/origin")).unwrap();
+        assert!(!log_since(&d, r, 0), "no reflog of its own: nothing to find");
+        let f = std::fs::File::create(d.join("logs").join(r)).unwrap();
+        f.set_modified(std::time::UNIX_EPOCH + Duration::from_millis(1_000_900)).unwrap();
+        assert!(log_since(&d, r, 999));
+        assert!(log_since(&d, r, 1000), "the same second counts");
+        assert!(!log_since(&d, r, 1001));
+        std::fs::create_dir_all(d.join("reftable")).unwrap();
+        assert!(log_since(&d, r, 1001), "reftable keeps no such files: ask");
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     #[test]
     fn images_are_checked_by_type_bytes_size_and_count() {
