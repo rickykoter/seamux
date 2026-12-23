@@ -1,6 +1,6 @@
 // A chat pane's waypoints (chat_waypoints_model.ts holds the list): a
-// minimap rail on the feed's right edge with a mark per landmark (prompt,
-// edit, error, card, compaction, pin) and the find bar's ticks; ⌥↑ and ⌥↓
+// minimap rail on the feed's right edge with a mark per landmark (what is
+// running now, breathing; prompt, edit, error, card, compaction, pin) and the find bar's ticks; ⌥↑ and ⌥↓
 // to jump between prompts; and pins on prompts and replies, kept in the
 // page per session.
 //
@@ -20,6 +20,7 @@ import {
   currentRow, filterOutline, jumpKeysApply, marksOf, outlineOf, pickPrompt, pinsKey, railY, readPins, togglePin, waypointsOf,
   type Mark, type OutlineRow, type Waypoint,
 } from "./chat_waypoints_model";
+import { markKind } from "./chat_lanes_model";
 import "./chat_waypoints.css";
 
 /** Where an entry is: the key a jump lands on, its fold, its turn. */
@@ -41,11 +42,15 @@ export interface WaypointsHost {
   unpin(): void;
   /** The session the chat runs ("" until its relay says). */
   session(): string;
+  /** The calls a permission card waits on, by entry key. */
+  waiting(): Set<string>;
 }
 
 const SVG = "http://www.w3.org/2000/svg";
 /** How often the marks may be built again while the chat draws, ms. */
 const THROTTLE_MS = 400;
+/** One breath of a running mark, ms (chat_waypoints.css chat-map-breathe). */
+const BREATH_MS = 2200;
 /** Where a jumped-to entry sits below the feed's top edge, px. */
 const AT = 12;
 
@@ -204,7 +209,7 @@ export class ChatWaypoints {
     }
     const { units, docs } = this.host.docs();
     this.docs = docs;
-    this.wps = waypointsOf(this.docs, units, this.pins);
+    this.wps = waypointsOf(this.docs, units, this.pins, this.host.waiting());
     this.keyOfNode = new WeakMap();
     for (const d of this.docs) {
       if (d.kind !== "you" && d.kind !== "claude") continue;
@@ -431,6 +436,18 @@ export class ChatWaypoints {
     b.dataset.kind = m.kind;
     const id = `${m.items[0].kind}:${m.items[0].key}`;
     b.append(el("i"));
+    // The mark a click goes to: what runs, when a merged mark holds some.
+    let go = m.items[0];
+    if (m.kind === "run") {
+      const runs = m.items.filter((w) => w.kind === "run");
+      go = runs[0];
+      // The lanes' own waymarkers (chat_lanes.ts): an agent's shows over a command's.
+      const kinds = runs.map((w) => markKind(w.tool ?? ""));
+      b.dataset.run = kinds.find((k) => k === "spawn") ?? kinds[0];
+      // Marks are built again as the chat draws: start each at the page
+      // clock's phase, so the breathing never jumps, and all breathe as one.
+      b.style.setProperty("--breath", `${-Math.round(performance.now() % BREATH_MS)}ms`);
+    }
     b.addEventListener("pointerenter", () => this.showTip(b, m.label));
     b.addEventListener("pointerleave", () => {
       if (this.armed !== id) this.tip.hidden = true;
@@ -444,7 +461,7 @@ export class ChatWaypoints {
       }
       this.armed = "";
       this.tip.hidden = true;
-      void this.jump(m.items[0], true);
+      void this.jump(go, true);
     });
     return b;
   }

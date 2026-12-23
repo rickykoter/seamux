@@ -13,7 +13,7 @@ import {
   stableCut, textEdit, keyedDiff, toolShape, cardShape, nextPinned, REPIN_GAP, type CardShape, type Question,
   apply, contextGauge, oldRelay, settled, clipOutput, composerKey, endText, infoTone, infoLabel, tokens, permissionChoices, denyResponse, oldestWaiting, pinnedWaiting, waitingPosition, answeredCount, questionsOf, questionResponse,
   hookParts, hookGroups, answerWords, answerPicks, refusedHook, slashMatches, slashRoute, BTW, VOYAGE, modeName, modelLabel, pillModes, pillModels, type Choice, type SlashItem, fresh, heldLine, queueCount, noteText, toolDiff, toolState, toolSummary,
-  groupTurns, activitySummary, isEmptyThinking, busyWord, rawName, type ActivitySummary, type Turn,
+  groupTurns, activitySummary, isEmptyThinking, busyStep, busyWord, isInFlight, rawName, type ActivitySummary, type Turn,
   type Chat, type Ev, type ExtItem, type Item, type Line, type Tool,
 } from "./chat_model";
 import { chatTurns } from "./chat_turns";
@@ -25,6 +25,8 @@ import { bandText, drawBand, hotkeyButton, type BandActs } from "./chat_band";
 import { LanesView } from "./chat_lanes";
 import { blockBody, isSpawn, type LanesEntry } from "./chat_lanes_model";
 import { ringPart, stackPart } from "./chat_glyphs";
+import { ChatSea, seaLetters, seaPhase } from "./chat_sea";
+import { company, sceneOf } from "./chat_sea_model";
 import { ChatSearch, searchable, type Searchable } from "./chat_search";
 import { ChatWaypoints, type Ref } from "./chat_waypoints";
 import { promptRenameWorkspace } from "./renamews";
@@ -48,17 +50,8 @@ export type ChatHost = {
   chartCard(id: string, key: string): HTMLElement | null;
 };
 
-/** One swell of the Working sea, in seconds (chat.css --sea-t). */
-const SEA_S = 3.2;
-/** A negative animation delay that puts a new animation at the phase the
- *  page clock is at, so a word drawn now moves in step with the boat drawn
- *  earlier. */
-function seaPhase(): string {
-  return `${(-((performance.now() / 1000) % SEA_S)).toFixed(3)}s`;
-}
-
-/** The small boat rocking on a wave line: the status line's while a turn
- *  runs, and the swap loader's, larger, while a chat loads. */
+/** The small boat rocking on a wave line: the swap loader's, while a chat
+ *  loads. A turn's own boat is the strip's (chat_sea.ts). */
 function boatSvg(): SVGSVGElement {
   const svg = document.createElementNS(SVG, "svg");
   svg.setAttribute("viewBox", "0 0 22 14");
@@ -79,15 +72,6 @@ function boatSvg(): SVGSVGElement {
   wave.classList.add("chat-boat-wave");
   svg.append(hull, wave);
   return svg;
-}
-
-/** A word's letters, each riding the swell a beat after the one before. */
-function seaLetters(word: string): HTMLElement[] {
-  return [...word].map((ch, i) => {
-    const l = el("span", "chat-busy-c", ch);
-    l.style.setProperty("--i", String(i));
-    return l;
-  });
 }
 
 /** The chat view's one extension seam (ADR): each hook is
@@ -674,17 +658,14 @@ export class ChatView {
   /** Entries and state to redraw on the next frame. */
   private dirty = new Set<string>();
   private dirtyState = false;
-  /** The status line's running word as last drawn, and its boat. */
+  /** What Claude does as the status row last drew it (seaSig). */
   private busy = "";
-  /** Working's boat and word, made once and kept in the page: taking an
-   *  animated node out and putting it back restarts its animation, so the
-   *  status row changes their contents, never them. */
-  private busyS: HTMLElement | null = null;
-  private busyW = el("span", "chat-busy-w");
-  /** The status row's two slots: what the session is doing, and the gauges. */
-  private leadEl = el("span", "chat-lead");
+  /** The sea behind the status row, its words and its cat; and the chat it
+   *  last followed. */
+  private sea = new ChatSea();
+  private seaFor = "";
+  /** The status row's right slot: the gauges. */
   private gaugesEl = el("span", "chat-gauges");
-  private waitEl = el("span", "chat-wait-st", "Waiting for you");
   private frame = 0;
   /** A streaming reply drawn in place: its finished text and how many of
    *  the node's children draw it; the rest draw the block still coming. */
@@ -742,7 +723,9 @@ export class ChatView {
     this.held.hidden = true;
     this.held.setAttribute("role", "status");
     this.statusEl.setAttribute("aria-live", "polite");
-    this.statusEl.append(this.leadEl, this.gaugesEl);
+    this.statusEl.append(this.sea.lead, this.gaugesEl);
+    const seabox = el("div", "chat-seabox");
+    seabox.append(this.sea.el, this.statusEl, this.sea.cat.el);
     this.ext = chatTurns({
       chat: () => this.c,
       surface: () => this.surface,
@@ -905,7 +888,7 @@ export class ChatView {
     this.bandEl.hidden = true;
     this.bandEl.setAttribute("role", "region");
     this.bandEl.setAttribute("aria-live", "polite");
-    this.dock.append(this.floatEl, this.pinEl, this.bandEl, this.statusEl, form, this.plugsEl);
+    this.dock.append(this.floatEl, this.pinEl, this.bandEl, seabox, form, this.plugsEl);
     this.find = new ChatSearch({
       el: this.el,
       feed: this.feed,
@@ -928,6 +911,7 @@ export class ChatView {
       reveal: (r) => this.revealEntry(r),
       unpin: () => this.unpin(),
       session: () => this.session(),
+      waiting: () => new Set([...this.c.pending.values()].map((ev) => `tool:${ev.tool_use_id ?? ""}`)),
     });
     this.feedRow.prepend(this.feed);
     this.wp.rail.append(this.find.ticks);
@@ -1041,11 +1025,12 @@ export class ChatView {
     });
   }
 
-  /** Where search doc `d` is on the page now: its node, else its turn's
+  /** Where search doc `d` is on the page now: its node, or the lanes block
+   *  that draws it, else its turn's
    *  fold (closed, so the node is not drawn), else its turn. */
   private anchorOf(d: Ref): HTMLElement | null {
     const on = (n: HTMLElement | null | undefined) => (n && n.isConnected && this.feed.contains(n) ? n : null);
-    return on(this.nodes.get(d.target)) ?? (d.act ? on(this.actEls.get(d.act)) : null) ?? on(this.turnEls.get(d.turn)) ?? null;
+    return on(this.nodes.get(d.target)) ?? on(this.laneOf.get(d.target)) ?? (d.act ? on(this.actEls.get(d.act)) : null) ?? on(this.turnEls.get(d.turn)) ?? null;
   }
 
   /** Open the folds search doc `d` sits in, the way a click opens them (so
@@ -1685,9 +1670,9 @@ export class ChatView {
       }, REDRAW_MS);
     }
     if (revealing) return;
-    // The status line's word follows the running tool, which a tool call or
-    // result changes without changing the chat's state.
-    const busy = this.c.running && !pinnedWaiting(this.c) ? busyWord(this.c) : "";
+    // The status line's word and its sea follow the running tools, which a
+    // tool call or result changes without changing the chat's state.
+    const busy = this.seaSig();
     // A held chat's dock waits for the reveal too: its replay would flip it
     // through states (running, a note, a card) the person never needs.
     if (this.holdTo === null && (this.dirtyState || busy !== this.busy)) {
@@ -3406,26 +3391,31 @@ export class ChatView {
 
   // ---- below the feed: gone, held, queue, status, composer ----
 
-  /** While a turn runs: a small boat rocking on a wave line and a sailor's
-   *  word for what Claude is doing. A screen reader hears "Working" once,
-   *  not every change of word. The boat is kept between redraws, so its
-   *  rocking never restarts. */
-  private busyEl(c: Chat): HTMLElement {
-    const word = busyWord(c);
-    if (!this.busyS) {
-      this.busyW.setAttribute("aria-hidden", "true");
-      this.busyS = el("span", "chat-busy");
-      this.busyS.append(boatSvg(), this.busyW, el("span", "chat-sr", "Working"));
+  /** What the status row's sea shows, as one string: it draws when this
+   *  changes. */
+  private seaSig(): string {
+    const c = this.c;
+    if (!c.running) return "";
+    const { mates, buoy } = company(c, isInFlight);
+    return `${pinnedWaiting(c) ? "waiting" : busyWord(c)} ${mates} ${buoy}`;
+  }
+
+  /** The status row's left: the boat, and a sailor's word for what Claude
+   *  is doing (chat_model busyWord), over the sea (chat_sea.ts). */
+  private drawSea(c: Chat): void {
+    if (this.seaFor !== this.surface) {
+      this.seaFor = this.surface;
+      this.sea.swapped();
     }
-    // The word's letters ride the same swell, its crest running left as the
-    // water does; rebuilt only when the word changes, in phase with the boat.
-    if (this.busyW.dataset.w !== word) {
-      this.busyW.dataset.w = word;
-      this.busyW.style.setProperty("--sea", seaPhase());
-      this.busyW.replaceChildren(...seaLetters(`${word}…`));
-    }
-    this.busyS.title = word === "Compacting" || c.status.startsWith("retrying") ? word : `Working: ${word.toLowerCase()}`;
-    return this.busyS;
+    const step = busyStep(c);
+    this.sea.update({
+      running: c.running,
+      waiting: !!pinnedWaiting(c),
+      scene: sceneOf(step),
+      word: c.running ? busyWord(c, step) : "",
+      ...(c.running ? company(c, isInFlight) : { mates: 0, buoy: false }),
+      ended: c.lastEnd && { ok: c.lastEnd.status === "completed", ms: c.lastEnd.ms },
+    });
   }
 
   private drawDock(): void {
@@ -3499,19 +3489,8 @@ export class ChatView {
       }),
     );
     // What the session is doing, the plugins' lines, and the last turn's use.
-    const lead = pinnedWaiting(c) ? this.waitEl : c.running ? this.busyEl(c) : null;
-    if (lead ? this.leadEl.firstChild !== lead || this.leadEl.childNodes.length !== 1 : this.leadEl.firstChild) {
-      // Put back in the page (a new turn, or after Waiting), the boat and the
-      // word start their animations afresh: stamp the clock's phase on both
-      // again first, so they rejoin the one sea in step.
-      if (lead && lead === this.busyS) {
-        const phase = seaPhase();
-        lead.querySelector<SVGElement>(".chat-boat")?.style.setProperty("--sea", phase);
-        this.busyW.style.setProperty("--sea", phase);
-      }
-      this.leadEl.replaceChildren(...(lead ? [lead] : []));
-    }
-    this.busy = c.running && !pinnedWaiting(c) ? busyWord(c) : "";
+    this.drawSea(c);
+    this.busy = this.seaSig();
     this.plugsEl.replaceChildren(
       ...Object.entries(c.lines).map(([p, t]) => {
         const s = el("span", "chat-line plug", t);
@@ -3532,6 +3511,8 @@ export class ChatView {
     }
     gauges.push(...(this.ext.status?.(c) ?? []));
     this.gaugesEl.replaceChildren(...gauges);
+    // The cat sits beside the gauges, not on them.
+    if (c.running || this.sea.busy()) this.sea.cat.el.style.setProperty("--gauges", `${this.gaugesEl.offsetWidth + 8}px`);
     // The composer: off while the chat is gone; Enter queues while a turn runs.
     const off = c.gone || !this.surface;
     this.box.disabled = off;

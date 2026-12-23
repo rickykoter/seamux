@@ -72,6 +72,9 @@ const chatSwap = params.get("chat") === "swap";
 // dozen turns whose folds hide tool output, a failed lint and test, edits
 // to two files, a thinking block and a compaction (chat_search.ts).
 const chatLong = params.get("chat") === "long";
+// &live=1 with it: the long chat's last turn is still running, with an agent,
+// a test run and a background dev server in flight, and stays so until stopped.
+const chatLive = chatLong && params.get("live") === "1";
 // ?band=1: every chat opens with a note in the band above its composer, as
 // Claude Code's "You should know" plugin draws one (chat_band.ts): Learn
 // more opens it up, Chat about it fills the composer, Dismiss and Know this
@@ -2012,6 +2015,27 @@ function chatLoad(surface) {
   }
 }
 
+const chatLiveTurn = () => {
+  const at = Date.now() - 48_000;
+  return [
+    { kind: "sent", id: "live", text: "Check the PR end to end: run it, review it, test it." },
+    { kind: "message_start", message_id: "lv0", at },
+    { kind: "text", message_id: "lv0", index: 0, text: "Starting the dev server, a reviewer and the full test run." },
+    { kind: "tool_call", id: "lv-dev", name: "Bash", input: { command: "npm run dev -- --port 5174", description: "Start the dev server", run_in_background: true }, message_id: "lv0", at },
+    { kind: "task", phase: "started", task_id: "tlvdev", tool_use_id: "lv-dev", description: "Start the dev server", task_type: "local_bash", at },
+    { kind: "background", count: 1 },
+    { kind: "tool_result", tool_use_id: "lv-dev", content: "Command running in background with ID: b9", is_error: false, at },
+    { kind: "tool_call", id: "lv-ag", name: "Agent", input: { description: "Review the coupon flow", subagent_type: "general-purpose", prompt: "Review it" }, message_id: "lv0", at },
+    { kind: "task", phase: "started", task_id: "tlvag", tool_use_id: "lv-ag", description: "Review the coupon flow", task_type: "local_agent", at },
+    { kind: "tool_result", tool_use_id: "lv-ag", content: "Async agent launched successfully.", is_error: false, at },
+    { kind: "background", count: 2 },
+    { kind: "tool_call", id: "lv-ag1", name: "Read", input: { file_path: `${UI_TREE}/web/receipt.ts` }, message_id: "lva", parent: "lv-ag", at: at + 4000 },
+    { kind: "tool_result", tool_use_id: "lv-ag1", content: "export const total = …", is_error: false, parent: "lv-ag", at: at + 5000 },
+    { kind: "message_start", message_id: "lv1", at },
+    { kind: "tool_call", id: "lv-t", name: "Bash", input: { command: "npm run test:e2e" }, message_id: "lv1", at: at + 9000 },
+    { kind: "hold" },
+  ];
+};
 function chatOf(surface, own) {
   let c = chats.get(surface);
   if (!c) {
@@ -2023,7 +2047,7 @@ function chatOf(surface, own) {
       // A turn that was playing goes on: from its card once answered, or now.
       if (c.running) chatStep(c, 60, c.pending.size === 0);
     } else if (!own && chatSwap && surface === W.search.chat?.surface) chatPlay(c, chatSwapHistory(), 0);
-    else if (!own && chatLong) chatPlay(c, chatLongHistory(), 0);
+    else if (!own && chatLong) chatPlay(c, [...chatLongHistory(), ...(chatLive ? chatLiveTurn() : [])], 0);
     else if (!own) chatWorkflow ? chatPlay(c, shiftTimes(chatLines(CHAT_WORKFLOW)), 400) : chatPlay(c, [...chatLines(CHAT_SUBAGENT), ...chatFanout()], 0);
     else c.session = own;
   }
@@ -2140,6 +2164,7 @@ function chatPlay(c, events, delay = 60) {
 function chatStep(c, delay, now) {
   const step = () => {
     while (c.rest.length) {
+      if (c.rest[0].kind === "hold") { c.rest.shift(); c.playing = step; return; }
       const e = chatEmit(c, c.rest.shift());
       if (e.kind === "permission" || e.kind === "question") { c.playing = step; return; }
       const wait = delay && e.kind === "status" ? Math.max(delay, 2500) : delay;
@@ -3675,4 +3700,25 @@ function print(key, line) {
   p.extra.push(String(line));
 }
 
-window.__seamuxDemo = { answer, reply, push, ws, panes, handlers, opened, print, knock, prompt, turn, guestsPrompting, serverDies, monitor };
+/** Send `events` into the long chat's running turn, as its relay would (the
+ *  sea's probe drives each step of a turn this way). */
+function chat(events) {
+  const c = [...chats.values()].find((x) => !x.own && x.running) ?? [...chats.values()].find((x) => !x.own);
+  for (const e of events) {
+    if (e.kind === "sent") {
+      c.turns++;
+      c.running = true;
+    }
+    if (e.kind === "turn_end") {
+      c.running = false;
+      c.playing = null;
+      c.rest = [];
+    }
+    // A card's answer names it as it was sent, with its turn.
+    if (e.kind === "answered") {
+      c.pending.delete(`${e.request_id}-t${c.turns}`);
+      chatEmit(c, { ...e, request_id: `${e.request_id}-t${c.turns}` });
+    } else chatEmit(c, e);
+  }
+}
+window.__seamuxDemo = { chat, answer, reply, push, ws, panes, handlers, opened, print, knock, prompt, turn, guestsPrompting, serverDies, monitor };

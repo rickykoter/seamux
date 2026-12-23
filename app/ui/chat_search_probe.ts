@@ -7,7 +7,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { apply, endText, fresh, groupTurns, noteText, questionsOf, toolSummary, type Chat, type Ev } from "./chat_model.ts";
+import { apply, endText, fresh, groupTurns, isInFlight, noteText, questionsOf, toolSummary, type Chat, type Ev } from "./chat_model.ts";
 import {
   chipOf, find, inScope, parseQuery, withChip, CHIPS,
   fuzzyTok, countText, docsOf, keepCurrent, nthIndex, readOpts, search, snippet, toggleOpt,
@@ -35,7 +35,7 @@ const play = (events: Ev[], c: Chat = fresh()): Chat => {
 };
 let seq = 0;
 const e = (o: Record<string, unknown>): Ev => ({ seq: seq++, kind: "", ...o }) as Ev;
-const FMT = { toolSummary, endText, noteText, questionsOf };
+const FMT = { toolSummary, endText, noteText, questionsOf, isInFlight };
 const docs = (c: Chat): Doc[] => docsOf(groupTurns(c.items), FMT);
 const opts = (o: Partial<Opts> = {}): Opts => ({ ...NO_OPTS, ...o });
 
@@ -280,6 +280,29 @@ function lintChat(): Chat {
   const cw = waypointsOf(docs(ck), groupTurns(ck.items), new Set());
   ok("waypoints: a diff card is an edit", cw.map((w) => w.kind).join(" ") === "prompt edit" && cw[1].key.startsWith("ext:checkpoint:"), cw);
 
+  // What is running: a command, an agent, a background command whose call
+  // returned. Each stops being a mark once it ends.
+  const live = play([
+    e({ kind: "sent", id: "r1", text: "build it" }),
+    e({ kind: "message_start", message_id: "mr" }),
+    e({ kind: "tool_call", id: "r-bash", name: "Bash", input: { command: "npm test" }, message_id: "mr" }),
+    e({ kind: "tool_call", id: "r-agent", name: "Agent", input: { description: "Check auth" }, message_id: "mr" }),
+    e({ kind: "tool_call", id: "r-read", name: "Read", input: { file_path: "/a.ts" }, message_id: "mr" }),
+    e({ kind: "tool_call", id: "r-dev", name: "Bash", input: { command: "npm run dev", run_in_background: true }, message_id: "mr" }),
+    e({ kind: "task", task_id: "b1", tool_use_id: "r-dev", status: "started", task_type: "local_bash" }),
+    e({ kind: "tool_result", tool_use_id: "r-dev", content: "Command running in background" }),
+  ]);
+  const runs = (waiting?: Set<string>) => waypointsOf(docs(live), groupTurns(live.items), new Set(), waiting).filter((x) => x.kind === "run");
+  ok("waypoints: a command, an agent and a background command run; a file read is no landmark", runs().map((x) => x.key).join() === "tool:r-bash,tool:r-agent,tool:r-dev", runs());
+  ok("waypoints: a running mark says what runs", runs()[0].label === "Running · Bash · npm test" && runs()[0].tool === "Bash", runs()[0]);
+  ok("waypoints: a call that waits on the person is not running", runs(new Set(["tool:r-bash"])).every((x) => x.key !== "tool:r-bash"));
+  play([
+    e({ kind: "tool_result", tool_use_id: "r-bash", content: "ok" }),
+    e({ kind: "task", task_id: "b1", tool_use_id: "r-dev", status: "completed", task_type: "local_bash" }),
+    e({ kind: "turn_end", status: "completed" }),
+  ], live);
+  ok("waypoints: nothing runs once each has ended or its turn did", runs().length === 0, runs());
+
   // Marks merge within 4px, the most pressing kind showing.
   const w = (kind: Waypoint["kind"], label = kind): Waypoint => ({ kind, key: label, act: "", turn: "", turnNo: 1, label });
   const m = marksOf([{ y: 10, wp: w("prompt", "a") }, { y: 12, wp: w("error", "b") }, { y: 13, wp: w("edit", "c") }, { y: 40, wp: w("pin", "d") }]);
@@ -287,6 +310,9 @@ function lintChat(): Chat {
   ok("marks: a merged mark shows its error", m[0].kind === "error");
   ok("marks: and counts what it holds", m[0].label === "1 error, 1 edit, 1 prompt", m[0].label);
   ok("marks: one waypoint keeps its words", m[1].label === "d");
+  const busyM = marksOf([{ y: 10, wp: w("error", "x failed") }, { y: 11, wp: w("run", "Running · Bash · npm test") }])[0];
+  ok("marks: running shows over an error, and the label names it", busyM.kind === "run" && busyM.label === "Running · Bash · npm test, 1 error", busyM);
+  ok("markLabel: many running are named, then counted", markLabel(["a", "b", "c", "d"].map((x) => w("run", `Running · ${x}`))) === "4 running · a, b, c +1");
   ok("markLabel: plural", markLabel([w("edit"), w("edit")]) === "2 edits");
   ok("railY: scaled to the track, kept on it", railY(500, 1000, 204) === 100 && railY(5000, 1000, 204) === 200 && railY(-5, 1000, 204) === 0 && railY(1, 0, 100) === 0);
 

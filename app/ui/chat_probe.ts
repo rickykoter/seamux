@@ -350,7 +350,7 @@ for (const name of ["permission-turn", "interrupt-stream", "interrupt-permission
   ok("busy: a thought still coming plots a course", busyWord(c) === "Plotting a course", busyWord(c));
   ev(2, { kind: "thinking", message_id: "m", index: 0, text: "hm" });
   ev(3, { kind: "tool_call", id: "g", name: "Grep", input: { pattern: "x" }, message_id: "m" });
-  ok("busy: a running search takes soundings", busyWord(c) === "Taking soundings", busyWord(c));
+  ok("busy: a running search sweeps the light", busyWord(c) === "Sweeping the light", busyWord(c));
   ev(4, { kind: "tool_result", tool_use_id: "g", content: "", is_error: false });
   ev(5, { kind: "tool_call", id: "w", name: "mcp__x__y", input: {}, message_id: "m" });
   ok("busy: an MCP tool signals another ship", busyWord(c) === "Signalling another ship", busyWord(c));

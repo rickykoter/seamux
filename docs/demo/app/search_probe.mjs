@@ -436,6 +436,40 @@ try {
   await q.press("Escape");
   await sleep(400);
   check((await bar.isHidden()) && (await running()), "Esc in the bar never stops Claude's turn");
+
+  // ---- what is running, on the rail (?live=1) ----
+  await page.evaluate(() => (localStorage.clear(), sessionStorage.clear()));
+  await page.goto(srv.url + "?chat=long&live=1");
+  await page.locator("#conn.good").waitFor({ timeout: 15000 });
+  const nm3 = page.locator(".dock-board .row .nm").getByText("coupons-ui", { exact: true }).first();
+  if (!(await nm3.isVisible())) {
+    await nm3.evaluate((e) => e.closest(".kids")?.closest(".row")?.querySelector(":scope > .top .caret")?.click());
+    await nm3.waitFor({ state: "visible", timeout: 3000 });
+  }
+  await nm3.click();
+  const runs = rail.locator(".chat-map-mark.run");
+  await runs.first().waitFor({ timeout: 15000 });
+  await sleep(900);
+  const live = await page.evaluate(() => {
+    const y = (n) => n.getBoundingClientRect().top;
+    const f = document.querySelector(".chat-view .chat-feed");
+    const r = document.querySelector(".chat-view .chat-map").getBoundingClientRect();
+    const spot = (n) => r.top + ((y(n) - f.getBoundingClientRect().top + f.scrollTop) / f.scrollHeight) * r.height;
+    const block = document.querySelector(".chat-view .lanes");
+    return {
+      marks: [...document.querySelectorAll(".chat-map-mark.run")].map((m) => ({ y: y(m), run: m.dataset.run, label: m.getAttribute("aria-label"), anim: getComputedStyle(m.querySelector("i")).animationName })),
+      block: block ? spot(block) : null,
+    };
+  });
+  const said = live.marks.map((m) => m.label).join(" | ");
+  check(["npm run dev", "Review the coupon flow", "npm run test:e2e"].every((w) => said.includes(w)), "the agent, the command and the background server each show on the rail", live);
+  check(live.marks.every((m) => m.anim === "chat-map-breathe"), "and breathe", live);
+  const agentMark = live.marks.find((m) => m.run === "spawn");
+  check(agentMark && live.block !== null && Math.abs(agentMark.y - live.block) < 14, "the agent's mark sits at its lanes block, not at the prompt", live);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  check(await runs.first().evaluate((m) => getComputedStyle(m.querySelector("i")).animationName === "none" && getComputedStyle(m, "::before").animationName === "none"), "reduced motion holds them still");
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
 } finally {
   await browser.close();
   await srv.close();

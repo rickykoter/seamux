@@ -183,6 +183,9 @@ export type Chat = {
   /** The text of the API error this turn already drew, or null: an end
    *  that fails with the same error needs no second line. */
   apiError: string | null;
+  /** How the last turn ended ("completed", "interrupted"…) and how long it
+   *  took in ms (0 unknown); null before one has. */
+  lastEnd: { status: string; ms: number } | null;
   /** The plugins' status lines, by plugin. */
   lines: Record<string, string>;
   /** The permission and question cards still waiting, by request id. */
@@ -233,7 +236,7 @@ export type Chat = {
 export function fresh(): Chat {
   return {
     items: [], last: -1, session: "", model: "", mode: "", firstMode: "", effort: "", models: [], efforts: [], cwd: "", version: "",
-    commands: [], slash: [], terminalOnly: [], running: false, status: "", retryWhy: "", apiError: null, lines: {},
+    commands: [], slash: [], terminalOnly: [], running: false, status: "", retryWhy: "", apiError: null, lastEnd: null, lines: {},
     pending: new Map(), queue: [], gone: false, protocol: 0, remote: { state: "off", url: "", detail: "" }, started: 0, usage: null, background: 0, tasks: {},
     index: new Map(), open: new Set(), hookRows: new Map(), serial: 0, extHeld: new Map(),
     turnClosed: false, turnBreaks: new Set(), skipping: false, band: null,
@@ -868,6 +871,7 @@ function event(c: Chat, e: Ev, ch: Change): void {
       c.running = false;
       c.status = "";
       c.retryWhy = "";
+      c.lastEnd = { status: str(e.status), ms: num(e.duration_ms) };
       endCalls(c, ch);
       // A queued message stays queued; after a stop the relay marks it held.
       if (str(e.status) === "interrupted") for (const q of c.queue) q.held = true;
@@ -1430,34 +1434,51 @@ export function oldestWaiting(c: Chat): string | null {
 
 /** A sailor's word for each tool Claude may be running. */
 export const BUSY_WORDS: Record<string, string> = {
-  Grep: "Taking soundings", Glob: "Taking soundings",
+  Grep: "Sweeping the light", Glob: "Sweeping the light",
   Read: "Reading the charts",
-  Edit: "Splicing", MultiEdit: "Splicing", Write: "Splicing", NotebookEdit: "Splicing",
-  Bash: "Hauling lines",
+  Edit: "Shaping the hull", MultiEdit: "Shaping the hull", NotebookEdit: "Shaping the hull",
+  Write: "Laying planks",
+  Bash: "Hauling anchor",
   WebFetch: "Hailing the shore", WebSearch: "Scanning the horizon",
   Agent: "Sending a crew ashore", Task: "Sending a crew ashore",
   TodoWrite: "Checking the manifest",
 };
 
-/** The status line's word while a turn runs. Compacting and a retry say so
- *  plainly; otherwise the newest tool still running names it, then a
- *  thought still coming ("Plotting a course"), then "Under way". */
-export function busyWord(c: Chat): string {
-  if (c.status === "compacting") return "Compacting";
-  if (c.status.startsWith("retrying")) return retryWord(c.status, c.retryWhy);
+/** What Claude is doing now, for the status line's word and its scene
+ *  (chat_sea_model.ts): "tool" is the newest tool still running, `tool` its
+ *  name; "think" and "write" a thought or a reply still coming. */
+export type BusyStep = { at: "compact" | "retry" | "tool" | "think" | "write" | "sail"; tool: string };
+
+export function busyStep(c: Chat): BusyStep {
+  if (c.status === "compacting") return { at: "compact", tool: "" };
+  if (c.status.startsWith("retrying")) return { at: "retry", tool: "" };
   let tool = "";
   for (const key of c.open) {
     const e = c.index.get(key);
     if (e?.it.k === "tool" && !e.it.result && !e.it.ended) tool = e.it.name;
   }
-  if (tool) return BUSY_WORDS[tool] ?? (tool.startsWith("mcp__") ? "Signalling another ship" : "Under way");
+  if (tool) return { at: "tool", tool };
   for (let i = c.items.length - 1; i >= 0; i--) {
     const it = c.items[i];
     if (it.k === "user") break;
-    if (it.k === "thinking" && !it.done) return "Plotting a course";
-    if (it.k === "text" && !it.done) return "Writing the log";
+    if (it.k === "thinking" && !it.done) return { at: "think", tool: "" };
+    if (it.k === "text" && !it.done) return { at: "write", tool: "" };
   }
-  return "Under way";
+  return { at: "sail", tool: "" };
+}
+
+/** The status line's word while a turn runs. Compacting and a retry say so
+ *  plainly; otherwise the newest tool still running names it, then a
+ *  thought still coming ("Plotting a course"), then "Under way". */
+export function busyWord(c: Chat, step: BusyStep = busyStep(c)): string {
+  switch (step.at) {
+    case "compact": return "Compacting";
+    case "retry": return retryWord(c.status, c.retryWhy);
+    case "tool": return (Object.hasOwn(BUSY_WORDS, step.tool) && BUSY_WORDS[step.tool]) || (step.tool.startsWith("mcp__") ? "Signalling another ship" : "Under way");
+    case "think": return "Plotting a course";
+    case "write": return "Writing the log";
+    default: return "Under way";
+  }
 }
 
 /** The oldest waiting card (pinned above the composer) and how many wait
@@ -1542,6 +1563,12 @@ export function isRefusedTool(t: Tool): boolean {
 /** Whether this tool call is a subagent or background task that is still running. */
 export function isRunningTask(t: Tool): boolean {
   return !!(t.task && !DONE_TASKS.has(t.task.status));
+}
+
+/** Whether this tool call is still at work: no result yet, or a subagent or
+ *  background command that runs on after its call returned. */
+export function isInFlight(t: Tool): boolean {
+  return toolState(t).cls === "run";
 }
 
 /** Whether a card is a settled, allowed permission notice (no longer asks for
