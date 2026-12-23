@@ -219,9 +219,10 @@ fn last_record_at(path: &Path, tail: u64, types: &[&str]) -> f64 {
 }
 
 /// When a session's newest request ran, for a turn still going: the facts
-/// know only up to the last turn's end.
+/// know only up to the last turn's end. A picture or a long tool result can
+/// fill the short tail, so it looks further back until it finds one.
 pub fn last_request_at(path: &Path) -> f64 {
-    last_record_at(path, 64 * 1024, &["assistant"])
+    [64 * 1024, 1024 * 1024, 16 * 1024 * 1024].into_iter().map(|n| last_record_at(path, n, &["assistant"])).find(|t| *t > 0.0).unwrap_or(0.0)
 }
 
 /// The lifetime of the newest cache write in `recs` (the usage's

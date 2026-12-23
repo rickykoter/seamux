@@ -1338,6 +1338,7 @@ LIVE = os.path.join(T, "live.jsonl")
 iso = lambda t: datetime.datetime.fromtimestamp(t, datetime.timezone.utc).isoformat()  # noqa: E731
 with open(LIVE, "w") as fh:
     fh.write(json.dumps({"type": "assistant", "timestamp": iso(time.time() - 100)}) + "\n")
+    fh.write(json.dumps({"type": "user", "message": {"content": "x" * 200_000}}) + "\n")  # a picture's tool result
     fh.write(json.dumps({"type": "last-prompt"}) + "\n")
 r = statusline(json.dumps({"session_id": "s-9", "transcript_path": LIVE}))
 check("a turn still going: the clock runs from its newest request, not the file's time",

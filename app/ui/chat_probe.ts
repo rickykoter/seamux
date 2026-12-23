@@ -609,7 +609,8 @@ ok("end: a failed turn says why", endText("failed", "error_max_turns", "") === "
   ok("compact: a small chat never offers", words(3 * H, c(199_999)) === null);
   ok("compact: not while a turn runs or the chat is gone", words(3 * H, c(240_000, { running: true })) === null && words(3 * H, c(240_000, { gone: true })) === null);
   ok("compact: a five-minute cache offers in its last half", words(2 * M, c(240_000), { asked: 0, stale: 5 * M }) === null && words(3 * M, c(240_000), { asked: 0, stale: 5 * M }) === "cache cold in 2m");
-  ok("compact: the turn before's clock says nothing", words(56 * M, c(240_000), hour, 55 * M) === null);
+  ok("compact: a stopped turn leaves the turn before's facts, so the clock runs from its start",
+    words(56 * M, c(240_000), hour, 55 * M) === null && words(107 * M, c(240_000), hour, 55 * M) === "cache cold in 8m");
   ok("compact: no clock, no offer", compactOffer(c(240_000), null, 0, 3 * H) === null);
   ok("answer files: words and a file", answerWithFiles(" like this ", ["/t/a b.png"]) === "like this [attached file: /t/a b.png]");
   ok("answer files: files alone", answerWithFiles(" ", ["/t/a", "/t/b"]) === "[attached files: /t/a; /t/b]");

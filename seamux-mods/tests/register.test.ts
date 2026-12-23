@@ -37,7 +37,7 @@ function plan(slug: string, root: string, phase: string, touchedAt: number, owne
 }
 
 type WorldOpts = {
-  cwd?: string; pointer?: boolean; facts?: object; statusLine?: string; askAgeMs?: number
+  cwd?: string; pointer?: boolean; facts?: object; statusLine?: string; surfaces?: ('terminal' | 'desktop')[]; askAgeMs?: number
   /** a second ask, from another session in /other/repo */
   otherAskAgeMs?: number
   /** $DEEP_PLAN_PLANS_DIR */
@@ -94,6 +94,7 @@ function world(on: On, opts: WorldOpts = {}) {
   const clock = mock.clock(on, { now: 1_000_000 })
   on('session.cwd', () => ({ value: opts.cwd ?? `${ROOT}/src` }))
   on('session.id', () => ({ value: 'sess-1' }))
+  on('session.surfaces', () => ({ value: opts.surfaces ?? ['terminal'] }))
   on('fs.read', (_$, e) => {
     if (e.path === `${HOME}/.claude/deep-plan/engine.json` && opts.pointer !== false)
       return { value: JSON.stringify({ root: ENGINE, version: '0.3.0' }) }
@@ -736,6 +737,12 @@ describe('seamux-mods', () => {
     const w = world(on, { facts: { staleAt: (1_000_000 + 42 * 60_000) / 1000 }, statusLine: '/x/bin/seamux statusline' })
     await $.command.run({ command: 'plan-pane', args: '' } as never)
     expect(w.statuses.at(-1)).toBe('demo 1/3 · gate shut')
+  })
+
+  test('a chat draws no status line, so its entry keeps the clock', async ($, on) => {
+    const w = world(on, { facts: { staleAt: (1_000_000 + 42 * 60_000) / 1000 }, statusLine: '/x/bin/seamux statusline', surfaces: ['desktop'] })
+    await $.command.run({ command: 'plan-pane', args: '' } as never)
+    expect(w.statuses.at(-1)).toBe('demo 1/3 · gate shut · cache 42m')
   })
 
   test("someone else's status line does not hide the clock", async ($, on) => {

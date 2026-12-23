@@ -286,13 +286,16 @@ async function status($: EngineInterface, v: SeamuxView): Promise<void> {
 }
 
 // The words are crew's (`clock_words` in crew-core's cachefacts.rs). Crew's own
-// status line shows the same clock, so with that one set up this says nothing.
+// status line shows the same clock, so in a terminal with that one set up this
+// says nothing. A chat in the app draws no status line, so there it stays.
 async function cacheClock($: EngineInterface): Promise<string> {
   const h = await home($)
   if (!h) return ''
   try {
-    const settings = JSON.parse(String(await $.fs.read(`${h}/.claude/settings.json`)))
-    if (/seamux['"]?\s+statusline\b/.test(String(settings.statusLine?.command ?? ''))) return ''
+    if ((await $.session.surfaces()).includes('terminal')) {
+      const settings = JSON.parse(String(await $.fs.read(`${h}/.claude/settings.json`)))
+      if (/seamux['"]?\s+statusline\b/.test(String(settings.statusLine?.command ?? ''))) return ''
+    }
   } catch {
     // No settings, or none that parse: no status line of crew's.
   }
