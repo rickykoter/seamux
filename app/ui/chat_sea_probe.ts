@@ -144,6 +144,12 @@ const result = (c: Chat, id: string) => ev(c, { kind: "tool_result", tool_use_id
     const s = Number(new RegExp(`animation: chat-sea-${anim} ([\\d.]+)s`).exec(css)?.[1]);
     ok(`pace: ${scene} is as long as its story in chat_sea.css`, Math.round(s * 1000) === L[scene], s);
   }
+  // And so is every part of the quiet look's scenes.
+  const quiet = fs.readFileSync(new URL("./chat_sea_quiet.css", import.meta.url), "utf8");
+  for (const scene of ["think", "search", "edit", "write", "run"]) {
+    const s = [...quiet.matchAll(new RegExp(`\\.on-${scene} [^{]*\\{[^}]*animation: vig-[\\w-]+ ([\\d.]+)s`, "g"))].map((m) => Math.round(Number(m[1]) * 1000));
+    ok(`pace: ${scene} is as long in the quiet look`, s.length > 0 && s.every((x) => x === L[scene]), s);
+  }
 }
 
 // ---- a turn's end ----

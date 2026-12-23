@@ -3,7 +3,8 @@
 // (?chat=long&live=1, mock.js): it takes no room of its own and no click;
 // each step of a turn plays its scene, a flurry of quick calls plays a
 // steady one, and a redraw restarts nothing; the turn's end comes into port
-// and then stops all motion; the words and the gauges stay readable on
+// and then stops all motion; the quiet look, picked in the pane's menu, shows
+// one small scene instead and is kept; the words and the gauges stay readable on
 // every sky in every theme and clear of the boat; and with reduced motion
 // each scene is a still picture.
 //
@@ -18,8 +19,9 @@ const check = (ok, what, extra) => {
 };
 
 /** The live chat, open; `end` closes the test run it has going. */
-async function open({ width = 1440, still = false } = {}) {
+async function open({ width = 1440, still = false, quiet = false } = {}) {
   const { browser, page, errors } = await launch({ width });
+  if (quiet) await page.addInitScript(() => localStorage.setItem("seamux.sea", "quiet"));
   if (still) await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto(srv.url + "?chat=long&live=1");
   await page.locator("#conn.good").waitFor({ timeout: 15000 });
@@ -29,7 +31,7 @@ async function open({ width = 1440, still = false } = {}) {
     await nm.waitFor({ state: "visible", timeout: 3000 });
   }
   await nm.click();
-  await page.locator('.chat-view .chat-sea[data-scene="run"]').first().waitFor({ timeout: 15000 });
+  await page.locator('.chat-view .chat-sea[data-scene="run"]').first().waitFor({ state: "attached", timeout: 15000 });
   const send = (events) => page.evaluate((e) => window.__seamuxDemo.chat(e), events);
   let last = "lv-t";
   let n = 0;
@@ -256,9 +258,76 @@ async function words() {
   await o.browser.close();
 }
 
+// ---- the quiet look: one small scene beside the word ----
+async function quiet() {
+  const o = await open();
+  const { page } = o;
+  const pick = async () => {
+    await page.locator(".sheet-chat-more").first().click();
+    await page.getByRole("menuitemcheckbox", { name: "Quiet sea" }).click();
+    await o.wait(700);
+  };
+  const look = () => page.evaluate(() => {
+    const seen = (e) => !!e && e.checkVisibility({ opacityProperty: true });
+    const v = document.querySelector(".chat-view .sea-vig");
+    const row = document.querySelector(".chat-view .chat-status").getBoundingClientRect();
+    const box = v.getBoundingClientRect();
+    const word = document.querySelector(".chat-view .chat-word:not(.gone)")?.getBoundingClientRect();
+    const moving = document.getAnimations().filter((a) => a.playState === "running" && a.effect?.target?.closest?.(".chat-seabox"));
+    return {
+      strip: seen(document.querySelector(".chat-view .sea-ship")), vig: seen(v), gap: word ? Math.round(word.left - box.right) : null, left: box.left - row.left,
+      parts: [...v.querySelectorAll(".vig-part, .vig-boat")].filter(seen).map((e) => e.classList[e.classList.length - 1]).sort().join(" "),
+      outside: moving.filter((a) => !a.effect.target.closest(".sea-vig, .chat-word")).length, letters: moving.filter((a) => a.effect.target.classList.contains("chat-busy-c")).length,
+      scene: document.querySelector(".chat-view .chat-sea").dataset.scene, on: document.querySelector(".sheet-chat-more") === document.activeElement,
+    };
+  });
+  const h0 = await o.heights();
+  await pick();
+  const q = await look();
+  check(q.vig && !q.strip && q.scene === "run" && q.parts === "vig-run", "the menu's Quiet sea shows the turn's scene, small, and no strip", q);
+  check(q.left === 0 && q.gap === 10, "beside the word, at the row's start", q);
+  check(q.outside === 0 && q.letters === 0, "and nothing moves but the scene", q);
+  check(q.on, "the focus is back on the menu's button", q);
+  check(JSON.stringify(await o.heights()) === JSON.stringify(h0), "it takes no room of its own", [h0, await o.heights()]);
+  for (const [name, scene, parts] of [["Grep", "search", "vig-search"], ["Edit", "edit", "vig-edit"], ["Write", "write", "vig-write"], ["Read", "sail", "vig-boat"]]) {
+    await o.tool(name);
+    await o.scene(scene);
+    await o.wait(600);
+    const at = await look();
+    check(at.parts === parts, `${name} shows ${parts} alone`, at);
+  }
+  // The next message leaves port: the boat slides off the sand, never jumps.
+  await o.end();
+  await o.scene("port", 400);
+  await o.wait(1700);
+  await o.send([{ kind: "sent", id: "next", text: "And the docs." }]);
+  const slid = await page.evaluate(() => new Promise((res) => {
+    const sea = document.querySelector(".chat-view .chat-sea");
+    const boat = document.querySelector(".chat-view .vig-boat");
+    const t0 = performance.now();
+    const look = () => (sea.dataset.scene === "sail" ? res(boat.getAnimations().some((a) => a.transitionProperty === "transform")) : performance.now() - t0 > 3000 ? res(`no sail: ${sea.dataset.scene}`) : requestAnimationFrame(look));
+    look();
+  }));
+  check(slid === true, "a turn begun in port slides the boat out", slid);
+  await page.setViewportSize({ width: 1000, height: 900 });
+  await o.wait(300);
+  const slim = await page.evaluate(() => { const b = (s) => document.querySelector(`.chat-view ${s}`).getBoundingClientRect(); return { box: b(".chat-seabox").width, vig: b(".sea-vig").width, word: b(".chat-word:not(.gone)").right, gauges: b(".chat-gauges").left }; });
+  check((slim.vig > 0) === (slim.box > 370) && slim.word <= slim.gauges, "in a slim pane the word keeps clear of the gauges", slim);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await o.wait(300);
+  await pick();
+  const back = await look();
+  check(back.strip && !back.vig && back.scene === "sail", "picked again, the strip is back mid-turn", back);
+  await pick();
+  await page.reload();
+  check(await page.evaluate(() => document.documentElement.dataset.sea === "quiet"), "the choice is kept");
+  check(!o.errors.length, "no page errors", o.errors);
+  await o.browser.close();
+}
+
 // ---- reduced motion: each scene a still picture ----
-async function still() {
-  const o = await open({ still: true });
+async function still(quiet = false) {
+  const o = await open({ still: true, quiet });
   const { page } = o;
   const frozen = async (what) => {
     await o.wait(250);
@@ -267,7 +336,7 @@ async function still() {
     const n = await page.evaluate(() => document.getAnimations().filter((x) => x.effect?.target?.closest?.(".chat-seabox")).length);
     await o.wait(350);
     const b = await page.screenshot({ clip });
-    check(n === 0 && a.equals(b), `still: ${what}`, { animations: n });
+    check(n === 0 && a.equals(b), `still${quiet ? ", quiet" : ""}: ${what}`, { animations: n });
   };
   await frozen("run");
   for (const [t, s] of [["Grep", "search"], ["Edit", "edit"], ["Write", "write"], ["Read", "sail"]]) {
@@ -288,7 +357,7 @@ async function still() {
 }
 
 try {
-  const r = await Promise.allSettled([moving(), words(), still()]);
+  const r = await Promise.allSettled([moving(), words(), still(), still(true), quiet()]);
   for (const x of r) if (x.status === "rejected") check(false, "ran to its end", String(x.reason?.stack ?? x.reason));
 } finally {
   await srv.close?.();
