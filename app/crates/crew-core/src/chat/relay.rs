@@ -937,6 +937,7 @@ impl Relay {
                                     Some("initialize" | "set_model") if *ok => ask_settings(&mut st, &stdin, &*log),
                                     Some("get_settings") => {
                                         st.sent_requests.remove(request_id);
+                                        st.nap.applied_model(&line);
                                         if let Some(level) = applied_effort(&line).filter(|l| st.turns.effort.as_ref() != Some(l)) {
                                             st.turns.effort = Some(level.clone());
                                             effort_after = Some(Body::Effort { level });

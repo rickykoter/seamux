@@ -50,10 +50,10 @@ pub(super) struct Nap {
     pub before_plan: Option<String>,
     pub plan_exit: Option<String>,
     pub plan_enter: Option<String>,
-    /// A model picked in this chat, the one claude last said it runs, and a
-    /// pick it has not acknowledged.
+    /// A model picked in this chat, the one claude last said it applies,
+    /// and a pick it has not acknowledged.
     pub model: Option<String>,
-    pub model_seen: Option<String>,
+    pub model_applied: Option<String>,
     pub model_asked: Option<(String, String)>,
     /// An effort picked in this chat.
     pub effort: Option<String>,
@@ -76,19 +76,8 @@ impl Nap {
             // The first lines of a turn, one Remote Control started too:
             // the chat is in use before claude's reply opens the turn.
             Body::Status { status: Some(_) } => self.touched = now,
-            Body::Init { model, permission_mode, .. } => {
+            Body::Init { permission_mode, .. } => {
                 self.touched = now;
-                // Not the one it ran, or not the one picked since (by its
-                // short name: "opus" for "claude-opus-..."): /model.
-                let other = match (&self.model_seen, &self.model) {
-                    (Some(seen), _) => seen != model,
-                    (None, Some(picked)) => !model.contains(picked.split('[').next().unwrap_or("")),
-                    (None, None) => false,
-                };
-                if other {
-                    self.model = Some(model.clone());
-                }
-                self.model_seen = Some(model.clone());
                 self.set_mode(permission_mode);
             }
             // An event comes only for a level other than the one known. With
@@ -189,12 +178,23 @@ impl Nap {
         }
     }
 
+    /// The model a get_settings answer says claude applies, read once it is
+    /// set up, after a pick and at each turn's end. One other than the last
+    /// is somebody's change (/model). Not from Init: a turn's Init goes out
+    /// before its /model runs, and names the model before it.
+    pub fn applied_model(&mut self, line: &str) {
+        let Some(m) = serde_json::from_str::<Value>(line).ok().and_then(|v| v.pointer("/response/response/applied/model")?.as_str().map(str::to_string)).filter(|m| !m.is_empty()) else { return };
+        if self.model_applied.as_ref().is_some_and(|was| *was != m) {
+            self.model = Some(m.clone());
+        }
+        self.model_applied = Some(m);
+    }
+
     /// claude answered the control request `id`.
     pub fn acked(&mut self, id: &str, ok: bool) {
         if self.model_asked.as_ref().is_some_and(|(r, _)| r == id) {
             let (_, m) = self.model_asked.take().unwrap();
             if ok {
-                self.model_seen = None;
                 self.model = Some(m);
             }
         }
@@ -449,7 +449,6 @@ pub(super) fn wake(state: &Arc<Mutex<State>>, stdin: &Mutex<ChildStdin>, zz: &Sl
     let at = now_ms();
     st.nap.asleep = None;
     st.nap.touched = at;
-    st.nap.model_seen = None;
     zz.mark(false);
     let e = st.stamp(Body::Sleep { asleep: false, at });
     if let Some(l) = log_line(&e) {
@@ -577,29 +576,26 @@ mod tests {
 
     #[test]
     fn a_change_typed_in_the_chat_wins_over_an_earlier_pick() {
-        let init = |model: &str| Body::Init { session_id: "s".into(), model: model.into(), cwd: String::new(), permission_mode: "default".into(), claude_code_version: String::new(), tools: vec![], slash_commands: vec![], terminal_slash_commands: vec![] };
+        let applied = |m: &str| json!({"type": "control_response", "response": {"subtype": "success", "request_id": "r", "response": {"applied": {"model": m, "effort": "low"}}}}).to_string();
         let mut n = Nap::default();
-        n.note(&init("claude-haiku-5-5"));
+        n.applied_model(&applied("claude-haiku-5-5"));
         n.note(&Body::Effort { level: "medium".into() });
         assert_eq!((&n.model, &n.effort), (&None, &None), "what it started with is not a pick");
         n.model_asked = Some(("r".into(), "opus[1m]".into()));
         n.acked("r", true);
         n.effort = Some("high".into());
-        n.note(&init("claude-opus-5-6[1m]"));
         assert_eq!(n.model.as_deref(), Some("opus[1m]"));
-        // /model and /effort.
-        n.note(&init("claude-sonnet-5-6"));
+        n.applied_model(&applied("claude-opus-5-6[1m]"));
+        // /model and /effort, the last things typed before it sleeps.
+        n.applied_model(&applied("claude-sonnet-5-6"));
         n.note(&Body::Effort { level: "low".into() });
         assert_eq!((n.model.as_deref(), n.effort.as_deref()), (Some("claude-sonnet-5-6"), Some("low")));
+        n.applied_model("{}");
+        assert_eq!(n.model.as_deref(), Some("claude-sonnet-5-6"), "an answer without one changes nothing");
         // With a level on the command line, the first event is a change.
         let mut given = Nap { effort_said: true, ..Nap::default() };
         given.note(&Body::Effort { level: "max".into() });
         assert_eq!(given.effort.as_deref(), Some("max"));
-        // Straight after a pick, before claude said it ran it.
-        n.model_asked = Some(("r2".into(), "opus".into()));
-        n.acked("r2", true);
-        n.note(&init("claude-haiku-5-5"));
-        assert_eq!(n.model.as_deref(), Some("claude-haiku-5-5"));
     }
 
     #[test]
