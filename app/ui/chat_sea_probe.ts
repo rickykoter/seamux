@@ -3,7 +3,8 @@
 // chat's own model, who sails along, how long a scene stays, and the row's
 // words at a turn's end. A pure module, which Node runs as TypeScript.
 import { apply, busyStep, busyWord, fresh, isInFlight, type Chat, type Line } from "./chat_model.ts";
-import { MAX_MATES, SCENE_MS, WORD_MS, company, holdFor, portWord, sceneOf, skyAt, tookWord, type Cue } from "./chat_sea_model.ts";
+import fs from "node:fs";
+import { GAP_MS, LOOP_MS, MAX_MATES, Pacer, THINK_MS, WORD_MS, company, portWord, sceneOf, skyAt, tookWord, type Cue } from "./chat_sea_model.ts";
 
 let pass = 0;
 let fail = 0;
@@ -81,14 +82,67 @@ const result = (c: Chat, id: string) => ev(c, { kind: "tool_result", tool_use_id
 
 // ---- how long a scene stays ----
 {
-  const cue = (scene: Cue["scene"], word = "w"): Cue => ({ scene, word });
-  ok("hold: the same cue is no change", holdFor(cue("run"), cue("run"), 0) === 0);
-  ok("hold: a new scene waits for the last one's time", holdFor(cue("edit"), cue("run"), 300) === SCENE_MS - 300);
-  ok("hold: and then cuts in at once", holdFor(cue("edit"), cue("run"), SCENE_MS + 1) === 0);
-  ok("hold: a new word in the same scene waits less", holdFor(cue("sail", "a"), cue("sail", "b"), 0) === WORD_MS);
+  const cue = (scene: Cue["scene"], word: string = scene): Cue => ({ scene, word });
+  /** Plays [ms, scene] steps through the pacer as chat_sea.ts does: every
+   *  scene shown, with when. */
+  const play = (steps: [number, Cue][], until: number): string[] => {
+    const p = new Pacer();
+    const seen: string[] = [];
+    const settle = (now: number) => {
+      for (let d = p.due(now); d && "cue" in d; d = p.due(now)) {
+        if (d.cue.scene !== p.cur.scene) seen.push(`${d.cue.scene || "off"}@${now}`);
+        p.shown(d.cue, now);
+      }
+    };
+    for (let t = 0; t <= until; t += 50) {
+      for (const [at, c] of steps) if (at === t) p.ask(c, t);
+      settle(t);
+    }
+    return seen;
+  };
+  const L = LOOP_MS as Record<string, number>;
+  const eq = (name: string, got: string[], want: string[]) => ok(name, got.join() === want.join(), got);
+  eq("pace: the first scene is there at once", play([[0, cue("run")]], 100), ["run@0"]);
+  eq("pace: a scene ends its story before the next", play([[0, cue("run")], [500, cue("edit")]], 6000), ["run@0", `edit@${L.run}`]);
+  eq("pace: however long it has played", play([[0, cue("run")], [L.run + 700, cue("edit")]], 12_000), ["run@0", `edit@${2 * L.run}`]);
+  eq("pace: a short pause between calls changes nothing", play([[0, cue("run")], [800, cue("sail")], [4500, cue("run")], [5300, cue("sail")], [9000, cue("run")]], 13_000), ["run@0"]);
+  eq("pace: a long one goes back to sailing", play([[0, cue("run")], [800, cue("sail")]], 12_000), ["run@0", `sail@${2 * L.run}`]);
+  eq("pace: a short thought is a pause", play([[0, cue("run")], [800, cue("think")], [800 + THINK_MS - 500, cue("run")]], 12_000), ["run@0"]);
+  eq("pace: a long one gets out the chart", play([[0, cue("run")], [800, cue("think")]], 12_000), ["run@0", `think@${L.run}`]);
+  eq("pace: a call that was over at once still has its scene", play([[0, cue("run")], [1000, cue("edit")], [1100, cue("sail")]], 9000), ["run@0", `edit@${L.run}`]);
+  const flurry = Array.from({ length: 40 }, (_, i): [number, Cue] => [i * 250, cue((["search", "sail", "edit", "think", "run", "sail"] as const)[i % 6])]);
+  ok("pace: ten seconds of quick calls is a few scenes, not forty", play(flurry, 10_000).length <= 4, play(flurry, 10_000));
   for (const s of ["needs", "port", "squall", ""] as const) {
-    ok(`hold: ${s || "nothing"} cuts in at once`, holdFor(cue("run"), cue(s), 0) === 0);
-    ok(`hold: ${s || "nothing"} ends at once`, holdFor(cue(s), cue("run"), 0) === 0);
+    eq(`pace: ${s || "the end"} cuts in at once`, play([[0, cue("run")], [500, cue(s)]], 600), ["run@0", `${s || "off"}@500`]);
+    eq(`pace: and work not shown yet is dropped (${s || "the end"})`, play([[0, cue("run")], [400, cue("edit")], [500, cue(s)], [600, cue("sail")]], 700).slice(2), ["sail@600"]);
+  }
+  const p = new Pacer();
+  p.shown(cue("sail", "a"), 0);
+  p.ask(cue("sail", "b"), 100);
+  const d = p.due(100);
+  ok("pace: a new word alone waits less", !!d && "wait" in d && d.wait === WORD_MS - 100, d);
+  ok("pace: a pause outlasts any quick call", GAP_MS > 3000);
+  // A call that was over before its scene came on, with a thought long due.
+  const late = new Pacer();
+  late.shown(cue("search"), 0);
+  late.ask(cue("run"), 100);
+  late.ask(cue("think"), 300);
+  late.shown(cue("run"), L.search);
+  const next = late.due(L.search);
+  ok("pace: a scene that comes on late still plays its story", !!next && "wait" in next && next.wait === L.run, next);
+  const flit: [number, Cue][] = [[0, cue("run")], [100, cue("sail")]];
+  for (let t = 1000; t < 20000; t += 2000) flit.push([t, cue("think")], [t + 1000, cue("sail")]);
+  const flits = play(flit, 20000);
+  ok("pace: short thoughts and pauses in turn still end a command's scene", flits.length === 2 && flits[1].endsWith(`@${2 * L.run}`), flits);
+  eq("pace: a blink of a thought as work ends does not get out the chart",
+    play([[0, cue("run")], [100, cue("sail")], [9550, cue("think")], [9700, cue("sail")]], 16000), ["run@0", `sail@${2 * L.run}`]);
+  eq("pace: a thought that lasts does", play([[0, cue("run")], [100, cue("sail")], [5000, cue("think")]], 16000), ["run@0", `think@${2 * L.run}`]);
+  eq("pace: compacting waits for the story, not for a pause", play([[0, cue("run")], [100, { ...cue("sail"), steady: true }]], 6000), ["run@0", `sail@${L.run}`]);
+  // The stories' lengths here are the stylesheet's.
+  const css = fs.readFileSync(new URL("./chat_sea.css", import.meta.url), "utf8");
+  for (const [scene, anim] of [["think", "plot"], ["search", "glint"], ["edit", "plane-walk"], ["write", "plank-walk"], ["run", "anchor"]]) {
+    const s = Number(new RegExp(`animation: chat-sea-${anim} ([\\d.]+)s`).exec(css)?.[1]);
+    ok(`pace: ${scene} is as long as its story in chat_sea.css`, Math.round(s * 1000) === L[scene], s);
   }
 }
 

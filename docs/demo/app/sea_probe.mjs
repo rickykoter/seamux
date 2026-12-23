@@ -44,7 +44,8 @@ async function open({ width = 1440, still = false } = {}) {
       if (name) ev.push({ kind: "tool_call", id: last, name, input: { command: "x", file_path: "a.ts", pattern: "x" }, message_id: "q" });
       await send(ev);
     },
-    scene: (s, timeout = 4000) => page.locator(`.chat-view .chat-sea[data-scene="${s}"]`).first().waitFor({ state: "attached", timeout }).then(() => true, () => false),
+    /** A scene comes once the one before has ended its story. */
+    scene: (s, timeout = 14000) => page.locator(`.chat-view .chat-sea[data-scene="${s}"]`).first().waitFor({ state: "attached", timeout }).then(() => true, () => false),
     word: () => page.evaluate(() => document.querySelector(".chat-view .chat-word:not(.gone)")?.textContent ?? ""),
     heights: () => page.evaluate(() => ["chat-feed", "chat-dock"].map((c) => document.querySelector(`.chat-view .${c}`).getBoundingClientRect().height)),
     end: (status = "completed") => send([...done(), { kind: "turn_end", status, reason: status, result: "", duration_ms: 72300, num_turns: 1 }]),
@@ -79,7 +80,7 @@ async function moving() {
   await o.wait(150);
   check((await ride()) === t0, "a redraw keeps the boat's ride going");
 
-  // A flurry: five calls in under a second.
+  // A flurry: five calls in under a second, each over as the next begins.
   await page.evaluate(() => {
     window.__scenes = [];
     new MutationObserver((r) => r.forEach(() => window.__scenes.push(document.querySelector(".chat-view .chat-sea").dataset.scene))).observe(document.querySelector(".chat-view .chat-sea"), { attributeFilter: ["data-scene"] });
@@ -90,6 +91,14 @@ async function moving() {
   }
   check(await o.scene("run"), "a flurry settles on the last call");
   const seen = await page.evaluate(() => window.__scenes);
+  // The call returns and a short thought follows: the work goes on.
+  await o.tool("");
+  await o.send([{ kind: "thinking_delta", message_id: "t0", index: 0, text: "hm" }]);
+  await o.wait(1500);
+  await o.send([{ kind: "thinking", message_id: "t0", index: 0, text: "hm" }]);
+  await o.tool("Bash");
+  await o.wait(3600);
+  check((await page.evaluate(() => document.querySelector(".chat-view .chat-sea").dataset.scene)) === "run" && (await page.evaluate(() => window.__scenes)).length === seen.length, "a pause between calls does not end a scene");
   check(seen.length <= 2, "and does not flicker through the rest", seen);
 
   // A thought, then a card: news cuts in at once.
@@ -157,10 +166,34 @@ async function words() {
     });
     check(r.ship === null || (r.word <= r.ship && r.bow <= r.gauges), `${what}: the boat keeps clear of the words and the gauges`, r);
   };
+  // The strip's top and both ends are the page's own colour: a bar with edges
+  // sits out of line with the Dock's shelf beside it.
+  const edgeless = async (what) => {
+    const clip = await page.locator(".chat-view .chat-sea").first().boundingBox();
+    const png = (await page.screenshot({ clip })).toString("base64");
+    const off = await page.evaluate(async (png) => {
+      const img = new Image();
+      img.src = `data:image/png;base64,${png}`;
+      await img.decode();
+      const cv = document.createElement("canvas");
+      cv.width = img.width;
+      cv.height = img.height;
+      const g = cv.getContext("2d");
+      const dock = document.querySelector(".chat-view .chat-dock");
+      g.fillStyle = getComputedStyle(dock).backgroundColor;
+      g.fillRect(0, 0, 1, 1);
+      const bg = g.getImageData(0, 0, 1, 1).data;
+      g.drawImage(img, 0, 0);
+      const most = (x, y, w, h) => g.getImageData(x, y, w, h).data.reduce((m, v, i) => Math.max(m, Math.abs(v - bg[i % 4])), 0);
+      return { top: most(0, 0, cv.width, 1), left: most(0, 0, 1, cv.height), right: most(cv.width - 1, 0, 1, cv.height), line: getComputedStyle(dock).borderTopColor };
+    }, png);
+    check(Math.max(off.top, off.left, off.right) <= 12 && off.line === "rgba(0, 0, 0, 0)", `${what}: the strip has no edge`, off);
+  };
   await o.tool("Read");
   for (const width of [2100, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     await clear(`reading, ${width} wide`);
+    await edgeless(`reading, ${width} wide`);
   }
   await page.setViewportSize({ width: 2100, height: 900 });
   await o.send([{ kind: "status", status: "retrying · attempt 2 of 10" }]);

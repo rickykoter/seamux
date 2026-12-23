@@ -10,6 +10,7 @@
 .chat-seabox > .chat-status { position: relative; }
 .chat-sea[hidden] { display: none; }
 .chat-sea {
+  --sea-fade: 600ms;
   --sea-sky: linear-gradient(#1f2330, #33282f);
   --sea-orb: #e3c4a8; --sea-stars: 0; --sea-wash: transparent;
   --sea-far: #48707a99; --sea-near: #5e949abf;
@@ -19,10 +20,25 @@
   --sea-iron: #dfe5e2; --sea-shaving: #f0d29a; --sea-skin: #e8cfa8;
   --sea-ink: #d3c6aa; --sea-paper: #2d353b; --sea-coast: #a7c080; --sea-depth: #a0a9ad; --sea-line: #e69875;
   position: absolute; inset: -6px 0 -1px; overflow: hidden; pointer-events: none; opacity: 0;
-  background: var(--sea-sky); container-type: inline-size; transition: opacity 200ms ease-out;
+  container-type: inline-size; transition: opacity 200ms ease-out;
 }
+/* No edges of its own: the sky fades out at the top and both ends, the water at
+   the ends. A bar here would sit out of line with the Dock's shelf beside it. */
+.chat-sea::before {
+  content: ""; position: absolute; inset: 0; background: var(--sea-sky);
+  --ends: linear-gradient(90deg, transparent, #000 calc(var(--chat-gutter) + 200px), #000 calc(100% - var(--chat-gutter) - 130px), transparent);
+  --top: linear-gradient(transparent, #000 12px);
+  -webkit-mask-image: var(--ends), var(--top); mask-image: var(--ends), var(--top);
+  -webkit-mask-composite: source-in; mask-composite: intersect;
+}
+.chat-sea > .sea-stage:not(.sea-stage-map) { -webkit-mask-image: linear-gradient(#0000 1px, #000 5px); mask-image: linear-gradient(#0000 1px, #000 5px); }
+/* The dock's own line would draw the edge again. */
+.chat-dock { transition: border-color 240ms ease-out; }
+.chat-dock:has(.chat-sea.in):not(:has(> :is(.chat-pin, .chat-band):not([hidden]))) { border-top-color: transparent; }
 /* A card or a band above it: only the gap between is the strip's. */
 .chat-dock:has(> :is(.chat-pin, .chat-band):not([hidden])) .chat-sea { top: -4px; }
+/* News comes in faster than a change of work does. */
+.chat-sea:is([data-scene="needs"], [data-scene="squall"]) { --sea-fade: 280ms; }
 .chat-sea.in { opacity: 1; transition-duration: 240ms; }
 .chat-sea.set, .chat-sea.set * { transition: none !important; }
 
@@ -33,10 +49,10 @@
 
 /* The words and the gauges read on a quiet stretch of water and rain. */
 .chat-sea :is(.sea-wave, .sea-rain) {
-  --fade: linear-gradient(90deg, #000 calc(var(--chat-gutter) - 40px), #0003 var(--chat-gutter), #0003 calc(var(--chat-gutter) + 150px), #000 calc(var(--chat-gutter) + 230px), #000 calc(100% - var(--chat-gutter) - 150px), #0004 calc(100% - var(--chat-gutter) - 90px), #0004 calc(100% - var(--chat-gutter)), #000 calc(100% - var(--chat-gutter) + 40px));
+  --fade: linear-gradient(90deg, transparent, #0003 var(--chat-gutter), #0003 calc(var(--chat-gutter) + 150px), #000 calc(var(--chat-gutter) + 230px), #000 calc(100% - var(--chat-gutter) - 150px), #0004 calc(100% - var(--chat-gutter) - 90px), #0004 calc(100% - var(--chat-gutter)), transparent);
   -webkit-mask-image: var(--fade); mask-image: var(--fade);
 }
-.sea-wave { position: absolute; left: 0; right: 0; bottom: 0; overflow: hidden; transition: opacity 280ms ease-out; }
+.sea-wave { position: absolute; left: 0; right: 0; bottom: 0; overflow: hidden; transition: opacity var(--sea-fade) ease-in-out; }
 /* Pale skies need more under the text: the page's own colour, washed in. */
 .chat-sea::after {
   content: ""; position: absolute; inset: 0;
@@ -62,30 +78,30 @@
 .sea-stage > * { position: absolute; }
 .sea-stage svg { display: block; overflow: visible; }
 
-.chat-sea .sea-orb { right: 58px; top: 4px; width: 8px; height: 8px; border-radius: 50%; background: var(--sea-orb); box-shadow: 0 0 8px color-mix(in srgb, var(--sea-orb) 40%, transparent); transition: opacity 280ms ease-out; }
+.chat-sea .sea-orb { right: 58px; top: 4px; width: 8px; height: 8px; border-radius: 50%; background: var(--sea-orb); box-shadow: 0 0 8px color-mix(in srgb, var(--sea-orb) 40%, transparent); transition: opacity var(--sea-fade) ease-in-out; }
 .chat-sea:is([data-sky="dawn"], [data-sky="dusk"]) .sea-orb { top: 9px; }
-.sea-star { width: 2px; height: 2px; background: var(--sea-orb); opacity: var(--sea-stars); transition: opacity 280ms ease-out; }
+.sea-star { width: 2px; height: 2px; background: var(--sea-orb); opacity: var(--sea-stars); transition: opacity var(--sea-fade) ease-in-out; }
 .sea-star0 { left: 8%; top: 5px; }
 .sea-star1 { left: 66%; top: 10px; }
 .sea-star2 { left: 78%; top: 3px; }
 
 /* ---- the boat: one place, all turn ---- */
-.sea-ship { left: 28%; bottom: 0; width: 136px; height: 25px; transition: transform 900ms cubic-bezier(0.45, 0.05, 0.2, 1), opacity 280ms ease-out; }
+.sea-ship { left: 28%; bottom: 0; width: 136px; height: 25px; transition: transform 900ms cubic-bezier(0.45, 0.05, 0.2, 1), opacity var(--sea-fade) ease-in-out; }
 .sea-ship svg { position: absolute; left: 0; top: 0; }
 .sea-squall, .sea-ride { position: absolute; inset: 0; transform-origin: 56px 22px; }
 .sea-ride { animation: chat-sea-ride 3.2s ease-in-out var(--sea, 0s) infinite; }
-.sea-sail { fill: var(--sea-sail); transform-box: fill-box; transform-origin: 50% 100%; transition: transform 420ms cubic-bezier(0.4, 0, 0.2, 1); }
+.sea-sail { fill: var(--sea-sail); transform-box: fill-box; transform-origin: 50% 100%; transition: transform 900ms cubic-bezier(0.45, 0, 0.2, 1); }
 .sea-sail.sea-jib { fill: var(--sea-jib); }
 .chat-sea:is([data-scene="run"], [data-scene="edit"], [data-scene="write"]) .sea-sail { transform: scaleY(0.09); }
 .sea-hand0 { transform: translate(12px, 15.5px); }
 .sea-hand1 { transform: translate(42px, 15.5px); opacity: 0; }
 .sea-iron { fill: none; stroke: var(--sea-iron); }
 .sea-shaving { fill: none; stroke: var(--sea-shaving); }
-.sea-arm { fill: none; stroke: var(--sea-skin); stroke-width: 1.5; stroke-linecap: round; opacity: 0; transition: opacity 140ms ease-out; }
+.sea-arm { fill: none; stroke: var(--sea-skin); stroke-width: 1.5; stroke-linecap: round; opacity: 0; transition: opacity calc(var(--sea-fade) * 0.6) ease-in-out; }
 .sea-arm-rope { opacity: 1; }
 .sea-flag { fill: var(--role-attend); stroke: none; }
 .sea-rope { fill: none; stroke: #e69875; stroke-width: 1.4; stroke-dasharray: 3 1.4; }
-.sea-gear, .sea-plane, .sea-rough { opacity: 0; transition: opacity 280ms ease-out; }
+.sea-gear, .sea-plane, .sea-rough { opacity: 0; transition: opacity var(--sea-fade) ease-in-out; }
 
 /* A command: the anchor comes up in four heaves. */
 .chat-sea[data-scene="run"] .sea-gear { opacity: 1; }
@@ -129,7 +145,7 @@
 .chat-sea.on-needs .sea-arm-flag { animation: chat-sea-flag 750ms ease-in-out infinite alternate; }
 
 /* The API is being retried: rain, and a rougher boat on top of its ride. */
-.sea-rain { position: absolute; inset: 0; opacity: 0; transition: opacity 280ms ease-out; overflow: hidden; }
+.sea-rain { position: absolute; inset: 0; opacity: 0; transition: opacity var(--sea-fade) ease-in-out; overflow: hidden; }
 .sea-rain::before { content: ""; position: absolute; inset: -36px 0 0 -10px; background: repeating-linear-gradient(105deg, transparent 0 9px, var(--sea-rain) 9px 10px); }
 .chat-sea[data-scene="squall"] .sea-rain { opacity: 1; }
 /* Its line is the longest there is: the boat gives it room. */
@@ -142,7 +158,7 @@
    come down and the sailor walks to the bow. */
 .sea-land { left: calc(28% + 16cqw + 98px); right: 0; bottom: 0; height: 25px; overflow: hidden; opacity: 0; transform: translateX(56px); transition: opacity 240ms ease-out, transform 280ms cubic-bezier(0.4, 0, 0.2, 1); -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 50px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 50px), transparent); }
 .chat-sea[data-scene="port"] .sea-land { opacity: 1; transform: none; transition: opacity 400ms ease-out, transform 1500ms cubic-bezier(0.23, 1, 0.32, 1); }
-.chat-sea[data-scene="port"] .sea-ship { transform: translateX(16cqw); transition-duration: 1700ms, 280ms; }
+.chat-sea[data-scene="port"] .sea-ship { transform: translateX(16cqw); transition-duration: 1700ms, var(--sea-fade); }
 .chat-sea[data-scene="port"] .sea-sail { transform: scaleY(0.09); transition-delay: 1500ms; }
 .chat-sea[data-scene="port"] .sea-hand0 { transform: translate(86px, 15.5px); animation: chat-sea-ashore 1.1s ease-in-out 1.7s both; }
 .sea-frond { transform-box: fill-box; transform-origin: 50% 100%; animation: chat-sea-frond 2.6s ease-in-out infinite alternate; }
@@ -158,12 +174,12 @@
 .sea-mate-mast { fill: none; stroke: var(--sea-mast); }
 .sea-mate-sail { fill: var(--hue); }
 .sea-mate-jib { fill: color-mix(in srgb, var(--hue) 65%, var(--sea-mast)); }
-.sea-buoy { right: 6px; bottom: 3px; width: 7px; height: 12px; opacity: 0; transform-origin: 50% 100%; background: var(--ef-orange); clip-path: polygon(50% 0, 65% 45%, 100% 100%, 0 100%, 35% 45%); animation: chat-sea-tilt 2.6s ease-in-out infinite; transition: opacity 280ms ease-out; }
+.sea-buoy { right: 6px; bottom: 3px; width: 7px; height: 12px; opacity: 0; transform-origin: 50% 100%; background: var(--ef-orange); clip-path: polygon(50% 0, 65% 45%, 100% 100%, 0 100%, 35% 45%); animation: chat-sea-tilt 2.6s ease-in-out infinite; transition: opacity var(--sea-fade) ease-in-out; }
 .sea-buoy.out { opacity: 1; }
 .chat-sea[data-scene="port"] :is(.sea-mate, .sea-buoy, .sea-orb, .sea-star) { opacity: 0; }
 
 /* A search: the beam goes out and back, and what it passes glints. */
-.sea-light { inset: 0 -60px 0 0; overflow: hidden; opacity: 0; transition: opacity 280ms ease-out; -webkit-mask-image: linear-gradient(90deg, transparent, #000 40px); mask-image: linear-gradient(90deg, transparent, #000 40px); }
+.sea-light { inset: 0 -60px 0 0; overflow: hidden; opacity: 0; transition: opacity var(--sea-fade) ease-in-out; -webkit-mask-image: linear-gradient(90deg, transparent, #000 40px); mask-image: linear-gradient(90deg, transparent, #000 40px); }
 .sea-light > svg { position: absolute; right: 32px; top: 0; }
 .chat-sea[data-scene="search"] .sea-light { opacity: 1; }
 .chat-sea[data-scene="search"] :is(.sea-orb, .sea-star, .sea-buoy) { opacity: 0; }
@@ -180,7 +196,7 @@
 .chat-sea.on-search .sea-glint2 { animation-delay: 180ms; }
 
 /* A thought: the sea gives way to a chart, and a course is plotted on it. */
-.sea-stage-map { overflow: hidden; opacity: 0; transition: opacity 280ms ease-out; -webkit-mask-image: linear-gradient(90deg, transparent, #000 20px calc(100% - 20px), transparent); mask-image: linear-gradient(90deg, transparent, #000 20px calc(100% - 20px), transparent); }
+.sea-stage-map { overflow: hidden; opacity: 0; transition: opacity var(--sea-fade) ease-in-out; --ends: linear-gradient(90deg, transparent, #000 20px calc(100% - 20px), transparent); --top: linear-gradient(transparent 1px, #000 7px); -webkit-mask-image: var(--ends), var(--top); mask-image: var(--ends), var(--top); -webkit-mask-composite: source-in; mask-composite: intersect; }
 .chat-sea[data-scene="think"] .sea-stage-map { opacity: 1; }
 .chat-sea[data-scene="think"] :is(.sea-wave, .sea-ship, .sea-mate, .sea-buoy, .sea-orb, .sea-star) { opacity: 0; }
 .sea-map { left: 4px; top: 0; }
@@ -220,8 +236,9 @@
 @container (max-width: 118px) { .sea-ship, .sea-land, .sea-light, .sea-buoy, .sea-orb, .sea-star { display: none; } }
 /* No open water between the words and the gauges: it is quiet all the way. */
 @container (max-width: 470px) {
-  .chat-sea :is(.sea-wave, .sea-rain) { --fade: linear-gradient(#0004, #0004); }
-  .chat-sea::after { background: var(--sea-wash); }
+  .chat-sea :is(.sea-wave, .sea-rain) { --fade: linear-gradient(90deg, transparent, #0004 var(--chat-gutter), #0004 calc(100% - var(--chat-gutter)), transparent); }
+  .chat-sea::before { --ends: linear-gradient(90deg, transparent, #000 calc(var(--chat-gutter) + 40px), #000 calc(100% - var(--chat-gutter) - 40px), transparent); }
+  .chat-sea::after { background: linear-gradient(90deg, transparent, var(--sea-wash) calc(var(--chat-gutter) - 8px), var(--sea-wash) calc(100% - var(--chat-gutter) + 4px), transparent); }
 }
 
 /* ---- light themes: the shelf's pale skies, and darker ink ---- */
@@ -250,10 +267,11 @@
 
 /* ---- the row over it ---- */
 .chat-words { position: relative; display: inline-flex; }
-.chat-word { color: var(--ef-text); animation: chat-word-in 160ms ease-out; white-space: pre; }
+/* The old word is nearly gone before the new one shows: two at once read as neither. */
+.chat-word { color: var(--ef-text); animation: chat-word-in 240ms ease-out 140ms backwards; white-space: pre; }
 .chat-word.chat-wait-st { color: var(--role-attend-t); }
 .chat-word.now { animation: none; }
-.chat-word.gone { position: absolute; left: 0; top: 0; opacity: 0; transition: opacity 120ms ease-out; }
+.chat-word.gone { position: absolute; left: 0; top: 0; opacity: 0; transition: opacity 180ms ease-out; }
 @keyframes chat-word-in { from { opacity: 0; } }
 .chat-seabox:has(> .chat-sea.in) .chat-gauges { color: var(--ef-text-dim); }
 
@@ -302,5 +320,5 @@
 /* Reduced motion: each scene is one still picture, whole: the course is
    plotted, the hull planked, the boat already at the jetty. */
 @media (prefers-reduced-motion: reduce) {
-  .chat-sea, .chat-sea *, .chat-sea *::before, .chat-word { animation: none !important; transition: none !important; }
+  .chat-dock, .chat-sea, .chat-sea *, .chat-sea *::before, .chat-word { animation: none !important; transition: none !important; }
 }
