@@ -11,12 +11,13 @@ import { mdBlocks, type Block, type Span } from "./bosun_model";
 import "./chat.css";
 import {
   stableCut, textEdit, keyedDiff, toolShape, cardShape, nextPinned, REPIN_GAP, type CardShape, type Question,
-  apply, contextGauge, ownPrompts, recallStep, editBack, canEditQueued, type Recall, oldRelay, settled, clipOutput, composerKey, endText, infoTone, infoLabel, tokens, permissionChoices, denyResponse, oldestWaiting, pinnedWaiting, waitingPosition, answeredCount, questionsOf, questionResponse,
+  apply, contextGauge, ownPrompts, recallStep, editBack, canEditQueued, compactOffer, answerWithFiles, COMPACT_FROM, type CacheClock, type Recall, oldRelay, settled, clipOutput, composerKey, endText, infoTone, infoLabel, tokens, permissionChoices, denyResponse, oldestWaiting, pinnedWaiting, waitingPosition, answeredCount, questionsOf, questionResponse,
   hookParts, hookGroups, answerWords, answerPicks, refusedHook, slashMatches, slashRoute, BTW, VOYAGE, modeName, modelLabel, pillModes, pillModels, type Choice, type SlashItem, fresh, heldLine, sleepWords, queueCount, noteText, toolDiff, toolState, toolSummary,
   groupTurns, activitySummary, isEmptyThinking, busyStep, busyWord, isInFlight, rawName, type ActivitySummary, type Turn,
   type Chat, type Ev, type ExtItem, type Item, type Line, type Tool,
 } from "./chat_model";
 import { chatTurns } from "./chat_turns";
+import { pasteNeedsClip, pastePrefersImage } from "./chat_turns_model";
 import { PromptEngineerControl } from "./chat_prompt_menu";
 import { ChatSelectionMenu } from "./chat_selection_menu";
 import { GLYPH, ShellPart } from "./chat_shell_view";
@@ -48,6 +49,8 @@ export type ChatHost = {
   draft(text: string): void;
   /** A chart's card, drawn under feed entry `key` (chat_cards.ts). */
   chartCard(id: string, key: string): HTMLElement | null;
+  /** Files dropped at (x, y): true when a card there took them. */
+  takeDrop(x: number, y: number, paths: string[]): boolean;
 };
 
 /** The small boat rocking on a wave line: the swap loader's, while a chat
@@ -669,6 +672,18 @@ export class ChatView {
   /** The status row's right slot: the gauges. */
   private gaugesEl = el("span", "chat-gauges");
   /** Asleep's line, its own beside the sea's words (hidden while awake). */
+  /** Compact, by the context ring: kept across draws so a press lands. */
+  private compactEl = el("span", "chat-compact");
+  private compactW = el("span", "chat-compact-w");
+  private cacheClock: CacheClock | null = null;
+  /** When this page saw the shown chat's newest turn begin (0: not here). */
+  private ranFrom = 0;
+  private ranNow = false;
+  private cacheTimer = 0;
+  /** Each open Other form, and what takes a file dropped on it. */
+  private fileDrops = new WeakMap<Element, (paths: string[]) => void>();
+  /** Files attached to a typed answer, by its card and question. */
+  private answerFiles = new Map<string, string[]>();
   private sleepS = el("span", "chat-asleep");
   private sleepW = el("span");
   private frame = 0;
@@ -729,7 +744,15 @@ export class ChatView {
     this.held.setAttribute("role", "status");
     this.statusEl.setAttribute("aria-live", "polite");
     this.sleepS.hidden = true;
-    this.statusEl.append(this.sleepS, this.sea.lead, this.gaugesEl);
+    const compactBtn = el("button", "chat-compact-b", "Compact");
+    compactBtn.type = "button";
+    compactBtn.addEventListener("click", () => {
+      this.compactEl.hidden = true;
+      void this.say(this.surface, "/compact").catch((e) => this.onNote(String(e)));
+    });
+    this.compactEl.hidden = true;
+    this.compactEl.append(this.compactW, compactBtn);
+    this.statusEl.append(this.sleepS, this.sea.lead, this.compactEl, this.gaugesEl);
     const seabox = el("div", "chat-seabox");
     seabox.append(this.sea.el, this.statusEl, this.sea.cat.el);
     this.ext = chatTurns({
@@ -742,6 +765,7 @@ export class ChatView {
       say: (surface, text) => this.say(surface, text),
       draft: (text) => this.draft(text),
       chartCard: (id, key) => this.chartCard(id, key),
+      takeDrop: (x, y, paths) => this.takeDrop(x, y, paths),
     });
     this.shell = new ShellPart(
       {
@@ -1108,6 +1132,12 @@ export class ChatView {
   stop(swapping = false): void {
     this.gen++;
     this.detach();
+    clearInterval(this.cacheTimer);
+    this.cacheTimer = 0;
+    this.cacheClock = null;
+    this.ranFrom = 0;
+    this.ranNow = false;
+    this.compactEl.hidden = true;
     clearTimeout(this.retry);
     cancelAnimationFrame(this.frame);
     this.frame = 0;
@@ -2918,12 +2948,57 @@ export class ChatView {
           });
           const go = el("button", "chat-choice", "Answer");
           go.type = "submit";
-          f.append(words, go);
+          // Pictures and files pasted or dropped here go with this answer.
+          const files = el("span", "chat-other-files");
+          const drawFiles = () => {
+            const have = this.answerFiles.get(key) ?? [];
+            files.hidden = !have.length;
+            files.replaceChildren(...have.map((p) => {
+              const b = el("button", "chat-other-file", p.split("/").pop() ?? p);
+              b.type = "button";
+              b.title = `${p}: take it off this answer`;
+              b.setAttribute("aria-label", `Take ${p.split("/").pop()} off this answer`);
+              b.append(icon("M3 3l6 6M9 3 3 9"));
+              b.addEventListener("click", () => {
+                this.answerFiles.set(key, (this.answerFiles.get(key) ?? []).filter((x) => x !== p));
+                drawFiles();
+                words.focus();
+              });
+              return b;
+            }));
+          };
+          const addFiles = (paths: string[]) => {
+            this.answerFiles.set(key, [...new Set([...(this.answerFiles.get(key) ?? []), ...paths])]);
+            drawFiles();
+            words.focus();
+          };
+          this.fileDrops.set(f, addFiles);
+          words.addEventListener("paste", (ev) => {
+            const d = ev.clipboardData;
+            const plain = d?.getData("text/plain") ?? "";
+            const items = [...(d?.items ?? [])].map((i) => ({ kind: i.kind, type: i.type }));
+            if (transport().kind !== "app" || !pasteNeedsClip([...(d?.types ?? [])], items, plain.length > 0)) return;
+            ev.preventDefault();
+            void invoke<{ kind: string; path?: string; paths?: string[]; text?: string }>("clip_read", { preferImage: pastePrefersImage(plain, d?.getData("text/html") ?? "") }).then(
+              (c) => {
+                if (c.kind === "image" && c.path) addFiles([c.path]);
+                else if (c.kind === "files" && c.paths?.length) addFiles(c.paths);
+                else if (c.kind === "text" && c.text) {
+                  words.setRangeText(c.text, words.selectionStart ?? words.value.length, words.selectionEnd ?? words.value.length, "end");
+                  words.dispatchEvent(new Event("input"));
+                }
+              },
+              (e) => this.onNote(`Couldn't read the clipboard: ${String(e)}`),
+            );
+          });
+          drawFiles();
+          f.append(files, words, go);
           f.addEventListener("submit", (ev) => {
             ev.preventDefault();
-            if (!words.value.trim()) return;
+            const said = answerWithFiles(words.value, this.answerFiles.get(key) ?? []);
+            if (!said) return;
             this.other = "";
-            this.pick(id, qb.q.question, words.value.trim(), false, true);
+            this.pick(id, qb.q.question, said, false, true);
           });
           qb.otherForm = f;
           qb.box.append(f);
@@ -3073,6 +3148,7 @@ export class ChatView {
       // Cleared before the redraw, so no reason box comes back to take focus.
       if (this.denying === id) this.denying = "";
       for (const k of [...this.typed.keys()]) if (k === `deny:${id}` || k.startsWith(`other:${id}\n`)) this.typed.delete(k);
+      for (const k of [...this.answerFiles.keys()]) if (k.startsWith(`${id}\n`)) this.answerFiles.delete(k);
       if (words) {
         this.answeredWith.set(id, words);
         this.redraw(`card:${id}`);
@@ -3180,6 +3256,16 @@ export class ChatView {
     e.preventDefault();
     this.recall = r.now;
     this.fillBox(r.value);
+    return true;
+  }
+
+  /** Files dropped at (x, y): an open Other form there takes them, and the
+   *  composer does not. */
+  takeDrop(x: number, y: number, paths: string[]): boolean {
+    const f = document.elementFromPoint(x, y)?.closest(".chat-other-form");
+    const take = f && this.fileDrops.get(f);
+    if (!take) return false;
+    take(paths);
     return true;
   }
 
@@ -3483,6 +3569,36 @@ export class ChatView {
     if (this.sleepW.textContent !== words) this.sleepW.textContent = words;
   }
 
+  /** The Compact offer. Crew's facts say when the cache goes cold; a hook
+   *  writes them as a turn ends, so they are read again on a slow clock,
+   *  and only for an idle chat big enough to offer. */
+  private drawCompact(c: Chat): void {
+    if (c.running && !this.ranNow) this.ranFrom = Date.now();
+    this.ranNow = c.running;
+    const big = !c.running && !c.gone && (c.usage?.context ?? 0) >= COMPACT_FROM && transport().kind === "app";
+    if (!big) {
+      clearInterval(this.cacheTimer);
+      this.cacheTimer = 0;
+    } else if (!this.cacheTimer) {
+      this.cacheTimer = window.setInterval(() => void this.readCache(), 15_000);
+      void this.readCache();
+    }
+    const offer = big ? compactOffer(c, this.cacheClock, this.ranFrom, Date.now()) : null;
+    this.compactEl.hidden = !offer;
+    if (!offer) return;
+    if (this.compactW.textContent !== offer.words) this.compactW.textContent = offer.words;
+    this.compactEl.title = offer.title;
+  }
+
+  private async readCache(): Promise<void> {
+    if (document.hidden) return;
+    const session = this.session();
+    const got = session ? await invoke<CacheClock | null>("chat_cache", { session }).catch(() => null) : null;
+    if (session !== this.session() || !this.cacheTimer) return;
+    this.cacheClock = got;
+    this.drawCompact(this.c);
+  }
+
   private drawDock(): void {
     // A chat swapping in keeps the outgoing chat's dock until reveal() draws
     // its own: a half-replayed one would flip through states ahead of its feed.
@@ -3564,6 +3680,7 @@ export class ChatView {
     this.drawSea(c);
     this.busy = this.seaSig();
     this.drawSleep(c);
+    this.drawCompact(c);
     this.plugsEl.replaceChildren(
       ...Object.entries(c.lines).map(([p, t]) => {
         const s = el("span", "chat-line plug", t);

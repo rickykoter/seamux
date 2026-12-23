@@ -1213,6 +1213,28 @@ export function contextGauge(u: Chat["usage"]): { frac: number; label: string; t
   };
 }
 
+/** The context a chat must hold before it offers to compact: under this a
+ *  cold re-read is cheap, and compacting mostly loses detail. */
+export const COMPACT_FROM = 200_000;
+/** How long before the cache goes cold the offer shows. */
+export const COMPACT_LEAD_MS = 10 * 60_000;
+/** When a session's last request ran, and when its cache goes cold (ms). */
+export type CacheClock = { asked: number; stale: number };
+
+/** The Compact button's words beside the context ring, or null when there is
+ *  nothing to offer. `ranFrom` is when this page saw the newest turn begin: a
+ *  clock whose request is older than that is the turn before's. */
+export function compactOffer(c: Pick<Chat, "usage" | "running" | "gone">, clock: CacheClock | null, ranFrom: number, now: number): { words: string; title: string } | null {
+  if (c.running || c.gone || !clock || !c.usage || c.usage.context < COMPACT_FROM || clock.asked < ranFrom) return null;
+  // A five-minute cache offers in its last half, not all of its life.
+  const lead = Math.min(COMPACT_LEAD_MS, (clock.stale - clock.asked) / 2);
+  const left = clock.stale - now;
+  if (left > lead) return null;
+  const size = tokens(c.usage.context);
+  if (left <= 0) return { words: "cache cold", title: `Claude's cache of this chat has expired, so your next message re-reads all ${size} tokens. Compact first to make the turns after it smaller.` };
+  return { words: `cache cold in ${Math.ceil(left / 60_000)}m`, title: `After that your next message re-reads all ${size} tokens. Compacting now, while they are cached, costs far less.` };
+}
+
 /** What a stopped or failed turn's line says. */
 export function endText(status: string, reason: string, result: string, code = 0): string {
   if (status === "interrupted") return "Stopped.";
@@ -1493,6 +1515,13 @@ export function questionResponse(ev: Ev, picks: Record<string, string[]>): Recor
     answers[q.question] = p.join(", ");
   }
   return { behavior: "allow", updatedInput: { ...obj(ev.input), answers } };
+}
+
+/** A typed answer with the files attached to it: Claude reads them by path. */
+export function answerWithFiles(text: string, files: string[]): string {
+  if (!files.length) return text.trim();
+  const at = `[attached file${files.length > 1 ? "s" : ""}: ${files.join("; ")}]`;
+  return text.trim() ? `${text.trim()} ${at}` : at;
 }
 
 /** How many questions on a question card have at least one pick so far. */

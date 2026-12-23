@@ -515,6 +515,14 @@ code.chat-card-sumarg { font-family: var(--ef-mono); font-size: 0.92em; }
 /* Asleep: quiet, in the row's own faint ink. */
 .chat-asleep { display: inline-flex; align-items: center; gap: 6px; color: var(--ef-text-dim); }
 .chat-asleep[hidden] { display: none; }
+/* Compact, before the gauges. In a narrow pane its words give way first. */
+.chat-status > .chat-compact { flex: 0 1 auto; margin-left: auto; display: inline-flex; align-items: center; gap: 8px; }
+.chat-status > .chat-compact[hidden] { display: none; }
+.chat-status > .chat-compact:not([hidden]) + .chat-gauges { margin-left: 0; }
+.chat-compact-w { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.chat-compact-b { flex: none; height: 18px; padding: 0 8px; font: inherit; line-height: 16px; border: 1px solid var(--role-attend); border-radius: var(--r-chip); background: none; color: var(--role-attend-t); cursor: pointer; }
+.chat-compact-b:hover { background: var(--ef-bg-yellow); }
+.chat-compact-b:focus-visible { outline: 2px solid var(--role-focus); outline-offset: -2px; }
 .chat-zz { flex: none; }
 .chat-wait-st { color: var(--role-attend-t); font-weight: 600; }
 .chat-line.model { margin-left: auto; }
@@ -590,6 +598,12 @@ code.chat-card-sumarg { font-family: var(--ef-mono); font-size: 0.92em; }
 .chat-chip.on { border-color: var(--role-attend); color: var(--ef-text); }
 .chat-preview { border: 1px solid var(--ef-line2); border-radius: var(--r-chip); background: var(--ef-bg); padding: 8px 10px; font-size: var(--fs-2); max-height: 260px; overflow: auto; }
 .chat-deny-form, .chat-other-form { display: flex; gap: 6px; }
+.chat-other-form { flex-wrap: wrap; }
+.chat-other-form .chat-other-in { min-width: 140px; }
+.chat-other-files { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 4px; }
+.chat-other-files[hidden] { display: none; }
+.chat-other-file { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-height: 24px; padding: 2px 8px; font: inherit; font-size: var(--fs-1); border: 1px solid var(--ef-line2); border-radius: var(--r-chip); background: var(--ef-bg1); color: var(--ef-text); cursor: pointer; }
+.chat-other-file:focus-visible { outline: 2px solid var(--role-focus); outline-offset: 1px; }
 .chat-deny-in, .chat-other-in { flex: 1; min-width: 0; font: inherit; font-size: var(--fs-2); padding: 4px 8px; border-radius: var(--r-chip); border: 1px solid var(--ef-line2); background: var(--ef-bg); color: var(--ef-text); }
 .chat-deny-in:focus, .chat-other-in:focus { outline: 2px solid var(--role-focus); outline-offset: -1px; }
 

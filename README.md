@@ -721,6 +721,11 @@ a profile keeps its own model.
 - **↑ brings back what you sent.** In an empty composer, ↑ and ↓ walk your
   earlier prompts. A queued message has an **Edit** button that takes it back
   into the composer.
+- **Compact before the cache goes cold.** In a chat over 200k tokens, a
+  Compact button shows by the context ring for the last 10 minutes of the
+  prompt cache, and stays until you send.
+- **Pictures on an answer.** Paste or drop a file into a question's Other
+  field, and Claude gets its path with your answer.
 - **Split terminal** (⌘J) opens the chat's own shell under the feed. A
   command you run there is the app's, not Claude's: Claude sees a run only
   when you press **Send to Claude** ([ADR 0140](docs/adr/0140-a-chat-pane-s-command-mode-runs-in-its-companion-shell-and-the-relay-keeps-the-runs.md)).

@@ -308,6 +308,7 @@ export function chatTurns(host: ChatHost): ChatExt {
       const inside = ev.x >= r.left && ev.x < r.right && ev.y >= r.top && ev.y < r.bottom;
       target.classList.toggle("turn-drop", (ev.type === "enter" || ev.type === "over") && inside);
       if (ev.type === "drop" && inside && ev.paths.length) {
+        if (host.takeDrop(ev.x, ev.y, ev.paths)) return;
         void addPaths(ev.paths);
         host.box.focus();
       }
