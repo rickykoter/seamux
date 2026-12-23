@@ -516,6 +516,9 @@ typeof addEventListener==="function"&&addEventListener("message",function(e){if(
   // that bill. Facts come from the Stop hook's per-session files, so sessions
   // that never reached a Stop with the new hook are absent, not zero.
   if (D.cache && D.cache.week && D.cache.week.breaks) {
+    // The Stop hook's message says these causes in the same words.
+    var WHY = {"ttl-gap": "cache had gone cold", "model-switch": "model changed",
+      "upgrade": "Claude Code updated", "compaction": "compacted", "unknown": "cause unknown"};
     var cw = D.cache, smax = Math.max.apply(null,
       (cw.sessions||[]).map(function(s){ return s.tokens; })) || 1;
     out += '<div class="card">' +
@@ -524,7 +527,7 @@ typeof addEventListener==="function"&&addEventListener("message",function(e){if(
         cw.week.breaks + ' breaks' + (cw.today.breaks ? ' · today ' +
         tok(cw.today.tokens) + ' / ' + cw.today.breaks : '') + '</small></div>' +
       '<ul class="models">' + Object.keys(cw.causes||{}).map(function(c){
-        return '<li><span>' + esc(c) + '</span><b>' + cw.causes[c] + '</b></li>';
+        return '<li><span>' + esc(WHY[c] || c) + '</span><b>' + cw.causes[c] + '</b></li>';
       }).join('') + '</ul>' +
       ((cw.sessions||[]).length ? '<ul class="wcosts">' + cw.sessions.map(function(s){
         return '<li><span class="nm">' + esc(s.name) + '</span>' +

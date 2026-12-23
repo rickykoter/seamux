@@ -330,7 +330,7 @@ pub fn merge(notes: Vec<Note>) -> Vec<Note> {
                 NoteKind::CiFailed => format!("checks failed on {count} reviews"),
                 NoteKind::Pr => format!("{count} pull requests changed"),
                 NoteKind::Digest => format!("{count} digests"),
-                NoteKind::Stale => format!("{count} sessions' caches are going stale"),
+                NoteKind::Stale => format!("{count} sessions' caches go cold soon"),
                 NoteKind::Landing => format!("{count} merges landed or need you"),
                 NoteKind::Bosun => format!("{count} Bosun reports need you"),
                 NoteKind::Ship => format!("{count} PR watches need you"),

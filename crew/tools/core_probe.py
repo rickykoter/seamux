@@ -146,10 +146,41 @@ e = env_for(h, CREW_BILLING="usage")
 r1 = run("cachefacts", ["--stop", TX, "s2", "lbl"], e)
 r2 = run("cachefacts", ["--stop", TX, "s2", "lbl"], e)
 msg = json.loads(r1.stdout or "{}").get("systemMessage", "")
-check("--stop says so on a fresh break", msg == "cache broke last turn [lbl]: ~31k tokens re-cached (upgrade)",
+check("--stop says so on a fresh break", msg == "~31k tokens re-cached last turn [lbl]: Claude Code was updated",
       r1.stdout + r1.stderr)
 check("…writes the facts file", os.path.isfile(os.path.join(h, ".cache", "cmux-crew", "cache-facts", "s2.json")))
 check("…and is quiet the second time", r2.stdout == "" and r2.returncode == 0, r2.stdout)
+CT = os.path.join(T, "compacted.jsonl")
+with open(CT, "w") as fh:
+    for rec in (asst(0, 0, 90000, rid="c1"), {"type": "summary", "isCompactSummary": True}, asst(9, 100, 30000, rid="c2")):
+        fh.write(json.dumps(rec) + "\n")
+r = run("cachefacts", ["--stop", CT, "s3", "lbl"], e)
+f = json.load(open(os.path.join(h, ".cache", "cmux-crew", "cache-facts", "s3.json")))
+check("a compaction is counted and not announced", r.stdout == "" and f["breaks"][-1]["cause"] == "compaction", r.stdout)
+
+
+# The notice before the cache goes cold. A 4 s lifetime warns for its last 2.
+def sleeper(sid, context, later):
+    d, tx = os.path.join(h, ".cache", "cmux-crew"), os.path.join(T, sid + ".jsonl")
+    now = time.time()
+    open(tx, "w").write(json.dumps(asst(0, 0, context)) + "\n")
+    json.dump({"ttl": 4, "lastRequestAt": now - 1, "staleAt": now + 3, "generatedAt": now, "contextTokens": context},
+              open(os.path.join(d, "cache-facts", sid + ".json"), "w"))
+    p = subprocess.Popen(crew_impl.argv("cachefacts") + ["--sleep", sid, tx, sid], env=crew_impl.env(e))
+    later["timestamp"] = iso(now + 0.2)
+    with open(tx, "a") as fh:
+        fh.write(json.dumps(later) + "\n")
+    p.wait(20)
+    notes = [json.load(open(os.path.join(d, n))) for n in os.listdir(d) if n.startswith("note-")]
+    return [n for n in notes if n["title"] == sid]
+
+
+got = sleeper("big", 240_000, {"type": "system", "subtype": "turn_duration"})
+check("an idle big session hears before the cache goes cold, whatever Claude Code appends after the turn",
+      len(got) == 1 and got[0]["kind"] == "stale" and got[0]["body"].startswith("cache cold in 1m: ")
+      and "240k tokens" in got[0]["body"], got)
+check("a session that took another prompt does not", not sleeper("busy", 240_000, {"type": "user"}))
+check("a small one does not", not sleeper("small", 90_000, {"type": "system"}))
 
 r, eq = both("cachefacts", ["--scan", os.path.join(T, "projects")], lambda t: env_for(home(t), CREW_BILLING="usage"))
 check("--scan tallies the corpus", r.stdout.startswith("1 transcripts, 4 breaks, 0.1M tokens re-cached"), r.stdout)

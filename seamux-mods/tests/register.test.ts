@@ -37,7 +37,7 @@ function plan(slug: string, root: string, phase: string, touchedAt: number, owne
 }
 
 type WorldOpts = {
-  cwd?: string; pointer?: boolean; facts?: object; askAgeMs?: number
+  cwd?: string; pointer?: boolean; facts?: object; statusLine?: string; askAgeMs?: number
   /** a second ask, from another session in /other/repo */
   otherAskAgeMs?: number
   /** $DEEP_PLAN_PLANS_DIR */
@@ -99,6 +99,8 @@ function world(on: On, opts: WorldOpts = {}) {
       return { value: JSON.stringify({ root: ENGINE, version: '0.3.0' }) }
     if (e.path === `${HOME}/.cache/cmux-crew/cache-facts/sess-1.json` && opts.facts)
       return { value: JSON.stringify(opts.facts) }
+    if (e.path === `${HOME}/.claude/settings.json` && opts.statusLine)
+      return { value: JSON.stringify({ statusLine: { type: 'command', command: opts.statusLine } }) }
     if (e.path === `${HOME}/.claude/plans/asks/20261004-120000-ab12.json` && opts.askAgeMs !== undefined)
       return { value: JSON.stringify({ id: '20261004-120000-ab12', cwd: opts.cwd ?? `${ROOT}/src` }) }
     if (e.path === `${HOME}/.claude/plans/asks/20261004-120010-cd34.json` && opts.otherAskAgeMs !== undefined)
@@ -720,6 +722,24 @@ describe('seamux-mods', () => {
 
   test('the status entry carries the plan and the cache clock', async ($, on) => {
     const w = world(on, { facts: { staleAt: (1_000_000 + 42 * 60_000) / 1000 } })
+    await $.command.run({ command: 'plan-pane', args: '' } as never)
+    expect(w.statuses.at(-1)).toBe('demo 1/3 · gate shut · cache 42m')
+  })
+
+  test('near the end the cache clock says so', async ($, on) => {
+    const w = world(on, { facts: { ttl: 3600, staleAt: (1_000_000 + 8 * 60_000) / 1000 } })
+    await $.command.run({ command: 'plan-pane', args: '' } as never)
+    expect(w.statuses.at(-1)).toBe('demo 1/3 · gate shut · cache cold in 8m')
+  })
+
+  test("crew's status line shows the clock, so the entry leaves it out", async ($, on) => {
+    const w = world(on, { facts: { staleAt: (1_000_000 + 42 * 60_000) / 1000 }, statusLine: '/x/bin/seamux statusline' })
+    await $.command.run({ command: 'plan-pane', args: '' } as never)
+    expect(w.statuses.at(-1)).toBe('demo 1/3 · gate shut')
+  })
+
+  test("someone else's status line does not hide the clock", async ($, on) => {
+    const w = world(on, { facts: { staleAt: (1_000_000 + 42 * 60_000) / 1000 }, statusLine: 'my-line.sh' })
     await $.command.run({ command: 'plan-pane', args: '' } as never)
     expect(w.statuses.at(-1)).toBe('demo 1/3 · gate shut · cache 42m')
   })

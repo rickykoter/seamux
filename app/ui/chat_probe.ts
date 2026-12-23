@@ -1077,11 +1077,11 @@ ok("end: a failed turn says why", endText("failed", "error_max_turns", "") === "
   ev({ kind: "sent", id: "u1", text: "check the cache" });
   ev({ kind: "text", message_id: "m1", index: 0, text: "Done." });
   ev({ kind: "turn_end", status: "completed", reason: "end_turn" });
-  ev({ kind: "informational", content: "Stop says: cache broke last turn [eval-builder]: ~258k tokens re-cached (ttl-gap)", level: "notice" });
+  ev({ kind: "informational", content: "Stop says: ~258k tokens re-cached last turn [eval-builder]: the cache had gone cold", level: "notice" });
   ev({ kind: "informational", content: "   ", level: "notice" });
   const infos = c.items.filter((x) => x.k === "info");
   ok("informational: produces an info item, not raw, and skips blank content", infos.length === 1 && !c.items.some((x) => x.k === "raw"), c.items);
-  ok("informational: preserves content and level", infos[0]?.k === "info" && infos[0].level === "notice" && infos[0].content.includes("cache broke last turn"), infos[0]);
+  ok("informational: preserves content and level", infos[0]?.k === "info" && infos[0].level === "notice" && infos[0].content.includes("re-cached last turn"), infos[0]);
   const units = groupTurns(c.items, { breaks: c.turnBreaks });
   ok("informational: post-turn notice stays attached to the turn outside the fold", units.length === 1 && units[0].k === "turn" && units[0].body.some((x) => x.k === "info") && units[0].activity.length === 0, units);
   ok("informational: tone and label helpers", infoTone("notice") === "info" && infoTone("warning") === "warn" && infoTone("error") === "bad" && infoLabel("notice") === "Notice" && infoLabel("") === "Notice");

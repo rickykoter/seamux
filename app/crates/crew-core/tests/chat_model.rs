@@ -311,13 +311,13 @@ fn compaction_is_its_own_event() {
 #[test]
 fn informational_system_line_is_its_own_event_not_raw() {
     let mut p = Parser::default();
-    let line = r#"{"type":"system","subtype":"informational","content":"Stop says: cache broke last turn [eval-builder]: ~258k tokens re-cached (ttl-gap)","level":"notice","uuid":"28106f66-623d-4c09-8e26-611b8b3da49f","session_id":"49471e5d-cee7-4582-88df-22d232f97f18","written_at":"2026-12-16T11:40:09.696Z"}"#;
+    let line = r#"{"type":"system","subtype":"informational","content":"Stop says: ~258k tokens re-cached last turn [eval-builder]: the cache had gone cold","level":"notice","uuid":"28106f66-623d-4c09-8e26-611b8b3da49f","session_id":"49471e5d-cee7-4582-88df-22d232f97f18","written_at":"2026-12-16T11:40:09.696Z"}"#;
     let e = p.line(line);
     assert_eq!(e.len(), 1);
     assert_eq!(
         e[0].body,
         Body::Informational {
-            content: "Stop says: cache broke last turn [eval-builder]: ~258k tokens re-cached (ttl-gap)".into(),
+            content: "Stop says: ~258k tokens re-cached last turn [eval-builder]: the cache had gone cold".into(),
             level: Some("notice".into()),
         }
     );

@@ -285,16 +285,26 @@ async function status($: EngineInterface, v: SeamuxView): Promise<void> {
   $.ui.status(parts.length ? parts.join(' · ') : undefined)
 }
 
+// The words are crew's (`clock_words` in crew-core's cachefacts.rs). Crew's own
+// status line shows the same clock, so with that one set up this says nothing.
 async function cacheClock($: EngineInterface): Promise<string> {
   const h = await home($)
   if (!h) return ''
+  try {
+    const settings = JSON.parse(String(await $.fs.read(`${h}/.claude/settings.json`)))
+    if (/seamux['"]?\s+statusline\b/.test(String(settings.statusLine?.command ?? ''))) return ''
+  } catch {
+    // No settings, or none that parse: no status line of crew's.
+  }
   try {
     const id = await $.session.id()
     const facts = JSON.parse(String(await $.fs.read(`${h}/.cache/cmux-crew/cache-facts/${id}.json`)))
     const staleAt = Number(facts.staleAt) * 1000
     if (!staleAt) return ''
-    const left = Math.ceil((staleAt - (await $.clock.now())) / 60000)
-    return left > 0 ? `cache ${left}m` : 'cache cold'
+    const left = staleAt - (await $.clock.now())
+    if (left <= 0) return 'cache cold'
+    const lead = Math.min(10 * 60_000, ((Number(facts.ttl) || 3600) * 1000) / 2)
+    return `cache ${left <= lead ? 'cold in ' : ''}${Math.ceil(left / 60_000)}m`
   } catch {
     return ''
   }

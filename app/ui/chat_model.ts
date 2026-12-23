@@ -1216,7 +1216,8 @@ export function contextGauge(u: Chat["usage"]): { frac: number; label: string; t
 /** The context a chat must hold before it offers to compact: under this a
  *  cold re-read is cheap, and compacting mostly loses detail. */
 export const COMPACT_FROM = 200_000;
-/** How long before the cache goes cold the offer shows. */
+/** How long before the cache goes cold the offer shows. Both numbers, and the
+ *  words below, match crew's notice and status line (crew-core cachefacts.rs). */
 export const COMPACT_LEAD_MS = 10 * 60_000;
 /** When a session's last request ran, and when its cache goes cold (ms). */
 export type CacheClock = { asked: number; stale: number };

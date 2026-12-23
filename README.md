@@ -416,10 +416,13 @@ session left idle past the cache's lifetime (five minutes or an hour,
 depending on how you pay), and you normally don't notice until the bill.
 crew makes it visible:
 
-- The status line shows a freshness clock (`🧊 42m`).
-- A desktop notification fires a minute before an idle session goes stale.
-- When a turn does break the cache, you're told right away how many tokens
-  were re-cached and why (compaction, a model switch, an idle gap).
+- The status line shows the time left: `🧊 cache 42m`, then
+  `🧊 cache cold in 8m` for the last 10 minutes, then `🧊 cache cold`.
+- An idle session holding over 200k tokens posts a desktop notification 10
+  minutes before its cache goes cold. A chat shows its Compact button then too.
+- When a turn re-writes the cache, you're told once how many tokens were
+  re-cached and why (it had gone cold, the model changed, Claude Code was
+  updated). A compaction is left out, since you'd know.
 - `/usage` keeps the weekly tally: re-cached tokens, their causes, and the
   sessions that cost the most.
 
@@ -436,10 +439,11 @@ What to do with a warning:
 - A cold cache is the cheap time for disruptive changes like switching
   model, toggling a plugin or upgrading, since each of those breaks the cache
   anyway.
-- Answer a stale warning only with a prompt you meant to send. A cache read
-  costs about a tenth of the normal input price and a write up to double, so
-  sending your next real step a minute early is nearly free. Prompting just
-  to keep the cache warm spends real tokens to protect hypothetical ones.
+- If you're coming back to a big session later, compact it before the cache
+  goes cold: that reads the context at about a tenth of the normal input price,
+  where a cold re-read costs up to double it.
+- Otherwise, answer a warning only with a prompt you meant to send. Prompting
+  just to keep the cache warm spends real tokens to protect hypothetical ones.
 
 More in [crew's README](crew/README.md).
 
