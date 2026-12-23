@@ -296,6 +296,19 @@ async function quiet() {
     const at = await look();
     check(at.parts === parts, `${name} shows ${parts} alone`, at);
   }
+  // The next message leaves port: the boat slides off the sand, never jumps.
+  await o.end();
+  await o.scene("port", 400);
+  await o.wait(1700);
+  await o.send([{ kind: "sent", id: "next", text: "And the docs." }]);
+  const slid = await page.evaluate(() => new Promise((res) => {
+    const sea = document.querySelector(".chat-view .chat-sea");
+    const boat = document.querySelector(".chat-view .vig-boat");
+    const t0 = performance.now();
+    const look = () => (sea.dataset.scene === "sail" ? res(boat.getAnimations().some((a) => a.transitionProperty === "transform")) : performance.now() - t0 > 3000 ? res(`no sail: ${sea.dataset.scene}`) : requestAnimationFrame(look));
+    look();
+  }));
+  check(slid === true, "a turn begun in port slides the boat out", slid);
   await page.setViewportSize({ width: 1000, height: 900 });
   await o.wait(300);
   const slim = await page.evaluate(() => { const b = (s) => document.querySelector(`.chat-view ${s}`).getBoundingClientRect(); return { box: b(".chat-seabox").width, vig: b(".sea-vig").width, word: b(".chat-word:not(.gone)").right, gauges: b(".chat-gauges").left }; });
