@@ -442,6 +442,7 @@ code.chat-card-sumarg { font-family: var(--ef-mono); font-size: 0.92em; }
 .chat-q.held { border: 1px solid var(--role-attend); background: var(--ef-bg-yellow); color: var(--ef-text); animation: chat-held 1.6s ease-in-out infinite; }
 @keyframes chat-held { 50% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--role-attend) 35%, transparent); } }
 .chat-q button { font: inherit; font-size: var(--fs-1); border: 1px solid var(--ef-line2); background: var(--ef-bg1); color: var(--ef-text); border-radius: var(--r-chip); padding: 2px 8px; cursor: pointer; }
+.chat-q .chat-q-edit { min-height: 24px; }
 .chat-q .chat-q-send { background: var(--role-primary); color: var(--role-on-primary); border-color: var(--role-primary); font-weight: 600; }
 .chat-q .chat-q-x { min-width: 24px; min-height: 24px; padding: 2px 4px; display: grid; place-items: center; background: none; border-color: transparent; color: var(--ef-text-faint); }
 .chat-q .chat-q-x:hover { color: var(--ef-text); }

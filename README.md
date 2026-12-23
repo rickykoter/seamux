@@ -717,6 +717,9 @@ a profile keeps its own model.
   transcript.
 - **Refs are chips.** A GitHub `#412`, a Shortcut `sc-1234` and a Jira
   `ABC-123` in a reply open in the browser.
+- **↑ brings back what you sent.** In an empty composer, ↑ and ↓ walk your
+  earlier prompts. A queued message has an **Edit** button that takes it back
+  into the composer.
 - **Split terminal** (⌘J) opens the chat's own shell under the feed. A
   command you run there is the app's, not Claude's: Claude sees a run only
   when you press **Send to Claude** ([ADR 0140](docs/adr/0140-a-chat-pane-s-command-mode-runs-in-its-companion-shell-and-the-relay-keeps-the-runs.md)).

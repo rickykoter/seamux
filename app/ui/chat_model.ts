@@ -1250,6 +1250,52 @@ export function composerKey(e: { key: string; shiftKey: boolean; metaKey: boolea
   return text.trim() ? "send" : null;
 }
 
+/** The person's own prompts in this chat, oldest first, for the composer's
+ *  ↑: other senders' messages and picture-only ones are left out, and one
+ *  sent twice in a row counts once. */
+export function ownPrompts(items: Item[]): string[] {
+  const out: string[] = [];
+  for (const it of items) {
+    if (it.k !== "user" || senderName(it.sender) !== "you" || !it.text.trim()) continue;
+    if (out[out.length - 1] !== it.text) out.push(it.text);
+  }
+  return out;
+}
+
+/** Where ↑ and ↓ are in the prompts sent before. `text` is the one shown. */
+export type Recall = { at: number; text: string };
+
+/** What ↑ or ↓ puts in the composer: an earlier prompt, a later one, or
+ *  (past the newest) an empty box again. ↑ starts only from an empty box, and
+ *  goes on only while the box holds the recalled prompt untouched with the
+ *  caret at its end, so in any other text the arrows move the caret. Null
+ *  when the key is not recall's. */
+export function recallStep(
+  e: { key: string; shiftKey: boolean; metaKey: boolean; ctrlKey: boolean; altKey: boolean; isComposing: boolean },
+  box: { value: string; start: number; end: number }, prompts: string[], now: Recall | null,
+): { value: string; now: Recall | null } | null {
+  if (e.isComposing || e.shiftKey || e.metaKey || e.ctrlKey || e.altKey) return null;
+  if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return null;
+  const on = now !== null && box.value === now.text && box.start === box.value.length && box.end === box.value.length;
+  if (!on && (box.value !== "" || e.key === "ArrowDown")) return null;
+  const at = (on ? now.at : prompts.length) + (e.key === "ArrowUp" ? -1 : 1);
+  if (at < 0) return { value: box.value, now };
+  if (at >= prompts.length) return { value: "", now: null };
+  return { value: prompts[at], now: { at, text: prompts[at] } };
+}
+
+/** The box when a queued message comes back to be edited: before whatever
+ *  is typed there, so neither is lost. */
+export function editBack(queued: string, draft: string): string {
+  return draft.trim() ? `${queued}\n\n${draft}` : queued;
+}
+
+/** Whether a queued message can come back to the composer: the person's
+ *  own, with no picture (the page has only a picture's name, not its data). */
+export function canEditQueued(q: Queued): boolean {
+  return senderName(q.sender) === "you" && !q.images?.length && !!q.text.trim();
+}
+
 /** The held queue's line: what waits, and that it waits for the person. */
 export function heldLine(queue: Queued[]): string {
   const n = queue.filter((q) => q.held).length;

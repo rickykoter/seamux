@@ -7,7 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  apply, contextGauge, oldRelay, settled, stableCut, textEdit, keyedDiff, toolShape, cardShape, nextPinned, REPIN_GAP, sleepWords, RELAY_PROTOCOL, clipOutput, composerKey, tokens, permissionChoices, denyResponse, oldestWaiting, pinnedWaiting, waitingPosition, answeredCount, questionsOf, questionResponse, hookParts, hookGroups, refusedHook, answerWords, answerPicks, modelName, slashMatches, slashRoute, needsTerminal, modeName, PILL_MODES, pillModes, endText, infoTone, infoLabel, apiErrorText, fresh, heldLine, queueCount, noteText, senderName, toolDiff, toolState, toolSummary, localAside, asideEnd,
+  apply, contextGauge, ownPrompts, recallStep, editBack, canEditQueued, oldRelay, settled, stableCut, textEdit, keyedDiff, toolShape, cardShape, nextPinned, REPIN_GAP, sleepWords, RELAY_PROTOCOL, clipOutput, composerKey, tokens, permissionChoices, denyResponse, oldestWaiting, pinnedWaiting, waitingPosition, answeredCount, questionsOf, questionResponse, hookParts, hookGroups, refusedHook, answerWords, answerPicks, modelName, slashMatches, slashRoute, needsTerminal, modeName, PILL_MODES, pillModes, endText, infoTone, infoLabel, apiErrorText, fresh, heldLine, queueCount, noteText, senderName, toolDiff, toolState, toolSummary, localAside, asideEnd,
   groupTurns, activitySummary, isRefusedTool, isRunningTask, isActivityItem, busyWord, rawName, type Turn,
   type Chat, type Ev, type Item, type Tool,
 } from "./chat_model.ts";
@@ -597,6 +597,34 @@ ok("sender: a name, a string, or you", senderName({ name: "dock" }) === "dock" &
 ok("clip: long output is cut with a count", clipOutput("1\n2\n3\n4\n", 2).text === "1\n2" && clipOutput("1\n2\n3\n4\n", 2).more === 2);
 ok("summary: Grep names its pattern and path", toolSummary("Grep", { pattern: "foo", path: "src" }) === "foo  in src");
 ok("end: a failed turn says why", endText("failed", "error_max_turns", "") === "The turn failed (error max turns).", endText("failed", "error_max_turns", ""));
+// ---- ↑ brings back sent prompts, and a queued message comes back to edit ----
+{
+  const user = (text: string, sender = "you"): Item => ({ k: "user", key: text, id: text, text, sender });
+  const ps = ownPrompts([user("one"), user("two"), user("two"), user("from Sam", "Sam"), user("  "), user("three\nlines")]);
+  ok("recall: own prompts only, a repeat once", JSON.stringify(ps) === JSON.stringify(["one", "two", "three\nlines"]), ps);
+  const key = (k: string, mods = {}) => ({ key: k, shiftKey: false, metaKey: false, ctrlKey: false, altKey: false, isComposing: false, ...mods });
+  const box = (value: string, at = value.length) => ({ value, start: at, end: at });
+  const a = recallStep(key("ArrowUp"), box(""), ps, null);
+  ok("recall: ↑ in an empty box is the newest", a?.value === "three\nlines", a);
+  const b = recallStep(key("ArrowUp"), box(a!.value), ps, a!.now);
+  ok("recall: ↑ again is the one before", b?.value === "two", b);
+  const first = recallStep(key("ArrowUp"), box("one"), ps, { at: 0, text: "one" });
+  ok("recall: ↑ on the oldest stays", first?.value === "one" && first.now?.at === 0, first);
+  ok("recall: ↓ goes forward", recallStep(key("ArrowDown"), box("two"), ps, b!.now)?.value === "three\nlines");
+  const out = recallStep(key("ArrowDown"), box(a!.value), ps, a!.now);
+  ok("recall: ↓ past the newest empties the box", out?.value === "" && out.now === null, out);
+  ok("recall: an edited prompt keeps its arrows", recallStep(key("ArrowUp"), box("two!"), ps, b!.now) === null);
+  ok("recall: a moved caret keeps its arrows", recallStep(key("ArrowUp"), box("two", 1), ps, b!.now) === null);
+  ok("recall: a draft keeps its arrows", recallStep(key("ArrowUp"), box("draft"), ps, null) === null);
+  ok("recall: ↓ in an empty box is nothing", recallStep(key("ArrowDown"), box(""), ps, null) === null);
+  ok("recall: ⌥↑ jumps between prompts, not this", recallStep(key("ArrowUp", { altKey: true }), box(""), ps, null) === null);
+  ok("recall: no prompts leaves the box empty", (recallStep(key("ArrowUp"), box(""), [], null)?.value ?? "") === "");
+  ok("edit queued: into an empty box", editBack("queued", " ") === "queued");
+  ok("edit queued: before a draft", editBack("queued", "draft") === "queued\n\ndraft");
+  const q = { id: "q1", text: "hi", held: false };
+  ok("edit queued: own text only", canEditQueued(q) && !canEditQueued({ ...q, sender: { name: "Sam" } }) && !canEditQueued({ ...q, images: [{} as never] }));
+}
+
 {
   const k = (key: string, mods: Partial<{ shiftKey: boolean; metaKey: boolean; ctrlKey: boolean; altKey: boolean; isComposing: boolean }> = {}, text = "hi") =>
     composerKey({ key, shiftKey: false, metaKey: false, ctrlKey: false, altKey: false, isComposing: false, ...mods }, text);

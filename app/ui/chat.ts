@@ -11,7 +11,7 @@ import { mdBlocks, type Block, type Span } from "./bosun_model";
 import "./chat.css";
 import {
   stableCut, textEdit, keyedDiff, toolShape, cardShape, nextPinned, REPIN_GAP, type CardShape, type Question,
-  apply, contextGauge, oldRelay, settled, clipOutput, composerKey, endText, infoTone, infoLabel, tokens, permissionChoices, denyResponse, oldestWaiting, pinnedWaiting, waitingPosition, answeredCount, questionsOf, questionResponse,
+  apply, contextGauge, ownPrompts, recallStep, editBack, canEditQueued, type Recall, oldRelay, settled, clipOutput, composerKey, endText, infoTone, infoLabel, tokens, permissionChoices, denyResponse, oldestWaiting, pinnedWaiting, waitingPosition, answeredCount, questionsOf, questionResponse,
   hookParts, hookGroups, answerWords, answerPicks, refusedHook, slashMatches, slashRoute, BTW, VOYAGE, modeName, modelLabel, pillModes, pillModels, type Choice, type SlashItem, fresh, heldLine, sleepWords, queueCount, noteText, toolDiff, toolState, toolSummary,
   groupTurns, activitySummary, isEmptyThinking, busyStep, busyWord, isInFlight, rawName, type ActivitySummary, type Turn,
   type Chat, type Ev, type ExtItem, type Item, type Line, type Tool,
@@ -631,6 +631,8 @@ export class ChatView {
   private opened = new Set<string>();
   /** Each chat's unsent draft and open folds, kept while another pane shows. */
   private drafts = new Map<string, string>();
+  /** The earlier prompt ↑ put in the box, or null. */
+  private recall: Recall | null = null;
   private folds = new Map<string, Set<string>>();
   /** A Resume is under way: its button waits. */
   private resuming = false;
@@ -825,6 +827,7 @@ export class ChatView {
         this.drawHint();
         return;
       }
+      if (this.recallKey(e)) return;
       const what = composerKey(e, this.box.value);
       if (what === "send") {
         e.preventDefault();
@@ -1091,6 +1094,7 @@ export class ChatView {
     this.hold();
     this.surface = surface;
     this.box.value = this.drafts.get(surface) ?? "";
+    this.recall = null;
     this.setCmd(this.cmdModes.get(surface) ?? false);
     this.opened = this.folds.get(surface) ?? new Set();
     this.docGen++;
@@ -3167,6 +3171,47 @@ export class ChatView {
   }
 
   /** The menu's keys: arrows move, Enter or Tab takes, Escape closes. */
+  /** ↑ in an empty box brings back the prompts sent before; ↓ goes forward. */
+  private recallKey(e: KeyboardEvent): boolean {
+    if (this.cmdMode || transport().kind !== "app") return false;
+    if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return false;
+    const r = recallStep(e, { value: this.box.value, start: this.box.selectionStart, end: this.box.selectionEnd }, ownPrompts(this.c.items), this.recall);
+    if (!r) return false;
+    e.preventDefault();
+    this.recall = r.now;
+    this.fillBox(r.value);
+    return true;
+  }
+
+  /** Put `text` in the composer, the caret at its end. */
+  private fillBox(text: string): void {
+    this.box.value = text;
+    this.box.setSelectionRange(text.length, text.length);
+    this.grow();
+    this.drawSend();
+    this.drawHint();
+  }
+
+  /** Take a queued message back into the composer. The relay lets go of it
+   *  first: one that went out meanwhile is not typed a second time. */
+  private async editQueued(id: string, text: string): Promise<void> {
+    const mine = this.surface;
+    try {
+      await invoke("chat_cancel", { surfaceId: mine, id });
+    } catch (e) {
+      this.onNote(String(e));
+      return;
+    }
+    // Another chat shows by now: the text waits there as its draft.
+    if (mine !== this.surface) {
+      this.drafts.set(mine, editBack(text, this.drafts.get(mine) ?? ""));
+      return;
+    }
+    if (this.cmdMode) this.setCmd(false);
+    this.fillBox(editBack(text, this.box.value));
+    this.box.focus();
+  }
+
   private slashKey(e: KeyboardEvent): boolean {
     if (!this.slash || e.isComposing) return false;
     const n = this.slash.items.length;
@@ -3497,6 +3542,13 @@ export class ChatView {
           go.title = "Send this message now";
           go.addEventListener("click", () => void this.op("chat_send_now", { id: q.id }));
           chip.append(go);
+        }
+        if (canEditQueued(q) && transport().kind === "app") {
+          const edit = el("button", "chat-q-edit", "Edit");
+          edit.type = "button";
+          edit.title = "Take this message back into the box to change it";
+          edit.addEventListener("click", () => void this.editQueued(q.id, q.text));
+          chip.append(edit);
         }
         const x = el("button", "chat-q-x");
         x.type = "button";
