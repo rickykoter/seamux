@@ -4,7 +4,7 @@
 //! A break is visible after the fact: the read figure collapses while the
 //! creation figure re-writes most of the prior context. This adds the why
 //! (compaction, model switch, TTL gap, upgrade) and the when-next (staleAt,
-//! from a TTL that is derived, never inferred). Facts land in
+//! from a TTL that is configured, or else the one the last request wrote). Facts land in
 //! ~/.cache/cmux-crew/cache-facts/<session_id>.json, written atomically.
 //!
 //!   seamux cachefacts <transcript.jsonl> [session_id]   write facts, print JSON
@@ -166,12 +166,43 @@ fn truthy(n: Num) -> bool {
     n.f() != 0.0
 }
 
+/// The lifetime of the newest cache write in `recs` (the usage's
+/// `cache_creation`), or None when none was split by lifetime.
+fn written_ttl(recs: &[Value]) -> Option<i64> {
+    recs.iter().rev().filter(|r| is_falsy(r.get("isSidechain").unwrap_or(&Value::Null))).find_map(|r| {
+        let c = r.pointer("/message/usage/cache_creation")?;
+        let n = |k: &str| c.get(k).and_then(Value::as_u64).unwrap_or(0);
+        if n("ephemeral_1h_input_tokens") > 0 {
+            return Some(ONE_HOUR);
+        }
+        (n("ephemeral_5m_input_tokens") > 0).then_some(FIVE_MIN)
+    })
+}
+
+/// When `session`'s prompt cache goes cold, from the facts its last turn's
+/// end wrote: (that request's time, the time it goes cold), in ms since the
+/// epoch. None with no facts yet.
+pub fn stale_ms(session: &str) -> Option<(i64, i64)> {
+    if session.is_empty() || !session.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+        return None;
+    }
+    let f = read_prior(session)?;
+    let ms = |k: &str| f.get(k).and_then(Value::as_f64).filter(|v| *v > 0.0).map(|v| (v * 1000.0) as i64);
+    Some((ms("lastRequestAt")?, ms("staleAt")?))
+}
+
 /// One pass over a transcript -> the facts (not yet written). Sidechain
 /// records are skipped: their small contexts read as false breaks.
 pub fn read_facts(path: &Path, ttl: Option<i64>, whole: bool) -> std::io::Result<Map<String, Value>> {
+    let recs = records(path, whole)?;
     let (ttl_s, ttl_source) = match ttl {
         Some(t) if t != 0 => (t, "caller".to_string()),
-        _ => derive_ttl(),
+        _ => match derive_ttl() {
+            // Nothing configured says: the API's own count of what the last
+            // request wrote does.
+            (t, src) if src == "default" => written_ttl(&recs).map_or((t, src), |w| (w, "transcript".into())),
+            known => known,
+        },
     };
     let mut prev_total = Num::I(0);
     // A set, as the Python's: transcripts hold tens of thousands of requests.
@@ -184,7 +215,7 @@ pub fn read_facts(path: &Path, ttl: Option<i64>, whole: bool) -> std::io::Result
     let mut last_at = Num::F(0.0);
     let mut context = Num::I(0);
 
-    for rec in records(path, whole)? {
+    for rec in recs {
         let Some(o) = rec.as_object() else { continue };
         if !is_falsy(o.get("isSidechain").unwrap_or(&Value::Null)) {
             continue;
@@ -436,4 +467,29 @@ pub fn main(args: &[String]) -> i32 {
     }
     println!("{}", pyjson::dumps_indent(&Value::Object(facts), 2));
     0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn wrote(side: bool, m5: u64, h1: u64) -> Value {
+        json!({"type": "assistant", "isSidechain": side,
+               "message": {"usage": {"cache_creation": {"ephemeral_5m_input_tokens": m5, "ephemeral_1h_input_tokens": h1}}}})
+    }
+
+    #[test]
+    fn the_newest_main_write_says_the_lifetime() {
+        assert_eq!(written_ttl(&[wrote(false, 9, 0), wrote(false, 0, 9)]), Some(ONE_HOUR));
+        assert_eq!(written_ttl(&[wrote(false, 0, 9), wrote(false, 9, 0)]), Some(FIVE_MIN));
+        // A subagent's write, and a request that wrote nothing, say nothing.
+        assert_eq!(written_ttl(&[wrote(false, 0, 9), wrote(true, 9, 0), wrote(false, 0, 0)]), Some(ONE_HOUR));
+        assert_eq!(written_ttl(&[json!({"type": "user"})]), None);
+    }
+
+    #[test]
+    fn a_session_id_never_leaves_the_facts_folder() {
+        assert_eq!(stale_ms("../x"), None);
+        assert_eq!(stale_ms(""), None);
+    }
 }

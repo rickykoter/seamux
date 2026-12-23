@@ -424,7 +424,8 @@ crew makes it visible:
   sessions that cost the most.
 
 Detection reads your local transcripts, not the API, and the cache lifetime
-comes from your billing mode and settings.
+comes from your settings and billing mode, or, when those say nothing, from
+what your last request wrote.
 
 ![the Cache re-writes panel on /usage: tokens re-cached this week, counts by cause, and the sessions that re-cached the most](docs/img/cache-usage.png)
 
