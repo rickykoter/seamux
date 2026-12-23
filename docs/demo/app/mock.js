@@ -82,6 +82,9 @@ const chatLive = chatLong && params.get("live") === "1";
 const chatBand = params.get("band") === "1";
 // ?asleep=1: every chat opens asleep, since yesterday, until a message.
 const chatAsleep = params.get("asleep") === "1";
+// ?chat=long&compact=1: a 240k-token chat whose cache goes cold in 8 minutes,
+// and an image on the clipboard.
+const chatCompact = params.get("compact") === "1";
 // The recording's times moved to now, so its lanes' elapsed times read as
 // a run that just started rather than one hours ago. Returns the offset.
 const TIME_KEYS = new Set(["at", "end", "started_at", "last_at"]);
@@ -2049,7 +2052,8 @@ function chatOf(surface, own) {
       // A turn that was playing goes on: from its card once answered, or now.
       if (c.running) chatStep(c, 60, c.pending.size === 0);
     } else if (!own && chatSwap && surface === W.search.chat?.surface) chatPlay(c, chatSwapHistory(), 0);
-    else if (!own && chatLong) chatPlay(c, [...chatLongHistory(), ...(chatLive ? chatLiveTurn() : [])], 0);
+    else if (!own && chatLong) chatPlay(c, [...chatLongHistory(), ...(chatLive ? chatLiveTurn() : []),
+      ...(chatCompact ? [{ kind: "usage", input_tokens: 4, output_tokens: 412, cache_read_tokens: 239_000, cache_creation_tokens: 996, cost_usd: 0.12, context_tokens: 240_000, context_window: 1_000_000 }] : [])], 0);
     else if (!own) chatWorkflow ? chatPlay(c, shiftTimes(chatLines(CHAT_WORKFLOW)), 400) : chatPlay(c, [...chatLines(CHAT_SUBAGENT), ...chatFanout()], 0);
     else c.session = own;
   }
@@ -3519,7 +3523,8 @@ const handlers = {
     return share;
   },
   pty_shell_run: () => null,
-  clip_read: () => ({ kind: "empty" }),
+  clip_read: () => (chatCompact ? { kind: "image", path: "/tmp/seamux-paste/pasted-1.png" } : { kind: "empty" }),
+  chat_cache: () => (chatCompact ? { asked: Date.now() - 52 * 60_000, stale: Date.now() + 8 * 60_000 - 1000 } : null),
   link_media: ({ path }) => {
     const p = String(path ?? "");
     const title = p.split("/").pop() || p;

@@ -433,8 +433,11 @@ fn session(h: &mut Hook) {
 }
 
 fn stop(h: &mut Hook) -> String {
+    // The end of a turn another Stop hook had held: the rest was done at its
+    // first Stop, but its requests since moved the cache's clock.
     if h.json("stop_hook_active") == "True" {
-        return String::new();
+        let transcript = h.json("transcript_path");
+        return cache_facts(h, &transcript);
     }
     // A turn cannot end with its AskUserQuestion still open: one cancelled
     // with Esc fires no answered event, so its question goes here. The
@@ -498,23 +501,26 @@ fn stop(h: &mut Hook) -> String {
         let _ = std::fs::remove_file(&pl);
     }
 
-    // Cache facts: --stop in the foreground (its stdout is the hook's), the
-    // sleeper detached.
-    let mut out = String::new();
     let transcript = transcript.filter(|t| !t.is_empty()).unwrap_or_else(|| h.json("transcript_path"));
-    let sid = h.json("session_id");
-    if !transcript.is_empty() && !sid.is_empty() {
-        let label = h.label();
-        let t = spawn::tool("cachefacts", &["--stop", &transcript, &sid, &label]);
-        if let Some((_, o)) = spawn::run(&t.argv, None, None) {
-            out = o;
-        }
-        let t = spawn::tool("cachefacts", &["--sleep", &sid, &transcript, &label]);
-        let _ = spawn::detach(&t.argv, None, None);
-    }
+    let out = cache_facts(h, &transcript);
 
     // The Artifact Log's indexer, detached.
     let t = spawn::tool("crew-artifacts", &["index"]);
+    let _ = spawn::detach(&t.argv, None, None);
+    out
+}
+
+/// Cache facts at a turn's end: --stop in the foreground (its stdout is the
+/// hook's), the sleeper detached.
+fn cache_facts(h: &mut Hook, transcript: &str) -> String {
+    let sid = h.json("session_id");
+    if transcript.is_empty() || sid.is_empty() {
+        return String::new();
+    }
+    let label = h.label();
+    let t = spawn::tool("cachefacts", &["--stop", transcript, &sid, &label]);
+    let out = spawn::run(&t.argv, None, None).map(|(_, o)| o).unwrap_or_default();
+    let t = spawn::tool("cachefacts", &["--sleep", &sid, transcript, &label]);
     let _ = spawn::detach(&t.argv, None, None);
     out
 }

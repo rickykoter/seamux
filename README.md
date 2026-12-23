@@ -416,15 +416,19 @@ session left idle past the cache's lifetime (five minutes or an hour,
 depending on how you pay), and you normally don't notice until the bill.
 crew makes it visible:
 
-- The status line shows a freshness clock (`🧊 42m`).
-- A desktop notification fires a minute before an idle session goes stale.
-- When a turn does break the cache, you're told right away how many tokens
-  were re-cached and why (compaction, a model switch, an idle gap).
+- The status line shows the time left: `🧊 cache 42m`, then
+  `🧊 cache cold in 8m` for the last 10 minutes, then `🧊 cache cold`.
+- An idle session holding over 200k tokens posts a desktop notification 10
+  minutes before its cache goes cold. A chat shows its Compact button then too.
+- When a turn re-writes the cache, you're told once how many tokens were
+  re-cached and why (it had gone cold, the model changed, Claude Code was
+  updated). A compaction is left out, since you'd know.
 - `/usage` keeps the weekly tally: re-cached tokens, their causes, and the
   sessions that cost the most.
 
 Detection reads your local transcripts, not the API, and the cache lifetime
-comes from your billing mode and settings.
+comes from your settings and billing mode, or, when those say nothing, from
+what your last request wrote.
 
 ![the Cache re-writes panel on /usage: tokens re-cached this week, counts by cause, and the sessions that re-cached the most](docs/img/cache-usage.png)
 
@@ -435,10 +439,11 @@ What to do with a warning:
 - A cold cache is the cheap time for disruptive changes like switching
   model, toggling a plugin or upgrading, since each of those breaks the cache
   anyway.
-- Answer a stale warning only with a prompt you meant to send. A cache read
-  costs about a tenth of the normal input price and a write up to double, so
-  sending your next real step a minute early is nearly free. Prompting just
-  to keep the cache warm spends real tokens to protect hypothetical ones.
+- If you're coming back to a big session later, compact it before the cache
+  goes cold: that reads the context at about a tenth of the normal input price,
+  where a cold re-read costs up to double it.
+- Otherwise, answer a warning only with a prompt you meant to send. Prompting
+  just to keep the cache warm spends real tokens to protect hypothetical ones.
 
 More in [crew's README](crew/README.md).
 
@@ -717,6 +722,14 @@ a profile keeps its own model.
   transcript.
 - **Refs are chips.** A GitHub `#412`, a Shortcut `sc-1234` and a Jira
   `ABC-123` in a reply open in the browser.
+- **↑ brings back what you sent.** In an empty composer, ↑ and ↓ walk your
+  earlier prompts. A queued message has an **Edit** button that takes it back
+  into the composer.
+- **Compact before the cache goes cold.** In a chat over 200k tokens, a
+  Compact button shows by the context ring for the last 10 minutes of the
+  prompt cache, and stays until you send.
+- **Pictures on an answer.** Paste or drop a file into a question's Other
+  field, and Claude gets its path with your answer.
 - **Split terminal** (⌘J) opens the chat's own shell under the feed. A
   command you run there is the app's, not Claude's: Claude sees a run only
   when you press **Send to Claude** ([ADR 0140](docs/adr/0140-a-chat-pane-s-command-mode-runs-in-its-companion-shell-and-the-relay-keeps-the-runs.md)).

@@ -8,11 +8,11 @@ Accepted
 
 ## Context
 
-The first draft ran a managed LiteLLM container behind Claude Code, kept keys in the Keychain, and generated agent files with vendor model names. Research found that Anthropic's gateway page says non-Claude routing is unsupported, and that T3 Code drives native harnesses and treats a router as an option.
+The first draft ran a managed LiteLLM container behind Claude Code, kept keys in the Keychain, and generated agent files with vendor model names. Research found that Anthropic's gateway page says non-Claude routing is unsupported, and that each vendor's own CLI can be driven as it is, with a router as an option.
 
 ## Decision
 
-The person picked this after reading how T3 Code does it. Each CLI keeps its own login, including subscription plans, and nobody has to depend on Claude Code through a gateway, which Anthropic documents as unsupported for non-Claude models.
+The person picked this after that research. Each CLI keeps its own login, including subscription plans, and nobody has to depend on Claude Code through a gateway, which Anthropic documents as unsupported for non-Claude models.
 
 ## Consequences
 

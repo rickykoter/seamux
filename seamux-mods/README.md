@@ -69,7 +69,8 @@ light are the themes to use there.
   only reacts to the gate's refusal.
 - **The cache clock:** the facts crew's Stop hook writes through
   `cachefacts.py`, at `~/.cache/cmux-crew/cache-facts/<session id>.json`.
-  Without crew there are no facts, and the entry shows the plan alone.
+  Without crew there are no facts, and the entry shows the plan alone. In a
+  terminal with crew's status line, the clock shows there and not in the entry.
 
 ## Install
 

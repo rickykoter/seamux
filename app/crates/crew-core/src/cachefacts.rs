@@ -4,7 +4,7 @@
 //! A break is visible after the fact: the read figure collapses while the
 //! creation figure re-writes most of the prior context. This adds the why
 //! (compaction, model switch, TTL gap, upgrade) and the when-next (staleAt,
-//! from a TTL that is derived, never inferred). Facts land in
+//! from a TTL that is configured, or else the one the last request wrote). Facts land in
 //! ~/.cache/cmux-crew/cache-facts/<session_id>.json, written atomically.
 //!
 //!   seamux cachefacts <transcript.jsonl> [session_id]   write facts, print JSON
@@ -27,7 +27,11 @@ const READ_COLLAPSE: f64 = 0.5;
 const CREATION_SPIKE: f64 = 0.4;
 const FIVE_MIN: i64 = 5 * 60;
 const ONE_HOUR: i64 = 60 * 60;
-const STALE_LEAD: f64 = 60.0;
+/// How long before the cache goes cold it is worth saying (half the lifetime,
+/// for a shorter one), and the context a session must hold for the notice:
+/// the chat's Compact button keeps the same two (app/ui/chat_model.ts).
+const COLD_LEAD: f64 = 600.0;
+const NOTICE_FROM: f64 = 200_000.0;
 const FRESH_WINDOW: f64 = 600.0;
 
 pub fn facts_dir() -> PathBuf {
@@ -166,12 +170,103 @@ fn truthy(n: Num) -> bool {
     n.f() != 0.0
 }
 
+/// How long before a cache with this lifetime goes cold to say so.
+fn cold_lead(ttl: f64) -> f64 {
+    COLD_LEAD.min(ttl / 2.0)
+}
+
+/// The cache clock's words, the same everywhere it shows: `cache 42m`, then
+/// `cache cold in 8m` near the end, then `cache cold`. The seamux-mods status
+/// entry and the chat's Compact button spell them out again in TypeScript.
+pub fn clock_words(left: f64, ttl: f64) -> String {
+    if left <= 0.0 {
+        return "cache cold".into();
+    }
+    let m = (left / 60.0).ceil() as i64;
+    if left <= cold_lead(ttl) {
+        format!("cache cold in {m}m")
+    } else {
+        format!("cache {m}m")
+    }
+}
+
+/// The lifetime one record's cache write asked for, in seconds. None for a
+/// subagent's record, and for one that wrote nothing.
+pub fn record_ttl(r: &Value) -> Option<i64> {
+    if !is_falsy(r.get("isSidechain").unwrap_or(&Value::Null)) {
+        return None;
+    }
+    let c = r.pointer("/message/usage/cache_creation")?;
+    let n = |k: &str| c.get(k).and_then(Value::as_u64).unwrap_or(0);
+    if n("ephemeral_1h_input_tokens") > 0 {
+        return Some(ONE_HOUR);
+    }
+    (n("ephemeral_5m_input_tokens") > 0).then_some(FIVE_MIN)
+}
+
+/// The newest time (seconds) of a main-thread record that `want` takes near
+/// the end of a transcript, or 0. The file's own time is no guide: Claude
+/// Code appends bookkeeping after a turn ends.
+fn last_record_at(path: &Path, tail: u64, want: impl Fn(&Value) -> bool) -> f64 {
+    let Ok(text) = py::read_tail(path, tail) else { return 0.0 };
+    let main = |k: &str, r: &Value| is_falsy(r.get(k).unwrap_or(&Value::Null));
+    splitlines(&text)
+        .into_iter()
+        .rev()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .find(|r| want(r) && main("isSidechain", r) && main("isMeta", r))
+        .map_or(0.0, |r| epoch(r.get("timestamp")).f())
+}
+
+fn is(r: &Value, ty: &str) -> bool {
+    r.get("type").and_then(Value::as_str) == Some(ty)
+}
+
+/// When a session's newest request ran, for a turn still going: the facts
+/// know only up to the last turn's end. A picture or a long tool result can
+/// fill the short tail, so it looks further back until it finds one. A reply
+/// Claude Code wrote itself (a local command's) used no cache and is no request.
+pub fn last_request_at(path: &Path) -> f64 {
+    let asked = |r: &Value| {
+        let n = |k: &str| r.pointer("/message/usage").and_then(|u| u.get(k)).and_then(Value::as_u64).unwrap_or(0);
+        is(r, "assistant") && n("cache_read_input_tokens") + n("cache_creation_input_tokens") > 0
+    };
+    [64 * 1024, 1024 * 1024, 16 * 1024 * 1024].into_iter().map(|n| last_record_at(path, n, asked)).find(|t| *t > 0.0).unwrap_or(0.0)
+}
+
+/// The lifetime of the newest cache write in `recs` (the usage's
+/// `cache_creation`), or None when none was split by lifetime.
+fn written_ttl(recs: &[Value]) -> Option<i64> {
+    recs.iter().rev().find_map(record_ttl)
+}
+
+/// When `session`'s prompt cache goes cold: (its newest request's time, the
+/// time it goes cold), in ms since the epoch. The lifetime is from the facts
+/// its last finished turn wrote; `transcript` has the requests of a turn that
+/// was stopped since. None with no facts yet.
+pub fn stale_ms(session: &str, transcript: Option<&Path>) -> Option<(i64, i64)> {
+    if session.is_empty() || !session.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+        return None;
+    }
+    let f = read_prior(session)?;
+    let n = |k: &str| f.get(k).and_then(Value::as_f64).filter(|v| *v > 0.0);
+    let (told, ttl) = (n("lastRequestAt")?, n("ttl")?);
+    let asked = told.max(transcript.map_or(0.0, last_request_at));
+    Some(((asked * 1000.0) as i64, ((asked + ttl) * 1000.0) as i64))
+}
+
 /// One pass over a transcript -> the facts (not yet written). Sidechain
 /// records are skipped: their small contexts read as false breaks.
 pub fn read_facts(path: &Path, ttl: Option<i64>, whole: bool) -> std::io::Result<Map<String, Value>> {
+    let recs = records(path, whole)?;
     let (ttl_s, ttl_source) = match ttl {
         Some(t) if t != 0 => (t, "caller".to_string()),
-        _ => derive_ttl(),
+        _ => match derive_ttl() {
+            // Nothing configured says: the API's own count of what the last
+            // request wrote does.
+            (t, src) if src == "default" => written_ttl(&recs).map_or((t, src), |w| (w, "transcript".into())),
+            known => known,
+        },
     };
     let mut prev_total = Num::I(0);
     // A set, as the Python's: transcripts hold tens of thousands of requests.
@@ -184,7 +279,7 @@ pub fn read_facts(path: &Path, ttl: Option<i64>, whole: bool) -> std::io::Result
     let mut last_at = Num::F(0.0);
     let mut context = Num::I(0);
 
-    for rec in records(path, whole)? {
+    for rec in recs {
         let Some(o) = rec.as_object() else { continue };
         if !is_falsy(o.get("isSidechain").unwrap_or(&Value::Null)) {
             continue;
@@ -294,11 +389,14 @@ fn fmt_tokens(n: &Value) -> String {
     }
 }
 
-/// Write facts; the hook's systemMessage JSON only on a fresh break.
+/// Write facts; the hook's systemMessage JSON only on a fresh break, and not
+/// for a compaction, which the person asked for or was already told of.
 pub fn stop_mode(transcript: &Path, session_id: &str, label: &str) -> std::io::Result<String> {
     let prior = read_prior(session_id);
     let mut facts = read_facts(transcript, None, false)?;
     facts.insert("generatedAt".into(), pyjson::float(py::now()));
+    // A break in these facts is one this hook's message told of.
+    facts.insert("atStop".into(), json!(true));
     if !label.is_empty() {
         facts.insert("label".into(), json!(label));
     }
@@ -314,23 +412,29 @@ pub fn stop_mode(transcript: &Path, session_id: &str, label: &str) -> std::io::R
     } else if py::now() - epoch(last.get("ts")).f() > FRESH_WINDOW {
         return Ok(String::new());
     }
+    let why = match last.get("cause").and_then(Value::as_str).unwrap_or("") {
+        "compaction" => return Ok(String::new()),
+        "ttl-gap" => ": the cache had gone cold",
+        "model-switch" => ": the model changed",
+        "upgrade" => ": Claude Code was updated",
+        _ => "",
+    };
     let place = if label.is_empty() { String::new() } else { format!(" [{label}]") };
-    let cause = last.get("cause").and_then(Value::as_str).unwrap_or("");
-    let msg = format!(
-        "cache broke last turn{place}: ~{} tokens re-cached ({cause})",
-        fmt_tokens(last.get("recachedTokens").unwrap_or(&Value::Null))
-    );
+    let msg = format!("~{} tokens re-cached last turn{place}{why}", fmt_tokens(last.get("recachedTokens").unwrap_or(&Value::Null)));
     Ok(pyjson::dumps(&json!({"systemMessage": msg})))
 }
 
-/// Wake just before the cache goes stale; notify only if still idle. A newer
-/// sleeper (the pid token) or a transcript that moved cancels it.
+/// Wake when the cache nears cold; notify only if still idle, and only for a
+/// context worth compacting. A newer sleeper (the pid token) or a turn begun
+/// since cancels it.
 pub fn sleep_mode(session_id: &str, transcript: &Path, label: &str) -> i32 {
     let facts = read_prior(session_id).filter(|f| !is_falsy(f)).unwrap_or_else(|| json!({}));
     let stale_at = facts.get("staleAt").and_then(Value::as_f64).unwrap_or(0.0);
-    let wake_at = stale_at - STALE_LEAD;
+    let ttl = facts.get("ttl").and_then(Value::as_f64).unwrap_or(0.0);
+    let context = facts.get("contextTokens").cloned().unwrap_or(Value::Null);
+    let wake_at = stale_at - cold_lead(ttl);
     let now = py::now();
-    if stale_at == 0.0 || wake_at <= now {
+    if stale_at == 0.0 || wake_at <= now || context.as_f64().unwrap_or(0.0) < NOTICE_FROM {
         return 0;
     }
     let token = facts_dir().join(format!("{session_id}.sleeper"));
@@ -338,7 +442,7 @@ pub fn sleep_mode(session_id: &str, transcript: &Path, label: &str) -> i32 {
     if std::fs::create_dir_all(facts_dir()).and_then(|_| std::fs::write(&token, &me)).is_err() {
         return 0;
     }
-    let Ok(mtime0) = std::fs::metadata(transcript).map(|m| py::mtime(&m)) else { return 0 };
+    let ended = facts.get("generatedAt").and_then(Value::as_f64).unwrap_or(now);
     std::thread::sleep(std::time::Duration::from_secs_f64(wake_at - now));
     if py::now() > stale_at {
         return 0;
@@ -347,14 +451,13 @@ pub fn sleep_mode(session_id: &str, transcript: &Path, label: &str) -> i32 {
         Ok(t) if t.trim() == me => {}
         _ => return 0,
     }
-    match std::fs::metadata(transcript).map(|m| py::mtime(&m)) {
-        Ok(m) if m == mtime0 => {}
-        _ => return 0,
+    if !transcript.exists() || last_record_at(transcript, TAIL_BYTES, |r| is(r, "user") || is(r, "assistant")) > ended {
+        return 0;
     }
-    let ttl = facts.get("ttl").and_then(Value::as_i64).unwrap_or(0);
     let title: String = if label.is_empty() { session_id.chars().take(8).collect() } else { label.to_string() };
     // A note file for the app's notifier (ADR 0087).
-    let body = format!("cache going stale in {}s ({}m TTL) — prompt now or let it lapse", STALE_LEAD as i64, ttl.div_euclid(60));
+    let body = format!("{}: after that your next message re-reads all {} tokens. Compact now, or let it lapse if you're done.",
+        clock_words(stale_at - py::now(), ttl), fmt_tokens(&context));
     let _ = crate::notifications::post("stale", &title, &body, "");
     0
 }
@@ -436,4 +539,52 @@ pub fn main(args: &[String]) -> i32 {
     }
     println!("{}", pyjson::dumps_indent(&Value::Object(facts), 2));
     0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn wrote(side: bool, m5: u64, h1: u64) -> Value {
+        json!({"type": "assistant", "isSidechain": side,
+               "message": {"usage": {"cache_creation": {"ephemeral_5m_input_tokens": m5, "ephemeral_1h_input_tokens": h1}}}})
+    }
+
+    #[test]
+    fn the_newest_main_write_says_the_lifetime() {
+        assert_eq!(written_ttl(&[wrote(false, 9, 0), wrote(false, 0, 9)]), Some(ONE_HOUR));
+        assert_eq!(written_ttl(&[wrote(false, 0, 9), wrote(false, 9, 0)]), Some(FIVE_MIN));
+        // A subagent's write, and a request that wrote nothing, say nothing.
+        assert_eq!(written_ttl(&[wrote(false, 0, 9), wrote(true, 9, 0), wrote(false, 0, 0)]), Some(ONE_HOUR));
+        assert_eq!(written_ttl(&[json!({"type": "user"})]), None);
+    }
+
+    #[test]
+    fn the_clock_reads_the_same_everywhere() {
+        let h = 3600.0;
+        assert_eq!(clock_words(h, h), "cache 60m");
+        assert_eq!(clock_words(601.0, h), "cache 11m");
+        assert_eq!(clock_words(600.0, h), "cache cold in 10m");
+        assert_eq!(clock_words(1.0, h), "cache cold in 1m");
+        assert_eq!(clock_words(0.0, h), "cache cold");
+        // A five-minute cache warns in its last half.
+        assert_eq!(clock_words(151.0, 300.0), "cache 3m");
+        assert_eq!(clock_words(150.0, 300.0), "cache cold in 3m");
+    }
+
+    #[test]
+    fn a_session_id_never_leaves_the_facts_folder() {
+        assert_eq!(stale_ms("../x", None), None);
+        assert_eq!(stale_ms("", None), None);
+    }
+
+    #[test]
+    fn only_a_reply_that_used_the_cache_is_a_request() {
+        let p = std::env::temp_dir().join(format!("cachefacts-asked-{}.jsonl", std::process::id()));
+        let at = |m: u8, read: u64| json!({"type": "assistant", "timestamp": format!("2026-12-23T10:{m:02}:00Z"), "message": {"usage": {"cache_read_input_tokens": read}}});
+        // A stopped turn's request, then a local command's own reply.
+        std::fs::write(&p, format!("{}\n{}\n{}\n", at(5, 900), json!({"type": "user"}), at(50, 0))).unwrap();
+        assert_eq!(last_request_at(&p), iso_timestamp("2026-12-23T10:05:00Z").unwrap());
+        let _ = std::fs::remove_file(&p);
+    }
 }

@@ -490,6 +490,18 @@ async fn blocking(f: impl FnOnce() -> Result<Value, String> + Send + 'static) ->
     tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())?
 }
 
+/// When a session's prompt cache goes cold (crew's cache facts and the transcript), for the
+/// Compact button: {"asked", "stale"} in ms since the epoch, or null.
+#[tauri::command]
+pub async fn chat_cache(session: String) -> Result<Value, String> {
+    blocking(move || {
+        let transcript = crew_core::bgshells::transcript_of(&crew_core::py::home(), &session);
+        let at = crew_core::cachefacts::stale_ms(&session, transcript.as_deref());
+        Ok(at.map_or(Value::Null, |(asked, stale)| json!({"asked": asked, "stale": stale})))
+    })
+    .await
+}
+
 /// A user message, with who sent it. Answers `{}` when it went, or
 /// `{"queued": id}` when it waits for the running turn. `images` (chat turns):
 /// [{media_type, data (base64), name}], which the relay checks.

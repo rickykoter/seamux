@@ -73,18 +73,11 @@ pub fn screen_notice(screen: &str) -> bool {
 /// `cache_creation.ephemeral_5m_input_tokens` and `..._1h_...`). None when
 /// the tail has no write that says.
 pub fn ttl_seen(tail: &str) -> Option<u64> {
-    for line in tail.lines().rev() {
-        let Ok(v) = serde_json::from_str::<Value>(line) else { continue };
-        let Some(c) = v.pointer("/message/usage/cache_creation") else { continue };
-        let n = |k: &str| c.get(k).and_then(Value::as_u64).unwrap_or(0);
-        if n("ephemeral_1h_input_tokens") > 0 {
-            return Some(HOUR_MS);
-        }
-        if n("ephemeral_5m_input_tokens") > 0 {
-            return Some(FIVE_MIN_MS);
-        }
-    }
-    None
+    tail.lines()
+        .rev()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .find_map(|r| crate::cachefacts::record_ttl(&r))
+        .map(|s| s as u64 * 1000)
 }
 
 /// `updateColdMinutes` from crew-local's config, when it is a positive number.

@@ -1213,6 +1213,29 @@ export function contextGauge(u: Chat["usage"]): { frac: number; label: string; t
   };
 }
 
+/** The context a chat must hold before it offers to compact: under this a
+ *  cold re-read is cheap, and compacting mostly loses detail. */
+export const COMPACT_FROM = 200_000;
+/** How long before the cache goes cold the offer shows. Both numbers, and the
+ *  words below, match crew's notice and status line (crew-core cachefacts.rs). */
+export const COMPACT_LEAD_MS = 10 * 60_000;
+/** When a session's last request ran, and when its cache goes cold (ms). */
+export type CacheClock = { asked: number; stale: number };
+
+/** The Compact button's words beside the context ring, or null when there is
+ *  nothing to offer. */
+export function compactOffer(c: Pick<Chat, "usage" | "running" | "gone">, clock: CacheClock | null, now: number): { words: string; title: string } | null {
+  if (c.running || c.gone || !clock || !c.usage || c.usage.context < COMPACT_FROM) return null;
+  const life = clock.stale - clock.asked;
+  // A five-minute cache offers in its last half, not all of its life.
+  const lead = Math.min(COMPACT_LEAD_MS, life / 2);
+  const left = clock.stale - now;
+  if (left > lead) return null;
+  const size = tokens(c.usage.context);
+  if (left <= 0) return { words: "cache cold", title: `Claude's cache of this chat has expired, so your next message re-reads all ${size} tokens. Compact first to make the turns after it smaller.` };
+  return { words: `cache cold in ${Math.ceil(left / 60_000)}m`, title: `After that your next message re-reads all ${size} tokens. Compacting now, while they are cached, costs far less.` };
+}
+
 /** What a stopped or failed turn's line says. */
 export function endText(status: string, reason: string, result: string, code = 0): string {
   if (status === "interrupted") return "Stopped.";
@@ -1248,6 +1271,52 @@ export function composerKey(e: { key: string; shiftKey: boolean; metaKey: boolea
   if (e.shiftKey || e.altKey) return "newline";
   if (e.metaKey || e.ctrlKey) return null;
   return text.trim() ? "send" : null;
+}
+
+/** The person's own prompts in this chat, oldest first, for the composer's
+ *  ↑: other senders' messages and picture-only ones are left out, and one
+ *  sent twice in a row counts once. */
+export function ownPrompts(items: Item[]): string[] {
+  const out: string[] = [];
+  for (const it of items) {
+    if (it.k !== "user" || senderName(it.sender) !== "you" || !it.text.trim()) continue;
+    if (out[out.length - 1] !== it.text) out.push(it.text);
+  }
+  return out;
+}
+
+/** Where ↑ and ↓ are in the prompts sent before. `text` is the one shown. */
+export type Recall = { at: number; text: string };
+
+/** What ↑ or ↓ puts in the composer: an earlier prompt, a later one, or
+ *  (past the newest) an empty box again. ↑ starts only from an empty box, and
+ *  goes on only while the box holds the recalled prompt untouched with the
+ *  caret at its end, so in any other text the arrows move the caret. Null
+ *  when the key is not recall's. */
+export function recallStep(
+  e: { key: string; shiftKey: boolean; metaKey: boolean; ctrlKey: boolean; altKey: boolean; isComposing: boolean },
+  box: { value: string; start: number; end: number }, prompts: string[], now: Recall | null,
+): { value: string; now: Recall | null } | null {
+  if (e.isComposing || e.shiftKey || e.metaKey || e.ctrlKey || e.altKey) return null;
+  if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return null;
+  const on = now !== null && box.value === now.text && box.start === box.value.length && box.end === box.value.length;
+  if (!on && (box.value !== "" || e.key === "ArrowDown")) return null;
+  const at = (on ? now.at : prompts.length) + (e.key === "ArrowUp" ? -1 : 1);
+  if (at < 0) return { value: box.value, now };
+  if (at >= prompts.length) return { value: "", now: null };
+  return { value: prompts[at], now: { at, text: prompts[at] } };
+}
+
+/** The box when a queued message comes back to be edited: before whatever
+ *  is typed there, so neither is lost. */
+export function editBack(queued: string, draft: string): string {
+  return draft.trim() ? `${queued}\n\n${draft}` : queued;
+}
+
+/** Whether a queued message can come back to the composer: the person's
+ *  own, with no picture (the page has only a picture's name, not its data). */
+export function canEditQueued(q: Queued): boolean {
+  return senderName(q.sender) === "you" && !q.images?.length && !!q.text.trim();
 }
 
 /** The held queue's line: what waits, and that it waits for the person. */
@@ -1447,6 +1516,13 @@ export function questionResponse(ev: Ev, picks: Record<string, string[]>): Recor
     answers[q.question] = p.join(", ");
   }
   return { behavior: "allow", updatedInput: { ...obj(ev.input), answers } };
+}
+
+/** A typed answer with the files attached to it: Claude reads them by path. */
+export function answerWithFiles(text: string, files: string[]): string {
+  if (!files.length) return text.trim();
+  const at = `[attached file${files.length > 1 ? "s" : ""}: ${files.join("; ")}]`;
+  return text.trim() ? `${text.trim()} ${at}` : at;
 }
 
 /** How many questions on a question card have at least one pick so far. */

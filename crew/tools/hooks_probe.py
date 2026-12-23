@@ -28,7 +28,7 @@ What is asserted, per event and tool:
   - ask / answered / notification: the pane's state and question, the lane
     and question markers;
   - task: the pane's progress label;
-  - stop: stop_hook_active is a no-op; the review lane only on unreviewed
+  - stop: stop_hook_active only runs cachefacts; the review lane only on unreviewed
     work; throttled crew-sync; cachefacts --stop's stdout reaching Claude
     and --sleep detached; crew-artifacts index; the turn-end follow-up only
     with TypeSafe available;
@@ -496,7 +496,10 @@ print("stop")
 FEED = "ci:green phase:working feed:ask feedby:me feedgate:x feedreq:y feedws:z"
 treset(FEED)
 r = thook("stop", stdin=payload(stop_hook_active=True))
-check("a re-entered Stop (stop_hook_active) does nothing", not tpane() and not spawns(), spawns())
+check("a re-entered Stop (stop_hook_active) only brings the cache's clock up to date",
+      wait_for(lambda: len(spawns()) == 2) and not tpane()
+      and all(l.startswith(("cachefacts --stop ", "cachefacts --sleep ")) for l in spawns()), spawns())
+treset(FEED)
 
 r = thook("stop")
 check("a clean tree releases rather than pinning review",
@@ -1321,20 +1324,34 @@ blocks({"totalTokens": 1_500_000})
 QUIET = "⏱ window quiet · budget 1.5M"
 r = statusline(json.dumps({"session_id": "s-9", "context_window": {"current_usage": {
     "cache_creation_input_tokens": 50_000, "cache_read_input_tokens": 1_000}}}))
-check("a cache break in the live payload is named", r.stdout == QUIET + " · 🧊 broke: 50k re-cached\n",
+check("a cache break in the live payload is named", r.stdout == QUIET + " · 🧊 50k re-cached\n",
       r.stdout)
 FACTS = os.path.join(CACHE, "cmux-crew", "cache-facts")
 os.makedirs(FACTS, exist_ok=True)
 json.dump({"ttl": 3600, "lastRequestAt": time.time() - 60}, open(os.path.join(FACTS, "s-9.json"), "w"))
 r = statusline(json.dumps({"session_id": "s-9"}))
-check("warm cache: minutes left", r.stdout in (QUIET + " · 🧊 59m\n", QUIET + " · 🧊 58m\n"), r.stdout)
+check("warm cache: minutes left", r.stdout == QUIET + " · 🧊 cache 59m\n", r.stdout)
 json.dump({"ttl": 300, "lastRequestAt": time.time() - 250}, open(os.path.join(FACTS, "s-9.json"), "w"))
 r = statusline(json.dumps({"session_id": "s-9"}))
-check("nearly stale: seconds", r.stdout.startswith(QUIET + " · 🧊 stale in ") and r.stdout.endswith("s\n"),
-      r.stdout)
+check("the last stretch says it goes cold", r.stdout == QUIET + " · 🧊 cache cold in 1m\n", r.stdout)
 json.dump({"ttl": 300, "lastRequestAt": time.time() - 900}, open(os.path.join(FACTS, "s-9.json"), "w"))
 r = statusline(json.dumps({"session_id": "s-9"}))
 check("past the TTL: cold", r.stdout == QUIET + " · 🧊 cache cold\n", r.stdout)
+LIVE = os.path.join(T, "live.jsonl")
+iso = lambda t: datetime.datetime.fromtimestamp(t, datetime.timezone.utc).isoformat()  # noqa: E731
+with open(LIVE, "w") as fh:
+    fh.write(json.dumps({"type": "assistant", "timestamp": iso(time.time() - 100),
+                         "message": {"usage": {"cache_read_input_tokens": 9000}}}) + "\n")
+    fh.write(json.dumps({"type": "user", "message": {"content": "x" * 200_000}}) + "\n")  # a picture's tool result
+    fh.write(json.dumps({"type": "last-prompt"}) + "\n")
+r = statusline(json.dumps({"session_id": "s-9", "transcript_path": LIVE}))
+check("a turn still going: the clock runs from its newest request, not the file's time",
+      r.stdout == QUIET + " · 🧊 cache 4m\n", r.stdout)
+json.dump({"ttl": 3600, "lastRequestAt": time.time() - 60, "atStop": True,
+           "breaks": [{"recachedTokens": 50_000, "cause": "ttl-gap"}]}, open(os.path.join(FACTS, "s-9.json"), "w"))
+r = statusline(json.dumps({"session_id": "s-9", "context_window": {"current_usage": {
+    "cache_creation_input_tokens": 50_000, "cache_read_input_tokens": 1_000}}}))
+check("a break the turn's end already told of gives way to the clock", r.stdout == QUIET + " · 🧊 cache 59m\n", r.stdout)
 r = statusline("not json")
 check("an unreadable payload drops the cache segment only", r.stdout == QUIET + "\n", r.stdout)
 

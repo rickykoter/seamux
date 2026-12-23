@@ -721,38 +721,39 @@ fn cache_line(payload: &str) -> R<String> {
     }
     let facts = cache_facts(&p)?;
 
-    // A break visible in the live payload beats everything.
+    // A break in the live payload beats the clock, until the turn ends and
+    // the Stop hook's message has said it.
     let cur = get_or_empty(&get_or_empty(&p, "context_window")?, "current_usage")?;
     let creation = or0(get(&cur, "cache_creation_input_tokens")?);
     let read = or0(get(&cur, "cache_read_input_tokens")?);
-    if gt(&creation, &json!(20_000))? && num(&read)? < num(&creation)? * 0.5 {
-        return Ok(format!("🧊 broke: {} re-cached", fmt_tokens(&creation)?));
+    if gt(&creation, &json!(20_000))? && num(&read)? < num(&creation)? * 0.5 && !told(facts.as_ref(), &creation) {
+        return Ok(format!("🧊 {} re-cached", fmt_tokens(&creation)?));
     }
 
     let Some(facts) = facts.filter(truthy) else { return Ok(String::new()) };
     let ttl = or0(get(&facts, "ttl")?);
-    let mut last = json!(0.0);
-    if let Some(Value::String(tp)) = get(&p, "transcript_path")?.filter(|v| truthy(v)) {
-        if let Ok(meta) = std::fs::metadata(tp) {
-            last = pyval_float(crew_core::py::mtime(&meta));
+    // No request in the facts means none used the cache: nothing to look for.
+    let mut last = or0(get(&facts, "lastRequestAt")?);
+    if truthy(&last) {
+        if let Some(Value::String(tp)) = get(&p, "transcript_path")?.filter(|v| truthy(v)) {
+            let live = pyval_float(crew_core::cachefacts::last_request_at(Path::new(&tp)));
+            if gt(&live, &last)? {
+                last = live;
+            }
         }
-    }
-    // max(last, x): x replaces last only when greater.
-    let req = or0(get(&facts, "lastRequestAt")?);
-    if gt(&req, &last)? {
-        last = req;
     }
     if !truthy(&ttl) || !truthy(&last) {
         return Ok(String::new());
     }
-    let remaining = int(num(&last)? + num(&ttl)? - now())? as i64;
-    Ok(if remaining <= 0 {
-        "🧊 cache cold".into()
-    } else if remaining < 120 {
-        format!("🧊 stale in {remaining}s")
-    } else {
-        format!("🧊 {}m", remaining / 60)
-    })
+    let ttl = num(&ttl)?;
+    Ok(format!("🧊 {}", crew_core::cachefacts::clock_words(num(&last)? + ttl - now(), ttl)))
+}
+
+/// Whether the facts a turn's end wrote already hold this break.
+fn told(facts: Option<&Value>, creation: &Value) -> bool {
+    let Some(f) = facts.filter(|f| f.get("atStop").is_some()) else { return false };
+    let last = f.get("breaks").and_then(Value::as_array).and_then(|b| b.last());
+    last.and_then(|b| b.get("recachedTokens")).and_then(Value::as_f64).is_some_and(|t| Some(t) == creation.as_f64())
 }
 
 fn pyval_float(f: f64) -> Value {
