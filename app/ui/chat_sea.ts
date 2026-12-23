@@ -7,9 +7,12 @@
 // few classes, so nothing restarts. A change of scene never snaps: what a
 // scene was moving is carried to where the next one has it.
 import "./chat_sea.css";
+import "./chat_sea_quiet.css";
 import { PaneCat } from "./panecat";
 import type { Chat } from "./chat_model";
+import { quietSea } from "./chat_sea_look";
 import { MAX_MATES, PORT_MS, Pacer, portWord, skyAt, type Cue, type Scene } from "./chat_sea_model";
+import { vignette } from "./chat_sea_quiet";
 
 /** What the chat is doing, as chat.ts reads it at each dock redraw. */
 export type SeaState = {
@@ -132,7 +135,7 @@ export class ChatSea {
     this.el.hidden = true;
     this.el.setAttribute("aria-hidden", "true");
     this.el.dataset.scene = "";
-    this.el.innerHTML = `<div class="sea-stage"><i class="sea-orb"></i><i class="sea-star sea-star0"></i><i class="sea-star sea-star1"></i><i class="sea-star sea-star2"></i></div><div class="sea-wave sea-wave1"><i></i></div><div class="sea-stage"><div class="sea-buoy"></div>${Array.from({ length: MAX_MATES }, (_, i) => mate(i)).join("")}${land}${ship(id)}${light(id)}</div><div class="sea-wave sea-wave2"><i></i></div><div class="sea-rain"></div><div class="sea-stage sea-stage-map">${chart(id)}</div>`;
+    this.el.innerHTML = `<div class="sea-stage"><i class="sea-orb"></i><i class="sea-star sea-star0"></i><i class="sea-star sea-star1"></i><i class="sea-star sea-star2"></i></div><div class="sea-wave sea-wave1"><i></i></div><div class="sea-stage"><div class="sea-buoy"></div>${Array.from({ length: MAX_MATES }, (_, i) => mate(i)).join("")}${land}${ship(id)}${light(id)}</div><div class="sea-wave sea-wave2"><i></i></div><div class="sea-rain"></div><div class="sea-stage sea-stage-map">${chart(id)}</div>${vignette(id)}`;
     this.crew = [...this.el.querySelectorAll<SVGElement>(".sea-hand, .sea-lean, .sea-plank, .sea-rail")];
     this.mates = [...this.el.querySelectorAll<HTMLElement>(".sea-mate")];
     this.buoy = this.el.querySelector<HTMLElement>(".sea-buoy")!;
@@ -307,7 +310,7 @@ export class ChatSea {
   /** Make `change`, then take the crew and the planks from where they were
    *  to where they are now: a CSS animation taken off would drop them there. */
   private carry(change: () => void): void {
-    if (still()) return change();
+    if (still() || quietSea()) return change();
     const read = (e: Element) => {
       const { transform, rotate, opacity } = getComputedStyle(e);
       return { transform, rotate, opacity };

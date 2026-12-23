@@ -25,6 +25,7 @@ import { NavStack, pagePath, samePage, type Stop } from "./navstack";
 import { awayLabel, openElsewhere, openFramed, type Away } from "./panelinks";
 import { chatFlow } from "./chat_rail";
 import { promptRenameWorkspace } from "./renamews";
+import { quietSea, setQuietSea } from "./chat_sea_look";
 
 /** An intent-server page: a plan, a review, an ask, a sub-agent's transcript or a run. */
 export type Page = {
@@ -936,6 +937,17 @@ class Chat {
           "Reload chat",
           "Show this chat again from its relay: for a chat that did not come up",
           () => this.reloadChat(t),
+        ),
+        menuBtn(
+          "M1 7.5q1-1.4 2-.2t2 .2 2-.2 2 .2M5 5.5V1.5L2.6 5.5zM6 5.5h1.8L6 2.8z",
+          "Quiet sea",
+          quietSea() ? "Back to the sea across the status row while Claude works" : "Show one small scene beside the word while Claude works, not the sea across the row (every chat)",
+          () => {
+            setQuietSea(!quietSea());
+            this.drawSessions(t);
+            this.bar.querySelector<HTMLButtonElement>(".sheet-chat-more")?.focus();
+          },
+          { checked: quietSea() },
         ),
       );
       if (wide) {

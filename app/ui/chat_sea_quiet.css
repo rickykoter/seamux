@@ -1,0 +1,127 @@
+/* The quiet look (chat_sea_look.ts, chat_sea_quiet.ts): no sea across the
+   row, but one small scene beside the word, a scene per kind of work. It moves
+   in one place only, rests in every loop, and the words hold still. The loops
+   are the strip's own lengths, which the Pacer waits out (chat_sea_model.ts
+   LOOP_MS). */
+.sea-vig { display: none; }
+
+:root[data-sea="quiet"] {
+  & .chat-sea { overflow: visible; }
+  & .chat-sea > :not(.sea-vig), & .chat-seabox > .pane-cat-box { display: none; }
+  & .chat-sea::before, & .chat-sea::after { content: none; }
+  & .chat-dock:has(.chat-sea.in) { border-top-color: var(--ef-line); }
+  & .chat-seabox .chat-busy-c { animation: none; }
+  /* The word makes room; its row is 18px high and centred on the scene. */
+  & .chat-lead:has(.chat-word) { margin-left: 62px; }
+  /* Its ends and its top melt into the page, as the strip's do. */
+  & .sea-vig {
+    display: block; position: absolute; left: var(--chat-gutter); bottom: 1px; width: 52px; height: 25px;
+    --ends: linear-gradient(90deg, transparent, #000 6px calc(100% - 6px), transparent); --foot: linear-gradient(transparent 1px, #000 4px 21px, #0006);
+    -webkit-mask-image: var(--ends), var(--foot); mask-image: var(--ends), var(--foot);
+    -webkit-mask-composite: source-in; mask-composite: intersect;
+  }
+}
+.sea-vig svg { display: block; }
+/* Too narrow for the scene, the word and the gauges: the scene goes. */
+:root[data-sea="quiet"] .chat-seabox { container: chat-seabox / inline-size; }
+@container chat-seabox (max-width: 370px) {
+  :root[data-sea="quiet"] .sea-vig { display: none; }
+  :root[data-sea="quiet"] .chat-lead:has(.chat-word) { margin-left: 0; }
+}
+
+/* One scene leaves before the next is all there: at this size two at once
+   are a smudge. The water stays, so only what is on it changes. */
+.vig-part, .vig-boat, .vig-flag, .vig-rain, .vig-far { opacity: 0; transition: opacity 200ms ease-out; }
+.chat-sea[data-scene="run"] .vig-run, .chat-sea[data-scene="edit"] .vig-edit, .chat-sea[data-scene="write"] .vig-write,
+.chat-sea[data-scene="search"] .vig-search, .chat-sea[data-scene="think"] .vig-think, .chat-sea[data-scene="port"] .vig-land,
+.chat-sea:is([data-scene="sail"], [data-scene="needs"], [data-scene="squall"], [data-scene="port"]) .vig-boat,
+.chat-sea[data-scene="needs"] .vig-flag, .chat-sea[data-scene="squall"] .vig-rain { opacity: 1; transition: opacity 320ms ease-in-out 140ms; }
+.chat-sea:is([data-scene="needs"], [data-scene="squall"]) .sea-vig * { transition-delay: 0ms; }
+
+.vig-water { transition: opacity 320ms ease-in-out; }
+.vig-water path { animation: vig-drift 6.4s linear infinite; }
+.vig-water1 { fill: var(--sea-far); }
+.vig-water2 { fill: var(--sea-near); }
+.vig-water2 path { animation-duration: 4.8s; }
+.chat-sea[data-scene="think"] .vig-water { opacity: 0; }
+@keyframes vig-drift { to { transform: translateX(-20px); } }
+
+/* The boat. */
+.vig-mast { fill: none; stroke: #c9ab7c; stroke-width: 1.3; }
+/* A hairline, or a white sail is lost on a white page. */
+.vig-sail, .vig-jib { fill: var(--sea-sail); stroke: color-mix(in srgb, var(--sea-mast) 50%, transparent); stroke-width: 0.6; stroke-linejoin: round; }
+.vig-jib { fill: var(--sea-jib); }
+.vig-ride { transform-origin: 26px 21px; animation: vig-ride 6.4s ease-in-out infinite; }
+.vig-boat { transition: opacity 200ms ease-out, transform 900ms cubic-bezier(0.23, 1, 0.32, 1); }
+.vig-sails { transform-box: fill-box; transform-origin: 50% 100%; transition: transform 900ms cubic-bezier(0.45, 0, 0.2, 1); }
+@keyframes vig-ride { 0%, 100% { transform: translateY(0.4px) rotate(-1.8deg); } 50% { transform: translateY(-0.4px) rotate(1.8deg); } }
+/* An agent out: a sail on the horizon. */
+.chat-sea:has(.sea-mate.out)[data-scene="sail"] .vig-far { opacity: 0.85; }
+.vig-far-a { fill: var(--sea-mate0); }
+.vig-far-b { fill: var(--sea-jib); }
+/* Needs you: the only flag. It waves a few times, then flies still. */
+.vig-flag { transform-origin: 14.6px 7px; }
+.chat-sea.on-needs .vig-flag { animation: chat-sea-flag 750ms ease-in-out 8 alternate; }
+.vig-rain { fill: none; stroke: var(--sea-rain); stroke-width: 1; stroke-linecap: round; }
+.chat-sea.on-squall .vig-rain path { animation: vig-rain 900ms linear infinite; }
+.chat-sea.on-squall .vig-rain path:nth-child(2n) { animation-delay: -450ms; }
+.chat-sea.on-squall .vig-ride { animation: vig-squall 2.4s ease-in-out infinite; }
+@keyframes vig-rain { 0% { opacity: 0; transform: translate(1px, -4px); } 40%, 60% { opacity: 1; } 100% { opacity: 0; transform: translate(-1px, 4px); } }
+@keyframes vig-squall { 0%, 100% { transform: translateY(0.6px) rotate(-4deg); } 50% { transform: translateY(-0.6px) rotate(3deg); } }
+/* In port: the boat runs up to the sand and the sails come down. */
+.chat-sea[data-scene="port"] .vig-boat { transform: translateX(-11px); transition: opacity 320ms ease-in-out 140ms, transform 1500ms cubic-bezier(0.23, 1, 0.32, 1); }
+.chat-sea[data-scene="port"] .vig-sails { transform: scaleY(0.1); transition-delay: 1100ms; }
+
+/* A command: three heaves, a rest at the bow, and down again. */
+.vig-line { fill: none; stroke: #e69875; stroke-width: 1.3; stroke-dasharray: 3 1.4; }
+.vig-iron { fill: none; stroke: var(--sea-iron); }
+.chat-sea.on-run .vig-anchor { animation: vig-anchor 4.8s infinite; }
+@keyframes vig-anchor {
+  0%, 5% { transform: translateY(13px); animation-timing-function: cubic-bezier(0.3, 0, 0.2, 1); }
+  17%, 23% { transform: translateY(8.6px); animation-timing-function: cubic-bezier(0.3, 0, 0.2, 1); }
+  35%, 41% { transform: translateY(4.3px); animation-timing-function: cubic-bezier(0.3, 0, 0.2, 1); }
+  53%, 82% { transform: none; animation-timing-function: cubic-bezier(0.5, 0, 0.7, 1); }
+  100% { transform: translateY(13px); }
+}
+
+/* An edit: one long pass, and the plane is set back at the start. */
+.vig-plane { transform: translateX(15px); }
+.vig-rough { opacity: 0; }
+.vig-curl { fill: none; stroke: var(--sea-shaving); stroke-width: 1.4; stroke-linecap: round; transform-box: fill-box; transform-origin: 80% 100%; }
+.chat-sea.on-edit .vig-plane { animation: vig-plane 5.4s infinite; }
+.chat-sea.on-edit .vig-curl { animation: vig-curl 5.4s infinite; }
+.chat-sea.on-edit .vig-rough { opacity: 1; animation: vig-rough 5.4s infinite; }
+@keyframes vig-plane { 0%, 6% { transform: none; opacity: 1; animation-timing-function: cubic-bezier(0.45, 0, 0.3, 1); } 56%, 88% { transform: translateX(31px); opacity: 1; } 93% { transform: translateX(31px); opacity: 0; } 94% { transform: none; opacity: 0; } 100% { transform: none; opacity: 1; } }
+@keyframes vig-curl { 0%, 14% { opacity: 0; transform: scale(0.2); animation-timing-function: ease-out; } 50% { opacity: 1; transform: none; } 58% { opacity: 1; transform: none; animation-timing-function: ease-in; } 72%, 100% { opacity: 0; transform: translate(-7px, 5px) rotate(-120deg); } }
+@keyframes vig-rough { 0%, 6% { clip-path: inset(0 0 0 0); opacity: 1; animation-timing-function: cubic-bezier(0.45, 0, 0.3, 1); } 56%, 88% { clip-path: inset(0 0 0 88%); opacity: 1; } 89% { clip-path: inset(0 0 0 88%); opacity: 0; } 90% { clip-path: inset(0 0 0 0); opacity: 0; } 100% { clip-path: inset(0 0 0 0); opacity: 1; } }
+
+/* A new file: four boards, a tap each, and the side stands finished a while. */
+.vig-mallet { transform: translate(37px, 9px); }
+.vig-tap { transform-origin: 11px -3.4px; }
+.chat-sea.on-write .vig-mallet { animation: vig-mallet 5.8s ease-in-out infinite; }
+.chat-sea.on-write .vig-tap { animation: vig-tap 5.8s infinite; }
+.chat-sea.on-write .vig-board0 { animation: vig-board0 5.8s infinite; }
+.chat-sea.on-write .vig-board1 { animation: vig-board1 5.8s infinite; }
+.chat-sea.on-write .vig-board2 { animation: vig-board2 5.8s infinite; }
+.chat-sea.on-write .vig-board3 { animation: vig-board3 5.8s infinite; }
+@keyframes vig-mallet { 0%, 9% { transform: translate(13px, 14px); } 18%, 24% { transform: translate(37px, 14px); } 33%, 39% { transform: translate(15px, 9px); } 48%, 90% { transform: translate(37px, 9px); } 100% { transform: translate(13px, 14px); } }
+@keyframes vig-tap { 0%, 4% { rotate: 24deg; } 7% { rotate: 0deg; } 11%, 19% { rotate: 24deg; } 22% { rotate: 0deg; } 26%, 34% { rotate: 24deg; } 37% { rotate: 0deg; } 41%, 49% { rotate: 24deg; } 52% { rotate: 0deg; } 57%, 100% { rotate: 24deg; } }
+@keyframes vig-board0 { 0% { opacity: 0; transform: translateY(-4px); } 5%, 90% { opacity: 1; transform: none; } 97%, 100% { opacity: 0; transform: none; } }
+@keyframes vig-board1 { 0%, 14% { opacity: 0; transform: translateY(-4px); } 20%, 90% { opacity: 1; transform: none; } 97%, 100% { opacity: 0; transform: none; } }
+@keyframes vig-board2 { 0%, 29% { opacity: 0; transform: translateY(-4px); } 35%, 90% { opacity: 1; transform: none; } 97%, 100% { opacity: 0; transform: none; } }
+@keyframes vig-board3 { 0%, 44% { opacity: 0; transform: translateY(-4px); } 50%, 90% { opacity: 1; transform: none; } 97%, 100% { opacity: 0; transform: none; } }
+
+/* A search: the beam opens over the water and closes again. */
+.vig-glint { fill: var(--sea-glint); transform-box: fill-box; transform-origin: center; }
+.chat-sea.on-search .vig-beam { animation: vig-beam 4.2s ease-in-out infinite; }
+.chat-sea.on-search .vig-glint { animation: vig-glint 4.2s ease-in-out infinite; }
+@keyframes vig-beam { 0%, 100% { opacity: 0.1; transform: scaleX(0.15); } 40%, 60% { opacity: 1; transform: none; } }
+@keyframes vig-glint { 0%, 34%, 78%, 100% { opacity: 0; transform: scale(0.3); } 48%, 58% { opacity: 1; transform: none; } }
+
+/* A thought: three legs, a stop at each mark, then the X. */
+.vig-plot { stroke-dasharray: 100; }
+.vig-x { fill: none; stroke: #e67e80; stroke-width: 2; stroke-linecap: round; transform-box: fill-box; transform-origin: center; }
+.chat-sea.on-think .vig-plot { animation: vig-plot 5.4s cubic-bezier(0.45, 0, 0.3, 1) infinite; }
+.chat-sea.on-think .vig-x { animation: vig-x 5.4s ease-out infinite; }
+@keyframes vig-plot { 0%, 5% { stroke-dashoffset: 100; opacity: 1; } 21%, 26% { stroke-dashoffset: 66; } 42%, 47% { stroke-dashoffset: 33; } 63%, 92% { stroke-dashoffset: 0; opacity: 1; } 100% { stroke-dashoffset: 0; opacity: 0; } }
+@keyframes vig-x { 0%, 60% { opacity: 0; transform: scale(0.4); } 67%, 92% { opacity: 1; transform: none; } 100% { opacity: 0; transform: none; } }
