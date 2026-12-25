@@ -30,6 +30,36 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = "", text?: stri
   return e;
 }
 
+/** The Bosun's code root, for its relative file sources. */
+let root: Promise<string> | null = null;
+
+/** A source of a Bosun answer, as a button that opens it: a link, a file (one
+ *  relative to the Bosun's code root too), or a copy of what opens nowhere
+ *  (a ticket key, a query). Both of the chat's Bosun cards draw these. */
+export function sourceChip(src: Source, note: (m: string) => void): HTMLButtonElement {
+  const chip = el("button", "chat-aside-src", sourceRow(src).name);
+  chip.type = "button";
+  chip.title = [src.kind, src.ref].filter(Boolean).join(": ");
+  chip.addEventListener("click", (e) => void openSource(src, e, note));
+  return chip;
+}
+
+async function openSource(src: Source, e: MouseEvent, note: (m: string) => void): Promise<void> {
+  let t = sourceTarget(src);
+  if (!t && transport().kind === "app") {
+    root ??= invoke<{ root?: string }>("bosun_status").then((v) => v?.root ?? "", () => "");
+    t = sourceTarget(src, await root);
+  }
+  if (t && "url" in t) return void follow(t.url, e);
+  if (t) return void follow(`file://${encodeURI(t.path)}`, e);
+  try {
+    await navigator.clipboard.writeText(src.ref);
+    note(`Copied ${src.ref}`);
+  } catch {
+    note(src.ref);
+  }
+}
+
 const SVG = "http://www.w3.org/2000/svg";
 function glyph(d: string, cls = "chat-ico"): SVGSVGElement {
   const s = document.createElementNS(SVG, "svg");
@@ -61,9 +91,6 @@ export class AsidePart {
   private heard = new Set<string>();
   /** Cards folded to their question line. */
   private folded = new Set<string>();
-  /** The Bosun's code root, for its relative file sources. */
-  private root: Promise<string> | null = null;
-
   private host: AsideHost;
 
   constructor(host: AsideHost) {
@@ -193,34 +220,8 @@ export class AsidePart {
   private sources(list: Source[]): HTMLElement {
     const row = el("div", "chat-aside-srcs");
     row.setAttribute("aria-label", "Sources");
-    for (const src of list) {
-      const chip = el("button", "chat-aside-src");
-      chip.type = "button";
-      const named = sourceRow(src);
-      chip.textContent = named.name;
-      chip.title = [src.kind, src.ref].filter(Boolean).join(": ");
-      chip.addEventListener("click", (e) => void this.open(src, e));
-      row.append(chip);
-    }
+    for (const src of list) row.append(sourceChip(src, (m) => this.host.note(m)));
     return row;
-  }
-
-  /** Open a source: a link, a file (one relative to the Bosun's code root
-   *  too), or copy what opens nowhere (a ticket key, a query). */
-  private async open(src: Source, e: MouseEvent): Promise<void> {
-    let t = sourceTarget(src);
-    if (!t && this.available()) {
-      this.root ??= invoke<{ root?: string }>("bosun_status").then((v) => v?.root ?? "", () => "");
-      t = sourceTarget(src, await this.root);
-    }
-    if (t && "url" in t) return void follow(t.url, e);
-    if (t) return void follow(`file://${encodeURI(t.path)}`, e);
-    try {
-      await navigator.clipboard.writeText(src.ref);
-      this.host.note(`Copied ${src.ref}`);
-    } catch {
-      this.host.note(src.ref);
-    }
   }
 
   private actions(it: Aside, folded: boolean): HTMLElement[] {

@@ -2458,7 +2458,7 @@ function reviewFoot(nq) {
     var sec = node && node.closest(".dp-sec");
     if (sec && (sec.classList.contains("dp-folded") || sec.classList.contains("dp-fold-wait"))) { var f = sec.querySelector(".dp-fold"); if (f) f.click(); }
     // Centered: narrow, the section rail sits over the top of the page.
-    if (node) node.scrollIntoView({ behavior: "smooth", block: "center" });
+    if (node) node.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "center" });
   }
   document.getElementById("dp-foot-go").addEventListener("click", function () {
     var open = qs().filter(function (q) { return !q.querySelector("input:checked"); })[0];
@@ -2551,7 +2551,7 @@ ${counts.length ? `<p class="dim">${counts.join(" · ")}</p>` : ""}
     e.preventDefault();
     // The rail's link opens a folded section and scrolls past the sticky bar.
     var r = document.querySelector('#dp-rail a[href="#' + t.id + '"]');
-    if (r) r.click(); else t.scrollIntoView({ behavior: "smooth" });
+    if (r) r.click(); else t.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   });
 })();
 </script>

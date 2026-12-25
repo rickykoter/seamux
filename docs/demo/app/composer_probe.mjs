@@ -121,6 +121,19 @@ try {
   await words.press("Enter");
   await view.locator(".chat-feed").getByText("[attached file: /tmp/seamux-paste/pasted-1.png]").first().waitFor({ timeout: 5000 });
   check(true, "the answer carries its path");
+
+  // A pick-any card, by keys alone: numbers pick, Enter submits.
+  await page.evaluate(() => window.__seamuxDemo.chat([{ kind: "question", request_id: "pick-any", questions: [{ header: "Any", question: "Which tabs?", multiSelect: true, options: ["Dock", "Bosun", "Radar"].map((label) => ({ label, description: "" })) }] }]));
+  await view.locator(".chat-opt.multi").first().waitFor({ timeout: 5000 });
+  await box.focus();
+  await box.press("1");
+  await box.press("3");
+  const submit = view.locator('[data-k="submit"]');
+  check((await submit.innerText()) === "Submit (2)", "numbers pick, and Submit counts them", await submit.innerText());
+  await box.press("Enter");
+  await submit.waitFor({ state: "detached", timeout: 5000 });
+  await view.locator(".chat-feed").getByText("Dock, Radar").first().waitFor({ timeout: 5000 });
+  check(true, "Enter in the empty box submits the picks");
 } finally {
   await browser.close();
   await srv.close();

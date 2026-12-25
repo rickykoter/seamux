@@ -135,9 +135,9 @@ export class Palette {
     this.card.setAttribute("role", "dialog");
     this.card.setAttribute("aria-label", "Search sessions");
     this.input.type = "search";
-    this.input.placeholder = "search sessions: name, branch, topic, plan, question";
+    this.input.placeholder = "Search sessions: name, branch, topic, plan, question";
     this.input.spellcheck = false;
-    this.input.setAttribute("aria-label", "search sessions");
+    this.input.setAttribute("aria-label", "Search sessions");
     this.input.setAttribute("aria-controls", "search-list");
     this.input.addEventListener("input", () => { this.sel = 0; this.selKey = ""; this.draw(); });
     this.input.addEventListener("keydown", (e) => this.key(e));

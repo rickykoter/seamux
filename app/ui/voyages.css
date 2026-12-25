@@ -42,7 +42,7 @@
 .vy-pill.on { color: var(--fg); background: color-mix(in srgb, var(--fg) 10%, var(--card)); border-color: var(--line2, var(--line)); }
 
 .vy-sec { margin-top: 20px; }
-.vy-sh { font-size: var(--fs-2); font-weight: 700; color: var(--section); margin: 0 0 8px; }
+.vy-sh { font-size: var(--fs-3); font-weight: 700; color: var(--fg); margin: 0 0 8px; }
 .vy-rows, .vy-grid { list-style: none; margin: 0; padding: 0; }
 .vy-rows { border: 1px solid var(--line); border-radius: var(--r-surf); overflow: hidden; }
 .vy-rows > .vy-item { padding: var(--row-pad) 12px; border-top: 1px solid var(--line); min-height: var(--tap); display: flex; flex-direction: column; justify-content: center; }
@@ -82,7 +82,7 @@
 .vy-why { margin: 0; font-size: var(--fs-2); color: var(--muted); }
 
 .vy-btn {
-  min-height: var(--tap); padding: 2px 12px; border-radius: var(--r-ctl); border: 1px solid var(--line);
+  min-height: var(--tap); padding: 2px 12px; border-radius: var(--r-ctl); border: 1px solid var(--line2);
   background: transparent; color: var(--fg); font: inherit; font-size: var(--fs-2); cursor: pointer;
 }
 .vy-btn:hover:not(:disabled) { background: var(--card); }

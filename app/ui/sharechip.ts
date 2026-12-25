@@ -8,7 +8,9 @@
 // None of it takes the keyboard (lesson L12): every control is out of the
 // tab order and keeps its mousedown from moving focus, so keys typed with
 // the popover open still go to the terminal, Escape and ⌘-digits included.
-// Clicks are its own, never tmux's.
+// Clicks are its own, never tmux's. Opened from a menu (openShare) is the
+// exception: the person left the terminal for it, so the popover takes the
+// focus, Tab walks it, and Escape closes it and gives the focus back.
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import "./share.css";
@@ -72,9 +74,10 @@ export function shareItem(surface: string): { label: string; title: string; disa
   return { label: sharedHere(view, surface) ? "Sharing this pane…" : "Share this pane…", title: c.title, disabled: c.disabled };
 }
 
-/** Open `surface`'s share popover. */
-export function openShare(surface: string): void {
-  shownFor(surface)?.show();
+/** Open `surface`'s share popover, with the keyboard in it. `from` is the
+ *  control that opened it: the popover hangs under it, and Escape goes back. */
+export function openShare(surface: string, from?: HTMLElement | null): void {
+  shownFor(surface)?.show(from ?? null);
 }
 
 export class ShareChip {
@@ -93,6 +96,9 @@ export class ShareChip {
   private isChat = false;
   private open = false;
   private busy = false;
+  /** Opened from a menu: the popover has the keyboard. */
+  private keys = false;
+  private back: HTMLElement | null = null;
   private note = "";
   /** The host pressed "Restart with a channel": the ask is showing. */
   private asking = false;
@@ -118,6 +124,20 @@ export class ShareChip {
         e.preventDefault();
       }, true);
     }
+    this.pop.addEventListener("keydown", (e) => {
+      e.stopPropagation();
+      if (e.key === "Tab") {
+        // Tab walks the popover round, so Escape stays in reach.
+        const all = [...this.pop.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
+        const at = all.indexOf(document.activeElement as HTMLButtonElement);
+        e.preventDefault();
+        all[(at + (e.shiftKey ? all.length - 1 : 1)) % all.length]?.focus();
+        return;
+      }
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      this.leave();
+    });
     // A click anywhere else closes the popover (keys never do: they are the terminal's).
     document.addEventListener("mousedown", (e) => {
       if (this.open && e.target instanceof Node && !this.parts.some((p) => p.contains(e.target as Node))) this.close();
@@ -152,9 +172,22 @@ export class ShareChip {
     return !!surface && this.surface === surface && this.pane.getClientRects().length > 0 && !this.pane.closest(".term-slot.chat > .chat-side");
   }
 
-  /** Open the popover, from a menu. */
-  show(): void {
+  /** Open the popover, from a menu or a header's button. */
+  show(from: HTMLElement | null): void {
+    this.keys = true;
+    this.back = from;
+    const edge = from ? this.pane.getBoundingClientRect().right - from.getBoundingClientRect().right : 0;
+    this.pop.style.right = edge > 12 ? `${edge}px` : "";
     if (!this.open) this.toggle();
+    else this.drawPop();
+    this.pop.querySelector<HTMLElement>("button:not(.sp-x):not(:disabled)")?.focus();
+  }
+
+  /** Close, and put the focus back where it came from. */
+  private leave(): void {
+    const had = this.pop.contains(document.activeElement);
+    this.close();
+    if (had) this.back?.focus();
   }
 
   private toggle(): void {
@@ -171,6 +204,8 @@ export class ShareChip {
 
   private close(): void {
     this.open = false;
+    this.keys = false;
+    this.pop.style.right = "";
     clearInterval(this.ticker);
     this.draw();
   }
@@ -260,12 +295,26 @@ export class ShareChip {
   private drawPop(): void {
     this.pop.hidden = !this.open || !this.surface;
     if (this.pop.hidden) return;
+    // Drawn again each second: the focus stays on the same button.
+    const at = [...this.pop.querySelectorAll("button")].indexOf(document.activeElement as HTMLButtonElement);
+    this.fillPop();
+    if (!this.keys) return;
+    const all = [...this.pop.querySelectorAll("button")];
+    for (const b of all) b.tabIndex = 0;
+    if (at >= 0) (all[at] && !all[at].disabled ? all[at] : all.find((b) => !b.disabled))?.focus();
+  }
+
+  private fillPop(): void {
     const v = view;
     const s = this.surface;
     const here = sharedHere(v, s);
     this.pop.replaceChildren();
     const head = el("div", "sp-head");
     head.append(el("span", "sp-title", "Share this pane"), el("span", `sp-status sp-${here ? v.status : v.status === "error" ? "error" : "off"}`, statusLine(v, s)));
+    const x = button("sp-x", "", "Close (Esc)", () => this.leave());
+    x.setAttribute("aria-label", "Close");
+    x.insertAdjacentHTML("afterbegin", '<svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><path d="M3 3l6 6M9 3 3 9"/></svg>');
+    head.append(x);
     this.pop.append(head);
     if (!here) {
       const what = el("p", this.isChat ? "sp-say sp-chat" : "sp-say", this.isChat ? CHAT_SHARE : "Guests open a link in their browser and see this pane live. Anyone with the read-write link can type here, which means running commands as you, so every join needs your Allow. Cloudflare carries the traffic.");

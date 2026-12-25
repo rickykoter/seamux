@@ -124,3 +124,5 @@
 :root[data-density="touch"] .chat-outline { top: calc(var(--tap) + 8px); right: 26px; }
 :root[data-density="touch"] .chat-outline-q { height: var(--tap); }
 :root[data-density="touch"] .chat-outline-row { min-height: var(--tap); }
+/* What floats over the feed stops short of the rail's marks. */
+:root[data-density="touch"] .chat-view:has(.chat-map.on) .chat-float { right: 24px; }

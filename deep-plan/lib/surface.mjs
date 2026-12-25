@@ -747,10 +747,12 @@ addEventListener("message", function (e) {
     settleTimer = setTimeout(function () { if (id === flight) settle(); }, ms);
   }
   function settle() { if (flight) { flight = 0; clearTimeout(settleTimer); unpin(); } }
+  // Reduced motion: a jump lands at once, nothing glides (ADR 0021).
+  function calm() { return matchMedia("(prefers-reduced-motion: reduce)").matches; }
   function jump(target, noHistory) {
     reveal(target);
     var y = Math.max(0, target.getBoundingClientRect().top + window.scrollY - stickyOffset());
-    window.scrollTo({ top: y, behavior: "smooth" });
+    window.scrollTo({ top: y, behavior: calm() ? "auto" : "smooth" });
     if (!noHistory) try { history.replaceState(null, "", "#" + target.id); } catch (e) {}
     pinned = linkFor(target);
     flight++;
@@ -1417,7 +1419,7 @@ addEventListener("message", function (e) {
       reveal(c.range.startContainer);
       var r = rangeRect(c.range);
       if (r && (r.top < stickyOffset() || r.bottom > window.innerHeight - 80))
-        window.scrollTo({ top: Math.max(0, r.top + window.scrollY - window.innerHeight / 3), behavior: "smooth" });
+        window.scrollTo({ top: Math.max(0, r.top + window.scrollY - window.innerHeight / 3), behavior: calm() ? "auto" : "smooth" });
     }
     if (!WIDE.matches && c.range) { openNote = c; layoutNotes(); }
     setActive(c);

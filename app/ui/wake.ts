@@ -290,7 +290,7 @@ export class Wake {
       void this.load();
     });
     this.q.type = "search";
-    this.q.placeholder = "search titles, paths and prompts";
+    this.q.placeholder = "Search titles, paths and prompts";
     this.q.spellcheck = false;
     this.q.setAttribute("aria-label", "search");
     let t = 0;
@@ -301,7 +301,7 @@ export class Wake {
         void this.load();
       }, 140);
     });
-    const keys = button("keys", "w-act w-keys");
+    const keys = button("Keys", "w-act w-keys");
     keys.title = "the keyboard keys (?)";
     keys.addEventListener("click", () => (this.help.hidden = !this.help.hidden));
     this.help.hidden = true;

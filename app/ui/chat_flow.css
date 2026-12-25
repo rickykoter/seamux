@@ -5,12 +5,14 @@
 /* The rail: the phases entered, the current one filled, a plan's later
    steps dimmed, and where the phase stands at the end. */
 .chat-top:empty { display: none; }
-.chat-rail { display: flex; align-items: center; gap: 2px; padding: 2px 10px; min-height: 24px; box-sizing: border-box; background: var(--ef-bg-dim); border-bottom: 1px solid var(--ef-line); font-size: var(--fs-1); line-height: 1.3; color: var(--ef-text-faint); white-space: nowrap; overflow: hidden; }
+.chat-rail { display: flex; align-items: center; gap: 2px; padding: 1px 10px; min-height: 26px; box-sizing: border-box; background: var(--ef-bg-dim); border-bottom: 1px solid var(--ef-line); font-size: var(--fs-1); line-height: 1.3; color: var(--ef-text-faint); white-space: nowrap; overflow: hidden; }
 .chat-rail[hidden] { display: none; }
-.chat-rail-st { flex: none; display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border: 0; border-radius: var(--r-surf); background: none; color: inherit; font: inherit; cursor: pointer; transition: background-color 180ms ease, color 180ms ease; }
+.chat-rail-st { flex: none; display: inline-flex; align-items: center; gap: 4px; min-height: 24px; padding: 1px 8px; border: 0; border-radius: var(--r-surf); background: none; color: inherit; font: inherit; cursor: pointer; transition: background-color 180ms ease, color 180ms ease; }
 .chat-rail-st i { width: 6px; height: 6px; border-radius: 50%; background: var(--ef-line2); transition: background-color 180ms ease; }
 .chat-rail-st.done { color: var(--ef-text-green); }
 .chat-rail-st.done i { background: var(--ef-green); }
+/* A phase this session was in and came back from: not finished. */
+.chat-rail-st.left { color: var(--ef-text-dim); }
 .chat-rail-st.now { color: var(--role-on-primary); background: var(--role-primary); font-weight: 600; }
 .chat-rail-st.now i { background: var(--role-on-primary); }
 .chat-rail-st:disabled { cursor: default; }
@@ -61,11 +63,11 @@
 .flow-check.bad .flow-check-v { color: var(--ef-text-red); }
 @keyframes flow-pulse { 50% { opacity: 0.35; } }
 .flow-quiz-qs { display: flex; flex-direction: column; gap: 10px; }
-.flow-quiz-foot { position: sticky; bottom: -14px; align-items: center; padding: 8px 0 4px; background: inherit; z-index: 1; }
-.flow-quiz-count { font-size: var(--fs-1); color: var(--ef-text-faint); }
+/* At the card's end, not stuck to the feed's: stuck, it covered the options. */
+.flow-quiz-foot { align-items: center; padding: 8px 0 4px; }
+.flow-quiz-count { font-size: var(--fs-1); color: var(--ef-text-dim); }
 .flow-q-box { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.flow-q-p { padding: 0; font-size: var(--fs-2); font-weight: 600; color: var(--ef-text); }
-.flow-quiz .chat-opt { flex: 1 1 220px; }
+.flow-q-p { padding: 0; margin-bottom: 6px; font-size: var(--fs-2); font-weight: 600; color: var(--ef-text); }
 .flow-quiz-out { margin: 4px 0 0; padding: 6px 8px; border-radius: var(--r-chip); background: var(--term-bg); color: var(--term-text); font: var(--fs-1)/1.45 var(--ef-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .flow-note { display: flex; }
 .flow-note-chip { display: inline-flex; align-items: center; gap: 5px; }
@@ -109,7 +111,7 @@
 .flow-sp { flex: 1; }
 .flow-chart-tabs { display: flex; gap: 4px; flex-wrap: wrap; }
 .flow-chart-tabs[hidden] { display: none; }
-.flow-chart-tab { font: inherit; font-size: var(--fs-1); display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border-radius: var(--r-chip); border: 1px solid var(--ef-line2); background: var(--ef-bg); color: var(--ef-text-dim); cursor: pointer; }
+.flow-chart-tab { font: inherit; font-size: var(--fs-1); display: inline-flex; align-items: center; gap: 6px; min-height: 24px; padding: 3px 9px; border-radius: var(--r-chip); border: 1px solid var(--ef-line2); background: var(--ef-bg); color: var(--ef-text-dim); cursor: pointer; }
 .flow-chart-tab[aria-selected="true"] { color: var(--ef-text); border-color: var(--role-focus); background: var(--ef-bg1); font-weight: 600; }
 .flow-chart-k { font-family: var(--ef-mono); font-size: var(--fs-1); line-height: 1; min-width: 16px; height: 16px; border-radius: 3px; display: inline-grid; place-items: center; background: var(--ef-line2); color: var(--ef-text-dim); }
 .flow-chart-stage { position: relative; max-height: 480px; overflow: auto; border-radius: var(--r-chip); border: 1px solid var(--ef-line2); background: #fff; }
@@ -131,7 +133,7 @@
 .flow-thread.waits { border-left-color: var(--role-attend); }
 .flow-thread.on { border-color: var(--role-focus); }
 .flow-thread.closed { opacity: 0.7; }
-.flow-thread-h { font: inherit; font-size: var(--fs-1); display: flex; align-items: center; gap: 7px; padding: 0; border: 0; background: none; color: var(--ef-text-faint); cursor: pointer; text-align: left; }
+.flow-thread-h { min-height: 24px; font: inherit; font-size: var(--fs-1); display: flex; align-items: center; gap: 7px; padding: 0; border: 0; background: none; color: var(--ef-text-faint); cursor: pointer; text-align: left; }
 .flow-thread-n { font-family: var(--ef-mono); font-weight: 600; color: var(--ef-text-dim); }
 .flow-thread-at { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .flow-thread-wait { color: var(--ef-text); border-color: var(--role-attend); }
@@ -168,7 +170,7 @@
 /* A question to the Bosun and its answer (chat_cards.ts BosunCard). One card
    whoever asked: /btw's (chat_aside.ts, .chat-aside in chat.css) wears the
    same ground, head and question, and its head says who asked. */
-.flow-bosun .flow-card-t { color: var(--ef-text-blue); font-size: var(--fs-2); }
+.chat-card.flow-bosun .chat-card-t.flow-card-t { color: var(--ef-text-blue); font-size: var(--fs-2); }
 .flow-by { font-weight: 400; font-size: var(--fs-1); color: var(--ef-text-dim); }
 .flow-bosun-q { margin: 0; font-size: var(--fs-2); font-weight: 600; overflow-wrap: anywhere; }
 .flow-bosun-q[hidden] { display: none; }
@@ -190,3 +192,5 @@
 .flow-watch b { margin-right: 4px; }
 .flow-watch.on b { color: var(--ef-text-green); }
 .flow-bad { color: var(--ef-red); }
+:root[data-density="touch"] .chat-rail-st.now { position: relative; isolation: isolate; background: none; }
+:root[data-density="touch"] .chat-rail-st.now::before { content: ""; position: absolute; z-index: -1; inset: 9px 0; border-radius: var(--r-surf); background: var(--role-primary); }

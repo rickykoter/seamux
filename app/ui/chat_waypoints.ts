@@ -544,8 +544,11 @@ export class ChatWaypoints {
     }
     this.pinBtn.hidden = false;
     const w = this.pinBtn.offsetWidth || 22;
-    this.pinBtn.style.top = `${Math.max(fr.top - rr.top + 2, top - w / 2)}px`;
-    this.pinBtn.style.left = `${box.right - rr.left - w / 2}px`;
+    // A finger's star is too big to sit on the words: it stands over them, in
+    // the gap above, clear of the outline button at the feed's edge.
+    const big = w > 30;
+    this.pinBtn.style.top = `${Math.max(fr.top - rr.top + 2, top - (big ? w * 0.85 : w / 2))}px`;
+    this.pinBtn.style.left = `${box.right - rr.left - (big ? w : w / 2)}px`;
   }
 
   private togglePin(key: string): void {

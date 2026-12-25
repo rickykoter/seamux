@@ -23,7 +23,7 @@
 .bosun-rail { border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; background: var(--strip); }
 /* The same height as the header beside it, so the two run as one line. */
 .bosun-rail-head {
-  display: flex; align-items: center; gap: 6px; padding: 0 8px 0 14px; min-height: 32px; box-sizing: border-box;
+  display: flex; align-items: center; gap: 6px; padding: 0 8px 0 14px; min-height: 41px; box-sizing: border-box;
   border-bottom: 1px solid var(--line); margin-bottom: 8px;
 }
 .bosun-rail-title { flex: 1; margin: 0; font-size: var(--fs-3); font-weight: 600; color: var(--fg); }
@@ -63,7 +63,7 @@
 /* The day stays over its cards while they scroll. */
 .bosun-day-t {
   position: sticky; top: 0; z-index: 1; margin: 0 -8px; padding: 6px 14px 4px; background: var(--strip);
-  font-size: var(--fs-2); font-weight: 700; color: var(--section);
+  font-size: var(--fs-2); font-weight: 700; color: var(--fg);
 }
 
 .bosun-card {
@@ -122,7 +122,7 @@
 .bosun-dot.s-ok .ring { stroke: var(--good); }
 .bosun-dot.s-unchecked .ring { stroke: var(--muted); }
 .bosun-rep-doc {
-  position: absolute; top: 6px; right: 8px; display: inline-flex; align-items: center; gap: 3px; padding: 1px 6px; border-radius: var(--r-chip);
+  position: absolute; top: 4px; right: 8px; display: inline-flex; align-items: center; gap: 3px; min-height: 24px; box-sizing: border-box; padding: 1px 6px; border-radius: var(--r-chip);
   font-size: var(--fs-1); color: var(--accent-t); text-decoration: none; border: 1px solid transparent;
 }
 .bosun-rep-doc:hover { border-color: var(--line2); background: var(--on); }
@@ -173,8 +173,9 @@
 .bosun-ob-row > .bosun-rep-head { flex: 1; padding: 6px 0 6px 10px; }
 .bosun-ob-row .bosun-card-main .bosun-rep-head { padding-right: 0; }
 .bosun-ob-row > .bosun-act { flex: none; }
-.bosun-card.outbox .bosun-err { margin: 0 10px 6px; }
+.bosun-card.outbox .bosun-err { margin: 0 10px 8px; font-family: inherit; }
 .bosun-act.bosun-ob-send { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 4px; color: var(--accent-t); border-color: color-mix(in srgb, var(--accent) 50%, var(--line)); }
+.bosun-card:hover .bosun-act.bosun-ob-send:not([aria-disabled="true"]) { border-color: var(--accent); }
 .bosun-act.bosun-ob-send:hover:not([aria-disabled="true"]) { background: color-mix(in srgb, var(--accent) 14%, transparent); }
 .bosun-ob-brief {
   margin: 0 0 12px; padding: 12px 14px; white-space: pre-wrap; overflow-wrap: anywhere;
@@ -183,11 +184,12 @@
 .bosun-ob-note { margin: 0 0 12px; font-size: var(--fs-2); color: var(--ef-text-orange); }
 /* Touch (density.ts): every Bosun control is 44px to a finger, the marks
    and words their own size. */
-:root[data-density="touch"] :is(.bosun-act, .bosun-back, .bosun-tool, .bosun-drop-btn) { min-height: var(--tap); min-width: var(--tap); box-sizing: border-box; }
+:root[data-density="touch"] :is(.bosun-act, .bosun-back, .bosun-tool, .bosun-drop-btn, .bosun-inline, .bosun-newer, .bosun-older) { min-height: var(--tap); min-width: var(--tap); box-sizing: border-box; }
+:root[data-density="touch"] .bosun-drop-btn { justify-content: center; }
 :root[data-density="touch"] :is(.bosun-fold, .bosun-fold-side) { width: var(--tap); height: var(--tap); }
 :root[data-density="touch"] .bosun-find { height: var(--tap); }
 :root[data-density="touch"] .bosun-find-q { align-self: stretch; }
-:root[data-density="touch"] .bosun-rep-doc { min-height: var(--tap); min-width: var(--tap); top: 0; right: 2px; justify-content: center; box-sizing: border-box; }
+:root[data-density="touch"] .bosun-rep-doc { min-height: var(--tap); min-width: var(--tap); top: -6px; right: 2px; justify-content: center; box-sizing: border-box; }
 
 /* Chips on the left, Re-check on the right: one line. */
 .bosun-card-foot { display: flex; align-items: center; gap: 6px; padding: 2px 6px 6px 10px; min-height: 26px; }
@@ -203,7 +205,7 @@
 .bosun-chip.k-ws { color: var(--ef-text-orange); }
 /* A quiet outlined button at rest, its colour on hover. */
 .bosun-act {
-  flex: none; font: inherit; font-size: var(--fs-1); border: 1px solid var(--line); border-radius: var(--r-chip); background: none; color: var(--muted);
+  flex: none; font: inherit; font-size: var(--fs-1); border: 1px solid var(--line2); border-radius: var(--r-chip); background: none; color: var(--muted);
   padding: 2px 8px; min-height: 26px; cursor: pointer;
 }
 .bosun-card:hover .bosun-act:not([aria-disabled="true"]), .bosun-act:focus-visible { color: var(--accent-t); border-color: var(--line2); }
@@ -219,8 +221,8 @@
 .bosun-pending.s-off { color: var(--muted); }
 .bosun-pending-t { flex: 1; min-width: 0; }
 .bosun-inline {
-  flex: none; display: inline-flex; align-items: center; gap: 4px; font: inherit; font-size: var(--fs-1); padding: 1px 6px; margin: -1px 0;
-  border: 1px solid var(--line); border-radius: var(--r-chip); background: none; color: var(--accent-t); cursor: pointer;
+  flex: none; display: inline-flex; align-items: center; gap: 4px; font: inherit; font-size: var(--fs-1); min-height: 24px; box-sizing: border-box; padding: 1px 6px; margin: -4px 0;
+  border: 1px solid var(--line2); border-radius: var(--r-chip); background: none; color: var(--accent-t); cursor: pointer;
 }
 .bosun-inline.x { color: var(--muted); min-width: 24px; min-height: 24px; justify-content: center; padding: 0; margin: -4px 0; }
 .bosun-inline:hover { background: var(--on); }
@@ -330,7 +332,7 @@
 /* One button size across the tab: the reader's bar, the drop-down's header, Show older. */
 .bosun-back, .bosun-tool {
   display: inline-flex; align-items: center; gap: 6px; font: inherit; font-size: var(--fs-2); padding: 3px 10px; min-height: 28px;
-  box-sizing: border-box; border-radius: var(--r-ctl); border: 1px solid var(--line); background: var(--card); color: var(--fg); cursor: pointer;
+  box-sizing: border-box; border-radius: var(--r-ctl); border: 1px solid var(--line2); background: var(--card); color: var(--fg); cursor: pointer;
 }
 .bosun-back { border-color: transparent; background: none; padding-left: 6px; }
 .bosun-back:hover, .bosun-tool:hover:not([aria-disabled="true"]) { background: var(--on); }
@@ -340,7 +342,7 @@
 .bosun-tool[aria-disabled="true"], .bosun-tool.primary[aria-disabled="true"] {
   background: none; color: var(--muted); border: 1px dashed var(--line2); cursor: not-allowed;
 }
-.bosun-tool.small { padding: 1px 6px; min-height: 22px; flex: none; font-size: var(--fs-1); }
+.bosun-tool.small { padding: 1px 6px; min-height: 24px; flex: none; font-size: var(--fs-1); }
 .bosun-tool.done { color: var(--good-t); border-color: var(--good); }
 .bosun-tool.bad { color: var(--bad-t); border-color: var(--bad); }
 .bosun-back:focus-visible, .bosun-tool:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }

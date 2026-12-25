@@ -235,7 +235,7 @@
 .migrate-row.bad:hover .migrate-hint, .migrate-row.bad .migrate-go:focus-visible .migrate-hint { text-decoration-color: currentColor; }
 .migrate-why + .migrate-hint { margin-left: 0; }
 @media (hover: none) { .migrate-hint { opacity: 1; } }
-.migrate .migrate-no, .migrate-pop .migrate-no { flex: none; padding: 0 7px; height: 22px; background: none; border-color: transparent; color: var(--muted); }
+.migrate .migrate-no, .migrate-pop .migrate-no { flex: none; padding: 0 7px; height: 24px; background: none; border-color: transparent; color: var(--muted); }
 .migrate-pop .migrate-no:hover { color: var(--fg); border-color: var(--line2); }
 /* How many rows wait below the cut list; gone at its foot (migrate.ts MORE_H). */
 .migrate-more { margin: 0; padding: 0 8px; height: 18px; line-height: 18px; font-size: var(--fs-2); color: var(--muted); }

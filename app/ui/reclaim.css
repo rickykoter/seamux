@@ -65,7 +65,7 @@
 .rc-verdict { margin: 0; font-size: var(--fs-3); font-weight: 600; }
 .rc-verdict.bad { color: var(--bad-t); }
 .rc-error { margin: 0; color: var(--bad-t); font-size: var(--fs-3); overflow-wrap: anywhere; }
-.rc-sub { margin: 4px 0 0; font-size: var(--fs-3); font-weight: 600; }
+.rc-sub { margin: 4px 0 0; font-size: var(--fs-3); font-weight: 700; }
 .rc-note { color: var(--muted); font-size: var(--fs-2); }
 
 /* The checks that passed, folded to one line; open, the same list as above. */

@@ -364,7 +364,7 @@ export class BosunView {
       const s = shareItem(pane);
       if (!s) say("The Bosun can be shared once it runs.");
       else if (s.disabled) say(s.title);
-      else openShare(pane);
+      else openShare(pane, b);
     });
     return b;
   }
@@ -475,7 +475,10 @@ export class BosunView {
       this.drop.classList.remove("down");
       this.dim.classList.remove("down");
       const done = () => {
-        if (!this.dropOpen) this.drop.hidden = this.dim.hidden = true;
+        if (this.dropOpen) return;
+        this.drop.hidden = this.dim.hidden = true;
+        // It keeps its chat until it is out of sight.
+        this.place();
       };
       if (matchMedia("(prefers-reduced-motion: reduce)").matches) done();
       else window.setTimeout(done, 200);
@@ -484,7 +487,7 @@ export class BosunView {
       this.before?.focus?.();
       this.before = null;
     }
-    this.place();
+    if (open || this.tabShown) this.place();
     this.tick();
     this.onDrop(open);
     if (open)
@@ -572,8 +575,9 @@ export class BosunView {
       tab.title = `${said || "Bosun (⌘5)"} · ⌘B drops it over any tab`;
     }
     // The drop-down's Answers button counts them too.
-    const waits = this.outbox.length + this.obBad.length;
-    this.dropNew.textContent = [waits ? `${waits} to send` : "", this.fresh.size ? `${this.fresh.size} new` : ""].filter(Boolean).join(" · ");
+    const waits = this.outbox.length;
+    const broken = this.obBad.length;
+    this.dropNew.textContent = [waits ? `${waits} to send` : "", broken ? `${broken} broken` : "", this.fresh.size ? `${this.fresh.size} new` : ""].filter(Boolean).join(" · ");
     this.dropNew.hidden = !this.dropNew.textContent;
   }
 
@@ -855,9 +859,10 @@ export class BosunView {
   private outboxGroup(): HTMLElement | null {
     if (!this.outbox.length && !this.obBad.length) return null;
     const g = el("section", "bosun-day bosun-outbox");
-    const n = this.outbox.length + this.obBad.length;
-    g.setAttribute("aria-label", `${n} dispatch${n === 1 ? "" : "es"} waiting to be sent`);
-    g.append(el("h3", "bosun-day-t", `Waiting to dispatch (${n})`));
+    const n = this.outbox.length;
+    const say = [n || !this.obBad.length ? `Waiting to dispatch (${n})` : "", this.obBad.length ? `${this.obBad.length} broken` : ""].filter(Boolean).join(" · ");
+    g.setAttribute("aria-label", say);
+    g.append(el("h3", "bosun-day-t", say));
     for (const i of this.outbox) g.append(this.outboxCard(i));
     for (const b of this.obBad) g.append(this.outboxBadCard(b));
     return g;
@@ -900,7 +905,9 @@ export class BosunView {
     open.title = reading ? "Close the reading pane" : `Read the brief: a new workspace in ${i.repo}, on branch ${i.branch}`;
     const head = el("span", "bosun-rep-head");
     head.append(icon("send", 12), el("span", "bosun-rep-title", `${i.repo} · ${i.branch}`));
-    open.append(head, el("span", changed ? "bosun-ob-line changed" : "bosun-ob-line", changed ? "Rewritten since it first showed: read it before you send it" : briefLine(i.brief)));
+    // Open beside it, or refused below, it needs no telling to be read.
+    const say = changed && !reading && busy?.state !== "failed";
+    open.append(head, el("span", say ? "bosun-ob-line changed" : "bosun-ob-line", say ? "Rewritten since it first showed: read it before you send it" : briefLine(i.brief)));
     open.addEventListener("click", () => {
       if (this.settling()) return;
       if (reading) this.closeReader(false);
@@ -908,7 +915,8 @@ export class BosunView {
     });
     const row = el("div", "bosun-ob-row");
     row.append(open);
-    if (!changed) row.append(this.obSend(i, "bosun-act bosun-ob-send"));
+    // Open, the reading pane has its Send.
+    if (!changed && !reading) row.append(this.obSend(i, "bosun-act bosun-ob-send"));
     a.append(row);
     if (busy?.state === "failed" && busy.err) a.append(this.obErr(busy.err, !reading));
     return a;
@@ -959,10 +967,10 @@ export class BosunView {
     try {
       if (act === "send") {
         await invoke("bosun_outbox_send", { id: i.id, sha: i.sha });
-        this.live.textContent = `Dispatched ${i.branch}: its workspace is opening.`;
+        say(`Dispatched ${i.branch}: its workspace is opening.`);
       } else {
         await invoke("bosun_outbox_drop", { id: i.id, sha: i.sha });
-        this.live.textContent = `Dropped the dispatch for ${i.branch}.`;
+        say(`Dropped the dispatch for ${i.branch}.`);
       }
       this.obBusy.delete(i.id);
       this.obChanged.delete(i.id);
