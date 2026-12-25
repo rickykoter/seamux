@@ -501,6 +501,7 @@ fn log_line(e: &Event) -> Option<String> {
         Body::ToolCall { name, input, .. } => format!("tool {name} {}", clip(&input.to_string(), 100)),
         Body::ToolResult { is_error, content, .. } => format!("result{} {}", if *is_error { " (error)" } else { "" }, clip(content, 80)),
         Body::HookOutcome { decision, reason, .. } => format!("hook {decision}: {}", clip(reason, 100)),
+        Body::PermissionDenied { tool, by, reason, .. } => format!("denied {tool} ({by}): {}", clip(reason, 100)),
         Body::Hook { phase, name, .. } => format!("hook {name} {phase}"),
         Body::Permission { request_id, tool, input, .. } => format!("PERMISSION {request_id} {tool} {}", clip(&input.to_string(), 100)),
         Body::Question { request_id, .. } => format!("QUESTION {request_id}"),

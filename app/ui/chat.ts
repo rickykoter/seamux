@@ -12,7 +12,7 @@ import "./chat.css";
 import {
   stableCut, textEdit, keyedDiff, toolShape, cardShape, nextPinned, REPIN_GAP, type CardShape, type Question,
   apply, contextGauge, ownPrompts, recallStep, editBack, canEditQueued, compactOffer, answerWithFiles, COMPACT_FROM, type CacheClock, type Recall, oldRelay, settled, clipOutput, composerKey, endText, infoTone, infoLabel, tokens, permissionChoices, denyResponse, oldestWaiting, pinnedWaiting, waitingPosition, answeredCount, questionsOf, questionResponse,
-  hookParts, hookGroups, answerWords, answerPicks, refusedHook, slashMatches, slashRoute, BTW, VOYAGE, modeName, modelLabel, pillModes, pillModels, type Choice, type SlashItem, fresh, heldLine, sleepWords, queueCount, noteText, toolDiff, toolState, toolSummary,
+  refusalParts, refusedTitle, hookGroups, answerWords, answerPicks, refusedHook, slashMatches, slashRoute, BTW, VOYAGE, modeName, modelLabel, pillModes, pillModels, type Choice, type SlashItem, fresh, heldLine, sleepWords, queueCount, noteText, toolDiff, toolState, toolSummary,
   groupTurns, activitySummary, isEmptyThinking, busyStep, busyWord, isInFlight, rawName, type ActivitySummary, type Turn,
   type Chat, type Ev, type ExtItem, type Item, type Line, type Tool,
 } from "./chat_model";
@@ -2315,18 +2315,19 @@ export class ChatView {
     return slots;
   }
 
-  /** A call a hook refused (the deep-plan gate, bash-guard): its own card,
-   *  with the hook's words and nothing to press. */
+  /** A call a hook refused (the deep-plan gate, bash-guard), or Claude Code
+   *  did without asking: its own card, with the refuser's words and nothing
+   *  to press. */
   private denied(t: Tool): HTMLElement {
     const d = el("div", "chat-deny");
-    const h = hookParts(t.hook!.reason);
+    const h = refusalParts(t.hook!);
     const head = el("p", "chat-deny-t");
-    head.append(icon("M6 1.5a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9zM3 3l6 6"), document.createTextNode(`A hook refused this ${t.name} call`));
+    head.append(icon("M6 1.5a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9zM3 3l6 6"), document.createTextNode(refusedTitle(t.hook!, t.name)));
     d.append(head);
     if (h.on) d.append(el("span", "chat-chip", h.on));
     const arg = toolSummary(t.name, t.input);
     if (arg) d.append(el("code", "chat-card-arg", arg));
-    const msg = el("p", "chat-deny-msg", h.message || `The hook said ${t.hook!.decision}.`);
+    const msg = el("p", "chat-deny-msg", h.message);
     d.append(msg);
     const raw = this.patchRawLink(null, t.key, () => t.hook!.raw);
     d.append(raw.box);
@@ -2337,8 +2338,8 @@ export class ChatView {
   private patchDeny(d: HTMLElement, t: Tool): boolean {
     const slots = this.denySlots.get(d);
     if (!slots || !t.hook) return false;
-    const h = hookParts(t.hook.reason);
-    patchText(slots.msg, h.message || `The hook said ${t.hook.decision}.`);
+    const h = refusalParts(t.hook);
+    patchText(slots.msg, h.message);
     this.patchRawLink(slots.raw, t.key, () => t.hook!.raw);
     return true;
   }
@@ -2400,7 +2401,7 @@ export class ChatView {
     const t = slots.tool;
     const want: Node[] = [];
     if (t.hook) {
-      const txt = t.hook.reason || `A hook said ${t.hook.decision}.`;
+      const txt = t.hook.reason || refusalParts(t.hook).message;
       if (!slots.hook) slots.hook = el("p", "chat-tool-hook", txt);
       else patchText(slots.hook, txt);
       want.push(slots.hook);

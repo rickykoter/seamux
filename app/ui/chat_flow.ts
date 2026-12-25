@@ -333,7 +333,7 @@ export function classify(it: Item): Meaning | null {
     // Only a hook's words: its reason, or a result Claude Code wrote for a
     // hook's refusal. A failed command's own output could print a gate line.
     const out = it.result?.text ?? "";
-    const words = `${it.hook?.reason ?? ""}\n${HOOK_ERROR.test(out) ? out : ""}`;
+    const words = `${it.hook && !it.hook.by ? it.hook.reason : ""}\n${HOOK_ERROR.test(out) ? out : ""}`;
     const g = GATE.exec(words);
     if (g) {
       const target = str(it.input.file_path) || str(it.input.notebook_path) || str(it.input.command).split("\n")[0];

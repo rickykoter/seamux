@@ -1954,6 +1954,10 @@ const CHAT_DP_CARDS = [
   { kind: "tool_call", id: "dc-guard", name: "Bash", input: { command: "git checkout -- ." }, message_id: "dc1" },
   { kind: "hook_outcome", tool_use_id: "dc-guard", decision: "deny", reason: "PreToolUse:Bash hook error: Blocked by bash-guard: git checkout/restore -- (discards uncommitted changes)\nCommand: git checkout -- ." },
   { kind: "tool_result", tool_use_id: "dc-guard", content: "Blocked by bash-guard: git checkout/restore -- (discards uncommitted changes)\nCommand: git checkout -- .\nIf this is intentional, ask the user to run it manually.", is_error: true },
+  // Claude Code's own refusal: the same card, naming its safety check.
+  { kind: "tool_call", id: "dc-denied", name: "Bash", input: { command: "rm -f $S/*" }, message_id: "dc1" },
+  { kind: "permission_denied", tool_use_id: "dc-denied", tool: "Bash", by: "safetyCheck", reason: "Dangerous rm operation on possibly-empty variable path: $S/* in `rm -f $S/*` (rewrite it as \"${S:?}\"/* or use a literal path)" },
+  { kind: "tool_result", tool_use_id: "dc-denied", content: "Permission for this command was denied by a built-in Claude Code safety check, not by the user.", is_error: true },
   { kind: "tool_call", id: "dc-note", name: "Bash", input: { command: "deep-plan note \"the receipt rounds the discount twice\"" }, message_id: "dc1" },
   { kind: "tool_result", tool_use_id: "dc-note", content: "noted n4b7e21 on coupons-ui increment 1" },
   { kind: "tool_call", id: "dc-check", name: "Bash", input: { command: "deep-plan check run coupons-ui 1" }, message_id: "dc1" },

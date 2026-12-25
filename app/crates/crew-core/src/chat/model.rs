@@ -245,6 +245,19 @@ pub enum Body {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         parent: Option<String>,
     },
+    /// Claude Code refused a tool call without asking the person
+    /// (`system/permission_denied`): auto mode, a deny rule, a safety check.
+    /// `by` is its word for what decided ("safetyCheck", "classifier",
+    /// "rule", "mode", ...), `reason` that decider's own words, else what
+    /// Claude was told. A hook's refusal is a HookOutcome instead. Added
+    /// within version 1: an older page shows it as raw.
+    PermissionDenied {
+        tool_use_id: String,
+        tool: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        by: String,
+        reason: String,
+    },
     /// A hook started or finished (SessionStart and the other lifecycle hooks
     /// Claude Code reports).
     Hook {
@@ -543,6 +556,41 @@ fn informational(content: String, level: Option<String>) -> Vec<Body> {
     }
 }
 
+/// Claude Code's safeguards declined a message: its own words for it, or
+/// plain ones when it sent none.
+fn model_refusal(v: &Value) -> Vec<Body> {
+    let text = os(v, "content").filter(|c| !c.trim().is_empty()).unwrap_or_else(|| {
+        let from = s(v, "original_model");
+        match os(v, "fallback_model").filter(|m| !m.is_empty()) {
+            Some(to) => format!("{from} declined this message. {to} is answering instead."),
+            None => format!("{from} declined this message, and no other model took it up."),
+        }
+    });
+    informational(text, Some("warning".into()))
+}
+
+/// What the session could not save when the disk filled up.
+fn writes_lost(v: &Value) -> Vec<Body> {
+    let why = match s(v, "error_code").as_str() {
+        "ENOSPC" => "the disk was full".to_string(),
+        "EDQUOT" => "the disk quota was used up".to_string(),
+        "" => "a write failed".to_string(),
+        code => format!("a write failed ({code})"),
+    };
+    let lost = strs(v, "lost");
+    let mut out = Vec::new();
+    if lost.iter().any(|l| l == "transcript") {
+        out.push("Part of this conversation was not saved, so a resume may miss it");
+    }
+    if lost.iter().any(|l| l == "global_config") {
+        out.push("Changes to ~/.claude.json were not saved");
+    }
+    if out.is_empty() {
+        out.push("Some of this session was not saved");
+    }
+    informational(format!("{}: {why}.", out.join(". ")), Some("error".into()))
+}
+
 fn files_persisted(v: &Value) -> Vec<Body> {
     let failed: Vec<String> = v
         .get("failed")
@@ -728,6 +776,12 @@ pub struct Parser {
     /// The index of the block streaming now, by parent: the finished block
     /// Claude Code prints next is that one.
     block: std::collections::HashMap<Option<String>, u64>,
+    /// The last text of each notification, by its key: Claude Code sends
+    /// one again while it still holds.
+    notified: std::collections::HashMap<String, String>,
+    /// The /goal set now, by its condition: its line comes again on every
+    /// try.
+    goal: Option<String>,
 }
 
 impl Parser {
@@ -796,9 +850,49 @@ impl Parser {
             "command_lifecycle" => Some(vec![Body::Command { command_uuid: s(v, "command_uuid"), state: s(v, "state") }]),
             "tool_progress" => tool_progress(v, parent),
             "auth_status" => Some(auth_status(v)),
+            "active_goal" => Some(self.goal(v.get("value").unwrap_or(&Value::Null))),
+            // The init after it carries the new session's id, and the page
+            // marks the seam there. What was said before it can be said again.
+            "conversation_reset" => {
+                self.notified.clear();
+                self.goal = None;
+                Some(Vec::new())
+            }
             "tool_use_summary" | "keep_alive" => Some(Vec::new()),
             _ => None,
         }
+    }
+
+    /// A /goal set, tried once more, or gone (met or cleared: the line does
+    /// not say which).
+    fn goal(&mut self, g: &Value) -> Vec<Body> {
+        let now = g.is_object().then(|| s(g, "condition"));
+        let had = std::mem::replace(&mut self.goal, now.clone());
+        let text = match (had, now) {
+            (None, None) => return Vec::new(),
+            (Some(_), None) => "The goal is met or cleared.".to_string(),
+            (Some(a), Some(b)) if a == b => match os(g, "last_reason").filter(|r| !r.trim().is_empty()) {
+                Some(r) => format!("Not met yet (try {}): {r}", n(g, "iterations")),
+                None => return Vec::new(),
+            },
+            (_, Some(new)) => new,
+        };
+        informational(text, Some("goal".into()))
+    }
+
+    /// A short notice Claude Code's terminal would flash. A low-priority one
+    /// is a tip, and one said already is not said again.
+    fn notification(&mut self, v: &Value) -> Vec<Body> {
+        let text = s(v, "text");
+        if s(v, "priority") == "low" || self.notified.insert(s(v, "key"), text.clone()).as_ref() == Some(&text) {
+            return Vec::new();
+        }
+        let level = match s(v, "color").as_str() {
+            "error" => "error",
+            "warning" => "warning",
+            _ => "notice",
+        };
+        informational(text, Some(level.into()))
     }
 
     fn system(&mut self, v: &Value) -> Option<Vec<Body>> {
@@ -843,11 +937,31 @@ impl Parser {
                 }
             }
             "files_persisted" => files_persisted(v),
+            "permission_denied" => vec![Body::PermissionDenied {
+                tool_use_id: s(v, "tool_use_id"),
+                tool: s(v, "tool_name"),
+                by: s(v, "decision_reason_type"),
+                // A decider's words may be coloured for a terminal.
+                reason: clip_text(crate::bgshells::strip_ansi(
+                    &os(v, "decision_reason").filter(|r| !r.trim().is_empty()).unwrap_or_else(|| s(v, "message")),
+                )),
+            }],
+            "notification" => self.notification(v),
+            "model_refusal_fallback" | "model_refusal_no_fallback" => model_refusal(v),
+            "mirror_error" => informational(format!("Part of this session's transcript copy was lost: {}", s(v, "error")), Some("warning".into())),
+            "session_writes_lost" => writes_lost(v),
+            "plugin_install" if s(v, "status") == "failed" => {
+                let why = os(v, "error").filter(|e| !e.is_empty()).map(|e| format!(": {e}")).unwrap_or_default();
+                let name = os(v, "name").filter(|m| !m.is_empty()).map(|m| format!(" from {m}")).unwrap_or_default();
+                informational(format!("Plugins{name} could not be installed{why}"), Some("warning".into()))
+            }
             // Bookkeeping lines with nothing for the person to read: a
             // push or PR the session noticed, its own turn summaries, hook
             // progress output, session state/memory/elicitation bookkeeping,
-            // and the auto-mode check's progress on a tool call (a denial
-            // shows in the tool's own result).
+            // the auto-mode check's progress on a tool call (a denial is a
+            // permission_denied), an install that went well, progress on a
+            // request of the relay's own, and a remote worker leaving (the
+            // relay says itself when claude is gone).
             "thinking_tokens"
             | "vcs_state_changed"
             | "code_change_published"
@@ -860,6 +974,9 @@ impl Parser {
             | "memory_recall"
             | "stop_hook_summary"
             | "turn_duration"
+            | "plugin_install"
+            | "control_request_progress"
+            | "worker_shutting_down"
             // The relay asks the band again (chat::band); nothing to draw.
             | "ui_invalidate" => Vec::new(),
             "api_retry" => vec![Body::ApiRetry {
