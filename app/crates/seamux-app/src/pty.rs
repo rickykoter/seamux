@@ -64,6 +64,33 @@ fn base(word: &str) -> &str {
     word.trim_start_matches('-').rsplit('/').next().unwrap_or(word)
 }
 
+/// The script a shell was given, past its options and their values. None for
+/// `-c` and `-s`, which take none: what runs in those is named instead.
+fn script_of<'a>(argv: &[&'a str]) -> Option<&'a str> {
+    let mut words = argv.iter().skip(1).copied();
+    while let Some(w) = words.next() {
+        if w == "--" {
+            return words.next();
+        } else if w.starts_with("--") {
+            if matches!(w, "--rcfile" | "--init-file") {
+                words.next();
+            } else if w.contains("command") {
+                return None;
+            }
+        } else if let Some(flags) = w.strip_prefix(['-', '+']) {
+            if flags.contains(['c', 'C', 's']) {
+                return None;
+            }
+            if flags.contains(['o', 'O']) {
+                words.next();
+            }
+        } else {
+            return Some(w);
+        }
+    }
+    None
+}
+
 /// The command a shell under `root` is running now, newest first: its process
 /// and a short name ("cargo test"). Only a shell's children count: a
 /// program's own helpers (a compiler's workers) do not, nor anything a Claude
@@ -84,9 +111,8 @@ pub fn running_under(root: u32, procs: &str) -> Option<(u32, String)> {
         argv.insert(pid, words);
     }
     let name = |pid: u32| argv.get(&pid).and_then(|a| a.first()).map(|w| base(w)).unwrap_or("");
-    // A shell given a script is a command. One with options first is taken for
-    // a prompt (`bash --rcfile FILE` is), so what runs in it is named instead.
-    let script = |pid: u32| argv.get(&pid).and_then(|a| a.get(1)).filter(|w| !w.starts_with('-'));
+    // A shell given a script is a command; any other shell is a prompt.
+    let script = |pid: u32| argv.get(&pid).and_then(|a| script_of(a));
     let at_prompt = |pid: u32| SHELLS.contains(&name(pid)) && (pid == root || script(pid).is_none());
     let mut best: Option<u32> = None;
     let mut stack = vec![root];
@@ -522,7 +548,10 @@ mod tests {
         // A script is one command, whatever it runs; a shell opened inside is not.
         let script = "10 1 -zsh\n11 10 bash ./tools/build.sh\n12 11 sleep 600\n";
         assert_eq!(running_under(10, script), Some((11, "build.sh".into())));
-        for shell in ["bash -l", "bash --rcfile /tmp/nix/rc"] {
+        for run in ["bash -e /w/x.sh", "bash -eo pipefail /w/x.sh", "bash --norc -- /w/x.sh"] {
+            assert_eq!(running_under(10, &format!("10 1 -zsh\n11 10 {run}\n12 11 sleep 9\n")), Some((11, "x.sh".into())), "{run}");
+        }
+        for shell in ["bash -l", "bash --rcfile /tmp/nix/rc", "bash -o pipefail", "bash +o history", "bash -c make"] {
             assert_eq!(running_under(10, &format!("10 1 -zsh\n11 10 {shell}\n12 11 make all\n")), Some((12, "make all".into())));
             assert_eq!(running_under(10, &format!("10 1 -zsh\n11 10 {shell}\n")), None, "at its prompt");
         }
