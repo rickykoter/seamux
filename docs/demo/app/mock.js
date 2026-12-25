@@ -1958,6 +1958,10 @@ const CHAT_DP_CARDS = [
   { kind: "tool_call", id: "dc-denied", name: "Bash", input: { command: "rm -f $S/*" }, message_id: "dc1" },
   { kind: "permission_denied", tool_use_id: "dc-denied", tool: "Bash", by: "safetyCheck", reason: "Dangerous rm operation on possibly-empty variable path: $S/* in `rm -f $S/*` (rewrite it as \"${S:?}\"/* or use a literal path)" },
   { kind: "tool_result", tool_use_id: "dc-denied", content: "Permission for this command was denied by a built-in Claude Code safety check, not by the user.", is_error: true },
+  // An image Claude Code shrank for Claude: the size shows inside the Read.
+  { kind: "tool_call", id: "dc-image", name: "Read", input: { file_path: "/work/shots/checkout-full.png" }, message_id: "dc1" },
+  { kind: "tool_result", tool_use_id: "dc-image", content: "", is_error: false },
+  { kind: "note", text: "[Image: original 1360x6711, displayed at 522x2576. Multiply coordinates by 2.61 to map to original image.]" },
   { kind: "tool_call", id: "dc-note", name: "Bash", input: { command: "deep-plan note \"the receipt rounds the discount twice\"" }, message_id: "dc1" },
   { kind: "tool_result", tool_use_id: "dc-note", content: "noted n4b7e21 on coupons-ui increment 1" },
   { kind: "tool_call", id: "dc-check", name: "Bash", input: { command: "deep-plan check run coupons-ui 1" }, message_id: "dc1" },

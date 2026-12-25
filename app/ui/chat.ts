@@ -12,7 +12,7 @@ import "./chat.css";
 import {
   stableCut, textEdit, keyedDiff, toolShape, cardShape, nextPinned, REPIN_GAP, type CardShape, type Question,
   apply, contextGauge, ownPrompts, recallStep, editBack, canEditQueued, compactOffer, answerWithFiles, COMPACT_FROM, type CacheClock, type Recall, oldRelay, settled, clipOutput, composerKey, endText, infoTone, infoLabel, tokens, permissionChoices, denyResponse, oldestWaiting, pinnedWaiting, waitingPosition, answeredCount, questionsOf, questionResponse,
-  refusalParts, refusedTitle, hookGroups, answerWords, answerPicks, refusedHook, slashMatches, slashRoute, BTW, VOYAGE, modeName, modelLabel, pillModes, pillModels, type Choice, type SlashItem, fresh, heldLine, sleepWords, queueCount, noteText, toolDiff, toolState, toolSummary,
+  imageSizeText, refusalParts, refusedTitle, hookGroups, answerWords, answerPicks, refusedHook, slashMatches, slashRoute, BTW, VOYAGE, modeName, modelLabel, pillModes, pillModels, type Choice, type SlashItem, fresh, heldLine, sleepWords, queueCount, noteText, toolDiff, toolState, toolSummary,
   groupTurns, activitySummary, isEmptyThinking, busyStep, busyWord, isInFlight, rawName, type ActivitySummary, type Turn,
   type Chat, type Ev, type ExtItem, type Item, type Line, type Tool,
 } from "./chat_model";
@@ -275,6 +275,7 @@ type ToolSlots = {
   kidsBox: HTMLElement | null;
   kids: Map<string, HTMLElement>;
   taskSum: HTMLParagraphElement | null;
+  image: HTMLParagraphElement | null;
   out: HTMLPreElement | null;
   more: HTMLParagraphElement | null;
   raw: RawSlots | null;
@@ -2363,7 +2364,7 @@ export class ChatView {
       tool: t, sum: f.firstElementChild as HTMLElement, arg, st: stEl,
       built: false, stale: false,
       hook: null, diff: null, cmd: null, kidsBox: null, kids: new Map(),
-      taskSum: null, out: null, more: null, raw: null, owned: new Set(),
+      taskSum: null, image: null, out: null, more: null, raw: null, owned: new Set(),
     };
     this.toolSlots.set(f, slots);
     // A raw view the person opened keeps the card open across redraws.
@@ -2476,6 +2477,11 @@ export class ChatView {
     } else slots.taskSum = null;
 
     want.push(...(this.ext.tool?.(t, this.c) ?? []));
+
+    if (t.image) {
+      slots.image ??= el("p", "chat-tool-sum", imageSizeText(t.image));
+      want.push(slots.image);
+    }
 
     // An edit's result says only that it was made; the diff said what. A
     // subagent's call returns a launch receipt; its summary says more.

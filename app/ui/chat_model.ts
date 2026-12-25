@@ -53,7 +53,12 @@ export type Tool = {
    *  line (`s` seconds, said at `at` ms since the epoch; no `at` when the
    *  line carried no time, so nothing is dated by when the page read it). */
   progress?: { s: number; at?: number };
+  /** The image it read was shrunk for Claude: its size, and the size shown. */
+  image?: ImageSize;
 };
+
+/** An image's pixels, and the pixels Claude was shown. */
+export type ImageSize = { w: number; h: number; shownW: number; shownH: number };
 
 /** A Workflow run's agent, from task events' workflow progress. */
 export type WorkflowAgent = {
@@ -223,6 +228,9 @@ export type Chat = {
   open: Set<string>;
   /** The hooks row each hook's chip sits in, by hook id. */
   hookRows: Map<string, string>;
+  /** The call whose result came last, by the subagent call it ran in ("" the
+   *  main thread): the line about an image's size follows its result. */
+  lastResult: Map<string, string>;
   /** Numbers the entries that have no id of their own. A relay's seq would
    *  not do: a resumed relay numbers from 0 again. */
   serial: number;
@@ -247,7 +255,7 @@ export function fresh(): Chat {
     items: [], last: -1, session: "", model: "", mode: "", firstMode: "", effort: "", models: [], efforts: [], cwd: "", version: "",
     commands: [], slash: [], terminalOnly: [], running: false, status: "", retryWhy: "", apiError: null, lastEnd: null, liveFrom: 0, lines: {},
     pending: new Map(), queue: [], gone: false, asleep: null, protocol: 0, remote: { state: "off", url: "", detail: "" }, started: 0, usage: null, background: 0, shells: 0, tasks: {},
-    index: new Map(), open: new Set(), hookRows: new Map(), serial: 0, extHeld: new Map(),
+    index: new Map(), open: new Set(), hookRows: new Map(), lastResult: new Map(), serial: 0, extHeld: new Map(),
     turnClosed: false, turnBreaks: new Set(), skipping: false, band: null,
   };
 }
@@ -755,6 +763,7 @@ function event(c: Chat, e: Ev, ch: Change): void {
       c.open.add(`tool:${str(e.id)}`);
       return;
     case "tool_result": {
+      c.lastResult.set(str(e.parent), str(e.tool_use_id));
       const t = findTool(c, str(e.tool_use_id));
       if (!t) return;
       t.result = { text: str(e.content), error: !!e.is_error };
@@ -863,6 +872,7 @@ function event(c: Chat, e: Ev, ch: Change): void {
       return;
     }
     case "sent":
+      c.lastResult.delete("");
       add({ k: "user", key: serial(`user:${str(e.id)}`), id: str(e.id), text: str(e.text), sender: senderName(e.sender),
         ...(Array.isArray(e.images) && e.images.length ? { images: e.images as ImageMeta[] } : {}), ...(e.steer === true ? { steer: true } : {}) });
       c.running = true;
@@ -881,9 +891,23 @@ function event(c: Chat, e: Ev, ch: Change): void {
       c.queue = c.queue.filter((q) => q.id !== str(e.id));
       ch.state = true;
       return;
-    case "note":
-      add({ k: "note", key: serial("note"), text: str(e.text) }, e.parent);
+    case "note": {
+      const sizes = imageNote(str(e.text));
+      if (!sizes) {
+        add({ k: "note", key: serial("note"), text: str(e.text) }, e.parent);
+        return;
+      }
+      for (const image of sizes) {
+        // An image result has no text of its own. One this line cannot be
+        // about leaves the size a note.
+        const t = findTool(c, c.lastResult.get(str(e.parent)) ?? "");
+        if (t?.result && !t.result.error && !t.result.text && !t.image) {
+          t.image = image;
+          touched(t.key);
+        } else add({ k: "note", key: serial("note"), text: imageSizeText(image) }, e.parent);
+      }
       return;
+    }
     case "informational": {
       const content = str(e.content).trim();
       if (content) add({ k: "info", key: serial("info"), content, level: str(e.level) });
@@ -1170,6 +1194,26 @@ function running(t: Tool): string {
  *  tags Claude Code wraps it in. */
 export function noteText(text: string): string {
   return text.replace(/<\/?(local-command-stdout|local-command-stderr|command-name|command-message|command-args)>/g, "").trim();
+}
+
+/** The image sizes in a note Claude Code wrote for Claude about images
+ *  ("[Image: original 1360x6711, displayed at 522x2576. Multiply ...]"), or
+ *  null for any other note. A "[Image: source: PATH]" line gives none: the
+ *  person's message already shows that image. */
+export function imageNote(text: string): ImageSize[] | null {
+  const out: ImageSize[] = [];
+  for (const l of text.trim().split("\n")) {
+    if (/^\[Image: source: .+\]$/.test(l)) continue;
+    const m = /^\[Image: original (\d+)x(\d+), displayed at (\d+)x(\d+)\.[^\]]*\]$/.exec(l);
+    if (!m) return null;
+    out.push({ w: +m[1], h: +m[2], shownW: +m[3], shownH: +m[4] });
+  }
+  return out;
+}
+
+/** An image's size in words, with how much of it Claude was shown. */
+export function imageSizeText(i: ImageSize): string {
+  return `${i.w} × ${i.h} image, shown to Claude at ${i.shownW} × ${i.shownH} (${Math.max(1, Math.round((i.shownW / i.w) * 100))}% size)`;
 }
 
 /** A token count in a few characters: 950, 27k, 1.2M. */

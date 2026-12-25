@@ -133,6 +133,13 @@ pub fn bodies_of<'a>(session: &str, lines: impl Iterator<Item = &'a str>, keep: 
         }
         match v.get("type").and_then(Value::as_str) {
             Some("user") => {
+                // The size of an image just read: the page puts it on the call.
+                if let Some(note) = v.pointer("/message/content").and_then(Value::as_str).filter(|t| t.starts_with("[Image: original ")) {
+                    if v.get("isMeta").and_then(Value::as_bool) == Some(true) {
+                        cur.get_or_insert_with(Vec::new).push(Body::Note { text: note.to_string(), parent: None });
+                        continue;
+                    }
+                }
                 if v.get("isMeta").and_then(Value::as_bool) == Some(true) || v.get("isCompactSummary").and_then(Value::as_bool) == Some(true) {
                     continue;
                 }
@@ -313,6 +320,20 @@ mod tests {
         assert!(matches!(&b[1], Body::Sent { text, .. } if text == "fix the bug"));
         assert!(matches!(&b[3], Body::ToolCall { name, .. } if name == "Bash"));
         assert!(matches!(&b[7], Body::Sent { text, .. } if text == "/review main"));
+    }
+
+    #[test]
+    fn an_images_size_is_kept_and_its_source_is_not() {
+        let size = "[Image: original 1360x6711, displayed at 522x2576. Multiply coordinates by 2.61 to map to original image.]";
+        let t = [
+            json!({"type": "user", "message": {"content": "look"}}),
+            json!({"type": "user", "isMeta": true, "message": {"content": [{"type": "text", "text": "[Image: source: /tmp/a.png]"}]}}),
+            json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "content": [{"type": "image"}]}]}}),
+            json!({"type": "user", "isMeta": true, "message": {"content": size}}),
+        ];
+        let b = run(&t, 40);
+        assert_eq!(kinds(&b), ["history", "sent", "tool_result", "note", "turn_end", "history"]);
+        assert!(matches!(&b[3], Body::Note { text, .. } if text == size));
     }
 
     #[test]
