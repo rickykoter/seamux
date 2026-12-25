@@ -391,9 +391,12 @@ fn a_bell_asks_and_an_ended_command_waits_for_a_visit() {
     let n = now.clone();
     w.set_signals_probe(Box::new(move || HashMap::from([(B.to_uppercase(), n.lock().unwrap().clone())])));
     let tile = |f: Option<Frame>| f.expect("a changed frame").tiles.into_iter().find(|t| t.surface == B).unwrap();
+    let working = tile(w.tick()).since;
+    std::thread::sleep(Duration::from_millis(5));
     *now.lock().unwrap() = seamux_app::pty::PaneSignals { running: Some("npm run".into()), bell: true, topic: Some("Fix it".into()) };
     let t = tile(w.tick());
     assert_eq!((t.state.as_str(), t.running.as_deref(), t.topic.as_deref()), ("needs_input", Some("npm run"), Some("Fix it")));
+    assert!(t.since > working, "it has asked since the bell, not since the turn began");
     *now.lock().unwrap() = Default::default();
     let t = tile(w.tick());
     assert_eq!(t.state, "working", "the bell was heard");

@@ -111,12 +111,13 @@ pub fn page_only(key: &str) -> bool {
 /// Keys that change only the panes' signals (a bell, a command ended): the
 /// wall looks, and the banners and views are left alone.
 pub fn wall_only(key: &str) -> bool {
-    matches!(key, "signals" | "jobs")
+    matches!(key, "signals" | "jobs" | "bells")
 }
 
-/// How long after a command ends the wall looks. A shell running one short
-/// command after another costs a look this often, not one each.
-const JOB_SETTLE: Duration = Duration::from_secs(2);
+/// How long after a bell or a command's end the wall looks. A shell running
+/// one short command after another costs a look this often, not one each, and
+/// a bell in the pane the person is in is heard (pty_seen) before it shows.
+const SETTLE: Duration = Duration::from_secs(1);
 
 /// What to watch, and under which key.
 fn folders(w: &Watch) {
@@ -192,7 +193,7 @@ pub fn start(app: AppHandle) {
         };
         let tmux = TmuxBackend::default();
         tmux.follow(&w, "reg");
-        tmux.follow_bells(&w, "signals");
+        tmux.follow_bells(&w, "bells");
         let mut server = tmux.server_pid();
         folders(&w);
         let mut banners = crate::notify_app::Banners::new();
@@ -221,8 +222,8 @@ pub fn start(app: AppHandle) {
             if wake.full.is_some() || ["plans", "charts", "reviews", "prs"].iter().any(|k| wake.keys.contains(*k)) {
                 crate::voyage_sync::poke();
             }
-            if wake.keys.contains("jobs") {
-                w.at("signals", Some(SystemTime::now() + JOB_SETTLE));
+            if wake.keys.contains("jobs") || wake.keys.contains("bells") {
+                w.at("signals", Some(SystemTime::now() + SETTLE));
             }
             // A tool use, a PR list or a chart alone changes nothing the hub
             // shows: told to the page above, and the deadline already set
@@ -308,7 +309,7 @@ mod tests {
 
     #[test]
     fn a_bell_or_an_ended_command_is_the_walls_alone() {
-        assert!(wall_only("signals") && wall_only("jobs"));
+        assert!(wall_only("signals") && wall_only("jobs") && wall_only("bells"));
         assert!(!wall_only("crew") && !wall_only("reg") && !wall_only("acts") && !page_only("signals"));
     }
 

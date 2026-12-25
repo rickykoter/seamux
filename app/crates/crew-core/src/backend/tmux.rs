@@ -104,7 +104,7 @@ const CLOSE_HOOK: &str = "session-closed[87]";
 pub const TOUCHED: &str = "sessions.touch";
 /// The alert-bell slots seamux's hooks take: one marks the session, the next
 /// tells the app.
-pub const BELL_HOOK: &str = "alert-bell[87]";
+const BELL_HOOK: &str = "alert-bell[87]";
 const BELL_TOLD_HOOK: &str = "alert-bell[88]";
 /// The file a bell writes, beside the registry.
 pub const BELLED: &str = "bells.touch";
@@ -184,6 +184,14 @@ pub fn pane_of(t: &Target) -> String {
 /// A `ps -o comm=` line that is Claude Code: its name, or a path ending in it.
 pub fn is_claude(comm: &str) -> bool {
     comm.trim().rsplit('/').next() == Some("claude")
+}
+
+/// Have the server at `socket` mark a session that rings the bell, even in
+/// the window a client shows, where tmux sets no flag of its own. A slot of
+/// its own in the hook's list, so a tmux.conf's own bell hooks keep running,
+/// and setting it again changes nothing.
+pub fn mark_bells(socket: &str) -> Result<(), String> {
+    tmux_ok(socket, &["set-hook", "-g", BELL_HOOK, "set-option @seamux_bell 1"]).map(|_| ())
 }
 
 /// Type `text` into the tmux session `t`, as is (a trailing \r is Enter).
@@ -673,7 +681,7 @@ impl TmuxBackend {
     /// until its pane is looked at) and write BELLED, so the app hears it.
     pub fn tell_bells(&self) -> Result<(), String> {
         let run = format!("echo > {}", sh_quote(&self.dir.join(BELLED).to_string_lossy()));
-        tmux_ok(&self.socket(), &["set-hook", "-g", BELL_HOOK, "set-option @seamux_bell 1"])?;
+        mark_bells(&self.socket())?;
         tmux_ok(&self.socket(), &["set-hook", "-g", BELL_TOLD_HOOK, &format!("run-shell -b {}", tmux_quote(&run))]).map(|_| ())
     }
 

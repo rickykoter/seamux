@@ -698,6 +698,11 @@ impl Wall {
             .unwrap_or(0);
         let live: HashSet<&str> = st.terms.iter().map(|t| t.surface.as_str()).collect();
         st.since.retain(|s, _| live.contains(s.as_str()));
+        // A bell asks for you, as Claude's own question does, from when it rang.
+        let rung: HashSet<String> = st.signals.iter().filter(|(_, s)| s.bell).map(|(k, _)| k.clone()).collect();
+        for t in st.terms.iter_mut().filter(|t| t.state != "ended" && rung.contains(&t.surface.to_uppercase())) {
+            t.state = "needs_input".into();
+        }
         for t in &st.terms {
             let keep = st.since.get(&t.surface).is_some_and(|(s, _)| *s == t.state);
             if !keep {
@@ -728,8 +733,7 @@ impl Wall {
                     label: t.label.clone(),
                     cwd: t.cwd.clone(),
                     agent: t.agent.clone(),
-                    // A bell asks for you, as Claude's own question does.
-                    state: if st.signals.get(&t.surface.to_uppercase()).is_some_and(|s| s.bell) && t.state != "ended" { "needs_input".into() } else { t.state.clone() },
+                    state: t.state.clone(),
                     lines,
                     error,
                     color: st.colors.get(&t.workspace).cloned(),

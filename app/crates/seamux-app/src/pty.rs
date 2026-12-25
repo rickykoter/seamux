@@ -13,7 +13,7 @@ use std::os::fd::{FromRawFd, OwnedFd};
 use std::process::{Child, Command, Stdio};
 
 
-use crew_core::backend::tmux::{TmuxBackend, BELL_HOOK};
+use crew_core::backend::tmux::{mark_bells, TmuxBackend};
 use crew_core::tmuxutil::{tmux_ok, tmux_out};
 pub use crew_core::tmuxutil::{sh_quote, tmux_bin};
 
@@ -67,7 +67,8 @@ fn base(word: &str) -> &str {
 /// The command a shell under `root` is running now, newest first: its process
 /// and a short name ("cargo test"). Only a shell's children count: a
 /// program's own helpers (a compiler's workers) do not, nor anything a Claude
-/// started there runs. `procs` is `ps -axo pid=,ppid=,command=`.
+/// started there runs. A script a shell runs is a command by its own name
+/// ("build.sh"), not the commands in it. `procs` is `ps -axo pid=,ppid=,command=`.
 pub fn running_under(root: u32, procs: &str) -> Option<(u32, String)> {
     let mut kids: std::collections::HashMap<u32, Vec<u32>> = Default::default();
     let mut argv: std::collections::HashMap<u32, Vec<&str>> = Default::default();
@@ -83,7 +84,9 @@ pub fn running_under(root: u32, procs: &str) -> Option<(u32, String)> {
         argv.insert(pid, words);
     }
     let name = |pid: u32| argv.get(&pid).and_then(|a| a.first()).map(|w| base(w)).unwrap_or("");
-    let is_shell = |pid: u32| SHELLS.contains(&name(pid));
+    // A shell running a script (or -c) is a command; a bare one is a prompt.
+    let script = |pid: u32| argv.get(&pid).and_then(|a| a.iter().skip(1).find(|w| !w.starts_with('-')));
+    let at_prompt = |pid: u32| SHELLS.contains(&name(pid)) && (pid == root || script(pid).is_none());
     let mut best: Option<u32> = None;
     let mut stack = vec![root];
     let mut seen = std::collections::HashSet::new();
@@ -95,7 +98,7 @@ pub fn running_under(root: u32, procs: &str) -> Option<(u32, String)> {
             if matches!(name(k), "claude" | "crew" | "tmux") {
                 continue;
             }
-            if is_shell(pid) && !is_shell(k) {
+            if at_prompt(pid) && !at_prompt(k) {
                 best = best.max(Some(k));
             } else {
                 stack.push(k);
@@ -105,7 +108,9 @@ pub fn running_under(root: u32, procs: &str) -> Option<(u32, String)> {
     let pid = best?;
     let a = argv.get(&pid)?;
     let mut out = base(a.first()?).to_string();
-    if let Some(arg) = a.get(1).filter(|w| !w.starts_with('-') && !w.contains('/') && w.len() <= 20) {
+    if let (true, Some(file)) = (SHELLS.contains(&out.as_str()), script(pid)) {
+        out = base(file).to_string();
+    } else if let Some(arg) = a.get(1).filter(|w| !w.starts_with('-') && !w.contains('/') && w.len() <= 20) {
         out.push(' ');
         out.push_str(arg);
     }
@@ -114,11 +119,12 @@ pub fn running_under(root: u32, procs: &str) -> Option<(u32, String)> {
 
 /// What `list-panes -a` prints for `signals_in`. The title is last: it can
 /// hold anything.
-const SIGNALS_FORMAT: &str = "#{session_name}|#{@seamux_role}|#{pane_pid}|#{pane_current_command}|#{@seamux_bell}|#{pane_title}";
+const SIGNALS_FORMAT: &str = "#{session_name}|#{@seamux_role}|#{pane_pid}|#{pane_current_command}|#{b:default-shell}|#{@seamux_bell}|#{pane_title}";
 
 /// Every pane's signals, by upper-case id, and the processes whose end
 /// changes them. One tmux call a server; the process table is read only when
-/// a companion shell is running something.
+/// a companion shell is running something. (tmux names a script by its shell,
+/// so one in the person's own shell looks like the prompt and is missed.)
 pub fn signals_now(b: &TmuxBackend) -> (HashMap<String, PaneSignals>, Vec<u32>) {
     let mut by_socket: HashMap<String, HashMap<String, String>> = HashMap::new();
     for (pane, t) in b.pane_targets() {
@@ -133,31 +139,44 @@ pub fn signals_now(b: &TmuxBackend) -> (HashMap<String, PaneSignals>, Vec<u32>) 
             })
             .clone()
     };
-    let (mut signals, mut jobs) = (HashMap::new(), Vec::new());
+    // What each shell was last seen running, for one put aside with Ctrl-Z.
+    static LAST: std::sync::Mutex<Option<Jobs>> = std::sync::Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(|p| p.into_inner());
+    let (mut signals, mut jobs) = (HashMap::new(), Jobs::new());
+    let before = last.take().unwrap_or_default();
     for (socket, panes) in &by_socket {
         let Ok(rows) = tmux_out(socket, &["list-panes", "-a", "-F", SIGNALS_FORMAT]) else { continue };
-        signals_in(&rows, panes, &procs, &mut signals, &mut jobs);
+        signals_in(&rows, panes, &procs, &before, &mut signals, &mut jobs);
     }
-    (signals, jobs)
+    let pids = jobs.values().map(|(pid, _)| *pid).collect();
+    *last = Some(jobs);
+    (signals, pids)
 }
+
+/// What each pane's companion shell runs: the process and its name.
+type Jobs = HashMap<String, (u32, String)>;
 
 /// `rows` (SIGNALS_FORMAT) read into `signals` and `jobs`, for the sessions
 /// in `panes` (session name to pane id). What Claude's own pane runs is
 /// Claude's business, not a command of the person's: only the companion
 /// shell's is told.
-fn signals_in(rows: &str, panes: &HashMap<String, String>, procs: &dyn Fn() -> String, signals: &mut HashMap<String, PaneSignals>, jobs: &mut Vec<u32>) {
+fn signals_in(rows: &str, panes: &HashMap<String, String>, procs: &dyn Fn() -> String, before: &Jobs, signals: &mut HashMap<String, PaneSignals>, jobs: &mut Jobs) {
     for row in rows.lines() {
-        let f: Vec<&str> = row.splitn(6, SEP).collect();
-        let [session, role, pid, now, bell, title] = f[..] else { continue };
+        let f: Vec<&str> = row.splitn(7, SEP).collect();
+        let [session, role, pid, now, own, bell, title] = f[..] else { continue };
         let Some(pane) = panes.get(session) else { continue };
         let s = signals.entry(pane.clone()).or_default();
         s.bell |= bell == "1";
         if role != "shell" {
             s.topic = s.topic.take().or_else(|| topic_of(title));
-        } else if !now.is_empty() && !is_shell(now) {
-            if let Some((job, name)) = pid.parse().ok().and_then(|p| running_under(p, &procs())) {
-                s.running = Some(name);
-                jobs.push(job);
+        } else {
+            let at_prompt = now.is_empty() || base(now) == own;
+            let front = if at_prompt { None } else { pid.parse().ok().and_then(|p| running_under(p, &procs())) };
+            // Stopped or in the background, it has not ended.
+            let job = front.or_else(|| before.get(pane).filter(|(p, _)| crew_core::status::pid_alive(i64::from(*p))).cloned());
+            if let Some(job) = job {
+                s.running = Some(job.1.clone());
+                jobs.insert(pane.clone(), job);
             }
         }
     }
@@ -349,11 +368,8 @@ impl Pty {
         let _ = tmux_ok(&t.socket, &["set-option", "-s", "set-clipboard", "on"]);
         // Shift+Enter a newline in Claude, for sessions made before it was set.
         let _ = crew_core::tmuxutil::keys_through(&t.socket);
-        // A bell marks its session (even in the window a client shows, where
-        // tmux sets no flag of its own) until the pane is looked at.
-        // A slot of its own in the hook's list, so a tmux.conf's own bell
-        // hooks keep running, and setting it again changes nothing.
-        let _ = tmux_ok(&t.socket, &["set-hook", "-g", BELL_HOOK, "set-option @seamux_bell 1"]);
+        // A bell marks its session until the pane is looked at.
+        let _ = mark_bells(&t.socket);
         // A session's end is told (the app's own server only),
         // for a server started before that was set with its first session.
         let own = TmuxBackend::default();
@@ -502,6 +518,10 @@ mod tests {
         assert_eq!(running_under(13, "13 1 -zsh\n14 13 <defunct>\n15 13 (cargo)\n"), None, "ended, not yet reaped");
         // Claude alone, between commands: nothing runs.
         assert_eq!(running_under(10, "10 1 -zsh\n11 10 claude\n12 11 node /mcp/s.js\n"), None);
+        // A script is one command, whatever it runs; a shell opened inside is not.
+        let script = "10 1 -zsh\n11 10 bash ./tools/build.sh\n12 11 sleep 600\n";
+        assert_eq!(running_under(10, script), Some((11, "build.sh".into())));
+        assert_eq!(running_under(10, "10 1 -zsh\n11 10 bash -l\n12 11 make all\n"), Some((12, "make all".into())));
         // A plain shell's foreground job; a path argument is left off.
         assert_eq!(running_under(20, "20 1 -zsh\n21 20 /usr/bin/vim /tmp/x.rs\n"), Some((21, "vim".into())));
     }
@@ -600,18 +620,21 @@ mod tests {
     #[test]
     fn signals_are_read_by_session_and_the_process_table_only_when_needed() {
         let panes = HashMap::from([("a".to_string(), "P1".to_string()), ("b".to_string(), "P2".to_string())]);
+        let before = Jobs::from([("P2".to_string(), (std::process::id(), "npm run".to_string()))]);
         let read = |rows: &str, procs: &dyn Fn() -> String| {
-            let (mut s, mut j) = (HashMap::new(), Vec::new());
-            signals_in(rows, &panes, procs, &mut s, &mut j);
+            let (mut s, mut j) = (HashMap::new(), Jobs::new());
+            signals_in(rows, &panes, procs, &before, &mut s, &mut j);
             (s, j)
         };
-        let idle = "a||10|zsh|1|\u{2733} Fix | the gate\na|shell|11|zsh|1|my-mac.local\nb||12|cargo||my-mac.local\nother||13|zsh|1|\u{2733} Not ours";
+        let idle = "a||10|zsh|zsh|1|\u{2733} Fix | the gate\na|shell|11|zsh|zsh|1|my-mac.local\nb||12|cargo|zsh||my-mac.local\nother||13|zsh|zsh|1|\u{2733} Not ours";
         let (s, j) = read(idle, &|| panic!("nothing runs in a companion shell: no ps"));
         assert_eq!(s["P1"], PaneSignals { running: None, bell: true, topic: Some("Fix | the gate".into()) });
         assert_eq!(s["P2"], PaneSignals::default(), "its main pane's command is not the person's");
         assert!(s.len() == 2 && j.is_empty());
-        let (s, j) = read("a|shell|11|npm||x", &|| "11 1 -zsh\n20 11 npm run dev\n".into());
-        assert_eq!((s["P1"].running.as_deref(), j), (Some("npm run"), vec![20]));
+        let (s, j) = read("a|shell|11|npm|zsh||x", &|| "11 1 -zsh\n20 11 npm run dev\n".into());
+        assert_eq!((s["P1"].running.as_deref(), j), (Some("npm run"), Jobs::from([("P1".into(), (20, "npm run".into()))])));
+        let (s, j) = read("b|shell|12|zsh|zsh||x", &|| panic!("at its prompt: no ps"));
+        assert_eq!((s["P2"].running.as_deref(), j.len()), (Some("npm run"), 1), "put aside with Ctrl-Z, still alive");
     }
 
     /// Live: a bell, a topic and a companion shell's command, on a tmux server.
