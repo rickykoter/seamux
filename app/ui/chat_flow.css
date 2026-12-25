@@ -27,7 +27,7 @@
 .flow-title { margin: 0; font-size: var(--fs-4); }
 .flow-sub { margin: 2px 0 0; color: var(--ef-text-faint); font-size: var(--fs-2); }
 .flow-sec { padding: 10px 0; border-top: 1px solid var(--ef-line); }
-.flow-h { margin: 0 0 6px; font-size: var(--fs-1); font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ef-text-dim); }
+.flow-h { margin: 0 0 6px; font-size: var(--fs-2); font-weight: 700; color: var(--ef-text-dim); }
 .flow-line, .flow-none { margin: 0; }
 .flow-none { color: var(--ef-text-faint); }
 .flow-fork { padding: 6px 0; }
@@ -165,8 +165,12 @@
 .flow-peer-n { margin: 0; font-size: var(--fs-1); color: var(--ef-text-faint); }
 .flow-peer-b { white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--fs-2); max-height: 240px; overflow-y: auto; }
 
-/* A question to the Bosun and its answer (chat_cards.ts BosunCard). */
-.flow-bosun-q { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+/* A question to the Bosun and its answer (chat_cards.ts BosunCard). One card
+   whoever asked: /btw's (chat_aside.ts, .chat-aside in chat.css) wears the
+   same ground, head and question, and its head says who asked. */
+.flow-bosun .flow-card-t { color: var(--ef-text-blue); font-size: var(--fs-2); }
+.flow-by { font-weight: 400; font-size: var(--fs-1); color: var(--ef-text-dim); }
+.flow-bosun-q { margin: 0; font-size: var(--fs-2); font-weight: 600; overflow-wrap: anywhere; }
 .flow-bosun-q[hidden] { display: none; }
 .flow-bosun-a { font-size: var(--fs-2); overflow-wrap: anywhere; min-width: 0; }
 .flow-bosun-a > :first-child { margin-top: 0; }

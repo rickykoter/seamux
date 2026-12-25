@@ -1,5 +1,6 @@
 // The host's share controls on a native pane (plan share-session): a Share
-// chip in the pane's top-right, its popover (tunnel status, both links,
+// chip in the pane's top-right while it is shared (the pane's ⋯ menu starts
+// a share, through openShare), its popover (tunnel status, both links,
 // guests with Kick, New links, Stop sharing), a banner in the pane for each
 // join request, and, while the pane is shared, an amber ring and a LIVE
 // pill. All of it draws from share_app.rs's ShareView (share_model.ts).
@@ -56,6 +57,25 @@ const PERSON = '<svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="tru
 
 /** What sharing a chat pane gives its guests (plan chat-share). */
 const CHAT_SHARE = "Guests open a link in their browser and see this chat live. Anyone with the read-write link can act in it as you: send, stop, answer permission cards and revert turns, so every join needs your Allow. Cloudflare carries the traffic.";
+
+/** The share controls on the page for `surface`, or null. A chat with its
+ *  terminal beside it has two; the chat's own is the one that shows. */
+function shownFor(surface: string): ShareChip | null {
+  return [...panes].find((p) => p.shows(surface)) ?? null;
+}
+
+/** What a menu's Share item says for `surface`, or null where the pane has
+ *  no share controls (a pane drawn as plain text). */
+export function shareItem(surface: string): { label: string; title: string; disabled: boolean } | null {
+  if (!shownFor(surface)) return null;
+  const c = chip(view, surface);
+  return { label: sharedHere(view, surface) ? "Sharing this pane…" : "Share this pane…", title: c.title, disabled: c.disabled };
+}
+
+/** Open `surface`'s share popover. */
+export function openShare(surface: string): void {
+  shownFor(surface)?.show();
+}
 
 export class ShareChip {
   /** The chip, the LIVE pill, the popover and the join banner: the pane appends these. */
@@ -127,6 +147,16 @@ export class ShareChip {
     this.draw();
   }
 
+  /** Whether these are the controls on the page for `surface`. */
+  shows(surface: string): boolean {
+    return !!surface && this.surface === surface && this.pane.getClientRects().length > 0 && !this.pane.closest(".term-slot.chat > .chat-side");
+  }
+
+  /** Open the popover, from a menu. */
+  show(): void {
+    if (!this.open) this.toggle();
+  }
+
   private toggle(): void {
     if (this.open) return this.close();
     this.open = true;
@@ -184,7 +214,8 @@ export class ShareChip {
     const here = sharedHere(view, s);
     this.pane.classList.toggle("share-live", here);
     const c = chip(view, s);
-    this.bar.hidden = !s;
+    this.bar.hidden = !here;
+    this.pop.classList.toggle("alone", !here);
     this.chipText.textContent = c.text;
     const n = chipCount(view, s);
     this.chipCount.hidden = !n;

@@ -3,6 +3,7 @@
 // module, which Node runs as TypeScript.
 import {
   viewSwitch, ago, askAgain, askText, card, detailRepeatsLine, needsCount, reportExtra, reportOf, statusLabel, chipTitle, chips, hits, dayBefore, dayLabel, daysToLoad, dropAct, filterRail, firstLine, freshIds, fromLabel, kindLabel, landed, matchedWhere, matches,
+  briefLine,
   mdBlocks, mdInline, mood, newerAnswers, olderDays, outboxBad, outboxError, outboxItems, pendingNote, rail, recheck, reviewAsk, sameQuestion, sourceRow, sourceTarget, tilde, workspaceAsk,
   type Entry, type LogPage,
 } from "./bosun_model.ts";
@@ -243,6 +244,8 @@ ok("a queued report run says its sources come first", pendingNote(true, "idle", 
 ok("a Claude Doc source has its own chip", kindLabel("doc").label === "doc" && kindLabel("doc").name === "Claude Doc");
 
 // ---- the outbox ----
+ok("a brief's row skips the line every brief opens with", briefLine("From the Bosun, log 3fa9c1.\n\nRaise the cap.\nMore.") === "Raise the cap.");
+ok("a brief with only that line still says something", briefLine("From the Bosun, log 3fa9c1.\n") === "From the Bosun, log 3fa9c1.");
 const sha = "a".repeat(64);
 const ob = outboxItems({ items: [
   { id: "3fa9c1", repo: "shop", branch: "retry-cap-3fa9c1", brief: "From the Bosun, log 3fa9c1.\n\nRaise the cap.", at: 100, sha },

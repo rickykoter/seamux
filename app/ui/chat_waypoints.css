@@ -99,7 +99,7 @@
 .chat-outline[hidden] { display: none; }
 @keyframes chat-outline-in { from { opacity: 0; transform: scale(0.97) translateY(-4px); } }
 .chat-outline-head { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--ef-line); }
-.chat-outline-title { flex: none; font-size: var(--fs-1); font-weight: 600; color: var(--ef-text-dim); text-transform: uppercase; letter-spacing: 0.04em; }
+.chat-outline-title { flex: none; font-size: var(--fs-2); font-weight: 700; color: var(--ef-text-dim); }
 .chat-outline-q { flex: 1; min-width: 0; height: 26px; box-sizing: border-box; padding: 0 8px; border: 1px solid var(--ef-line2); border-radius: 6px; background: var(--ef-bg); color: var(--ef-text); font: inherit; font-size: var(--fs-2); outline: none; }
 .chat-outline-q:focus-visible { border-color: var(--role-focus); }
 .chat-outline-list { list-style: none; margin: 0; padding: 4px; overflow-y: auto; }

@@ -142,12 +142,14 @@ export class AsidePart {
     d.setAttribute("aria-label", "A side question for the Bosun");
     const head = el("div", "chat-aside-head");
     const who = el("span", "chat-aside-who");
-    who.append(glyph(ANCHOR, "chat-aside-anchor"), "Bosun · aside");
+    who.append(glyph(ANCHOR, "chat-aside-anchor"), "Bosun");
     who.title = "Asked with /btw: the Bosun answers it, and Claude doesn't see it";
     const st = el("span", "chat-aside-st");
     st.setAttribute("aria-live", "polite");
     const acts = el("span", "chat-aside-acts");
-    head.append(who, st, acts);
+    const by = el("span", "flow-by", "you asked with /btw");
+    by.title = who.title;
+    head.append(who, by, st, acts);
     const q = el("p", "chat-aside-q", it.question);
     const body = el("div", "chat-aside-body");
     d.append(head, q, body);

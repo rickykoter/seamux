@@ -16,7 +16,7 @@
 }
 
 .vy-rail { border-right: 1px solid var(--line); padding: 12px 8px; overflow: auto; min-height: 0; }
-.vy-rail-h { font-size: var(--fs-1); color: var(--section); text-transform: uppercase; letter-spacing: 0.06em; padding: 0 8px 8px; }
+.vy-rail-h { font-size: var(--fs-2); font-weight: 700; color: var(--section); padding: 0 8px 8px; }
 .vy-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .vy-v {
   width: 100%; min-height: var(--tap); display: flex; align-items: center; gap: 8px; padding: var(--row-pad) 8px;
@@ -42,7 +42,7 @@
 .vy-pill.on { color: var(--fg); background: color-mix(in srgb, var(--fg) 10%, var(--card)); border-color: var(--line2, var(--line)); }
 
 .vy-sec { margin-top: 20px; }
-.vy-sh { font-size: var(--fs-1); color: var(--section); text-transform: uppercase; letter-spacing: 0.06em; font-weight: 600; margin: 0 0 8px; }
+.vy-sh { font-size: var(--fs-2); font-weight: 700; color: var(--section); margin: 0 0 8px; }
 .vy-rows, .vy-grid { list-style: none; margin: 0; padding: 0; }
 .vy-rows { border: 1px solid var(--line); border-radius: var(--r-surf); overflow: hidden; }
 .vy-rows > .vy-item { padding: var(--row-pad) 12px; border-top: 1px solid var(--line); min-height: var(--tap); display: flex; flex-direction: column; justify-content: center; }
@@ -134,7 +134,7 @@
   border: 1px solid var(--menu-edge); border-radius: var(--menu-radius); background: var(--menu-bg); color: var(--fg);
   box-shadow: var(--menu-shadow); animation: menu-rise 140ms cubic-bezier(0.23, 1, 0.32, 1);
 }
-.vy-pick-h { font-size: var(--fs-1); color: var(--section); text-transform: uppercase; letter-spacing: 0.06em; padding: 2px 6px 6px; }
+.vy-pick-h { font-size: var(--fs-2); font-weight: 700; color: var(--section); padding: 2px 6px 6px; }
 .vy-pick-list { list-style: none; margin: 0 0 6px; padding: 0; }
 .vy-pick-v {
   width: 100%; min-height: var(--tap); display: flex; align-items: center; gap: 8px; padding: var(--row-pad) 8px;

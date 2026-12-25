@@ -675,15 +675,15 @@ turn, or is blocked by bash-guard, and when a voyage's page needs your OK. crew-
 the board's rows. After a restart it offers to bring back each session that was running in its tmux, with the
 same conversation.
 
-**Share a pane** with people on other machines, as tmate did. The Share chip
-at a native pane's top right starts a share and a Cloudflare quick tunnel,
-then gives you two links: one that can type and one that can only watch.
+**Share a pane** with people on other machines, as tmate did. Share this
+pane… in a pane's ⋯ menu (or the person icon in the Bosun's header) starts a
+share and a Cloudflare quick tunnel, then gives you two links: one that can type and one that can only watch.
 Guests open a link in any browser, give a name, and wait. Each join asks you
 first, as a banner in the pane (or a notification with Allow and Deny when
 the app is in the background), because a guest who can type runs commands as
 you. Once in, they see the terminal live, at your size, beside the
 workspace's plan and review pages, which they can read but not act on. The
-shared pane wears an amber ring and a LIVE count, the popover lists who is
+shared pane wears an amber ring, a Sharing chip and a LIVE count, the popover lists who is
 in with Kick, and New links retires the old ones. A share ends on Stop, when
 the app quits, after 12 hours, or if the tunnel drops. It needs `cloudflared`
 (`brew install cloudflared`), and Cloudflare carries the traffic. ADRs

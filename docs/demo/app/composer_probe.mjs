@@ -91,7 +91,21 @@ try {
   await view.locator(".chat-stop").waitFor({ state: "hidden", timeout: 5000 });
   await box.fill("Which one?");
   await box.press("Enter");
-  await view.locator(".chat-other").first().click({ timeout: 10000 });
+  await view.locator(".chat-other").first().waitFor({ timeout: 10000 });
+  // Each option's key has its own column: made two digits, or a larger text
+  // size, it still ends before the words start.
+  const over = await view.evaluate((v) => {
+    const opts = [...v.querySelectorAll(".chat-opt")];
+    const bad = () => opts.filter((o) => o.querySelector("kbd").getBoundingClientRect().right > o.querySelector(".chat-choice-l").getBoundingClientRect().left).length;
+    const got = [opts.length, bad()];
+    const was = opts.map((o) => o.querySelector("kbd").textContent);
+    for (const o of opts) { o.querySelector("kbd").textContent = "12"; o.querySelector("kbd").style.fontSize = "18px"; }
+    got.push(bad());
+    opts.forEach((o, i) => { o.querySelector("kbd").textContent = was[i]; o.querySelector("kbd").style.fontSize = ""; });
+    return got;
+  });
+  check(over[0] > 0 && !over[1] && !over[2], "an option's number never overlaps its words", over);
+  await view.locator(".chat-other").first().click();
   const words = view.locator(".chat-other-in").first();
   await words.fill("Like this");
   await words.evaluate((w) => {

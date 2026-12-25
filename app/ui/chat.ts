@@ -11,8 +11,8 @@ import { mdBlocks, type Block, type Span } from "./bosun_model";
 import "./chat.css";
 import {
   stableCut, textEdit, keyedDiff, toolShape, cardShape, nextPinned, REPIN_GAP, type CardShape, type Question,
-  apply, contextGauge, ownPrompts, recallStep, editBack, canEditQueued, compactOffer, answerWithFiles, COMPACT_FROM, type CacheClock, type Recall, oldRelay, settled, clipOutput, composerKey, endText, infoTone, infoLabel, tokens, permissionChoices, denyResponse, oldestWaiting, pinnedWaiting, waitingPosition, answeredCount, questionsOf, questionResponse,
-  imageSizeText, refusalParts, refusedTitle, hookGroups, answerWords, answerPicks, refusedHook, slashMatches, slashRoute, BTW, VOYAGE, modeName, modelLabel, pillModes, pillModels, type Choice, type SlashItem, fresh, heldLine, sleepWords, queueCount, noteText, toolDiff, toolState, toolSummary,
+  apply, contextGauge, ownPrompts, recallStep, editBack, canEditQueued, compactOffer, answerWithFiles, COMPACT_FROM, type CacheClock, type Recall, oldRelay, refuser, refusedBy, settled, clipOutput, composerKey, endText, infoTone, infoLabel, tokens, permissionChoices, denyResponse, oldestWaiting, pinnedWaiting, waitingPosition, answeredCount, questionsOf, questionResponse,
+  imageSizeText, refusalParts, hookGroups, answerWords, answerPicks, refusedHook, slashMatches, slashRoute, BTW, VOYAGE, modeName, modelLabel, pillModes, pillModels, type Choice, type SlashItem, fresh, heldLine, sleepWords, queueCount, noteText, toolDiff, toolState, toolSummary,
   groupTurns, activitySummary, isEmptyThinking, busyStep, busyWord, isInFlight, rawName, type ActivitySummary, type Turn,
   type Chat, type Ev, type ExtItem, type Item, type Line, type Tool,
 } from "./chat_model";
@@ -2340,21 +2340,22 @@ export class ChatView {
   }
 
   /** A call a hook refused (the deep-plan gate, bash-guard), or Claude Code
-   *  did without asking: its own card, with the refuser's words and nothing
-   *  to press. */
+   *  did without asking: it is over, so it folds to a row like a failed step (what was refused, and by whom),
+   *  and opens for the refuser's words. The gate's buttons go in there too
+   *  (chat_cards.ts GateCard). */
   private denied(t: Tool): HTMLElement {
-    const d = el("div", "chat-deny");
     const h = refusalParts(t.hook!);
-    const head = el("p", "chat-deny-t");
-    head.append(icon("M6 1.5a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9zM3 3l6 6"), document.createTextNode(refusedTitle(t.hook!, t.name)));
-    d.append(head);
-    if (h.on) d.append(el("span", "chat-chip", h.on));
     const arg = toolSummary(t.name, t.input);
-    if (arg) d.append(el("code", "chat-card-arg", arg));
+    const by = t.hook!.by ? refuser(t.hook!) : refusedBy(h);
+    const sum = [icon("M6 1.5a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9zM3 3l6 6"), el("span", "chat-deny-t", `${t.name} refused`), el("code", "chat-tool-arg", arg), el("span", "chat-deny-by", by)];
+    const d = this.fold(t.key, "chat-deny", sum, () => []);
+    if (this.raw.has(t.key)) d.open = true;
+    const body = el("div", "chat-deny-body");
+    if (arg) body.append(el("code", "chat-card-arg", arg));
     const msg = el("p", "chat-deny-msg", h.message);
-    d.append(msg);
     const raw = this.patchRawLink(null, t.key, () => t.hook!.raw);
-    d.append(raw.box);
+    body.append(msg, raw.box);
+    d.append(body);
     this.denySlots.set(d, { msg, raw });
     return d;
   }

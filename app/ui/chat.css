@@ -235,8 +235,8 @@
 .chat-think > summary, .chat-note-fold > summary { cursor: pointer; width: fit-content; list-style: none; display: flex; align-items: center; gap: 6px; }
 .chat-think > summary::-webkit-details-marker, .chat-note-fold > summary::-webkit-details-marker { display: none; }
 /* Every fold in the feed shows the same arrow as the diff card's files. */
-.chat-think > summary::before, .chat-note-fold > summary::before, .chat-tool > summary::before, .chat-act > summary::before { content: ""; width: 0; height: 0; border: 4px solid transparent; border-left-color: var(--ef-text-faint); transition: transform 120ms ease-out; flex: none; }
-.chat-think[open] > summary::before, .chat-note-fold[open] > summary::before, .chat-tool[open] > summary::before, .chat-act[open] > summary::before { transform: rotate(90deg) translateX(2px); }
+.chat-think > summary::before, .chat-note-fold > summary::before, .chat-tool > summary::before, .chat-deny > summary::before, .chat-act > summary::before { content: ""; width: 0; height: 0; border: 4px solid transparent; border-left-color: var(--ef-text-faint); transition: transform 120ms ease-out; flex: none; }
+.chat-think[open] > summary::before, .chat-note-fold[open] > summary::before, .chat-tool[open] > summary::before, .chat-deny[open] > summary::before, .chat-act[open] > summary::before { transform: rotate(90deg) translateX(2px); }
 .chat-think-none { margin: 0; color: var(--ef-text-faint); font-size: var(--fs-2); }
 .chat-think-body { margin: 4px 0 0 14px; padding-left: 10px; border-left: 2px solid var(--ef-line2); white-space: pre-wrap; }
 .chat-note { color: var(--ef-text-faint); font-size: var(--fs-2); white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -565,7 +565,7 @@ code.chat-card-sumarg { font-family: var(--ef-mono); font-size: 0.92em; }
 
 @media (prefers-reduced-motion: reduce) {
   .chat-feed, .chat-feed-ghost { transition: none; }
-  .chat-think > summary::before, .chat-note-fold > summary::before, .chat-tool > summary::before, .chat-act > summary::before { transition: none; }
+  .chat-think > summary::before, .chat-note-fold > summary::before, .chat-tool > summary::before, .chat-deny > summary::before, .chat-act > summary::before { transition: none; }
   .chat-act-dot, .chat-tool-st.run::before { animation: none; }
   .chat-card.pinned::before, .chat-pin-foot::before { transition: none; }
   .chat-q.held { animation: none; box-shadow: 0 0 0 2px color-mix(in srgb, var(--role-attend) 45%, transparent); }
@@ -590,8 +590,10 @@ code.chat-card-sumarg { font-family: var(--ef-mono); font-size: 0.92em; }
 .chat-choice:disabled { opacity: 0.5; cursor: default; }
 .chat-choice-d { font-size: var(--fs-1); color: var(--ef-text-dim); font-weight: 400; }
 .chat-choice.primary .chat-choice-d { color: inherit; }
-.chat-opt { flex-direction: column; align-items: flex-start; gap: 1px; min-width: 120px; position: relative; padding-left: 28px; }
-.chat-opt kbd { position: absolute; left: 8px; top: 5px; }
+/* The key has a column of its own, as wide as it needs (10, or a larger
+   text size), so it never runs into the words beside it. */
+.chat-opt { display: inline-grid; grid-template-columns: auto minmax(0, 1fr); align-items: baseline; align-content: start; gap: 1px 8px; min-width: 120px; max-width: 100%; }
+.chat-opt > :not(kbd) { grid-column: 2; min-width: 0; overflow-wrap: anywhere; }
 .chat-opt.on { border-color: var(--role-attend); background: var(--ef-bg2); }
 .chat-other { background: none; border-style: dashed; color: var(--ef-text-dim); width: fit-content; }
 .chat-card.nudge { animation: chat-nudge 600ms ease-out; }
@@ -613,9 +615,16 @@ code.chat-card-sumarg { font-family: var(--ef-mono); font-size: 0.92em; }
 .chat-deny-in, .chat-other-in { flex: 1; min-width: 0; font: inherit; font-size: var(--fs-2); padding: 4px 8px; border-radius: var(--r-chip); border: 1px solid var(--ef-line2); background: var(--ef-bg); color: var(--ef-text); }
 .chat-deny-in:focus, .chat-other-in:focus { outline: 2px solid var(--role-focus); outline-offset: -1px; }
 
-/* A hook's refusal: its own card, red, nothing to press. */
-.chat-deny { border: 1px solid color-mix(in srgb, var(--ef-red) 60%, var(--ef-line2)); border-radius: var(--r-ctl); background: var(--ef-bg-red); padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; min-width: 0; }
-.chat-deny-t { margin: 0; display: flex; align-items: center; gap: 7px; font-weight: 600; color: var(--ef-text-red); }
+/* A hook's refusal: over, so a row like any step, with a red edge. It opens
+   for the hook's words and what can be done about them. */
+.chat-deny { border: 1px solid var(--ef-line2); border-left: 3px solid var(--ef-red); border-radius: var(--r-ctl); background: var(--ef-bg1); min-width: 0; }
+.chat-deny > summary { display: flex; align-items: center; gap: 7px; min-height: 24px; padding: 4px 10px 4px 8px; font-size: var(--fs-2); color: var(--ef-text-dim); cursor: pointer; list-style: none; }
+.chat-deny > summary::-webkit-details-marker { display: none; }
+.chat-deny > summary:focus-visible { outline: 2px solid var(--role-focus); outline-offset: -2px; }
+.chat-deny > summary > .chat-ico { color: var(--ef-text-red); }
+.chat-deny-t { flex: none; font-weight: 600; color: var(--ef-text-red); }
+.chat-deny-by { flex: none; font-size: var(--fs-1); }
+.chat-deny-body { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; min-width: 0; padding: 8px 12px 10px; border-top: 1px solid var(--ef-line); }
 .chat-deny-msg { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--fs-2); }
 .chat-deny .chat-card-arg { align-self: stretch; }
 .chat-raw-box { display: flex; flex-direction: column; gap: 4px; align-self: stretch; min-width: 0; padding: 0 10px 6px; }
@@ -838,23 +847,23 @@ code.chat-cmd:focus-visible { outline: 2px solid var(--role-focus); outline-offs
   .chat-cmdbtn, code.chat-cmd { transition: none; }
 }
 
-/* /btw: a side question the Bosun answers (chat_aside.ts). Quieter than
-   Claude's turns, set in from the left like an aside, so it reads as off
-   the record. */
-.chat-aside { margin: 10px 0 10px 18px; border: 1px dashed color-mix(in srgb, var(--ef-blue) 45%, var(--ef-line2)); border-radius: var(--r-ctl); background: color-mix(in srgb, var(--ef-bg-blue) 35%, var(--ef-bg1)); min-width: 0; animation: chat-shell-in 160ms ease-out; }
+/* /btw: a side question the Bosun answers (chat_aside.ts). The same card as
+   a question Claude asked it (chat_flow.css .flow-bosun): the head says who
+   asked, and that Claude doesn't see this one. */
+.chat-aside { border: 1px solid var(--ef-line2); border-radius: var(--r-ctl); background: var(--ef-bg1); min-width: 0; animation: chat-shell-in 160ms ease-out; }
 .chat-aside[data-state="failed"] { border-color: color-mix(in srgb, var(--ef-yellow) 50%, var(--ef-line2)); }
-.chat-aside-head { display: flex; align-items: center; gap: 4px 8px; padding: 5px 6px 2px 10px; min-height: 28px; font-size: var(--fs-1); }
-.chat-aside-who { display: inline-flex; align-items: center; gap: 5px; color: var(--ef-text-blue); font-weight: 600; letter-spacing: .01em; }
+.chat-aside-head { display: flex; align-items: center; gap: 4px 8px; padding: 8px 8px 4px 12px; min-height: 28px; font-size: var(--fs-2); }
+.chat-aside-who { display: inline-flex; align-items: center; gap: 5px; color: var(--ef-text-blue); font-weight: 600; }
 .chat-aside-anchor { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.2; stroke-linecap: round; }
-.chat-aside-st { display: inline-flex; align-items: center; gap: 5px; color: var(--ef-text-faint); }
+.chat-aside-st { display: inline-flex; align-items: center; gap: 5px; font-size: var(--fs-1); color: var(--ef-text-dim); }
 .chat-aside-st.failed { color: var(--ef-text-yellow); }
 .chat-aside-spin { width: 6px; height: 6px; border-radius: 50%; background: var(--ef-blue); animation: chat-act-pulse 1.2s ease-in-out infinite; }
 .chat-aside-acts { display: inline-flex; gap: 4px; margin-left: auto; }
 .chat-aside-fold .chat-ico { transition: transform 140ms ease-out; }
 .chat-aside.folded .chat-aside-fold .chat-ico { transform: rotate(-90deg); }
-.chat-aside-q { margin: 0; padding: 0 10px 6px; font-size: var(--fs-2); color: var(--ef-text-dim); font-style: italic; overflow-wrap: anywhere; }
+.chat-aside-q { margin: 0; padding: 0 12px 8px; font-size: var(--fs-2); font-weight: 600; color: var(--ef-text); overflow-wrap: anywhere; }
 .chat-aside.folded .chat-aside-q { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.chat-aside-body { padding: 6px 10px 8px; border-top: 1px solid var(--ef-line); min-width: 0; }
+.chat-aside-body { padding: 0 12px 10px; min-width: 0; }
 .chat-aside-body[hidden] { display: none; }
 .chat-aside-a { font-size: var(--fs-2); color: var(--ef-text); min-width: 0; }
 .chat-aside-a > :first-child { margin-top: 0; }
@@ -926,8 +935,7 @@ code.chat-cmd:focus-visible { outline: 2px solid var(--role-focus); outline-offs
 }
 :root[data-density="touch"] :is(.chat-send, .chat-cmdbtn, .chat-pe-btn, .chat-q .chat-q-x, .chat-band .band-btn.dismiss, .turn-chip-x) { min-width: var(--tap); }
 :root[data-density="touch"] :is(.chat-choice, .chat-other, .chat-slash-row) { align-items: center; }
-:root[data-density="touch"] .chat-opt { justify-content: center; }
-:root[data-density="touch"] .chat-opt kbd { top: 50%; translate: 0 -50%; }
+:root[data-density="touch"] .chat-opt { align-content: center; }
 :root[data-density="touch"] .chat-input { padding: 12px 0; }
 /* The row makes room for Compact only while it is offered. */
 :root[data-density="touch"] .chat-status:has(> .chat-compact:not([hidden])) { height: var(--tap); }

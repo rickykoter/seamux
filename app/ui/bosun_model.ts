@@ -53,6 +53,13 @@ export function outboxItems(v: unknown): OutboxItem[] {
     .filter((i) => i.id && i.repo && i.branch && i.brief.trim() && /^[0-9a-f]{64}$/.test(i.sha));
 }
 
+/** A brief's first line of its own, for its row in the rail: the "From the
+ *  Bosun, log …" line every brief opens with says nothing about it. */
+export function briefLine(brief: string): string {
+  const lines = brief.split("\n").map((l) => l.trim()).filter(Boolean);
+  return lines.find((l) => !/^From the Bosun\b/i.test(l)) ?? lines[0] ?? "";
+}
+
 /** An outbox file that can't be sent (a broken payload): it can only be dropped. */
 export type OutboxBad = { id: string; sha: string; why: string };
 

@@ -67,8 +67,13 @@ try {
   check(order[at - 1] === "chat-top" && order[at + 1] === "chat-feed-row", "the bar sits between the rail and the feed", order);
   await view.hover();
   const covered = await page.evaluate(() => {
-    const chip = document.querySelector(".chat-view > .share-bar:not([hidden])")?.getBoundingClientRect();
-    if (!chip || !chip.width) return [];
+    // It shows only while the pane is shared: put it up to look.
+    const bar = document.querySelector(".chat-view > .share-bar");
+    if (!bar) return ["no share bar"];
+    bar.hidden = false;
+    const chip = bar.getBoundingClientRect();
+    bar.hidden = true;
+    if (!chip.width) return ["the share bar has no size"];
     return [...document.querySelectorAll(".chat-view .chat-find button")].filter((b) => {
       const r = b.getBoundingClientRect();
       return r.left < chip.right && r.right > chip.left && r.top < chip.bottom && r.bottom > chip.top;

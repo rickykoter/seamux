@@ -1476,7 +1476,7 @@ class BosunCard implements Card {
 
   constructor() {
     const head = el("p", "chat-card-t flow-card-t");
-    head.append(icon(ICON_BOSUN), el("span", "", "Asked the Bosun"));
+    head.append(icon(ICON_BOSUN), el("span", "", "Bosun"), el("span", "flow-by", "Claude asked"));
     this.src.hidden = true;
     this.el.append(head, this.q, this.answer, this.src);
   }
@@ -1776,10 +1776,11 @@ export class ChatCards {
     if (card instanceof ChartCard) this.shape(card);
     // A gate refusal's buttons go inside the chat's own refusal card.
     if (m.kind === "gate") {
-      if (card.el.parentElement !== node) {
-        const prev = node.querySelector<HTMLElement>(":scope > .flow-acts");
+      const into = node.querySelector<HTMLElement>(":scope > .chat-deny-body") ?? node;
+      if (card.el.parentElement !== into) {
+        const prev = into.querySelector<HTMLElement>(":scope > .flow-acts");
         if (prev) prev.replaceWith(card.el);
-        else node.append(card.el);
+        else into.append(card.el);
       }
       return node;
     }
