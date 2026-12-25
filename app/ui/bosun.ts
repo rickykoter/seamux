@@ -305,6 +305,8 @@ export class BosunView {
         if (e.key === "Escape" && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
           // In the side column, Esc closes that (bosun_side.ts), not the Bosun.
           if (this.side.el.contains(e.target as Node)) return;
+          // And in the share popover, that (sharechip.ts).
+          if ((e.target as Element).closest?.(".share-pop")) return;
           e.preventDefault();
           e.stopPropagation();
           this.setDrop(false);
@@ -364,7 +366,7 @@ export class BosunView {
       const s = shareItem(pane);
       if (!s) say("The Bosun can be shared once it runs.");
       else if (s.disabled) say(s.title);
-      else openShare(pane, b);
+      else openShare(pane, () => b);
     });
     return b;
   }

@@ -3140,7 +3140,7 @@ export class ChatView {
     else if (own) {
       // A typed answer joins the ticks, in place of the one typed before it.
       const listed = questionsOf(card).find((q) => q.question === question)?.options.map((o) => o.label) ?? [];
-      picks[question] = [...had.filter((x) => listed.includes(x)), ...(label ? [label] : [])];
+      picks[question] = [...new Set([...had.filter((x) => listed.includes(x)), ...(label ? [label] : [])])];
     } else picks[question] = had.includes(label) ? had.filter((x) => x !== label) : [...had, label];
     this.picks.set(id, picks);
     const done = questionResponse(card, picks);
@@ -3593,9 +3593,8 @@ export class ChatView {
       this.hint.title = `Runs in ${this.cwd || "the chat's folder"}; cd and exports carry to the next command. Claude does not see it unless you send it.`;
       return;
     }
-    const keys = "";
     const stop = c.running ? "esc stop · " : "";
-    this.hint.textContent = off ? "" : `${keys}${stop}${this.ext.hint?.(c) ?? ""}${c.running ? "↵ queue" : "↵ send"} · ⇧↵ new line`;
+    this.hint.textContent = off ? "" : `${stop}${this.ext.hint?.(c) ?? ""}${c.running ? "↵ queue" : "↵ send"} · ⇧↵ new line`;
     // One line that may end in an ellipsis: the whole of it on hover.
     this.hint.title = this.hint.textContent;
   }

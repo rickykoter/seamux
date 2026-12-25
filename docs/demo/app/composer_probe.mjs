@@ -138,6 +138,15 @@ try {
     await view.locator(".chat-other-in").last().press("Enter");
     await view.locator(".chat-other", { hasText: `Other: ${say}` }).waitFor({ timeout: 3000 });
   }
+  await other.click();
+  await view.locator(".chat-other-in").last().fill("Dock");
+  await view.locator(".chat-other-in").last().press("Enter");
+  await view.locator(".chat-other-in").last().waitFor({ state: "detached", timeout: 3000 });
+  check((await submit.innerText()) === "Submit (2)", "typing a ticked option doesn't answer it twice", await submit.innerText());
+  await other.click();
+  await view.locator(".chat-other-in").last().fill("And Wake");
+  await view.locator(".chat-other-in").last().press("Enter");
+  await view.locator(".chat-other", { hasText: "Other: And Wake" }).waitFor({ timeout: 3000 });
   check((await submit.innerText()) === "Submit (3)" && (await view.locator(".chat-opt.multi.on").count()) === 2, "a typed answer joins the ticks", await submit.innerText());
   await box.focus();
   await box.press("Enter");

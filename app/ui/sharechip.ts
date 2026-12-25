@@ -25,6 +25,9 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text?: s
 }
 
 /** A control that never takes focus from the terminal. */
+/** What a popover button is, across redraws. */
+const keyOf = (b: HTMLElement): string => b.dataset.k ?? `${b.classList[0]} ${b.getAttribute("aria-label") ?? b.title}`;
+
 function button(cls: string, text: string, title: string, on: () => void): HTMLButtonElement {
   const b = el("button", cls, text);
   b.type = "button";
@@ -74,9 +77,9 @@ export function shareItem(surface: string): { label: string; title: string; disa
   return { label: sharedHere(view, surface) ? "Sharing this pane…" : "Share this pane…", title: c.title, disabled: c.disabled };
 }
 
-/** Open `surface`'s share popover, with the keyboard in it. `from` is the
- *  control that opened it: the popover hangs under it, and Escape goes back. */
-export function openShare(surface: string, from?: HTMLElement | null): void {
+/** Open `surface`'s share popover, with the keyboard in it. `from` finds
+ *  the control that opened it: the popover hangs under it, and Escape goes back. */
+export function openShare(surface: string, from?: () => HTMLElement | null): void {
   shownFor(surface)?.show(from ?? null);
 }
 
@@ -98,7 +101,9 @@ export class ShareChip {
   private busy = false;
   /** Opened from a menu: the popover has the keyboard. */
   private keys = false;
-  private back: HTMLElement | null = null;
+  private back: (() => HTMLElement | null) | null = null;
+  /** The button the keyboard was on, while a redraw has it off or gone. */
+  private want = "";
   private note = "";
   /** The host pressed "Restart with a channel": the ask is showing. */
   private asking = false;
@@ -114,6 +119,7 @@ export class ShareChip {
     this.pill.hidden = true;
     this.pop.hidden = true;
     this.banner.hidden = true;
+    this.pop.tabIndex = -1;
     this.pop.setAttribute("role", "dialog");
     this.pop.setAttribute("aria-label", "Share this pane");
     this.banner.setAttribute("role", "alert");
@@ -125,13 +131,14 @@ export class ShareChip {
       }, true);
     }
     this.pop.addEventListener("keydown", (e) => {
-      e.stopPropagation();
+      // Plain keys stay here; the app's own ⌘ shortcuts pass.
+      if (!e.metaKey) e.stopPropagation();
       if (e.key === "Tab") {
         // Tab walks the popover round, so Escape stays in reach.
         const all = [...this.pop.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
         const at = all.indexOf(document.activeElement as HTMLButtonElement);
         e.preventDefault();
-        all[(at + (e.shiftKey ? all.length - 1 : 1)) % all.length]?.focus();
+        all[e.shiftKey ? (at <= 0 ? all.length : at) - 1 : (at + 1) % all.length]?.focus();
         return;
       }
       if (e.key !== "Escape") return;
@@ -173,9 +180,11 @@ export class ShareChip {
   }
 
   /** Open the popover, from a menu or a header's button. */
-  show(from: HTMLElement | null): void {
+  show(back: (() => HTMLElement | null) | null): void {
     this.keys = true;
-    this.back = from;
+    // Asked again on closing: a toolbar can have drawn a new button since.
+    this.back = back;
+    const from = back?.() ?? null;
     const edge = from ? this.pane.getBoundingClientRect().right - from.getBoundingClientRect().right : 0;
     this.pop.style.right = edge > 12 ? `${edge}px` : "";
     if (!this.open) this.toggle();
@@ -187,7 +196,7 @@ export class ShareChip {
   private leave(): void {
     const had = this.pop.contains(document.activeElement);
     this.close();
-    if (had) this.back?.focus();
+    if (had) this.back?.()?.focus();
   }
 
   private toggle(): void {
@@ -295,13 +304,18 @@ export class ShareChip {
   private drawPop(): void {
     this.pop.hidden = !this.open || !this.surface;
     if (this.pop.hidden) return;
-    // Drawn again each second: the focus stays on the same button.
-    const at = [...this.pop.querySelectorAll("button")].indexOf(document.activeElement as HTMLButtonElement);
+    // Drawn again each second: the focus stays on the same button, known by
+    // what it acts on and never by its place (a guest who left would hand it
+    // the next guest's Kick). Off or gone, the popover itself holds it.
+    const on = document.activeElement;
+    const was = on === this.pop ? this.want : on instanceof HTMLButtonElement && this.pop.contains(on) ? keyOf(on) : null;
     this.fillPop();
     if (!this.keys) return;
     const all = [...this.pop.querySelectorAll("button")];
     for (const b of all) b.tabIndex = 0;
-    if (at >= 0) (all[at] && !all[at].disabled ? all[at] : all.find((b) => !b.disabled))?.focus();
+    if (was === null) return;
+    this.want = was;
+    (all.find((b) => !b.disabled && keyOf(b) === was) ?? this.pop).focus();
   }
 
   private fillPop(): void {
@@ -348,7 +362,9 @@ export class ShareChip {
         dot.title = g.typing ? "Typing" : "";
         const name = el("span", "sp-guest-name", g.name);
         name.title = "The name they typed";
-        row.append(dot, name, el("span", `sp-level sp-${g.level}`, levelText(g.level)), button("sp-kick", "Kick", `Disconnect ${g.name}`, () => void this.run(() => invoke("share_kick", { id: g.id }))));
+        const kick = button("sp-kick", "Kick", `Disconnect ${g.name}`, () => void this.run(() => invoke("share_kick", { id: g.id })));
+        kick.dataset.k = `kick:${g.id}`;
+        row.append(dot, name, el("span", `sp-level sp-${g.level}`, levelText(g.level)), kick);
         list.append(row);
       }
       this.pop.append(list);
@@ -447,11 +463,13 @@ export class ShareChip {
       row.dataset.state = p.state;
       const text = el("span", "sp-prompt-text", firstLine(p.text));
       text.title = p.text;
+      const drop = button("sp-kick", "Drop", `Drop ${p.name}'s prompt: it never reaches Claude`, () => void this.run(() => invoke("share_drop", { id: p.id })));
+      drop.dataset.k = `drop:${p.id}`;
       row.append(
         el("span", "sp-prompt-name", p.name),
         text,
         el("span", "sp-prompt-state", p.state === "held" ? heldText(p.why) : "next"),
-        button("sp-kick", "Drop", `Drop ${p.name}'s prompt: it never reaches Claude`, () => void this.run(() => invoke("share_drop", { id: p.id }))),
+        drop,
       );
       box.append(row);
     }

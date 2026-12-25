@@ -388,7 +388,7 @@ code.chat-card-sumarg { font-family: var(--ef-mono); font-size: 0.92em; }
 .chat-band .band-md p { margin: 0 0 4px; }
 .chat-band .band-code { margin: 4px 0; padding: 5px 8px; border-radius: var(--r-chip); background: var(--term-bg); color: var(--term-text); font: var(--fs-1)/1.4 var(--ef-mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 160px; overflow: auto; }
 /* Buttons: compact, a hotkey chip before the label as the terminal's 1: Yes. */
-.chat-band .band-btn { display: inline-flex; align-items: center; gap: 5px; min-height: 24px; margin: 3px 8px 0 0; padding: 2px 9px; border: 1px solid var(--ef-line2); border-radius: var(--r-chip); background: var(--ef-bg); color: var(--ef-text); font: inherit; cursor: pointer; transition: border-color 120ms ease-out, background-color 120ms ease-out; }
+.chat-band .band-btn { display: inline-flex; align-items: center; gap: 5px; min-height: 24px; margin: 3px 8px 0 0; padding: 2px 9px; border: 1px solid var(--ef-line2); border-radius: var(--r-chip); background: var(--ef-bg); color: var(--ef-text); font: inherit; cursor: pointer; transition: border-color 120ms ease-out, background-color 120ms ease-out, transform 100ms cubic-bezier(0.23, 1, 0.32, 1); }
 .chat-band .band-btn:hover { border-color: var(--ef-text-dim); background: var(--ef-bg2); }
 .chat-band .band-btn.primary { background: var(--role-primary); border-color: var(--role-primary); color: var(--role-on-primary); font-weight: 600; }
 .chat-band .band-btn.plain { border-color: transparent; background: none; padding-inline: 4px; }
@@ -693,7 +693,7 @@ code.chat-card-sumarg { font-family: var(--ef-mono); font-size: 0.92em; }
 
 /* Remote Control: a button among the pills, and its popover above them. */
 .chat-pills { position: relative; }
-.chat-remote { min-height: 24px; font: inherit; font-size: var(--fs-1); display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--ef-line2); border-radius: var(--r-chip); padding: 1px 8px; background: var(--ef-bg1); color: var(--ef-text-dim); cursor: pointer; transition: color 160ms ease-out, border-color 160ms ease-out, background-color 160ms ease-out; }
+.chat-remote { min-height: 24px; font: inherit; font-size: var(--fs-1); display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--ef-line2); border-radius: var(--r-chip); padding: 1px 8px; background: var(--ef-bg1); color: var(--ef-text-dim); cursor: pointer; transition: color 160ms ease-out, border-color 160ms ease-out, background-color 160ms ease-out, transform 100ms cubic-bezier(0.23, 1, 0.32, 1); }
 .chat-remote:hover:not(:disabled) { color: var(--ef-text); border-color: var(--ef-line3, var(--ef-line2)); }
 .chat-remote:focus-visible { outline: 2px solid var(--role-focus); outline-offset: 1px; }
 .chat-remote:disabled { opacity: 0.6; cursor: default; }
@@ -731,7 +731,7 @@ code.chat-card-sumarg { font-family: var(--ef-mono); font-size: 0.92em; }
 .chat-side-hide:focus-visible { outline: 2px solid var(--role-focus); outline-offset: 1px; }
 
 /* The composer's mode switch: a shell glyph, or the $ while it is on. */
-.chat-cmdbtn { flex: none; align-self: center; width: 24px; height: 24px; margin-left: -4px; display: grid; place-items: center; border: 0; border-radius: var(--r-chip); background: transparent; color: var(--ef-text-faint); font: 600 var(--fs-3) var(--ef-mono); cursor: pointer; transition: color 120ms ease-out, background-color 120ms ease-out; }
+.chat-cmdbtn { flex: none; align-self: center; width: 24px; height: 24px; margin-left: -4px; display: grid; place-items: center; border: 0; border-radius: var(--r-chip); background: transparent; color: var(--ef-text-faint); font: 600 var(--fs-3) var(--ef-mono); cursor: pointer; transition: color 120ms ease-out, background-color 120ms ease-out, transform 100ms cubic-bezier(0.23, 1, 0.32, 1); }
 .chat-cmdbtn:hover { color: var(--ef-text); background: var(--ef-bg2); }
 .chat-cmdbtn:focus-visible { outline: 2px solid var(--role-focus); outline-offset: 1px; }
 .chat-cmdbtn .chat-ico { width: 15px; height: 15px; stroke-width: 1.3; }
@@ -797,7 +797,7 @@ code.chat-cmd:focus-visible { outline: 2px solid var(--role-focus); outline-offs
 .chat-cmd-menu-it:hover, .chat-cmd-menu-it:focus-visible { background: var(--ef-bg2); outline: none; }
 
 /* ---- prompt-engineer button and mindset menu (chat_prompt_menu.ts) ---- */
-.chat-pe-btn { flex: none; align-self: flex-end; width: 28px; height: 28px; display: grid; place-items: center; border: 1px solid transparent; border-radius: var(--r-ctl); background: transparent; color: var(--ef-text-faint); cursor: pointer; transition: color 120ms ease-out, background-color 120ms ease-out, border-color 120ms ease-out; }
+.chat-pe-btn { flex: none; align-self: flex-end; width: 28px; height: 28px; display: grid; place-items: center; border: 1px solid transparent; border-radius: var(--r-ctl); background: transparent; color: var(--ef-text-faint); cursor: pointer; transition: color 120ms ease-out, background-color 120ms ease-out, border-color 120ms ease-out, transform 100ms cubic-bezier(0.23, 1, 0.32, 1); }
 .chat-pe-btn[hidden] { display: none; }
 .chat-pe-btn:hover:not(:disabled), .chat-pe-btn[aria-expanded="true"] { color: var(--ef-text); background: var(--ef-bg2); border-color: var(--ef-line2); }
 .chat-pe-btn:focus-visible { outline: 2px solid var(--role-focus); outline-offset: 1px; }

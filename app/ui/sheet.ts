@@ -991,7 +991,7 @@ class Chat {
 
     // Sharing starts here; the pane shows its chip only while it is shared.
     const share = shareItem(t.surface);
-    if (share) overflowPane.push(menuBtn("M6.9 3.2a1.9 1.9 0 1 1-3.8 0 1.9 1.9 0 0 1 3.8 0zM1.5 9.2q.6-3 3.5-3t3.5 3", share.label, share.title, () => openShare(t.surface, this.bar.querySelector<HTMLElement>(".sheet-chat-more")), { disabled: share.disabled }));
+    if (share) overflowPane.push(menuBtn("M6.9 3.2a1.9 1.9 0 1 1-3.8 0 1.9 1.9 0 0 1 3.8 0zM1.5 9.2q.6-3 3.5-3t3.5 3", share.label, share.title, () => openShare(t.surface, () => this.bar.querySelector<HTMLElement>(".sheet-chat-more")), { disabled: share.disabled }));
 
     // History button: always directly reachable on the toolbar.
     const hist = document.createElement("button");

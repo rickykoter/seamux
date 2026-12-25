@@ -722,9 +722,11 @@
         :is(#strip .tab, .sheet-btn, .sheet-chat-tab, .sheet-tab, .sheet-kin-chip, .dock-new, .dock-fold, .tuck-btn, .tuck-chip,
             .pb-btn, .ph-btn, .ps-btn, .newws-card button, .reclaim button, .r-btn, .w-seg button, .menu-item, .sheet-chat-more-item, .tray-tile, .vy-btn, .vy-pill, .vy-v, .vy-pick-v, .vy-new, .vy-rm,
             .chat-send, .chat-stop, .chat-choice, .chat-opt, .chat-other, .chat-q button, .chat-compact-b, .chat-side-hide, .turn-review, .turn-cbtn,
-            .bosun-act, .bosun-tool, .bosun-drop-btn, .chat-shell-btn, .chat-pe-btn, .chat-cmdbtn, .chat-remote, .band-btn, .radar-open, .radar-jump, .radar-tool, .share-pop button, .w-act) {
+            .bosun-act, .bosun-tool, .bosun-drop-btn, .chat-shell-btn, .radar-open, .radar-jump, .radar-tool, .share-pop button, .w-act) {
           transition: transform 0.1s cubic-bezier(0.23, 1, 0.32, 1);
         }
+        /* .chat-pe-btn, .chat-cmdbtn, .chat-remote and .band-btn also fade
+           their colours, so chat.css names the dip in their own transition. */
         :is(#strip .tab, .sheet-btn, .sheet-chat-tab, .sheet-tab, .sheet-kin-chip, .dock-new, .dock-fold, .tuck-btn, .tuck-chip,
             .pb-btn, .ph-btn, .ps-btn, .newws-card button, .reclaim button, .r-btn, .w-seg button, .menu-item, .sheet-chat-more-item, .tray-tile, .vy-btn, .vy-pill, .vy-v, .vy-pick-v, .vy-new, .vy-rm,
             .chat-send, .chat-stop, .chat-choice, .chat-opt, .chat-other, .chat-q button, .chat-compact-b, .chat-side-hide, .turn-review, .turn-cbtn,
