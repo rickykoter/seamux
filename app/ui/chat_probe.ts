@@ -7,7 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  apply, contextGauge, ownPrompts, recallStep, editBack, canEditQueued, compactOffer, answerWithFiles, oldRelay, settled, stableCut, textEdit, keyedDiff, toolShape, cardShape, nextPinned, REPIN_GAP, sleepWords, RELAY_PROTOCOL, clipOutput, composerKey, tokens, permissionChoices, denyResponse, oldestWaiting, pinnedWaiting, waitingPosition, answeredCount, questionsOf, questionResponse, hookParts, refusalParts, refusedTitle, hookGroups, refusedHook, answerWords, answerPicks, modelName, slashMatches, slashRoute, needsTerminal, modeName, PILL_MODES, pillModes, endText, infoTone, infoLabel, apiErrorText, fresh, heldLine, queueCount, noteText, senderName, toolDiff, toolState, toolSummary, localAside, asideEnd,
+  apply, contextGauge, ownPrompts, recallStep, editBack, canEditQueued, compactOffer, answerWithFiles, oldRelay, settled, stableCut, textEdit, keyedDiff, toolShape, cardShape, nextPinned, REPIN_GAP, sleepWords, RELAY_PROTOCOL, clipOutput, composerKey, tokens, permissionChoices, denyResponse, oldestWaiting, pinnedWaiting, waitingPosition, answeredCount, questionsOf, questionResponse, hookParts, imageNote, imageSizeText, refusalParts, refusedTitle, hookGroups, refusedHook, answerWords, answerPicks, modelName, slashMatches, slashRoute, needsTerminal, modeName, PILL_MODES, pillModes, endText, infoTone, infoLabel, apiErrorText, fresh, heldLine, queueCount, noteText, senderName, toolDiff, toolState, toolSummary, localAside, asideEnd,
   groupTurns, activitySummary, isRefusedTool, isRunningTask, isActivityItem, busyWord, rawName, type Turn,
   type Chat, type Ev, type Item, type Tool,
 } from "./chat_model.ts";
@@ -1119,6 +1119,43 @@ ok("end: a failed turn says why", endText("failed", "error_max_turns", "") === "
   ev({ kind: "permission_denied", tool_use_id: "gone", tool: "Write", by: "rule", reason: "Write is denied" });
   const last = c.items[c.items.length - 1];
   ok("denied: without its call it is a warning", last.k === "info" && last.level === "warning" && last.content === "A permission rule refused this Write call: Write is denied", last);
+}
+
+// The line Claude Code writes for Claude about an image it shrank: its size
+// goes on the call that read the image, not in the feed as a line.
+{
+  const c = fresh();
+  let seq = 0;
+  const ev = (e: Record<string, unknown>) => apply(c, { op: "event", event: { seq: seq++, ...e } as Ev });
+  const line = "[Image: original 1360x6711, displayed at 522x2576. Multiply coordinates by 2.61 to map to original image.]";
+  const words = "1360 × 6711 image, shown to Claude at 522 × 2576 (38% size)";
+  ev({ kind: "tool_call", id: "i1", name: "Read", input: { file_path: "/tmp/a.png" } });
+  ev({ kind: "tool_result", tool_use_id: "i1", content: "", is_error: false });
+  const ch = ev({ kind: "note", text: line });
+  const t = c.items[0];
+  ok("image: the size is on the Read, with no line of its own", c.items.length === 1 && t.k === "tool" && !!t.image && imageSizeText(t.image) === words, c.items);
+  ok("image: the call is redrawn", ch.items.has("tool:i1"));
+  // A subagent's goes on its own call, whatever the main thread did last.
+  ev({ kind: "tool_call", id: "a1", name: "Agent", input: {} });
+  ev({ kind: "tool_call", id: "i2", name: "Read", input: {}, parent: "a1" });
+  ev({ kind: "tool_result", tool_use_id: "i2", content: "", is_error: false, parent: "a1" });
+  ev({ kind: "tool_call", id: "b1", name: "Bash", input: {} });
+  ev({ kind: "tool_result", tool_use_id: "b1", content: "", is_error: false });
+  ev({ kind: "note", text: line, parent: "a1" });
+  const a = c.items[1];
+  const kid = a.k === "tool" ? a.children[0] : undefined;
+  ok("image: a subagent's size is on its own Read", a.k === "tool" && a.children.length === 1 && kid?.k === "tool" && kid.image?.w === 1360 && !(c.items[2] as Tool).image, a);
+  // After text output or the person's message it is about no call: a note in plain words.
+  ev({ kind: "tool_call", id: "b2", name: "Bash", input: {} });
+  ev({ kind: "tool_result", tool_use_id: "b2", content: "out", is_error: false });
+  ev({ kind: "note", text: line });
+  const n1 = c.items[c.items.length - 1];
+  ok("image: with no image result it is a plain note", n1.k === "note" && n1.text === words, n1);
+  ev({ kind: "sent", id: "u1", text: "see this" });
+  const before = c.items.length;
+  ev({ kind: "note", text: "[Image: source: /tmp/Screenshot at 1.00 PM.png]\n[Image: source: /tmp/b.png]" });
+  ok("image: a pasted image's path draws nothing", c.items.length === before);
+  ok("image: other notes are left alone", imageNote("[Image: broken]") === null && imageNote(`${line}\nand more`) === null && imageNote("Set model") === null);
 }
 
 console.log(`chat probe: ${pass} passed, ${fail} failed`);
