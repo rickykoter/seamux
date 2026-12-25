@@ -111,7 +111,7 @@
 .flow-chart-tabs[hidden] { display: none; }
 .flow-chart-tab { font: inherit; font-size: var(--fs-1); display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border-radius: var(--r-chip); border: 1px solid var(--ef-line2); background: var(--ef-bg); color: var(--ef-text-dim); cursor: pointer; }
 .flow-chart-tab[aria-selected="true"] { color: var(--ef-text); border-color: var(--role-focus); background: var(--ef-bg1); font-weight: 600; }
-.flow-chart-k { font-family: var(--ef-mono); font-size: 10px; min-width: 14px; height: 14px; border-radius: 3px; display: inline-grid; place-items: center; background: var(--ef-line2); color: var(--ef-text-dim); }
+.flow-chart-k { font-family: var(--ef-mono); font-size: var(--fs-1); line-height: 1; min-width: 16px; height: 16px; border-radius: 3px; display: inline-grid; place-items: center; background: var(--ef-line2); color: var(--ef-text-dim); }
 .flow-chart-stage { position: relative; max-height: 480px; overflow: auto; border-radius: var(--r-chip); border: 1px solid var(--ef-line2); background: #fff; }
 .flow-chart-stage[hidden] { display: none; }
 .flow-chart-stage:focus-visible { outline: 2px solid var(--role-focus); outline-offset: 1px; }

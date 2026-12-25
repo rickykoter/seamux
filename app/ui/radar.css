@@ -203,8 +203,8 @@
 .radar-side .radar-name { flex: 1 1 auto; }
 .radar-side .radar-ask { margin-left: 0; }
 .radar-open {
-  flex: none; font: inherit; font-size: var(--fs-1); padding: 1px 8px; min-height: 22px; border-radius: 999px; cursor: pointer;
-  border: 1px solid var(--line2); background: transparent; color: var(--accent-t);
+  flex: none; font: inherit; font-size: var(--fs-1); padding: 1px 8px; min-height: var(--tap); border-radius: var(--r-ctl); cursor: pointer;
+  border: 1px solid var(--line2); background: transparent; color: var(--fg);
 }
 .radar-open:hover { background: var(--on); }
 @media (hover: hover) and (min-width: 761px) {

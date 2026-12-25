@@ -351,7 +351,7 @@ export function chatTurns(host: ChatHost): ChatExt {
 
   const showSugg = () => {
     const s = suggOf.get(surface) ?? "";
-    host.box.placeholder = s || "Message Claude";
+    host.box.placeholder = s || host.idleSay();
     host.box.dataset.suggestion = s ? "1" : "";
   };
 

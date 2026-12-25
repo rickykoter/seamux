@@ -127,7 +127,7 @@ button.r-link:hover { text-decoration: underline; }
 /* The ask's width at rest too, so the second click lands where the first did. */
 .rw-stop { margin-left: auto; min-width: 214px; min-height: 28px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; font: inherit; font-size: var(--fs-3); padding: 4px 11px; border-radius: var(--r-ctl);
   border: 1px solid var(--muted); background: none; color: var(--fg); cursor: pointer; white-space: nowrap;
-  transition: color 120ms cubic-bezier(.2,.8,.2,1), border-color 120ms cubic-bezier(.2,.8,.2,1), background-color 120ms cubic-bezier(.2,.8,.2,1), transform 120ms cubic-bezier(.2,.8,.2,1); }
+  transition: color 120ms cubic-bezier(.23,1,.32,1), border-color 120ms cubic-bezier(.23,1,.32,1), background-color 120ms cubic-bezier(.23,1,.32,1), transform 120ms cubic-bezier(.23,1,.32,1); }
 @media (hover: hover) and (pointer: fine) { .rw-stop:hover:not(:disabled) { border-color: var(--bad-t); } }
 .rw-stop[data-ask="1"] { border-color: var(--bad-t); color: var(--bad-t); background: color-mix(in srgb, var(--bad) 8%, transparent); font-weight: 600; }
 .rw-stop:active:not(:disabled) { transform: scale(0.97); }

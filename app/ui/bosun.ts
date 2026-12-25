@@ -12,6 +12,7 @@ import {
   type Block, type Card, type Chip, type Entry, type LogPage, type Mood, type OutboxBad, type OutboxItem, type ReportRun, type SectionStatus, type Span, type Status,
   viewSwitch,
 } from "./bosun_model";
+import { glide } from "./motion";
 
 // The Bosun (crates/crew-core/src/bosun): one long-running, read-only
 // Claude over the code root. Its ⌘5 tab is a rail of past answers beside
@@ -550,8 +551,9 @@ export class BosunView {
       tab.title = `${said || "Bosun (⌘5)"} · ⌘B drops it over any tab`;
     }
     // The drop-down's Answers button counts them too.
-    this.dropNew.textContent = this.fresh.size ? `${this.fresh.size} new` : "";
-    this.dropNew.hidden = !this.fresh.size;
+    const waits = this.outbox.length + this.obBad.length;
+    this.dropNew.textContent = [waits ? `${waits} to send` : "", this.fresh.size ? `${this.fresh.size} new` : ""].filter(Boolean).join(" · ");
+    this.dropNew.hidden = !this.dropNew.textContent;
   }
 
   private async read(): Promise<void> {
@@ -753,7 +755,8 @@ export class BosunView {
       [...newer], this.status?.tmux ?? null, this.status?.live ?? null, this.status?.state ?? "", this.span, this.days.length, total, this.ensureErr,
       this.outbox.map((i) => [i.id, i.sha]), this.obBad.map((b) => [b.id, b.sha]), [...this.obBusy], [...this.obChanged],
     ]);
-    this.foldDot.hidden = !this.fresh.size;
+    // The folded rail's dot: a new answer, or a dispatch waiting to be sent.
+    this.foldDot.hidden = !this.fresh.size && !this.outbox.length && !this.obBad.length;
     // A card asked to come into view is taken up by this draw, drawn or not
     // (a filter may hide it): a later draw must not jump to it.
     const target = this.scrollTo;
@@ -822,7 +825,7 @@ export class BosunView {
       const sel = `[data-id="${CSS.escape(keep.id)}"] [data-act="${CSS.escape(keep.act ?? "open")}"]`;
       this.railList.querySelector<HTMLElement>(sel)?.focus({ preventScroll: true });
     } else if (keep?.act === "older") this.railList.querySelector<HTMLElement>('[data-act="older"]')?.focus({ preventScroll: true });
-    if (target) this.railList.querySelector(`[data-id="${CSS.escape(target)}"]`)?.scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    if (target) this.railList.querySelector(`[data-id="${CSS.escape(target)}"]`)?.scrollIntoView({ block: "nearest", behavior: glide() });
   }
 
   /** The pinned group of waiting dispatches, or null when there are none. */
@@ -843,7 +846,7 @@ export class BosunView {
     const a = el("article", "bosun-card outbox bad");
     a.dataset.id = `outbox:${b.id}`;
     const head = el("div", "bosun-rep-head bosun-ob-head");
-    head.append(icon("send", 12), el("span", "bosun-rep-title", `outbox ${b.id} can't be sent`));
+    head.append(icon("send", 12), el("span", "bosun-rep-title", `Dispatch ${b.id} can't be sent`));
     a.append(head, el("p", "bosun-err", busy?.state === "failed" && busy.err ? busy.err : b.why));
     const foot = el("div", "bosun-card-foot bosun-ob-foot");
     const drop = button("bosun-act", busy?.state === "dropping" ? "Dropping" : "Drop");
@@ -927,8 +930,9 @@ export class BosunView {
     }
     await this.readOutbox();
     this.drawRail();
-    // Keys stay in the rail: on the next card's Send, or the filter when none is left.
-    const next = this.railList.querySelector<HTMLElement>('.bosun-outbox [data-act="send"]');
+    // Keys stay in the rail: on the next card's brief, never its Send (a
+    // second Enter would dispatch it unread), or the filter when none is left.
+    const next = this.railList.querySelector<HTMLElement>(".bosun-outbox :is(.bosun-ob-brief, [data-act='drop'])");
     if (!this.railList.contains(document.activeElement)) (next ?? this.find).focus({ preventScroll: true });
   }
 

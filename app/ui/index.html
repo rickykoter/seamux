@@ -5,11 +5,11 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Regatta</title>
     <style>
-      /* Nothing a person reads in the Dock is under 12px (the Dock sweep's
-         hard bar): there, and in the sheets and palette it opens, the shared
+      /* Nothing a person reads in this window is under 12px: the shared
          scale's smallest step (--fs-1, 11px, the floor for the plugin pages)
-         is 12px, in every theme. The board's frame sets its own. */
-      .dockview, .newws, .reclaim, .palette, #voyages, .vy-pick { --fs-1: 12px; }
+         is 12px on every tab, sheet and menu, in every theme. The framed
+         plugin pages set their own. */
+      html:root { --fs-1: 12px; }
       :root {
         color-scheme: light dark;
         /* seamux's palette (everforest.css, from theme/everforest.css), as
@@ -574,7 +574,7 @@
       /* History, More actions, and Family popovers open over the pane under the toolbar. */
       .sheet-chat-sess-list, .sheet-chat-more-menu, .sheet-kin-menu {
         position: absolute; top: calc(100% + 4px); z-index: 30;
-        display: flex; flex-direction: column; gap: 2px; max-height: 280px; overflow-y: auto;
+        display: flex; flex-direction: column; gap: 2px; max-height: min(70vh, 480px); overflow-y: auto;
         padding: 5px; background: var(--menu-bg); border: 1px solid var(--menu-edge); border-radius: var(--menu-radius); box-shadow: var(--menu-shadow);
       }
       .sheet-chat-sess-list { right: 8px; width: min(460px, calc(100% - 16px)); transform-origin: top right; }
@@ -720,11 +720,15 @@
          pressed hundreds of times a day. Off entirely under reduced motion. */
       @media (prefers-reduced-motion: no-preference) {
         :is(#strip .tab, .sheet-btn, .sheet-chat-tab, .sheet-tab, .sheet-kin-chip, .dock-new, .dock-fold, .tuck-btn, .tuck-chip,
-            .pb-btn, .ph-btn, .ps-btn, .newws-card button, .reclaim button, .r-btn, .w-seg button, .menu-item, .sheet-chat-more-item, .tray-tile, .vy-btn, .vy-pill, .vy-v, .vy-pick-v, .vy-new, .vy-rm) {
+            .pb-btn, .ph-btn, .ps-btn, .newws-card button, .reclaim button, .r-btn, .w-seg button, .menu-item, .sheet-chat-more-item, .tray-tile, .vy-btn, .vy-pill, .vy-v, .vy-pick-v, .vy-new, .vy-rm,
+            .chat-send, .chat-stop, .chat-choice, .chat-opt, .chat-other, .chat-q button, .chat-compact-b, .chat-side-hide, .turn-review, .turn-cbtn,
+            .bosun-act, .bosun-tool, .w-act) {
           transition: transform 0.1s cubic-bezier(0.23, 1, 0.32, 1);
         }
         :is(#strip .tab, .sheet-btn, .sheet-chat-tab, .sheet-tab, .sheet-kin-chip, .dock-new, .dock-fold, .tuck-btn, .tuck-chip,
-            .pb-btn, .ph-btn, .ps-btn, .newws-card button, .reclaim button, .r-btn, .w-seg button, .menu-item, .sheet-chat-more-item, .tray-tile, .vy-btn, .vy-pill, .vy-v, .vy-pick-v, .vy-new, .vy-rm):active:not(:disabled) {
+            .pb-btn, .ph-btn, .ps-btn, .newws-card button, .reclaim button, .r-btn, .w-seg button, .menu-item, .sheet-chat-more-item, .tray-tile, .vy-btn, .vy-pill, .vy-v, .vy-pick-v, .vy-new, .vy-rm,
+            .chat-send, .chat-stop, .chat-choice, .chat-opt, .chat-other, .chat-q button, .chat-compact-b, .chat-side-hide, .turn-review, .turn-cbtn,
+            .bosun-act, .bosun-tool, .w-act):active:not(:disabled) {
           transform: scale(0.97);
         }
       }

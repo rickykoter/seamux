@@ -31,11 +31,14 @@ import { company, sceneOf } from "./chat_sea_model";
 import { ChatSearch, searchable, type Searchable } from "./chat_search";
 import { ChatWaypoints, type Ref } from "./chat_waypoints";
 import { promptRenameWorkspace } from "./renamews";
+import { glide } from "./motion";
 
 /** What an extension of the chat view may reach: the chat, its pane, the
  *  composer's box, and ways to redraw an entry or the dock and to say
  *  something. */
 export type ChatHost = {
+  /** What an empty box invites, for the placeholder. */
+  idleSay(): string;
   chat(): Chat;
   surface(): string;
   box: HTMLTextAreaElement;
@@ -476,6 +479,8 @@ function codeBox(code: string, lang = ""): HTMLElement {
   return box;
 }
 
+/** The composer's placeholder while a card waits: a digit in an empty box answers it. */
+const CARD_PH = "1–9 answers the card, or type a message";
 /** The composer's placeholder while a turn runs: Enter queues. */
 const QUEUE_PH = "Queue a message for after this turn";
 
@@ -717,6 +722,17 @@ export class ChatView {
   private sizes = new ResizeObserver(() => {
     if (this.pinned && this.holdTo === null) this.stickToEnd();
   });
+  /** The feed's end keeps room for what floats over it, all but Latest
+   *  (which shows only away from the end). */
+  private floatSizes = new ResizeObserver(() => {
+    let h = 0;
+    for (const e of this.floatEl.children) if (e !== this.latest) h += (e as HTMLElement).offsetHeight && (e as HTMLElement).offsetHeight + 6;
+    // Next frame: padding set here would resize the feed inside this pass.
+    requestAnimationFrame(() => {
+      this.feed.style.setProperty("--chat-float-h", `${h}px`);
+      if (this.pinned && this.holdTo === null) this.stickToEnd();
+    });
+  });
   /** Tracks whether a capped pinned card overflows vertically. */
   private pinSizes = new ResizeObserver(() => this.syncPinOverflow());
   /** a chat pane's turn extras, through the seam. */
@@ -761,6 +777,7 @@ export class ChatView {
       chat: () => this.c,
       surface: () => this.surface,
       box: this.box,
+      idleSay: () => this.idleSay(),
       redraw: (k) => this.redraw(k),
       dock: () => this.drawDock(),
       note: (m) => this.onNote(m),
@@ -1009,6 +1026,7 @@ export class ChatView {
     for (const end of ["pointerup", "pointercancel"]) window.addEventListener(end, () => setTimeout(() => (this.pressed = null)));
     this.sizes.observe(this.feed);
     this.pinSizes.observe(this.pinEl);
+    this.floatSizes.observe(this.floatEl);
     this.drawDock();
   }
 
@@ -1017,6 +1035,11 @@ export class ChatView {
     if (!this.pinned) return;
     this.pinned = false;
     this.drawLatest();
+  }
+
+  /** What an empty box invites: the Bosun's own chat names the Bosun. */
+  idleSay(): string {
+    return this.el.closest(".bosun-host") ? "Message the Bosun" : "Message Claude";
   }
 
   /** Scroll the feed to its end without redundant scrollTop commits. */
@@ -2748,7 +2771,7 @@ export class ChatView {
     const moreLabel = pin.ev.kind === "permission" ? "More choices" : questionsOf(pin.ev).length > 1 ? "More questions" : "More options";
     more.append(icon("M3 4.5 6 7.5 9 4.5"), document.createTextNode(moreLabel));
     more.addEventListener("click", () => {
-      scroller.scrollBy({ top: Math.max(100, Math.round(scroller.clientHeight * 0.7)), behavior: "smooth" });
+      scroller.scrollBy({ top: Math.max(100, Math.round(scroller.clientHeight * 0.7)), behavior: glide() });
     });
     foot.append(more);
     scroller.append(body);
@@ -3718,8 +3741,12 @@ export class ChatView {
     this.sendBtn.setAttribute("aria-label", verb);
     // While a turn runs, the box says what Enter does with its text. The
     // rest of the time the placeholder is chat_turns' (a suggestion).
-    if (c.running && this.box.placeholder !== QUEUE_PH) this.box.placeholder = QUEUE_PH;
-    else if (!c.running && this.box.placeholder === QUEUE_PH) this.box.placeholder = "Message Claude";
+    // While a card waits, an empty box's digits answer it, so the box says so.
+    const own = this.box.placeholder === QUEUE_PH || this.box.placeholder === CARD_PH;
+    const say = oldestWaiting(c) && !this.cmdMode ? CARD_PH : c.running ? QUEUE_PH : "";
+    if (say && this.box.placeholder !== say) this.box.placeholder = say;
+    else if (!say && own) this.box.placeholder = this.idleSay();
+    if (!this.cmdMode) this.box.setAttribute("aria-label", this.idleSay());
     this.drawSend();
     this.drawPills();
     this.drawHint();
@@ -3747,8 +3774,8 @@ export class ChatView {
     this.cmdBtn.setAttribute("aria-label", on ? "Command mode on: leave it" : "Command mode: run a command in the chat's shell");
     this.cmdBtn.title = on ? "Leave command mode (⌫ on an empty line)" : "Command mode: run a command in the chat's shell (type ! first)";
     const where = this.cwd ? this.cwd.replace(/\/+$/, "").split("/").pop() : "";
-    this.box.placeholder = on ? `Run a command${where ? ` in ${where}` : ""}` : "Message Claude";
-    this.box.setAttribute("aria-label", on ? "Command for the chat's shell" : "Message Claude");
+    this.box.placeholder = on ? `Run a command${where ? ` in ${where}` : ""}` : this.idleSay();
+    this.box.setAttribute("aria-label", on ? "Command for the chat's shell" : this.idleSay());
     this.box.spellcheck = !on;
     this.box.autocapitalize = on ? "off" : "sentences";
     this.shell.history.reset();

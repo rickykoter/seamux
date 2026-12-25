@@ -101,6 +101,8 @@
 /* A report run's card: its head, a line per section with its dot, Run again.
    One that needs you carries a touch of amber on its edge. */
 .bosun-card.report.needs { border-color: var(--ask); }
+/* Open in the reading pane, a card that needs you keeps its amber edge. */
+.bosun-card.report.needs.reading { box-shadow: 0 0 0 2px var(--accent); }
 .bosun-rep-head { display: flex; gap: 6px; align-items: center; min-width: 0; padding-right: 48px; color: var(--muted); font-size: var(--fs-1); }
 .bosun-rep-head .bosun-ico { flex: none; color: var(--accent-t); }
 .bosun-rep-title { color: var(--fg); font-weight: 600; font-size: var(--fs-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
@@ -167,15 +169,15 @@
 .bosun-card.outbox:has(.bosun-err) { border-color: var(--bad); }
 .bosun-ob-head { padding: 8px 10px 0; }
 .bosun-ob-brief {
-  margin: 6px 10px 4px; padding: 6px 8px; max-height: calc(12 * 1.4em); overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
+  margin: 6px 10px 4px; padding: 6px 8px; max-height: calc(8 * 1.4em); overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
   font: var(--fs-1) / 1.4 var(--ef-mono); color: var(--fg); background: var(--on); border-radius: var(--r-chip); box-shadow: inset 0 0 0 1px var(--line);
 }
 .bosun-ob-brief:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .bosun-ob-note { margin: 4px 10px 0; font-size: var(--fs-1); color: var(--ef-text-orange); }
 .bosun-card.outbox .bosun-err { margin: 0 10px 4px; }
 .bosun-ob-id { flex: 1; min-width: 0; font-size: var(--fs-1); color: var(--muted); font-variant-numeric: tabular-nums; }
-.bosun-ob-send { display: inline-flex; align-items: center; gap: 4px; color: var(--accent-t); border-color: color-mix(in srgb, var(--accent) 50%, var(--line)); }
-.bosun-ob-send:hover:not([aria-disabled="true"]) { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.bosun-act.bosun-ob-send { display: inline-flex; margin-left: 6px; align-items: center; gap: 4px; color: var(--accent-t); border-color: color-mix(in srgb, var(--accent) 50%, var(--line)); }
+.bosun-act.bosun-ob-send:hover:not([aria-disabled="true"]) { background: color-mix(in srgb, var(--accent) 14%, transparent); }
 /* Touch (density.ts): every Bosun control is 44px to a finger, the marks
    and words their own size. */
 :root[data-density="touch"] :is(.bosun-act, .bosun-back, .bosun-tool, .bosun-drop-btn) { min-height: var(--tap); min-width: var(--tap); box-sizing: border-box; }
@@ -394,7 +396,7 @@ h4.bosun-md-h { font-size: var(--fs-2); color: var(--section); text-transform: u
 .bosun-drop {
   position: absolute; left: 0; right: 0; top: 0; height: 60%; z-index: 40; display: flex; flex-direction: column;
   background: var(--term); border-bottom: 1px solid var(--line2); box-shadow: 0 10px 28px var(--shade);
-  transform: translateY(-100%); transition: transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  transform: translateY(-100%); transition: transform 180ms cubic-bezier(0.23, 1, 0.32, 1);
 }
 .bosun-drop.down { transform: translateY(0); }
 .bosun-drop[hidden], .bosun-dim[hidden] { display: none; }

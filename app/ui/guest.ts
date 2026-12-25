@@ -18,6 +18,7 @@ import { setTransport } from "./chat_transport";
 import { GuestChatTransport } from "./guest_chat_transport";
 import { canPrompt, chatWatchText, isChat, composerKey, hasTurn, tooLongText, turnLostText, hhmm, myChips, refusedText, stateText, turnButton, turnNeededText, turnRefusedText, withPrompts, type Holder, type Prompt } from "./guest_model";
 import { badge, canRejoin, canType, chartsOf, first, HISTORY_FIRST, HISTORY_TAIL, historyRows, hue, initials, isGrid, joinHistory, keyGoesOn, next, outText, paneIn, people, pickChartPane, pickPage, pickTab, tabsOf, tokenOf, type Event, type Person, type Screen, type Page, type PageKind, clock, evidenceAsked, evidenceGroups, markAt, seeks, type EvidenceGroup } from "./guest_model";
+import { glide } from "./motion";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const bar = { title: $("title"), people: $("people"), badge: $("badge"), turn: $<HTMLButtonElement>("turn"), turnNote: $("turn-note") };
@@ -885,7 +886,7 @@ window.addEventListener("message", (e) => {
   enlarged = "";
   gridSig = "";
   drawPages();
-  grid.querySelector<HTMLElement>(`[data-group="${CSS.escape(g)}"]`)?.scrollIntoView({ block: "start", behavior: "smooth" });
+  grid.querySelector<HTMLElement>(`[data-group="${CSS.escape(g)}"]`)?.scrollIntoView({ block: "start", behavior: glide() });
 });
 
 function watchPages(): void {

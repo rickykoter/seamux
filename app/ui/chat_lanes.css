@@ -73,7 +73,7 @@
 }
 .lanes-all:hover { background: var(--ef-bg2); }
 .lanes-all[hidden] { display: none; }
-.lanes-rows { border-top: 1px solid var(--ef-line); padding: 2px 0 4px; }
+.lanes-rows { container-type: inline-size; border-top: 1px solid var(--ef-line); padding: 2px 0 4px; }
 .lanes-rows[hidden] { display: none; }
 .lanes-ph {
   padding: 6px 10px 1px 30px; font-size: var(--fs-1); color: var(--ef-text-dim);
@@ -91,6 +91,11 @@
 .lane-main:hover { background: color-mix(in oklab, var(--ef-bg2) 60%, transparent); }
 .lane-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lane-type { font-size: var(--fs-1); color: var(--ef-text-faint); white-space: nowrap; }
+/* In a narrow pane the agent's kind gives way before its track does. */
+@container (max-width: 420px) {
+  .lane-main { grid-template-columns: 14px minmax(6em, 13em) minmax(0, 1fr) 4em; }
+  .lane-type { display: none; }
+}
 .lane-track { display: flex; justify-content: flex-end; overflow: hidden; min-width: 0; }
 .lane-track-s { display: block; flex: none; overflow: visible; }
 /* Phase bands behind a Workflow agent's track: one soft tint per phase. */

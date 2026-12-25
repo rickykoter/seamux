@@ -26,6 +26,7 @@ import { awayLabel, openElsewhere, openFramed, type Away } from "./panelinks";
 import { chatFlow } from "./chat_rail";
 import { promptRenameWorkspace } from "./renamews";
 import { quietSea, setQuietSea } from "./chat_sea_look";
+import { glide } from "./motion";
 
 /** An intent-server page: a plan, a review, an ask, a sub-agent's transcript or a run. */
 export type Page = {
@@ -294,7 +295,7 @@ class Chat {
     this.tabsPrev.hidden = true;
     this.tabsPrev.append(mark("M6.5 2.5 3.5 5l3 2.5"));
     this.tabsPrev.addEventListener("click", () => {
-      this.tabsEl.scrollBy({ left: -140, behavior: "smooth" });
+      this.tabsEl.scrollBy({ left: -140, behavior: glide() });
       window.setTimeout(() => this.clip(), 180);
     });
     this.tabsNext.type = "button";
@@ -304,7 +305,7 @@ class Chat {
     this.tabsNext.hidden = true;
     this.tabsNext.append(mark("M3.5 2.5 6.5 5l-3 2.5"));
     this.tabsNext.addEventListener("click", () => {
-      this.tabsEl.scrollBy({ left: 140, behavior: "smooth" });
+      this.tabsEl.scrollBy({ left: 140, behavior: glide() });
       window.setTimeout(() => this.clip(), 180);
     });
     this.tabsWrap.append(this.tabsPrev, this.tabsEl, this.tabsNext);

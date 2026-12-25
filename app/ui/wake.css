@@ -30,6 +30,7 @@
    Dock's side column can be under 200px wide): the search box shrinks first. */
 .w-bar { display: flex; flex-wrap: wrap; gap: 8px; padding: 6px 12px; }
 .w-q { flex: 1 1 120px; min-width: 0; font: inherit; padding: 6px 10px; border-radius: var(--r-ctl); border: 1px solid var(--line); background: var(--card); color: var(--fg); }
+.w-q::placeholder { color: var(--muted); opacity: 1; }
 .w-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 12px 8px; }
 .w-chip {
   display: inline-flex; align-items: center; gap: 5px; font: inherit; font-size: var(--fs-2); padding: 2px 9px; border-radius: var(--r-surf);
