@@ -190,7 +190,8 @@ button.w-pr-land { min-height: 24px; border-color: var(--line2); }
 .w-seg-b { font: inherit; font-size: var(--fs-2); min-height: 26px; padding: 4px 10px; border: 0; background: var(--card); color: var(--muted); cursor: pointer; }
 .w-seg-b[aria-pressed="true"] { background: color-mix(in srgb, var(--fg) 10%, var(--card)); color: var(--fg); font-weight: 600; }
 .w-shelf { margin: 12px 0 4px; }
-.w-shelf.asked { animation: w-prs-asked 1.6s ease-out 1; border-radius: var(--r-ctl); }
+.w-shelf.asked { animation: w-asked 1.6s ease-out 1; border-radius: var(--r-ctl); }
+@keyframes w-asked { from { background: color-mix(in srgb, var(--accent) 18%, transparent); } to { background: transparent; } }
 .w-shelf-h { font-size: var(--fs-3); font-weight: 700; color: var(--fg); margin: 0 0 6px; }
 .w-shelf-h::first-letter { text-transform: uppercase; }
 .w-shelf-h .w-n { color: var(--muted); font-weight: 400; letter-spacing: 0; margin-left: 2px; }
