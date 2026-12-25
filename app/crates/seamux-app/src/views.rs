@@ -432,7 +432,7 @@ pub struct ViewsFrame {
     /// Each live workspace that is muted, snoozed or tucked: "mute", "snooze" or "tuck".
     pub levels: std::collections::BTreeMap<String, String>,
     /// Each live workspace's priority, 0 to 1, from the turn-end judgments
-    /// (crew-board's judgments::priority_for): ⌘. and search order by it.
+    /// (crew-board's judgments::priority_in): ⌘. and search order by it.
     /// A workspace with nothing known is left out.
     pub priority: std::collections::BTreeMap<String, f64>,
     /// Each live workspace's branch, for the session search (tuck::branch_of,

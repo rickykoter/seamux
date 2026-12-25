@@ -1245,14 +1245,10 @@ pub fn set_new_session_view(view: &str) -> Result<(), String> {
     std::fs::rename(&tmp, &p).map_err(|e| e.to_string())
 }
 
-/// A new session's line in `dir` as a chat (Claude, not in a sandbox); Err
-/// says why a chat can't run there, and the caller starts a terminal.
-pub fn chat_for_new(dir: &Path, harness: Option<&str>, profile: Option<&str>, prompt: Option<&str>) -> Result<String, String> {
-    chat_launch_with(dir, harness, profile, None, None, prompt)
-}
-
-/// `chat_for_new`, on `model` when given, with Remote Control as `remote`
-/// and the first permission mode; also what the launch left out and why.
+/// A new session's line in `dir` as a chat (Claude, not in a sandbox), on
+/// `model` when given, with Remote Control as `remote` and the first
+/// permission mode; also what the launch left out and why. Err says why a
+/// chat can't run there, and the caller starts a terminal.
 #[allow(clippy::too_many_arguments)]
 pub fn chat_for_new_full(dir: &Path, harness: Option<&str>, profile: Option<&str>, model: Option<&str>, prompt: Option<&str>, remote: Option<&str>, mode: Option<&str>) -> Result<(String, Vec<String>), String> {
     chat_launch_full(dir, harness, profile, model, None, prompt, remote, mode)

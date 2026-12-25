@@ -24,10 +24,6 @@ export type TuckRow = {
   park?: "pending" | "closed";
 };
 
-export function levelOf(levels: Levels | undefined, ws: string): Level | undefined {
-  return levels?.[ws];
-}
-
 const SVG = "http://www.w3.org/2000/svg";
 
 /** Three dots, drawn: the menu's mark. */

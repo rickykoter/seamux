@@ -385,11 +385,6 @@ fn holds(got: &Result<Doc, String>, age: u128) -> bool {
     }
 }
 
-/// One adapter's runs for this context, from the cache while nothing changed.
-pub fn runs_of(a: &Adapter, ctx: &Context) -> Result<Vec<Run>, String> {
-    doc_of(a, ctx).map(|d| d.runs)
-}
-
 /// One adapter's document for this context, from the cache while nothing
 /// changed.
 pub fn doc_of(a: &Adapter, ctx: &Context) -> Result<Doc, String> {

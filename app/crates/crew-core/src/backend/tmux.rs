@@ -1084,31 +1084,6 @@ impl Backend for TmuxBackend {
         Ok(pane_rows(&self.snapshot()?, ws))
     }
 
-    /// Kept per registry folder, and only while the file has not been written
-    /// since: a workspace or pane this app adds or closes shows at once. A
-    /// session that died outside it shows after `max_age`.
-    fn rows_within(&self, max_age: std::time::Duration) -> Result<(Vec<WorkspaceRow>, Vec<PaneRow>), String> {
-        type Kept = HashMap<PathBuf, (std::time::Instant, Option<std::time::SystemTime>, (Vec<WorkspaceRow>, Vec<PaneRow>))>;
-        static KEPT: std::sync::Mutex<Option<Kept>> = std::sync::Mutex::new(None);
-        if max_age.is_zero() {
-            return self.rows();
-        }
-        let written = || std::fs::metadata(self.dir.join("workspaces.json")).and_then(|m| m.modified()).ok();
-        // Held through the read, so two polls that meet share it.
-        let mut kept = KEPT.lock().unwrap_or_else(|p| p.into_inner());
-        let kept = kept.get_or_insert_with(HashMap::new);
-        if let Some((at, was, rows)) = kept.get(&self.dir) {
-            if at.elapsed() < max_age && *was == written() {
-                return Ok(rows.clone());
-            }
-        }
-        // Stamped after: the read itself may write (a dead pane dropped).
-        // A write that lands between is caught by the age.
-        let rows = self.rows()?;
-        kept.insert(self.dir.clone(), (std::time::Instant::now(), written(), rows.clone()));
-        Ok(rows)
-    }
-
     fn open_workspace(&self, cwd: &Path, cmd: &str) -> Result<(String, Option<String>), String> {
         self.open_workspace_titled(cwd, cmd, None)
     }
@@ -1221,26 +1196,6 @@ mod tests {
         assert_eq!(shown_title(&json!({"title": "shop", "custom_title": ""})), "shop");
         assert!(crew_named("PROJ-1 / web"));
         assert!(!crew_named("PROJ-1/web") && !crew_named("proj-1") && !crew_named("PROJ-"));
-    }
-
-    #[test]
-    fn a_kept_read_shows_what_this_app_changed_and_a_fresh_one_shows_the_rest() {
-        if !have_tmux() {
-            return;
-        }
-        let f = Fixture::new("kept");
-        let (b, hour) = (&f.0, std::time::Duration::from_secs(3600));
-        let cwd = f.1.to_string_lossy().into_owned();
-        let (ws, _) = b.open_workspace(&f.1, "sleep 600").unwrap();
-        let panes = |age| b.rows_within(age).unwrap().1.len();
-        assert_eq!(panes(hour), 1);
-        let p = b.start_session(&ws, &cwd, "sleep 600").unwrap();
-        assert_eq!(panes(hour), 2, "a pane added here moves the registry: no kept read hides it");
-        let t = b.target(&p).unwrap().unwrap();
-        tmux(&t.socket, &["kill-session", "-t", &format!("={}", t.session)]).unwrap();
-        assert_eq!(panes(hour), 2, "one that died outside the app waits for the kept read to age");
-        assert_eq!(panes(std::time::Duration::ZERO), 1, "a fresh read never reuses one");
-        assert_eq!(panes(hour), 1);
     }
 
     /// A backend followed under "reg", past its first wakes.

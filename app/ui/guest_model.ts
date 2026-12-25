@@ -169,15 +169,6 @@ export function historyRows(data: string): string[] {
   return data ? data.split("\r\n") : [];
 }
 
-/** What can happen to the history view. */
-export type ScrollEvent = "wheel-up" | "wheel-down-at-bottom" | "key" | "back";
-
-/** Whether the history view is open after `e`: turning the wheel up opens
- *  it; a key, Back to live, or scrolling down past its bottom closes it. */
-export function viewOpen(e: ScrollEvent): boolean {
-  return e === "wheel-up";
-}
-
 /** Whether a key pressed with the view open goes on to the pane, as well as
  *  closing the view: a read-write guest's does, a read-only guest's doesn't. */
 export function keyGoesOn(level: Level): boolean {

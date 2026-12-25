@@ -918,7 +918,7 @@ nothing in this worktree can be edited until it passes.", pct_d(get(progress(pla
         r.insert("frac".into(), frac(plan));
         r.insert("meta".into(), json!(meta_bits.join(" · ")));
         r.insert("urgency".into(), pyjson::float(judgments::urgency_for(w, &ctx.jmap)));
-        // The within-tier order (judgments::priority_for); left off a row with
+        // The within-tier order (judgments::priority_in); left off a row with
         // nothing known, so such a board ranks as it did before.
         let pri = judgments::priority_in(w, &ctx.jmap, ctx.now as f64, &ctx.panes);
         if pri > 0.0 {

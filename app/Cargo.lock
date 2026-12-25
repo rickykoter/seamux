@@ -3345,7 +3345,6 @@ dependencies = [
  "crew-core",
  "crew-hooks",
  "crew-store",
- "serde_json",
 ]
 
 [[package]]

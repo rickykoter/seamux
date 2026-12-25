@@ -28,7 +28,7 @@ fn urgency(r: &Value) -> f64 {
     num(r, "urgency")
 }
 
-/// The board's within-tier order (crew-board's judgments::priority_for),
+/// The board's within-tier order (crew-board's judgments::priority_in),
 /// ahead of urgency; 0 when a row carries none.
 fn priority(r: &Value) -> f64 {
     num(r, "priority")

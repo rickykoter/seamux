@@ -75,16 +75,6 @@ pub fn local_time(fmt: &str) -> String {
     }
 }
 
-/// `datetime.now(timezone.utc).isoformat(timespec="milliseconds")` with Z,
-/// the shape of JavaScript's toISOString().
-pub fn iso_now() -> String {
-    let d = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
-    let secs = d.as_secs() as i64;
-    let (y, m, day) = py::civil_from_days(secs.div_euclid(86400));
-    let s = secs.rem_euclid(86400);
-    format!("{y:04}-{m:02}-{day:02}T{:02}:{:02}:{:02}.{:03}Z", s / 3600, s / 60 % 60, s % 60, d.subsec_millis())
-}
-
 /// A constant-time string compare: a timing oracle on a local port is still one.
 pub fn ct_eq(a: &str, b: &str) -> bool {
     let (a, b) = (a.as_bytes(), b.as_bytes());

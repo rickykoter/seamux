@@ -482,11 +482,6 @@ export function turns<R extends ShelfRow>(inp: Input<R>): Turn<R>[] {
   return out;
 }
 
-/** Timeline's reading order: Needs you, then each card's sections in order. */
-export function timelineOrder<R extends ShelfRow>(needs: Need[], cards: Turn<R>[]): string[] {
-  return [...needs.map((n) => n.key), ...cards.flatMap((c) => c.sections.flatMap((s) => s.rows.map(rowKey)))];
-}
-
 /** The key after (`by` 1) or before (-1) `key` in `order`; the first one
  *  when nothing is selected, and `key` itself at either end. */
 export function stepKey(order: string[], key: string | null, by: 1 | -1): string | null {

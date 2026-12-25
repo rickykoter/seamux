@@ -1138,7 +1138,6 @@ function cmdVerify(ctx) {
   const unexplained = results.flatMap(r => (r.unexplained || []).map(u => ({ branch: r.branch, ...u })));
   const vanished = results.flatMap(r => (r.vanished || []).map(v => ({ branch: r.branch, ...v })));
   const flagged = judgeResidue(JUDGE, unexplained);
-  const flaggedFiles = new Set(flagged.map(f => f.file + "@" + f.commit));
   for (const u of unexplained) {
     const f = flagged.find(x => x.file === u.file && x.commit === u.commit);
     if (f) { u.judged = "semantic"; u.pBenign = f.pBenign ?? null; }

@@ -1265,7 +1265,6 @@ function scanShell(t, { heredocs = false } = {}) {
   let pending = [];          // heredocs whose body starts after this line
   let lineStart = 0;
   const top = () => stack[stack.length - 1];
-  const inCode = () => !stack.length || top() === "$(" || top() === "`";
   const endWord = end => {
     if (w < 0) return;
     if (wordIsCmd) {
