@@ -700,13 +700,11 @@ impl Wall {
         st.since.retain(|s, _| live.contains(s.as_str()));
         // A bell asks for you, as Claude's own question does, from when it rang.
         let rung: HashSet<String> = st.signals.iter().filter(|(_, s)| s.bell).map(|(k, _)| k.clone()).collect();
-        for t in st.terms.iter_mut().filter(|t| t.state != "ended" && rung.contains(&t.surface.to_uppercase())) {
-            t.state = "needs_input".into();
-        }
+        let shown = |t: &Terminal| if t.state != "ended" && rung.contains(&t.surface.to_uppercase()) { "needs_input".to_string() } else { t.state.clone() };
         for t in &st.terms {
-            let keep = st.since.get(&t.surface).is_some_and(|(s, _)| *s == t.state);
+            let keep = st.since.get(&t.surface).is_some_and(|(s, _)| *s == shown(t));
             if !keep {
-                st.since.insert(t.surface.clone(), (t.state.clone(), now));
+                st.since.insert(t.surface.clone(), (shown(t), now));
             }
         }
         // Only native panes report what they run; the rest are left out.
@@ -733,7 +731,7 @@ impl Wall {
                     label: t.label.clone(),
                     cwd: t.cwd.clone(),
                     agent: t.agent.clone(),
-                    state: t.state.clone(),
+                    state: shown(t),
                     lines,
                     error,
                     color: st.colors.get(&t.workspace).cloned(),

@@ -84,8 +84,9 @@ pub fn running_under(root: u32, procs: &str) -> Option<(u32, String)> {
         argv.insert(pid, words);
     }
     let name = |pid: u32| argv.get(&pid).and_then(|a| a.first()).map(|w| base(w)).unwrap_or("");
-    // A shell running a script (or -c) is a command; a bare one is a prompt.
-    let script = |pid: u32| argv.get(&pid).and_then(|a| a.iter().skip(1).find(|w| !w.starts_with('-')));
+    // A shell given a script is a command. One with options first is taken for
+    // a prompt (`bash --rcfile FILE` is), so what runs in it is named instead.
+    let script = |pid: u32| argv.get(&pid).and_then(|a| a.get(1)).filter(|w| !w.starts_with('-'));
     let at_prompt = |pid: u32| SHELLS.contains(&name(pid)) && (pid == root || script(pid).is_none());
     let mut best: Option<u32> = None;
     let mut stack = vec![root];
@@ -521,7 +522,10 @@ mod tests {
         // A script is one command, whatever it runs; a shell opened inside is not.
         let script = "10 1 -zsh\n11 10 bash ./tools/build.sh\n12 11 sleep 600\n";
         assert_eq!(running_under(10, script), Some((11, "build.sh".into())));
-        assert_eq!(running_under(10, "10 1 -zsh\n11 10 bash -l\n12 11 make all\n"), Some((12, "make all".into())));
+        for shell in ["bash -l", "bash --rcfile /tmp/nix/rc"] {
+            assert_eq!(running_under(10, &format!("10 1 -zsh\n11 10 {shell}\n12 11 make all\n")), Some((12, "make all".into())));
+            assert_eq!(running_under(10, &format!("10 1 -zsh\n11 10 {shell}\n")), None, "at its prompt");
+        }
         // A plain shell's foreground job; a path argument is left off.
         assert_eq!(running_under(20, "20 1 -zsh\n21 20 /usr/bin/vim /tmp/x.rs\n"), Some((21, "vim".into())));
     }

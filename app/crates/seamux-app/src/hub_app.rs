@@ -119,6 +119,11 @@ pub fn wall_only(key: &str) -> bool {
 /// a bell in the pane the person is in is heard (pty_seen) before it shows.
 const SETTLE: Duration = Duration::from_secs(1);
 
+/// The moment to look: the one already set, unless it has passed.
+fn settle(look: &mut Option<SystemTime>, now: SystemTime) -> SystemTime {
+    *look.insert(look.filter(|t| *t > now).unwrap_or(now + SETTLE))
+}
+
 /// What to watch, and under which key.
 fn folders(w: &Watch) {
     let any = |_: &str| true;
@@ -207,6 +212,8 @@ pub fn start(app: AppHandle) {
         });
         let crew = crew_core::status::pane_dir();
         let mut first = true;
+        // When the wall next looks for a bell or a command's end.
+        let mut look: Option<SystemTime> = None;
         while let Ok(wake) = rx.recv() {
             if crate::shell::window_shows() {
                 for e in page_events(&wake.keys, wake.full.is_some()) {
@@ -222,8 +229,13 @@ pub fn start(app: AppHandle) {
             if wake.full.is_some() || ["plans", "charts", "reviews", "prs"].iter().any(|k| wake.keys.contains(*k)) {
                 crate::voyage_sync::poke();
             }
+            if wake.keys.contains("signals") {
+                look = None;
+            }
             if wake.keys.contains("jobs") || wake.keys.contains("bells") {
-                w.at("signals", Some(SystemTime::now() + SETTLE));
+                // The first moment stands: a pane that keeps ringing must not
+                // put the look off for good.
+                w.at("signals", Some(settle(&mut look, SystemTime::now())));
             }
             // A tool use, a PR list or a chart alone changes nothing the hub
             // shows: told to the page above, and the deadline already set
@@ -311,6 +323,15 @@ mod tests {
     fn a_bell_or_an_ended_command_is_the_walls_alone() {
         assert!(wall_only("signals") && wall_only("jobs") && wall_only("bells"));
         assert!(!wall_only("crew") && !wall_only("reg") && !wall_only("acts") && !page_only("signals"));
+    }
+
+    #[test]
+    fn a_pane_that_keeps_ringing_does_not_put_the_look_off() {
+        let (t0, mut look) = (UNIX_EPOCH + Duration::from_secs(100), None);
+        let first = settle(&mut look, t0);
+        assert_eq!(first, t0 + SETTLE);
+        assert_eq!(settle(&mut look, t0 + SETTLE / 2), first, "a second bell changes nothing");
+        assert_eq!(settle(&mut look, first), first + SETTLE, "one after the look sets the next");
     }
 
     #[test]
