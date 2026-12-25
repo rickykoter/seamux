@@ -24,10 +24,10 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text?: s
   return e;
 }
 
-/** A control that never takes focus from the terminal. */
 /** What a popover button is, across redraws. */
 const keyOf = (b: HTMLElement): string => b.dataset.k ?? `${b.classList[0]} ${b.getAttribute("aria-label") ?? b.title}`;
 
+/** A control that never takes focus from the terminal. */
 function button(cls: string, text: string, title: string, on: () => void): HTMLButtonElement {
   const b = el("button", cls, text);
   b.type = "button";
