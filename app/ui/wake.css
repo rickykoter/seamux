@@ -61,13 +61,12 @@
   .w-row:not(:hover):not(.sel):not(:focus-within) .w-act.pub,
   .w-row:not(:hover):not(.sel):not(:focus-within) .w-sha:not(.hit) { visibility: hidden; }
 }
-/* Visible overflow, so a row's ⋯ menu is not cut off; the last row rounds itself. */
 .w-prompt { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
 .w-prompt.none { color: var(--muted); font-style: italic; }
 .w-sess { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--fs-1) ui-monospace, Menlo, monospace; color: var(--muted); background: none; border: 1px dashed var(--line); border-radius: var(--r-chip); padding: 1px 6px; cursor: pointer; }
 .w-rows { list-style: none; margin: 0; padding: 4px 0; }
 /* A row: kind, title, its badges (and keep) right after the title, the
-   spare space, then a dropped caption's time and the ⋯ at the end. The title
+   spare space, then the ⋯ at the end. The title
    column is as wide as its text and gives way (ellipsis) when the row is full,
    so every title starts at one x. A click opens it. */
 .w-row { display: grid; grid-template-columns: 48px minmax(0, max-content) minmax(0, auto) minmax(0, 1fr) auto; gap: 2px 10px; align-items: center; padding: 5px 12px; cursor: pointer; }
