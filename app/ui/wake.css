@@ -15,7 +15,7 @@
 .w-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; color: var(--muted); font-size: var(--fs-2); margin-top: 2px; }
 .w-sub .risk { color: var(--bad-t); }
 .w-sub .kept { color: var(--good-t); }
-.w-ws { font: inherit; padding: 4px 8px; border-radius: var(--r-ctl); border: 1px solid var(--line); background: var(--card); color: var(--fg); max-width: 260px; min-width: 0; }
+.w-ws { font: inherit; padding: 4px 8px; border-radius: var(--r-ctl); border: 1px solid var(--line2); background: var(--card); color: var(--fg); max-width: 260px; min-width: 0; }
 /* The picked worktree's colour before its name, as at the head of the pane
    row (index.html .sheet-ws-dot): a small flag, a faint grey one without. */
 /* Another worktree's Wake under this workspace's band: said in words. */
@@ -47,7 +47,7 @@
    A static dim, not a fade: nothing moves on a workspace switch. */
 .w-list.switching { opacity: 0.35; pointer-events: none; }
 .wake :is(.w-act, .w-st) { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.w-day h2 { font-size: var(--fs-2); font-weight: 700; color: var(--section); margin: 14px 0 6px; }
+.w-day h2 { font-size: var(--fs-3); font-weight: 700; color: var(--fg); margin: 14px 0 6px; }
 .w-day h2::first-letter { text-transform: uppercase; }
 /* The day heading folds its day: a folded day is its heading and a count. */
 .w-dayh { all: unset; cursor: pointer; }
@@ -234,9 +234,10 @@
 
 /* A merged PR's landing (release.ts chipFor): a click follows it in Lookout. */
 .w-pr-land { margin-left: 6px; font-size: var(--fs-1); padding: 0 7px; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--muted); cursor: pointer; white-space: nowrap; }
+button.w-pr-land { min-height: 24px; border-color: var(--line2); }
 .w-pr-land.done { color: var(--good-t); }
 .w-pr-land.now { color: var(--accent-t); }
-.w-pr-land.needs { color: var(--role-attend-t); border-color: var(--role-attend); }
+.w-pr-land.needs, button.w-pr-land.needs { color: var(--role-attend-t); border-color: var(--role-attend); }
 .w-pr-land.failed { color: var(--bad-t); }
 .w-pr-land:hover { border-color: var(--accent); }
 
@@ -246,7 +247,7 @@
 /* ---------------------------------------------------------------- shelves
    The Shelves layout (the chart wake-landing v9). Colour stays state only:
    yellow waits on the person, red is at risk or failing, green is done. */
-.w-seg { display: inline-flex; border: 1px solid var(--line); border-radius: var(--r-ctl); overflow: hidden; flex: none; }
+.w-seg { display: inline-flex; border: 1px solid var(--line2); border-radius: var(--r-ctl); overflow: hidden; flex: none; }
 .w-seg-b { font: inherit; font-size: var(--fs-2); min-height: 26px; padding: 4px 10px; border: 0; background: var(--card); color: var(--muted); cursor: pointer; }
 .w-seg-b[aria-pressed="true"] { background: color-mix(in srgb, var(--fg) 10%, var(--card)); color: var(--fg); font-weight: 600; }
 .w-shelf { margin: 12px 0 4px; }
@@ -329,7 +330,7 @@
 .w-lane-note .w-pr-land { margin-left: 0; }
 .w-lane-s { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* The card's way into the Lookout tab: outlined, at the note line's end. */
-.w-pr-look { margin-left: auto; flex: none; display: inline-flex; align-items: center; gap: 4px; min-height: 24px; padding: 0 8px; border-radius: var(--r-chip); border: 1px solid var(--line); background: transparent; color: var(--muted); font: inherit; font-size: var(--fs-1); cursor: pointer; white-space: nowrap; }
+.w-pr-look { margin-left: auto; flex: none; display: inline-flex; align-items: center; gap: 4px; min-height: 24px; padding: 0 8px; border-radius: var(--r-chip); border: 1px solid var(--line2); background: transparent; color: var(--muted); font: inherit; font-size: var(--fs-1); cursor: pointer; white-space: nowrap; }
 .w-pr-look:hover { color: var(--fg); border-color: var(--accent); }
 .w-pr-look:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .w-pr-look-i { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.2; }
@@ -492,8 +493,8 @@
 
 /* Touch (density.ts): every control in the Wake is 44px to a finger, by its
    padding; the words keep their size. */
-:root[data-density="touch"] .wake :is(.w-ws, .w-q, .w-act, .w-chip, .w-seg-b, .w-calm-red, .w-pr-look) {
+:root[data-density="touch"] .wake :is(.w-ws, .w-q, .w-act, .w-chip, .w-seg-b, .w-calm-red, .w-pr-look, button.w-pr-land) {
   min-height: var(--tap); box-sizing: border-box;
 }
-:root[data-density="touch"] .wake :is(.w-act, .w-chip, .w-calm-red, .w-pr-look) { min-width: var(--tap); }
-:root[data-density="touch"] .wake :is(.w-chip, .w-calm-red, .w-pr-look) { display: inline-flex; align-items: center; justify-content: center; }
+:root[data-density="touch"] .wake :is(.w-act, .w-chip, .w-calm-red, .w-pr-look, button.w-pr-land) { min-width: var(--tap); }
+:root[data-density="touch"] .wake :is(.w-chip, .w-calm-red, .w-pr-look, button.w-pr-land) { display: inline-flex; align-items: center; justify-content: center; }

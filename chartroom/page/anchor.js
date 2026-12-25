@@ -96,7 +96,8 @@
     clearTimeout(fade);
     layer = document.createElement("div");
     layer.setAttribute("data-chartroom", "outline");
-    layer.style.cssText = "position:absolute;left:0;top:0;width:0;height:0;pointer-events:none;z-index:2147483647;transition:opacity .5s ease;opacity:1";
+    layer.style.cssText = "position:absolute;left:0;top:0;width:0;height:0;pointer-events:none;z-index:2147483647;opacity:1" +
+      (matchMedia("(prefers-reduced-motion: reduce)").matches ? "" : ";transition:opacity .5s ease");
     var sx = window.scrollX, sy = window.scrollY;
     els.forEach(function (el) {
       var r = el.getBoundingClientRect();

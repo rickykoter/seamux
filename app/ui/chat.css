@@ -99,7 +99,7 @@
 .chat-act-body > .chat-card.settled { border-color: transparent; background: transparent; padding: 3px 6px; }
 .chat-act-body > .chat-think-none { padding: 2px 6px; color: var(--ef-text-dim); }
 /* Touch (density.ts): a turn's activity line is 44px to a finger. */
-:root[data-density="touch"] .chat-act > summary { min-height: var(--tap); }
+:root[data-density="touch"] .chat-act > summary { min-height: var(--tap); box-sizing: border-box; }
 
 /* Messages. */
 .chat-msg-u { align-self: flex-end; max-width: 78%; min-width: 0; display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
@@ -546,7 +546,7 @@ code.chat-card-sumarg { font-family: var(--ef-mono); font-size: 0.92em; }
     0 0 0 3px var(--ws-focus-glow, color-mix(in oklab, var(--role-focus) 14%, transparent));
 }
 .chat-input { flex: 1; box-sizing: border-box; align-self: center; resize: none; border: 0; outline: none; background: transparent; color: var(--ef-text); font: inherit; line-height: 20px; min-height: 20px; max-height: 200px; padding: 4px 0; }
-.chat-input::placeholder { color: var(--ef-text-faint); opacity: 1; }
+:is(.chat-input, .chat-outline-q, .chat-find-q, .chat-deny-in, .chat-other-in, .turn-cin)::placeholder { color: var(--ef-text-faint); opacity: 1; }
 .chat-input:disabled { opacity: 0.6; }
 .chat-send { width: 28px; height: 28px; flex: none; border-radius: var(--r-ctl); border: 0; background: var(--role-primary); color: var(--role-on-primary); display: grid; place-items: center; cursor: pointer; }
 .chat-send:disabled, .chat-send.empty { opacity: 0.45; cursor: default; }
@@ -582,6 +582,8 @@ code.chat-card-sumarg { font-family: var(--ef-mono); font-size: 0.92em; }
 /* Even columns, so many options scan down; one with a long description takes the row. */
 .chat-card-opts { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr)); gap: 6px; }
 .flow-quiz .chat-card-opts { grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); }
+/* Three or fewer fill the row, with no hole after the last. */
+.chat-card-opts:not(:has(> :nth-child(4))) { grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); }
 .chat-opt.wide { grid-column: 1 / -1; }
 .chat-choice, .chat-opt, .chat-other { font: inherit; font-size: var(--fs-2); display: inline-flex; align-items: baseline; gap: 6px; padding: 4px 10px; border-radius: var(--r-chip); border: 1px solid var(--ef-line2); background: var(--ef-bg1); color: var(--ef-text); cursor: pointer; text-align: left; }
 .chat-choice { flex-wrap: wrap; row-gap: 1px; }
@@ -596,17 +598,20 @@ code.chat-card-sumarg { font-family: var(--ef-mono); font-size: 0.92em; }
 /* The key has a column of its own, as wide as it needs (10, or a larger
    text size), so it never runs into the words beside it. */
 .chat-opt { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: baseline; align-content: start; gap: 1px 8px; min-width: 120px; max-width: 100%; }
-.chat-opt > :not(kbd) { grid-column: 2; min-width: 0; overflow-wrap: anywhere; }
+.chat-opt > :not(kbd, .flow-q-l) { grid-column: 2; min-width: 0; overflow-wrap: anywhere; }
 /* Only 1 to 9 pick: a later option keeps the column, not a key it lacks. */
 .chat-opt > kbd.none { visibility: hidden; }
 /* Pick any: a box that ticks, so what is picked shows without its colour. */
 .chat-opt.multi { grid-template-columns: auto minmax(0, 1fr) 14px; }
+.chat-opt.multi > .chat-choice-d { grid-column: 2 / -1; }
+.flow-q-l { color: var(--ef-text-dim); font-weight: 600; }
 .chat-opt > .chat-opt-box { grid-column: 3; grid-row: 1; align-self: center; width: 14px; height: 14px; box-sizing: border-box; border: 1px solid var(--ef-text-faint); border-radius: 3px; display: grid; place-items: center; }
 .chat-opt-box .chat-ico { width: 10px; height: 10px; visibility: hidden; }
 .chat-opt.on > .chat-opt-box { border-color: var(--role-attend); background: var(--role-attend); color: var(--role-on-primary); }
 .chat-opt.on > .chat-opt-box .chat-ico { visibility: visible; stroke-width: 2; }
 .chat-opt.on { border-color: var(--role-attend); background: var(--ef-bg2); }
-.chat-other { background: none; border-style: dashed; color: var(--ef-text-dim); width: fit-content; }
+.chat-other { background: none; border-style: dashed; color: var(--ef-text-dim); width: fit-content; max-width: 100%; overflow-wrap: anywhere; }
+.chat-other.on { border-style: solid; border-color: var(--role-attend); background: var(--ef-bg2); color: var(--ef-text); }
 .chat-card.nudge { animation: chat-nudge 600ms ease-out; }
 @keyframes chat-nudge { from { box-shadow: 0 0 0 3px var(--role-attend); } to { box-shadow: 0 0 0 0 transparent; } }
 .chat-card kbd { font: var(--fs-1) var(--ef-mono); color: var(--ef-text-dim); border: 1px solid var(--ef-line2); border-radius: 3px; padding: 0 4px; line-height: 1.3; }
@@ -821,17 +826,21 @@ code.chat-cmd:focus-visible { outline: 2px solid var(--role-focus); outline-offs
 }
 @media (prefers-reduced-motion: no-preference) {
   .chat-pe-menu[popover] {
+    transform-origin: bottom right;
     opacity: 0;
     translate: 0 4px;
-    transition: opacity, translate, display, overlay;
+    scale: 0.98;
+    transition: opacity, translate, scale, display, overlay;
+    transition-timing-function: cubic-bezier(0.23, 1, 0.32, 1);
     transition-duration: 110ms;
     transition-behavior: allow-discrete;
   }
   .chat-pe-menu[popover]:popover-open {
     opacity: 1;
     translate: 0 0;
+    scale: 1;
     transition-duration: 140ms;
-    @starting-style { opacity: 0; translate: 0 4px; }
+    @starting-style { opacity: 0; translate: 0 4px; scale: 0.98; }
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -915,21 +924,25 @@ code.chat-cmd:focus-visible { outline: 2px solid var(--role-focus); outline-offs
 @media (prefers-reduced-motion: no-preference) {
   .chat-sel-btn { transition: background-color 110ms ease-out, border-color 110ms ease-out, color 110ms ease-out; }
   .chat-sel-menu[popover] {
+    transform-origin: bottom center;
     opacity: 0;
     translate: 0 4px;
-    transition: opacity, translate, display, overlay;
+    scale: 0.98;
+    transition: opacity, translate, scale, display, overlay;
+    transition-timing-function: cubic-bezier(0.23, 1, 0.32, 1);
     transition-duration: 90ms;
     transition-behavior: allow-discrete;
   }
-  .chat-sel-menu[popover][data-placement="below"] { translate: 0 -4px; }
+  .chat-sel-menu[popover][data-placement="below"] { translate: 0 -4px; transform-origin: top center; }
   .chat-sel-menu[popover]:popover-open {
     opacity: 1;
     translate: 0 0;
+    scale: 1;
     transition-duration: 120ms;
-    @starting-style { opacity: 0; translate: 0 4px; }
+    @starting-style { opacity: 0; translate: 0 4px; scale: 0.98; }
   }
   .chat-sel-menu[popover][data-placement="below"]:popover-open {
-    @starting-style { opacity: 0; translate: 0 -4px; }
+    @starting-style { opacity: 0; translate: 0 -4px; scale: 0.98; }
   }
 }
 @media (forced-colors: active) {

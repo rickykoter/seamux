@@ -568,8 +568,11 @@ export class BosunView {
     const tab = document.querySelector<HTMLElement>('.tab[data-tab="bosun"]');
     if (tab) {
       const n = this.fresh.size;
-      const said =
+      const toSend = this.outbox.length;
+      const now =
         state === "working" ? "Bosun: working" : state === "needs_input" ? "Bosun: needs you" : fresh ? `Bosun: ${n} new answer${n === 1 ? "" : "s"}` : "";
+      const sends = toSend ? `${toSend} dispatch${toSend === 1 ? "" : "es"} to send` : "";
+      const said = now && sends ? `${now}, ${sends}` : now || (sends && `Bosun: ${sends}`);
       if (said) tab.setAttribute("aria-label", said);
       else tab.removeAttribute("aria-label");
       tab.title = `${said || "Bosun (⌘5)"} · ⌘B drops it over any tab`;
@@ -577,8 +580,9 @@ export class BosunView {
     // The drop-down's Answers button counts them too.
     const waits = this.outbox.length;
     const broken = this.obBad.length;
-    this.dropNew.textContent = [waits ? `${waits} to send` : "", broken ? `${broken} broken` : "", this.fresh.size ? `${this.fresh.size} new` : ""].filter(Boolean).join(" · ");
-    this.dropNew.hidden = !this.dropNew.textContent;
+    const counts: [string, number, string][] = [["", waits, "to send"], ["bad", broken, "broken"], ["new", this.fresh.size, "new"]];
+    this.dropNew.replaceChildren(...counts.filter(([, n]) => n).map(([cls, n, word]) => el("span", `bosun-drop-n ${cls}`.trim(), `${n} ${word}`)));
+    this.dropNew.hidden = !this.dropNew.childElementCount;
   }
 
   private async read(): Promise<void> {
@@ -884,7 +888,9 @@ export class BosunView {
       if (busy?.state !== "dropping") void this.outboxAct({ id: b.id, sha: b.sha, branch: `outbox ${b.id}` }, "drop");
     });
     row.append(head, drop);
-    a.append(row, this.obErr(busy?.state === "failed" && busy.err ? busy.err : `Can't be sent. ${b.why}`, busy?.state === "failed"));
+    const err = this.obErr(busy?.state === "failed" && busy.err ? busy.err : "The Bosun wrote this dispatch wrong. Drop it and ask again.", busy?.state === "failed");
+    err.title = b.why;
+    a.append(row, err);
     return a;
   }
 

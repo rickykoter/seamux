@@ -485,7 +485,7 @@ function cardSay(card: Ev): string {
   const qs = card.kind === "permission" ? [] : questionsOf(card);
   const n = Math.min(9, qs.length ? qs.reduce((s, q) => s + q.options.length, 0) : permissionChoices(card).length);
   const keys = n > 1 ? `1–${n}` : "1";
-  return qs.some((q) => q.multi) ? `${keys} picks, ↵ submits, or type a message` : `${keys} answers, or type a message`;
+  return qs.some((q) => q.multi) ? `Press ${keys} to pick, ↵ to submit` : `Press ${keys}, or type`;
 }
 /** The composer's placeholder while a turn runs: Enter queues. */
 const QUEUE_PH = "Queue a message for after this turn";
@@ -2370,7 +2370,8 @@ export class ChatView {
     const d = this.fold(t.key, "chat-deny", sum, () => []);
     if (this.raw.has(t.key)) d.open = true;
     const body = el("div", "chat-deny-body");
-    if (arg) body.append(el("code", "chat-card-arg", arg));
+    // Not twice: many refusals quote the command they refused.
+    if (arg && !h.message.includes(arg)) body.append(el("code", "chat-card-arg", arg));
     const msg = el("p", "chat-deny-msg", h.message);
     const raw = this.patchRawLink(null, t.key, () => t.hook!.raw);
     body.append(msg, raw.box);
@@ -3053,9 +3054,10 @@ export class ChatView {
           f.addEventListener("submit", (ev) => {
             ev.preventDefault();
             const said = answerWithFiles(words.value, this.answerFiles.get(key) ?? []);
-            if (!said) return;
+            // Emptied, a typed answer to pick-any comes off the picks.
+            if (!said && !qb.q.multi) return;
             this.other = "";
-            this.pick(id, qb.q.question, said, false, true);
+            this.pick(id, qb.q.question, said, qb.q.multi, true);
           });
           qb.otherForm = f;
           qb.box.append(f);
@@ -3070,7 +3072,6 @@ export class ChatView {
           const o = el("button", "chat-other", "Other…");
           o.type = "button";
           o.dataset.k = `other:${qb.q.question}`;
-          o.title = "Answer in your own words";
           o.addEventListener("click", () => {
             this.other = key;
             this.redraw(`card:${id}`);
@@ -3078,6 +3079,11 @@ export class ChatView {
           qb.otherBtn = o;
           qb.box.append(o);
         }
+        // An answer already typed shows on the button; a press edits it.
+        const typed = mine.find((m) => !qb.opts.some((o) => o.label === m));
+        patchText(qb.otherBtn, typed ? `Other: ${typed}` : "Other…");
+        qb.otherBtn.classList.toggle("on", !!typed);
+        qb.otherBtn.title = typed ? "Change your answer" : "Answer in your own words";
       }
     }
     if (slots.submitBtn) {
@@ -3130,7 +3136,12 @@ export class ChatView {
     if (!card) return;
     const picks = { ...(this.picks.get(id) ?? {}) };
     const had = picks[question] ?? [];
-    picks[question] = multi && !own ? (had.includes(label) ? had.filter((x) => x !== label) : [...had, label]) : [label];
+    if (!multi) picks[question] = [label];
+    else if (own) {
+      // A typed answer joins the ticks, in place of the one typed before it.
+      const listed = questionsOf(card).find((q) => q.question === question)?.options.map((o) => o.label) ?? [];
+      picks[question] = [...had.filter((x) => listed.includes(x)), ...(label ? [label] : [])];
+    } else picks[question] = had.includes(label) ? had.filter((x) => x !== label) : [...had, label];
     this.picks.set(id, picks);
     const done = questionResponse(card, picks);
     const anyMulti = questionsOf(card).some((q) => q.multi);
@@ -3788,13 +3799,18 @@ export class ChatView {
     if (waits && say) this.cardPh = say;
     if (say && this.box.placeholder !== say) this.box.placeholder = say;
     else if (!say && own) this.box.placeholder = this.idleSay();
-    if (!this.cmdMode) this.box.setAttribute("aria-label", this.idleSay());
+    if (!this.cmdMode) this.box.setAttribute("aria-label", waits ? `${this.idleSay()}. ${say}` : this.idleSay());
     this.drawSend();
     this.drawPills();
     this.drawHint();
     // Nothing left over the feed: no room to keep, in this same frame (a
     // frame late, a message just sent landed high and dropped).
-    if ([...this.floatEl.children].every((e) => e === this.latest || (e as HTMLElement).hidden)) this.feed.style.setProperty("--chat-float-h", "0px");
+    if ([...this.floatEl.children].every((e) => e === this.latest || (e as HTMLElement).hidden)) {
+      this.feed.style.setProperty("--chat-float-h", "0px");
+      // The shorter feed moves its scroll up; that is not the person leaving
+      // its end, so follow on.
+      if (this.pinned && this.holdTo === null) this.stickToEnd();
+    }
   }
 
   /** Send quiets while there is nothing to send (no text, no image); it

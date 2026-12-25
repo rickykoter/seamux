@@ -29,7 +29,7 @@
 .flow-title { margin: 0; font-size: var(--fs-4); }
 .flow-sub { margin: 2px 0 0; color: var(--ef-text-faint); font-size: var(--fs-2); }
 .flow-sec { padding: 10px 0; border-top: 1px solid var(--ef-line); }
-.flow-h { margin: 0 0 6px; font-size: var(--fs-2); font-weight: 700; color: var(--ef-text-dim); }
+.flow-h { margin: 0 0 6px; font-size: var(--fs-3); font-weight: 700; color: var(--ef-text); }
 .flow-line, .flow-none { margin: 0; }
 .flow-none { color: var(--ef-text-faint); }
 .flow-fork { padding: 6px 0; }

@@ -309,7 +309,8 @@ class QuizCard implements Card {
     for (const o of q.options) {
       const b = button("", `quiz-${q.id}-${o.letter}`, "chat-opt");
       b.setAttribute("aria-pressed", "false");
-      b.append(el("kbd", "", o.letter), el("span", "", o.text));
+      // A letter, not a key: no key press picks it.
+      b.append(el("span", "flow-q-l", o.letter), el("span", "", o.text));
       b.addEventListener("click", () => {
         this.picked.set(q.id, o.letter);
         for (const x of opts.querySelectorAll<HTMLButtonElement>("button")) {

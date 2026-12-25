@@ -11,7 +11,7 @@
 .r-side[hidden] { display: none; }
 .r-list-btn { margin-left: -8px; padding-left: 8px; padding-right: 8px; }
 .r-form { padding: 16px 14px 12px; display: flex; flex-direction: column; gap: 8px; border-bottom: 1px solid var(--line); }
-.r-title { font-size: var(--fs-2); font-weight: 700; color: var(--section); }
+.r-title { font-size: var(--fs-2); font-weight: 700; color: var(--fg); }
 .r-field { position: relative; }
 .r-input { width: 100%; box-sizing: border-box; font: inherit; font-size: var(--fs-3); padding: 7px 10px; border-radius: var(--r-ctl); border: 1px solid var(--line); background: var(--card); color: var(--fg); }
 /* Two to a row, Review in the last cell: four in one row of 270px cut every
@@ -19,7 +19,7 @@
    with the state. */
 .r-opts { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
 .r-opts .r-select { min-width: 0; }
-.r-select { font: inherit; font-size: var(--fs-2); padding: 5px 4px; border-radius: var(--r-ctl); border: 1px solid var(--line); background: var(--card); color: var(--fg); }
+.r-select { font: inherit; font-size: var(--fs-2); padding: 5px 4px; border-radius: var(--r-ctl); border: 1px solid var(--line2); background: var(--card); color: var(--fg); }
 .r-btn { font: inherit; font-size: var(--fs-3); padding: 5px 11px; border-radius: var(--r-ctl); cursor: pointer; border: 1px solid var(--line2); background: var(--card); color: var(--fg); white-space: nowrap; }
 .r-btn:hover:not(:disabled) { border-color: var(--accent); }
 .r-btn:disabled { opacity: 0.45; cursor: default; }

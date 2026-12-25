@@ -2165,7 +2165,8 @@ const DP_RISK_CSS = `.dp-risk-ctl{display:flex;flex-wrap:wrap;gap:6px 12px;align
    with no hover always shows it. */
 .dp-risk .dp-risk-change{opacity:0;pointer-events:none;transition:opacity .12s}
 .dp-risk:hover .dp-risk-change,.dp-risk:focus-within .dp-risk-change,.dp-risk[data-disposition=""] .dp-risk-change{opacity:1;pointer-events:auto}
-@media (hover:none){.dp-risk .dp-risk-change{opacity:1;pointer-events:auto}}`;
+@media (hover:none){.dp-risk .dp-risk-change{opacity:1;pointer-events:auto}}
+@media (prefers-reduced-motion:reduce){.dp-risk .dp-risk-change{transition:none}}`;
 
 // The End state map: the model render stored (st.map) as JSON in the page,
 // then the renderer (lib/plan-map.js, a copy of shared/plan-map.js) in a
@@ -2987,6 +2988,7 @@ function familyStripHtml(slug) {
 .dp-fam-more>summary::after{content:"";display:inline-block;width:5px;height:5px;margin:0 0 2px 8px;
   border-right:1.5px solid var(--faint);border-bottom:1.5px solid var(--faint);transform:rotate(-45deg);transition:transform .12s}
 .dp-fam-more[open]>summary::after{transform:rotate(45deg)}
+@media (prefers-reduced-motion:reduce){.dp-fam-more>summary::after{transition:none}}
 .dp-fam-more>summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 </style>
 <ul>${items}</ul>${owns}${waits}

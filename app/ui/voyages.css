@@ -16,7 +16,7 @@
 }
 
 .vy-rail { border-right: 1px solid var(--line); padding: 12px 8px; overflow: auto; min-height: 0; }
-.vy-rail-h { font-size: var(--fs-2); font-weight: 700; color: var(--section); padding: 0 8px 8px; }
+.vy-rail-h { font-size: var(--fs-2); font-weight: 700; color: var(--fg); padding: 0 8px 8px; }
 .vy-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .vy-v {
   width: 100%; min-height: var(--tap); display: flex; align-items: center; gap: 8px; padding: var(--row-pad) 8px;
@@ -215,8 +215,9 @@
 .vy-pick-new { flex-wrap: wrap; }
 .vy-pick-new .vy-input { flex-basis: 100%; }
 .vy-pick-new .vy-btn { margin-left: auto; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* At Touch the title button already carries the 44px; the row adds no padding on top. */
-:root[data-density="touch"] .vy-rows > .vy-item { padding-block: 2px; }
+/* At Touch the title button already carries the 44px, with air over its words:
+   the row adds its own only below. */
+:root[data-density="touch"] .vy-rows > .vy-item { padding-block: 2px 10px; }
 /* Your own reply reads as a comment in the thread. */
 .vy-mine { border-left: 2px solid var(--line2, var(--line)); padding-left: 8px; }
 /* No voyages: the page's New voyage is the one; the rail's would repeat it. */

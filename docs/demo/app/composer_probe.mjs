@@ -130,9 +130,19 @@ try {
   await box.press("3");
   const submit = view.locator('[data-k="submit"]');
   check((await submit.innerText()) === "Submit (2)", "numbers pick, and Submit counts them", await submit.innerText());
+  // A typed answer joins the ticks, shows on its button, and can be changed.
+  const other = view.locator(".chat-other").last();
+  for (const say of ["And Keys", "And Wake"]) {
+    await other.click();
+    await view.locator(".chat-other-in").last().fill(say);
+    await view.locator(".chat-other-in").last().press("Enter");
+    await view.locator(".chat-other", { hasText: `Other: ${say}` }).waitFor({ timeout: 3000 });
+  }
+  check((await submit.innerText()) === "Submit (3)" && (await view.locator(".chat-opt.multi.on").count()) === 2, "a typed answer joins the ticks", await submit.innerText());
+  await box.focus();
   await box.press("Enter");
   await submit.waitFor({ state: "detached", timeout: 5000 });
-  await view.locator(".chat-feed").getByText("Dock, Radar").first().waitFor({ timeout: 5000 });
+  await view.locator(".chat-feed").getByText("Dock, Radar, And Wake").first().waitFor({ timeout: 5000 });
   check(true, "Enter in the empty box submits the picks");
 } finally {
   await browser.close();

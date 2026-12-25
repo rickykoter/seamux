@@ -44,7 +44,7 @@
 .radar-tools { display: flex; align-items: center; gap: 2px; padding: 8px 14px 0; flex: none; font-size: var(--fs-2); }
 .radar-tool-l { color: var(--muted); margin-right: 6px; font-size: var(--fs-1); }
 .radar-tool {
-  font: inherit; padding: 3px 10px; min-height: 26px; border: 1px solid var(--line); background: transparent; color: var(--muted); cursor: pointer;
+  font: inherit; padding: 3px 10px; min-height: 26px; border: 1px solid var(--line2); background: transparent; color: var(--muted); cursor: pointer;
 }
 .radar-tool:first-of-type { border-radius: var(--r-ctl) 0 0 var(--r-ctl); }
 .radar-tool:last-of-type { border-radius: 0 var(--r-ctl) var(--r-ctl) 0; }
@@ -254,7 +254,7 @@
 .radar-jump:hover { background: var(--on); }
 .radar-back:focus-visible, .radar-jump:focus-visible, .radar-more:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .radar-legend { margin-top: 16px; padding-top: 10px; border-top: 1px solid var(--line); font-size: var(--fs-1); color: var(--muted); }
-.radar-legend summary, .radar-band summary { cursor: pointer; font-size: var(--fs-2); font-weight: 700; color: var(--section); }
+.radar-legend summary, .radar-band summary { cursor: pointer; font-size: var(--fs-2); font-weight: 700; color: var(--fg); }
 .radar-band { margin-top: 12px; }
 .radar-band summary { margin-bottom: 6px; }
 .radar-legend summary:focus-visible, .radar-band summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
