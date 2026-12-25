@@ -56,7 +56,6 @@ export const WATCH_DEFAULT = "diagnose";
 export const NO_FIX_CAP = "fix";
 export const FALLBACK_FIX = "diagnose";
 const fixRank = f => FIX_LEVELS.indexOf(f);
-export const lowerFix = (a, b) => (fixRank(b) < fixRank(a) ? b : a);
 // The watch's level: the plan's ask under the policy's cap. A cap of fix
 // lets fix+reviews through; diagnose and off hold everything above them.
 export function watchAt(ask, cap) {

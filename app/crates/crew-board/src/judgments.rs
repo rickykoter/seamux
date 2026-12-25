@@ -200,12 +200,9 @@ fn entry_for<'a>(w: &Value, jmap: &'a Map<String, Value>, pane: PaneState) -> Op
 /// waited (minutes / 60, at most 1), counted from the judgment's turn end,
 /// else from its panes' last write. A running row waits on nobody, so it has
 /// no age term. 0 when nothing is known.
-pub fn priority_for(w: &Value, jmap: &Map<String, Value>, now: f64) -> f64 {
-    priority_in(w, jmap, now, &crew_core::status::all(&crate::state::state_dir()))
-}
-
-/// priority_for over pane files already read (status::all), for a caller with
-/// many workspaces to rank.
+///
+/// `panes` is the pane files already read (status::all): a caller has many
+/// workspaces to rank.
 pub fn priority_in(w: &Value, jmap: &Map<String, Value>, now: f64, panes: &[crew_core::status::Pane]) -> f64 {
     priority_with(w, jmap, now, panes, &|s| panes.iter().find(|p| p.key() == s || p.surface == s).map(|p| p.state.clone()))
 }

@@ -30,7 +30,6 @@
    Dock's side column can be under 200px wide): the search box shrinks first. */
 .w-bar { display: flex; flex-wrap: wrap; gap: 8px; padding: 6px 12px; }
 .w-q { flex: 1 1 120px; min-width: 0; font: inherit; padding: 6px 10px; border-radius: var(--r-ctl); border: 1px solid var(--line); background: var(--card); color: var(--fg); }
-.w-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 12px 8px; }
 .w-chip {
   display: inline-flex; align-items: center; gap: 5px; font: inherit; font-size: var(--fs-2); padding: 2px 9px; border-radius: var(--r-surf);
   border: 1px solid var(--line); background: var(--card); color: var(--fg); cursor: pointer;
@@ -62,28 +61,9 @@
   .w-row:not(:hover):not(.sel):not(:focus-within) .w-sha:not(.hit) { visibility: hidden; }
 }
 /* Visible overflow, so a row's ⋯ menu is not cut off; the last row rounds itself. */
-/* Every group one shape: its prompt a quiet caption over its rows, groups
-   parted by a hairline, no boxes. (Boxing only some read as a zig-zag.) */
-.w-grp { margin: 0; border-top: 1px solid var(--line); }
-.w-day > .w-grp:first-of-type { border-top: 0; }
-.w-ph { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 8px 12px 0; font-size: var(--fs-2); color: var(--muted); }
-/* The caption's time sits in the rows' kind column, so its prompt starts at
-   the titles' edge (the same 64px and 10px gap as .w-row). */
-.w-ph time { flex: 0 0 48px; color: var(--muted); font-variant-numeric: tabular-nums; }
-/* A group of one: its prompt is a quiet caption above the row, not a band. */
 .w-prompt { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
-.w-grp.open .w-prompt { white-space: normal; }
 .w-prompt.none { color: var(--muted); font-style: italic; }
-.w-br { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font: var(--fs-1) ui-monospace, Menlo, monospace; }
 .w-sess { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--fs-1) ui-monospace, Menlo, monospace; color: var(--muted); background: none; border: 1px dashed var(--line); border-radius: var(--r-chip); padding: 1px 6px; cursor: pointer; }
-/* The same branch or session as the card above: there on hover, not on every
-   card. Out of the flow but still in the tab order, so Tab reaches the session
-   button and :focus-within brings it back. */
-/* A caption's branch and copy resume wait for the group's hover, focus or
-   picked row, so the caption leads with its prompt; ⋯ and r copy resume too. */
-.w-grp:not(:hover):not(:focus-within):not(:has(.w-row.sel)) > .w-ph :is(.w-br, .w-sess),
-.w-row:not(:hover):not(:focus-within):not(.sel) > .w-tm :is(.w-br, .w-sess),
-.w-ph:not(:hover):not(:focus-within) .rep { position: absolute; width: 1px; height: 1px; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .w-rows { list-style: none; margin: 0; padding: 4px 0; }
 /* A row: kind, title, its badges (and keep) right after the title, the
    spare space, then a dropped caption's time and the ⋯ at the end. The title
@@ -98,9 +78,6 @@
 .w-t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .w-badges { grid-column: 3; grid-row: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
 .w-badges .w-act { padding: 0 8px; }
-/* A group of one whose caption would be just a time: the time at the row's end. */
-.w-tm { grid-column: 4; grid-row: 1; display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-width: 0; font-size: var(--fs-2); color: var(--muted); }
-.w-tm time { flex: none; font-variant-numeric: tabular-nums; }
 .w-st { font-size: var(--fs-1); padding: 0 6px; border-radius: var(--r-ctl); background: var(--term); color: var(--muted); }
 .w-st.risk { color: var(--bad-t); }
 .w-st.kept { color: var(--good-t); }
@@ -115,7 +92,7 @@
 .w-act.sure, .w-act.main { border-color: var(--accent); color: var(--accent-t); }
 .w-act.keepall { white-space: nowrap; }
 .w-keys { padding: 4px 10px; }
-.w-row mark, .w-ph mark { background: color-mix(in srgb, var(--accent) 30%, transparent); color: inherit; border-radius: 2px; }
+.w-row mark { background: color-mix(in srgb, var(--accent) 30%, transparent); color: inherit; border-radius: 2px; }
 .w-empty { margin: 14vh auto 0; max-width: 420px; text-align: center; color: var(--muted); }
 
 
@@ -137,12 +114,9 @@
    all are plain buttons, since colour here is status, not an action. */
 /* A card of one row is a plain row under its caption: no box. */
 /* A long day shows its newest things; the rest wait behind "show N more". */
-.w-grp.later { display: none; }
-.w-day.all .w-grp.later { display: block; }
 .w-daymore { all: unset; cursor: pointer; display: block; margin: 6px 12px 10px; font-size: var(--fs-2); color: var(--muted); text-decoration: underline; text-underline-offset: 3px; }
 .w-daymore:hover, .w-daymore:focus-visible { color: var(--fg); }
 .w-dayrisk { color: var(--bad-t, var(--bad)); }
-.w-chip.w-more { border-style: dashed; }
 .w-prompt.same { display: none; }
 
 /* The preview pane (wakeview.ts): beside the list or under it, a strip of
@@ -154,7 +128,7 @@
 .wake.viewing.full .w-main { display: none; }
 .wake.viewing.full .wv { flex: 1 1 auto; border: 0; }
 /* Beside a pane the list's rows lose their reading width cap's margin. */
-.wake.viewing.side .w-list > *, .wake.viewing.side :is(.w-head, .w-bar, .w-chips) { max-width: none; }
+.wake.viewing.side .w-list > *, .wake.viewing.side :is(.w-head, .w-bar) { max-width: none; }
 .wv-grip { flex: none; }
 .wv-grip.x { width: 9px; margin: 0 -4px; z-index: 2; }
 .wv-grip.y { height: 9px; margin: -4px 0; z-index: 2; }
@@ -189,43 +163,9 @@
 .wv-thumb.tile { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font-size: var(--fs-1); }
 .wv-thumb.tile svg { width: 13px; height: 13px; }
 
-/* The worktree's pull requests (prs.ts), pinned above the days: groups
-   needs you, needs people, draft, open, then done folded. A bar per PR:
-   red failed, blue running, green passed, amber waiting on people. */
-.w-prs { margin: 10px 0 4px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
-.w-prs-h { font-size: var(--fs-2); font-weight: 700; color: var(--section); margin: 4px 0 6px; }
-.w-prs-h::first-letter { text-transform: uppercase; }
-.w-prs-h span { color: var(--muted); font-weight: 400; margin-left: 4px; }
-.w-prs-g { margin: 2px 0; border-radius: var(--r-chip); }
-.w-prs-g.asked { animation: w-prs-asked 1.6s ease-out 1; }
-@keyframes w-prs-asked { from { background: color-mix(in srgb, var(--accent) 18%, transparent); } to { background: transparent; } }
-.w-prs-gh { all: unset; cursor: pointer; display: flex; align-items: baseline; gap: 4px; font-size: var(--fs-1); color: var(--muted); padding: 3px 2px; }
-.w-prs-gh:hover { color: var(--fg); }
-.w-prs-gh:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
-.w-prs-g.you > .w-prs-gh { color: var(--ask-t); }
-.w-prs-g.people > .w-prs-gh { color: var(--muted); }
-.w-prs-tw { width: 1em; display: inline-block; }
-.w-prs-gn { font-variant-numeric: tabular-nums; }
-.w-prs-l { list-style: none; margin: 0; padding: 0 0 2px 18px; }
-.w-pr { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; padding: 3px 8px; border-radius: var(--r-chip); font-size: var(--fs-2); }
-.w-pr:hover { background: color-mix(in srgb, var(--fg) 5%, transparent); }
-.w-pr.has-fails { cursor: pointer; }
+/* A pull request's number and state (prs.ts), on its lane and row. */
 .w-pr-n { color: var(--accent-t); font-variant-numeric: tabular-nums; text-decoration: none; min-width: 44px; }
-.w-pr-n:hover, .w-pr-f:hover { text-decoration: underline; }
-.w-pr-bar { display: inline-flex; width: 72px; height: 7px; border-radius: var(--r-chip); overflow: hidden; gap: 1px; background: var(--line); flex: none; }
-.w-pr-bar.none { background: transparent; border: 1px dashed var(--line); height: 5px; }
-.w-pr-bar .seg { min-width: 4px; }
-.w-pr-bar .seg.fail { background: var(--bad); }
-.w-pr-bar .seg.run { background: var(--working); }
-.w-pr-bar .seg.pass { background: var(--good); }
-.w-pr-bar .seg.gate { background: var(--muted); }
-.w-pr-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); }
-.w-pr-tag { color: var(--muted); }
-.w-pr.merged .w-pr-t, .w-pr.closed .w-pr-t { color: var(--muted); }
-.w-pr.closed .w-pr-t { text-decoration: line-through; }
-.w-pr-age { color: var(--muted); font-variant-numeric: tabular-nums; }
-.w-pr-fails { list-style: none; margin: 2px 0 2px 54px; padding: 0; width: 100%; display: flex; flex-wrap: wrap; gap: 2px 12px; }
-.w-pr-f { color: var(--bad-t); text-decoration: none; font-size: var(--fs-1); }
+.w-pr-n:hover { text-decoration: underline; }
 .w-st.pr-bad { color: var(--bad-t); }
 .w-st.pr-wait { color: var(--muted); }
 .w-st.pr-ask { color: var(--ask-t); }

@@ -9,7 +9,7 @@ import { ADDABLE } from "./voyages_model";
 import { fileUrl, mediaOf, PREVIEW, previewable, thumbUrl, Viewer } from "./wakeview";
 import { age, badgeOf, byUrl, groupOf, type Group, type Pr } from "./prs";
 import { chipFor, readLandings, type Landing, type PrRow } from "./release";
-import { backgroundTask, chartSaid, dayOf, kept, lanesOf, needsOf, planPolicy, planState, reviewName, scenariosWhy, SHELF_SAID, shelves, stageSaid, stepKey, turns, type ChartCard, type Lane, type Need, type PlanRow, type ReviewSum, type ShelfId, type ShelfPr, type Turn } from "./wakeshelf";
+import { backgroundTask, chartSaid, dayOf, kept, lanesOf, needsOf, planPolicy, planState, scenariosWhy, SHELF_SAID, shelves, stageSaid, stepKey, turns, type ChartCard, type Lane, type Need, type PlanRow, type ReviewSum, type ShelfId, type ShelfPr, type Turn } from "./wakeshelf";
 
 // A row as crew-board's wake_data serves it (wake.rs's wake_row).
 export type Row = {
@@ -1351,14 +1351,6 @@ export class Wake {
       }
     });
     return b;
-  }
-
-  /** "4 min", "1 h 4 min", "2 d": how long since `ms`. */
-  private since(ms: number): string {
-    const m = Math.max(0, Math.round((Date.now() - ms) / 60_000));
-    if (m < 60) return `${m} min`;
-    if (m < 60 * 24) return `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}`;
-    return `${Math.floor(m / 1440)} d`;
   }
 
   private openUrl(url: string): void {

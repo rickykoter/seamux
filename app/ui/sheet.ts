@@ -11,7 +11,7 @@ import { splitter } from "./splitter";
 import { familyOf, memberState, type FamilyBrief } from "./family";
 import { pointNub } from "./menunub";
 import { face, GROUPS, groupOf, jump, ordered, round, WAKE, type GroupId } from "./sheetgroups";
-import { fileBody, pageBody, webBody, webLabel, type IntentServer } from "./page_body";
+import { fileBody, pageBody, webBody, webLabel } from "./page_body";
 import { GLYPH, glyphSvg, UNGATED, vendorOf, vendorTip, type Vendor } from "./glyphs";
 import { placeFor } from "./linkroute";
 

@@ -26,14 +26,6 @@ export type Pr = {
 /** The Wake's groups, in the order they show. */
 export const GROUPS = ["you", "people", "draft", "open", "done"] as const;
 export type Group = (typeof GROUPS)[number];
-export const GROUP_SAID: Record<Group, string> = {
-  you: "needs you",
-  people: "needs people",
-  draft: "draft",
-  open: "open",
-  done: "done",
-};
-
 const n = (c: Counts | null, k: keyof Counts): number => (c && typeof c[k] === "number" ? (c[k] as number) : 0);
 
 /** Where a PR is filed: crew-sync's own word when the file has it, else
@@ -47,56 +39,6 @@ export function groupOf(pr: Pr): Group {
   if (draft && red) return "draft";
   if (n(pr.checks, "gate") > 0 || (!draft && pr.review === "REVIEW_REQUIRED")) return "people";
   return draft ? "draft" : "open";
-}
-
-/** The PRs by group, each group in the list's order (newest made first). */
-export function grouped(prs: Pr[]): Map<Group, Pr[]> {
-  const out = new Map<Group, Pr[]>(GROUPS.map((g) => [g, []]));
-  for (const p of prs) out.get(groupOf(p))!.push(p);
-  return out;
-}
-
-/** The done group's fold line: "9 merged · 2 closed". */
-export function doneSaid(prs: Pr[]): string {
-  const m = prs.filter((p) => p.state === "merged").length;
-  const c = prs.filter((p) => p.state === "closed").length;
-  return [m ? `${m} merged` : "", c ? `${c} closed` : ""].filter(Boolean).join(" · ");
-}
-
-export type Seg = { kind: "fail" | "run" | "pass" | "gate"; cells: number };
-
-/** The mini bar: `width` cells split by bucket, fail first, every non-zero
- *  bucket at least one cell. Empty with no checks. */
-export function bar(c: Counts | null, width = 10): Seg[] {
-  const order: Seg["kind"][] = ["fail", "run", "pass", "gate"];
-  const total = order.reduce((s, k) => s + n(c, k), 0);
-  if (!total) return [];
-  const want = order.map((k) => ({ kind: k, v: n(c, k) })).filter((x) => x.v > 0);
-  const cells = want.map((x) => Math.max(1, Math.floor((x.v / total) * width)));
-  // Hand out what rounding left to the biggest remainders, take back any
-  // excess from the biggest segment: the bar is always `width` wide.
-  let left = width - cells.reduce((s, x) => s + x, 0);
-  const rem = want.map((x, i) => ({ i, r: (x.v / total) * width - Math.floor((x.v / total) * width) })).sort((a, b) => b.r - a.r);
-  for (let j = 0; left > 0; j = (j + 1) % rem.length, left--) cells[rem[j].i]++;
-  while (left < 0) {
-    const big = cells.indexOf(Math.max(...cells));
-    cells[big]--;
-    left++;
-  }
-  return want.map((x, i) => ({ kind: x.kind, cells: cells[i] })).filter((s) => s.cells > 0);
-}
-
-/** The bar's hover: exact counts, and what was not read. */
-export function countsSaid(c: Counts | null): string {
-  if (!c) return "no checks";
-  const bits = [
-    c.fail ? `${c.fail} failed` : "",
-    c.run ? `${c.run} running` : "",
-    c.pass ? `${c.pass} passed` : "",
-    c.gate ? `${c.gate} waiting on people` : "",
-    c.unseen ? `${c.unseen} more not read` : "",
-  ].filter(Boolean);
-  return bits.length ? bits.join(" · ") : "no checks";
 }
 
 /** "5m", "2h", "3d": how long since the PR last changed. */
