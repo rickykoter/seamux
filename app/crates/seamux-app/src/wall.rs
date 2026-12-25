@@ -518,6 +518,16 @@ impl Wall {
         *self.signals.lock().unwrap() = Some(probe);
     }
 
+    /// The person looked at `workspace`: forget the commands that ended there.
+    /// True when there was one.
+    pub fn heard(&self, workspace: &str) -> bool {
+        let mut st = self.state.lock().unwrap();
+        let panes: HashSet<String> = st.terms.iter().filter(|t| t.workspace == workspace).map(|t| t.surface.to_uppercase()).collect();
+        let had = st.exited.len();
+        st.exited.retain(|s, _| !panes.contains(s));
+        st.exited.len() < had
+    }
+
     /// Fill an agent's `unknown` state from `hint`, which is asked once per
     /// poll and only then.
     pub fn set_state_hint(&self, hint: StateHint) {

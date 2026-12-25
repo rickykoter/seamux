@@ -102,6 +102,12 @@ pub fn server_gone(err: &str) -> bool {
 const CLOSE_HOOK: &str = "session-closed[87]";
 /// The file it writes, beside the registry.
 pub const TOUCHED: &str = "sessions.touch";
+/// The alert-bell slots seamux's hooks take: one marks the session, the next
+/// tells the app.
+pub const BELL_HOOK: &str = "alert-bell[87]";
+const BELL_TOLD_HOOK: &str = "alert-bell[88]";
+/// The file a bell writes, beside the registry.
+pub const BELLED: &str = "bells.touch";
 
 /// `s` inside a tmux command's double quotes, its formats not expanded.
 fn tmux_quote(s: &str) -> String {
@@ -374,8 +380,7 @@ impl TmuxBackend {
     /// `claude_on` start three processes a pane. Holds only the panes that
     /// look settles: ask about any other by itself.
     pub fn claude_by_pane(&self) -> HashMap<String, bool> {
-        let Ok(reg) = self.read() else { return HashMap::new() };
-        let panes: Vec<(String, Target)> = list(&reg, "panes").iter().map(|p| (s(p, "id").to_ascii_uppercase(), self.pane_target(p))).collect();
+        let panes = self.pane_targets();
         let sockets: HashSet<&str> = panes.iter().map(|(_, t)| t.socket.as_str()).collect();
         // (socket, session) -> its main pane's terminal, picked as main_pane does.
         let mut ttys: HashMap<(String, String), String> = HashMap::new();
@@ -664,6 +669,25 @@ impl TmuxBackend {
         tmux_ok(&self.socket(), &["set-hook", "-g", CLOSE_HOOK, &format!("run-shell -b {}", tmux_quote(&run))]).map(|_| ())
     }
 
+    /// Have the server mark a session that rings the bell (`@seamux_bell`,
+    /// until its pane is looked at) and write BELLED, so the app hears it.
+    pub fn tell_bells(&self) -> Result<(), String> {
+        let run = format!("echo > {}", sh_quote(&self.dir.join(BELLED).to_string_lossy()));
+        tmux_ok(&self.socket(), &["set-hook", "-g", BELL_HOOK, "set-option @seamux_bell 1"])?;
+        tmux_ok(&self.socket(), &["set-hook", "-g", BELL_TOLD_HOOK, &format!("run-shell -b {}", tmux_quote(&run))]).map(|_| ())
+    }
+
+    /// Wake `key` of `w` when a session here rings the bell.
+    pub fn follow_bells(&self, w: &crate::watch::Watch, key: &str) {
+        w.folders(key, vec![crate::watch::Folder::new(&self.dir, |n| n == BELLED)]);
+    }
+
+    /// Each pane's id, in upper case, and the tmux session behind it.
+    pub fn pane_targets(&self) -> Vec<(String, Target)> {
+        let Ok(reg) = self.read() else { return Vec::new() };
+        list(&reg, "panes").iter().map(|p| (s(p, "id").to_ascii_uppercase(), self.pane_target(p))).collect()
+    }
+
     /// The server's process; None when none answers.
     pub fn server_pid(&self) -> Option<i32> {
         tmux_ok(&self.socket(), &["display-message", "-p", "#{pid}"]).ok()?.trim().parse().ok().filter(|p| *p > 1)
@@ -677,6 +701,7 @@ impl TmuxBackend {
         w.folders(key, vec![crate::watch::Folder::new(&self.dir, |n| n == TOUCHED || n == "workspaces.json")]);
         // A server from before this hook, or one whose hooks were cleared.
         let _ = self.tell_closed();
+        let _ = self.tell_bells();
         match self.server_pid() {
             Some(pid) => {
                 w.exit(key, pid);

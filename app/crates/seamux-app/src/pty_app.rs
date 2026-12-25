@@ -162,7 +162,11 @@ pub async fn pty_shell_run(id: u32, cmd: String) -> Result<(), String> {
 #[tauri::command]
 pub async fn pty_seen(id: u32) -> Result<(), String> {
     let live = get(id)?;
-    tauri::async_runtime::spawn_blocking(move || bell_seen(&live.target)).await.map_err(|e| e.to_string())?
+    let rang = tauri::async_runtime::spawn_blocking(move || bell_seen(&live.target)).await.map_err(|e| e.to_string())??;
+    if rang {
+        crate::hub_app::wake("signals");
+    }
+    Ok(())
 }
 
 /// How far tmux's copy mode has the pane scrolled back:

@@ -380,3 +380,27 @@ fn a_slow_pace_holds_the_tick_until_an_empty_pull_asks_for_it() {
     drop(tx);
     runner.join().unwrap();
 }
+
+/// A bell asks for the person until it is heard; a command that ended stays
+/// noted until they go to its workspace.
+#[test]
+fn a_bell_asks_and_an_ended_command_waits_for_a_visit() {
+    let f = Fake::new();
+    let w = Wall::new(vec![f], Duration::from_secs(3600));
+    let now: Arc<Mutex<seamux_app::pty::PaneSignals>> = Default::default();
+    let n = now.clone();
+    w.set_signals_probe(Box::new(move || HashMap::from([(B.to_uppercase(), n.lock().unwrap().clone())])));
+    let tile = |f: Option<Frame>| f.expect("a changed frame").tiles.into_iter().find(|t| t.surface == B).unwrap();
+    *now.lock().unwrap() = seamux_app::pty::PaneSignals { running: Some("npm run".into()), bell: true, topic: Some("Fix it".into()) };
+    let t = tile(w.tick());
+    assert_eq!((t.state.as_str(), t.running.as_deref(), t.topic.as_deref()), ("needs_input", Some("npm run"), Some("Fix it")));
+    *now.lock().unwrap() = Default::default();
+    let t = tile(w.tick());
+    assert_eq!(t.state, "working", "the bell was heard");
+    assert_eq!(t.exited.as_ref().map(|e| e.command.as_str()), Some("npm run"));
+    let ws = t.workspace.clone();
+    assert!(!w.heard("another"), "someone else's visit");
+    assert!(w.heard(&ws));
+    assert!(tile(w.tick()).exited.is_none());
+    assert!(!w.heard(&ws), "nothing left to hear");
+}

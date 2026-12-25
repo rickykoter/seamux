@@ -6,6 +6,11 @@ an entry is live after `/reload-plugins`, and crew's after `crew apply`.
 
 ## Unreleased
 
+- **A pane's bell, topic and shell are noticed again.** A pane that rings the
+  terminal bell counts as waiting on you until you look at it. Search and the
+  palette find a terminal session by the topic Claude gave it. When a command
+  in a pane's ⌘J shell ends, ⌘. takes you there until you visit. (Only a
+  command the app had seen running counts: a short one can be missed.)
 - **Quiet chats sleep.** A chat nobody has used for a day, or for 10 minutes
   in a tucked or snoozed worktree, stops its Claude and gives back the memory
   it held (about 200 MB in one try). It stays open and readable; your next

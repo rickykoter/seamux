@@ -384,6 +384,8 @@ export class DockView {
   private select(ws: string, show = "any", pane = "", peek = false): void {
     this.peek = peek ? ws : "";
     this.ws = ws;
+    // Going there is seeing it: ⌘. stops offering a command that ended.
+    if (this.tiles.some((t) => t.workspace === ws && t.exited)) void invoke("wall_heard", { workspace: ws }).catch(() => {});
     this.sheet.focusWorkspace(ws, show, pane);
     this.draw();
     this.tell();

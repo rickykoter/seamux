@@ -23,6 +23,13 @@ pub fn wake(key: &str) {
     }
 }
 
+/// Hear when `pid`, a command a companion shell runs, ends.
+pub fn watch_job(pid: u32) {
+    if let (Some(w), Ok(pid)) = (WATCH.get(), i32::try_from(pid)) {
+        w.exit("jobs", pid);
+    }
+}
+
 /// Have the hub read everything again (the Mac woke).
 pub fn ask() {
     if let Some(w) = WATCH.get() {
@@ -101,6 +108,16 @@ pub fn page_only(key: &str) -> bool {
     matches!(key, "acts" | "prs" | "charts" | "chart-rooms" | "chart-news")
 }
 
+/// Keys that change only the panes' signals (a bell, a command ended): the
+/// wall looks, and the banners and views are left alone.
+pub fn wall_only(key: &str) -> bool {
+    matches!(key, "signals" | "jobs")
+}
+
+/// How long after a command ends the wall looks. A shell running one short
+/// command after another costs a look this often, not one each.
+const JOB_SETTLE: Duration = Duration::from_secs(2);
+
 /// What to watch, and under which key.
 fn folders(w: &Watch) {
     let any = |_: &str| true;
@@ -175,6 +192,7 @@ pub fn start(app: AppHandle) {
         };
         let tmux = TmuxBackend::default();
         tmux.follow(&w, "reg");
+        tmux.follow_bells(&w, "signals");
         let mut server = tmux.server_pid();
         folders(&w);
         let mut banners = crate::notify_app::Banners::new();
@@ -203,9 +221,16 @@ pub fn start(app: AppHandle) {
             if wake.full.is_some() || ["plans", "charts", "reviews", "prs"].iter().any(|k| wake.keys.contains(*k)) {
                 crate::voyage_sync::poke();
             }
+            if wake.keys.contains("jobs") {
+                w.at("signals", Some(SystemTime::now() + JOB_SETTLE));
+            }
             // A tool use, a PR list or a chart alone changes nothing the hub
-            // shows: told to the page above, and the deadline already set stands.
-            if wake.full.is_none() && wake.keys.iter().all(|k| page_only(k)) {
+            // shows: told to the page above, and the deadline already set
+            // stands. A bell or an ended command changes the wall alone.
+            if wake.full.is_none() && wake.keys.iter().all(|k| page_only(k) || wall_only(k)) {
+                if wake.keys.contains("signals") {
+                    crate::wall_app::tick(&app, &wall);
+                }
                 continue;
             }
             let now = ms(SystemTime::now());
@@ -279,6 +304,12 @@ mod tests {
         assert_eq!(page_events(&k(&["chart-news"]), false), vec!["hub:charts"]);
         assert!(page_only("charts") && page_only("chart-rooms") && page_only("chart-news") && page_only("acts") && !page_only("crew") && !page_only("plans"));
         assert!(act_file("act-ABC") && !act_file("pane-ABC.json") && !crew_file("act-ABC"));
+    }
+
+    #[test]
+    fn a_bell_or_an_ended_command_is_the_walls_alone() {
+        assert!(wall_only("signals") && wall_only("jobs"));
+        assert!(!wall_only("crew") && !wall_only("reg") && !wall_only("acts") && !page_only("signals"));
     }
 
     #[test]

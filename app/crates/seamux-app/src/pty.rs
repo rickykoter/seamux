@@ -6,12 +6,14 @@
 //! The app runs `tmux -S <socket> attach -t =<session>` in the terminal's
 //! foreground process group, so a resize reaches it.
 
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::Write;
 use std::os::fd::{FromRawFd, OwnedFd};
 use std::process::{Child, Command, Stdio};
 
 
+use crew_core::backend::tmux::{TmuxBackend, BELL_HOOK};
 use crew_core::tmuxutil::{tmux_ok, tmux_out};
 pub use crew_core::tmuxutil::{sh_quote, tmux_bin};
 
@@ -22,9 +24,8 @@ pub fn target_for(pane: &str) -> Result<Option<Target>, String> {
     crate::backend::get()?.target(pane)
 }
 
-/// What a native pane tells the Wall besides its text: the command its
-/// shell (or Claude's) is running, and whether it rang the bell since it was
-/// last looked at.
+/// What a pane tells the Wall besides its state: the command its companion
+/// shell is running, and whether it rang the bell since it was last looked at.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PaneSignals {
     pub running: Option<String>,
@@ -38,13 +39,14 @@ pub struct PaneSignals {
 /// spinner or mark taken off, None while it is still Claude Code's own
 /// name (no prompt read yet). The mark is one character and a space (tmux
 /// may print it as "_" when it has no UTF-8 client); a topic's own leading
-/// punctuation, "(WIP) fix", stays.
+/// punctuation, "(WIP) fix", stays. A title with no mark is not Claude's: a
+/// shell's is the host's name.
 pub fn topic_of(title: &str) -> Option<String> {
     let t = title.trim();
     let mut cs = t.chars();
     let t = match (cs.next(), cs.next()) {
         (Some(m), Some(' ')) if !m.is_alphanumeric() => cs.as_str().trim(),
-        _ => t,
+        _ => return None,
     };
     if t.is_empty() || t == "Claude Code" || t.eq_ignore_ascii_case("claude") {
         return None;
@@ -62,18 +64,23 @@ fn base(word: &str) -> &str {
     word.trim_start_matches('-').rsplit('/').next().unwrap_or(word)
 }
 
-/// The command a shell under `root` is running now, newest first, as a
-/// short name ("cargo test"). Only a shell's children count: a program's
-/// own helpers (Claude's MCP servers, a compiler's workers) do not. `procs`
-/// is `ps -axo pid=,ppid=,command=`.
-pub fn running_under(root: u32, procs: &str) -> Option<String> {
+/// The command a shell under `root` is running now, newest first: its process
+/// and a short name ("cargo test"). Only a shell's children count: a
+/// program's own helpers (a compiler's workers) do not, nor anything a Claude
+/// started there runs. `procs` is `ps -axo pid=,ppid=,command=`.
+pub fn running_under(root: u32, procs: &str) -> Option<(u32, String)> {
     let mut kids: std::collections::HashMap<u32, Vec<u32>> = Default::default();
     let mut argv: std::collections::HashMap<u32, Vec<&str>> = Default::default();
     for line in procs.lines() {
         let mut f = line.split_whitespace();
         let (Some(pid), Some(ppid)) = (f.next().and_then(|v| v.parse::<u32>().ok()), f.next().and_then(|v| v.parse::<u32>().ok())) else { continue };
+        let words: Vec<&str> = f.collect();
+        // Ended, its shell not yet told: nothing runs there.
+        if words.first().is_some_and(|w| *w == "<defunct>" || w.starts_with('(')) {
+            continue;
+        }
         kids.entry(ppid).or_default().push(pid);
-        argv.insert(pid, f.collect());
+        argv.insert(pid, words);
     }
     let name = |pid: u32| argv.get(&pid).and_then(|a| a.first()).map(|w| base(w)).unwrap_or("");
     let is_shell = |pid: u32| SHELLS.contains(&name(pid));
@@ -85,26 +92,83 @@ pub fn running_under(root: u32, procs: &str) -> Option<String> {
             continue;
         }
         for &k in kids.get(&pid).map(Vec::as_slice).unwrap_or(&[]) {
-            let quiet = matches!(name(k), "claude" | "cmux" | "crew" | "tmux");
-            if is_shell(pid) && !is_shell(k) && !quiet {
+            if matches!(name(k), "claude" | "crew" | "tmux") {
+                continue;
+            }
+            if is_shell(pid) && !is_shell(k) {
                 best = best.max(Some(k));
             } else {
                 stack.push(k);
             }
         }
     }
-    let a = argv.get(&best?)?;
+    let pid = best?;
+    let a = argv.get(&pid)?;
     let mut out = base(a.first()?).to_string();
     if let Some(arg) = a.get(1).filter(|w| !w.starts_with('-') && !w.contains('/') && w.len() <= 20) {
         out.push(' ');
         out.push_str(arg);
     }
-    Some(out.chars().take(32).collect())
+    Some((pid, out.chars().take(32).collect()))
 }
 
-/// The pane was looked at: its bell is heard.
-pub fn bell_seen(t: &Target) -> Result<(), String> {
-    tmux_ok(&t.socket, &["set-option", "-t", &t.session, "-u", "@seamux_bell"])
+/// What `list-panes -a` prints for `signals_in`. The title is last: it can
+/// hold anything.
+const SIGNALS_FORMAT: &str = "#{session_name}|#{@seamux_role}|#{pane_pid}|#{pane_current_command}|#{@seamux_bell}|#{pane_title}";
+
+/// Every pane's signals, by upper-case id, and the processes whose end
+/// changes them. One tmux call a server; the process table is read only when
+/// a companion shell is running something.
+pub fn signals_now(b: &TmuxBackend) -> (HashMap<String, PaneSignals>, Vec<u32>) {
+    let mut by_socket: HashMap<String, HashMap<String, String>> = HashMap::new();
+    for (pane, t) in b.pane_targets() {
+        by_socket.entry(t.socket).or_default().insert(t.session, pane);
+    }
+    let table = std::cell::OnceCell::new();
+    let procs = || -> String {
+        table
+            .get_or_init(|| {
+                let out = Command::new("/bin/ps").args(["-axo", "pid=,ppid=,command="]).stderr(Stdio::null()).output();
+                out.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default()
+            })
+            .clone()
+    };
+    let (mut signals, mut jobs) = (HashMap::new(), Vec::new());
+    for (socket, panes) in &by_socket {
+        let Ok(rows) = tmux_out(socket, &["list-panes", "-a", "-F", SIGNALS_FORMAT]) else { continue };
+        signals_in(&rows, panes, &procs, &mut signals, &mut jobs);
+    }
+    (signals, jobs)
+}
+
+/// `rows` (SIGNALS_FORMAT) read into `signals` and `jobs`, for the sessions
+/// in `panes` (session name to pane id). What Claude's own pane runs is
+/// Claude's business, not a command of the person's: only the companion
+/// shell's is told.
+fn signals_in(rows: &str, panes: &HashMap<String, String>, procs: &dyn Fn() -> String, signals: &mut HashMap<String, PaneSignals>, jobs: &mut Vec<u32>) {
+    for row in rows.lines() {
+        let f: Vec<&str> = row.splitn(6, SEP).collect();
+        let [session, role, pid, now, bell, title] = f[..] else { continue };
+        let Some(pane) = panes.get(session) else { continue };
+        let s = signals.entry(pane.clone()).or_default();
+        s.bell |= bell == "1";
+        if role != "shell" {
+            s.topic = s.topic.take().or_else(|| topic_of(title));
+        } else if !now.is_empty() && !is_shell(now) {
+            if let Some((job, name)) = pid.parse().ok().and_then(|p| running_under(p, &procs())) {
+                s.running = Some(name);
+                jobs.push(job);
+            }
+        }
+    }
+}
+
+/// The pane was looked at: its bell is heard. True when it had rung.
+pub fn bell_seen(t: &Target) -> Result<bool, String> {
+    if tmux_out(&t.socket, &["show-options", "-qv", "-t", &t.session, "@seamux_bell"])?.trim() != "1" {
+        return Ok(false);
+    }
+    tmux_ok(&t.socket, &["set-option", "-t", &t.session, "-u", "@seamux_bell"]).map(|_| true)
 }
 
 
@@ -215,9 +279,6 @@ pub fn run_in_shell(t: &Target, cmd: &str) -> Result<(), String> {
     tmux_ok(&t.socket, &["send-keys", "-t", &id, "Enter"])
 }
 
-/// The alert-bell slot seamux's hook takes.
-pub const BELL_HOOK: &str = "alert-bell[87]";
-
 /// What the companion shell's border says: "shell · <what runs>". Other
 /// panes' borders say nothing.
 const SHELL_BORDER: &str = "#{?#{==:#{@seamux_role},shell}, shell · #{pane_current_command} ,}";
@@ -295,9 +356,10 @@ impl Pty {
         let _ = tmux_ok(&t.socket, &["set-hook", "-g", BELL_HOOK, "set-option @seamux_bell 1"]);
         // A session's end is told (the app's own server only),
         // for a server started before that was set with its first session.
-        let own = crew_core::backend::tmux::TmuxBackend::default();
+        let own = TmuxBackend::default();
         if t.socket == own.socket() {
             let _ = own.tell_closed();
+            let _ = own.tell_bells();
         }
         let features = if sync { "hyperlinks,sync" } else { "hyperlinks" };
         Self::spawn(&tmux_bin(), &["-T", features, "-S", &t.socket, "attach-session", "-t", &format!("={}", t.session)], cols, rows)
@@ -435,11 +497,13 @@ mod tests {
     fn running_is_what_a_shell_runs_not_a_programs_helpers() {
         // pane shell 10 -> claude 11 -> MCP node 12, and zsh -c 13 -> cargo 14 -> rustc 15
         let procs = "10 1 -zsh\n11 10 claude --resume x\n12 11 node /mcp/server.js\n13 11 /bin/zsh -c eval 'cargo test'\n14 13 cargo test --workspace\n15 14 rustc --crate-name x\n";
-        assert_eq!(running_under(10, procs).as_deref(), Some("cargo test"));
+        assert_eq!(running_under(10, procs), None, "a Claude's commands are its own");
+        assert_eq!(running_under(13, procs), Some((14, "cargo test".into())));
+        assert_eq!(running_under(13, "13 1 -zsh\n14 13 <defunct>\n15 13 (cargo)\n"), None, "ended, not yet reaped");
         // Claude alone, between commands: nothing runs.
         assert_eq!(running_under(10, "10 1 -zsh\n11 10 claude\n12 11 node /mcp/s.js\n"), None);
         // A plain shell's foreground job; a path argument is left off.
-        assert_eq!(running_under(20, "20 1 -zsh\n21 20 /usr/bin/vim /tmp/x.rs\n").as_deref(), Some("vim"));
+        assert_eq!(running_under(20, "20 1 -zsh\n21 20 /usr/bin/vim /tmp/x.rs\n"), Some((21, "vim".into())));
     }
 
     #[test]
@@ -449,7 +513,7 @@ mod tests {
         assert_eq!(topic_of("⠂ Claude Code"), None);
         assert_eq!(topic_of("  "), None);
         assert_eq!(topic_of("✳ (WIP) fix the gate").as_deref(), Some("(WIP) fix the gate"));
-        assert_eq!(topic_of("Plain topic").as_deref(), Some("Plain topic"));
+        assert_eq!(topic_of("my-mac.local"), None, "a shell's title");
         assert_eq!(topic_of(&format!("✳ {}", "a".repeat(80))).map(|t| t.chars().count()), Some(61));
         assert_eq!(sh_quote("/bin/zsh"), "/bin/zsh");
         assert_eq!(sh_quote("/opt/a b/bin/fish"), "'/opt/a b/bin/fish'");
@@ -531,6 +595,76 @@ mod tests {
     fn the_pane_scrolled_furthest_back_is_the_one_shown() {
         assert_eq!(furthest_scroll("0 0 10\n1 40 900\n1 12 50\n"), (true, 40, 900));
         assert_eq!(furthest_scroll("0 0 10\n0 0 3\n"), (false, 0, 0));
+    }
+
+    #[test]
+    fn signals_are_read_by_session_and_the_process_table_only_when_needed() {
+        let panes = HashMap::from([("a".to_string(), "P1".to_string()), ("b".to_string(), "P2".to_string())]);
+        let read = |rows: &str, procs: &dyn Fn() -> String| {
+            let (mut s, mut j) = (HashMap::new(), Vec::new());
+            signals_in(rows, &panes, procs, &mut s, &mut j);
+            (s, j)
+        };
+        let idle = "a||10|zsh|1|\u{2733} Fix | the gate\na|shell|11|zsh|1|my-mac.local\nb||12|cargo||my-mac.local\nother||13|zsh|1|\u{2733} Not ours";
+        let (s, j) = read(idle, &|| panic!("nothing runs in a companion shell: no ps"));
+        assert_eq!(s["P1"], PaneSignals { running: None, bell: true, topic: Some("Fix | the gate".into()) });
+        assert_eq!(s["P2"], PaneSignals::default(), "its main pane's command is not the person's");
+        assert!(s.len() == 2 && j.is_empty());
+        let (s, j) = read("a|shell|11|npm||x", &|| "11 1 -zsh\n20 11 npm run dev\n".into());
+        assert_eq!((s["P1"].running.as_deref(), j), (Some("npm run"), vec![20]));
+    }
+
+    /// Live: a bell, a topic and a companion shell's command, on a tmux server.
+    #[test]
+    fn signals_come_from_a_real_tmux() {
+        if Command::new(tmux_bin()).arg("-V").output().is_err() {
+            return;
+        }
+        let dir = std::path::PathBuf::from(format!("/tmp/sx-sig-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let b = TmuxBackend::at(dir.clone());
+        let sock = b.socket();
+        let _server = Server(sock.clone());
+        std::fs::write(dir.join("workspaces.json"), r#"{"version":1,"workspaces":[],"panes":[{"id":"p-one","session":"c"}]}"#).unwrap();
+        tmux(&sock, &["-f", "/dev/null", "new-session", "-d", "-s", "c", "-x", "80", "-y", "30", "sh"]);
+        let t = Target { socket: sock.clone(), session: "c".into() };
+        let main = main_pane(&t).unwrap();
+        b.tell_bells().unwrap();
+        let until = |what: &str, ok: &dyn Fn(&PaneSignals) -> bool| {
+            let end = Instant::now() + Duration::from_secs(10);
+            loop {
+                let s = signals_now(&b).0.remove("P-ONE").unwrap_or_default();
+                if ok(&s) {
+                    return;
+                }
+                assert!(Instant::now() < end, "{what}: {s:?}");
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        };
+        until("quiet at first", &|s| *s == PaneSignals::default());
+        tmux(&sock, &["select-pane", "-t", &main, "-T", "\u{2733} Fix the gate"]);
+        until("the topic", &|s| s.topic.as_deref() == Some("Fix the gate"));
+        assert_eq!(bell_seen(&t), Ok(false), "it has not rung");
+        tmux(&sock, &["send-keys", "-t", &main, "printf '\\a'", "Enter"]);
+        until("the bell", &|s| s.bell);
+        let end = Instant::now() + Duration::from_secs(10);
+        while !dir.join(crew_core::backend::tmux::BELLED).exists() {
+            assert!(Instant::now() < end, "the bell was not told");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(bell_seen(&t), Ok(true));
+        until("heard", &|s| !s.bell);
+        // The companion shell's command, and the process whose end is watched.
+        tmux(&sock, &["set-option", "-g", "default-command", "sh"]);
+        run_in_shell(&t, "sleep 600").unwrap();
+        until("the command", &|s| s.running.as_deref() == Some("sleep 600"));
+        let jobs = signals_now(&b).1;
+        assert_eq!(jobs.len(), 1);
+        // SAFETY: kill(2) on the sleep this test started.
+        assert_eq!(unsafe { libc::kill(jobs[0] as i32, libc::SIGTERM) }, 0);
+        until("its end", &|s| s.running.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Live: the companion shell splits once, then hides and shows by zoom.
@@ -743,9 +877,15 @@ mod tests {
 
     /// A non-CLOEXEC descriptor open in the parent (such as a socket or PTY
     /// created on another thread in the window before fcntl(FD_CLOEXEC)) must
-    /// not be inherited by a child spawned through Pty::spawn.
+    /// not be inherited by a child spawned through Pty::spawn. A process
+    /// another test starts in that window inherits it too, so a miss is tried
+    /// again: Pty::spawn's own leak would miss every time.
     #[test]
     fn spawned_pty_child_does_not_inherit_non_cloexec_descriptors() {
+        assert!((0..5).any(|_| pipe_ends_with_the_parent()), "child inherited parent's non-CLOEXEC pipe fd");
+    }
+
+    fn pipe_ends_with_the_parent() -> bool {
         let mut fds = [0 as libc::c_int; 2];
         // SAFETY: pipe writes two new descriptors into `fds` without FD_CLOEXEC.
         assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
@@ -763,6 +903,6 @@ mod tests {
         });
         let got = rx.recv_timeout(Duration::from_secs(2));
         pty.close();
-        assert!(matches!(got, Ok(Ok(0))), "child inherited parent's non-CLOEXEC pipe fd: {got:?}");
+        matches!(got, Ok(Ok(0)))
     }
 }
