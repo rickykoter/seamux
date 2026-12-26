@@ -1,7 +1,7 @@
 // node app/ui/guest_probe.ts — the guest page's model (guest_model.ts), a
 // pure module, which Node runs as TypeScript.
 import { canPrompt, chatWatchText, isChat, composerKey, hasTurn, MAX_PROMPT_BYTES, tooLongText, turnLostText, holdText, hhmm, myChips, refusedText, stateText, turnButton, turnNeededText, turnRefusedText, withPrompts, CHIP_LINGER_MS, type Prompt } from "./guest_model.ts";
-import { badge, canRejoin, canType, chartsOf, first, GAP_ROW, historyRows, hue, HUES, initials, isGrid, joinHistory, keyGoesOn, next, openingPane, outText, paneIn, people, pickChartPane, pickPage, pickTab, tabsOf, tokenOf, viewOpen, type Page, type Screen, clock, evidenceAsked, evidenceGroups, markAt, seeks } from "./guest_model.ts";
+import { badge, canRejoin, canType, chartsOf, first, GAP_ROW, historyRows, hue, HUES, initials, isGrid, joinHistory, keyGoesOn, next, openingPane, outText, paneIn, people, pickChartPane, pickPage, pickTab, tabsOf, tokenOf, type Page, type Screen, clock, evidenceAsked, evidenceGroups, markAt, seeks } from "./guest_model.ts";
 
 let pass = 0;
 let fail = 0;
@@ -106,10 +106,6 @@ ok("history: a short history matches what it has", joinHistory(["a", "b"], ["a",
 ok("history: rows split on CRLF, none for empty", historyRows("a\r\nb").length === 2 && historyRows("").length === 0);
 
 // History: the view's state.
-ok("view: wheel up opens", viewOpen("wheel-up"));
-ok("view: a key closes", !viewOpen("key"));
-ok("view: Back to live closes", !viewOpen("back"));
-ok("view: scrolling down past the bottom closes", !viewOpen("wheel-down-at-bottom"));
 ok("view: a read-write guest's key goes on, a read-only guest's doesn't", keyGoesOn("read-write") && !keyGoesOn("read-only"));
 
 // The right pane's tabs.

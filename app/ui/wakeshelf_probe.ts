@@ -1,7 +1,7 @@
 // node app/ui/wakeshelf_probe.ts — the Wake's shelves and turn cards
 // (wakeshelf.ts), a pure module, which Node runs as TypeScript.
 import {
-  backgroundTask, chartSaid, incrementAt, laneStates, lanesOf, atRiskFirst, kept, needsOf, planPolicy, planState, reviewName, shelfOf, shelves, stageSaid, stepKey, timelineOrder, turns, SHELVES,
+  backgroundTask, chartSaid, incrementAt, laneStates, lanesOf, atRiskFirst, kept, needsOf, planPolicy, planState, reviewName, shelfOf, shelves, stageSaid, stepKey, turns, SHELVES,
   type ChartCard, type Input, type PlanRow, type ReviewSum, type ScenarioSum, type ShelfPr, type ShelfRow,
 } from "./wakeshelf.ts";
 
@@ -150,8 +150,6 @@ const empty: Input = { ws: WS, rows: [], prs: [], reviews: [], plans: [] };
   ok("turns: named by the increment whose window holds the turn", cards[0].name === "coupons · increment 2" && cards[1].name === "coupons · increment 1" && cards[2].name === null);
   ok("turns: sections follow the shelves' order and skip empty ones", cards[0].sections.map((s) => s.shelf).join() === "pictures,files,commits" && cards[1].sections.map((s) => s.shelf).join() === "reviews,commits");
   ok("turns: a card's day is local", cards[3].day === "2026-11-25" && cards[0].day === "2026-11-26");
-  const order = timelineOrder([{ key: "needplan:coupons", kind: "plan", title: "", slug: "coupons", why: "" }], cards);
-  ok("timeline order: needs first, then each card's sections in order", order[0] === "needplan:coupons" && order[1] === `row:${rows[1].id}` && order[2] === `row:${rows[2].id}` && order[3] === `row:${rows[0].id}`, order);
 }
 
 // ------------------------------------------------------------ keys and words

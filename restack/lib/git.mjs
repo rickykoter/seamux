@@ -22,14 +22,6 @@ export function git(cwd, args, opts = {}) {
     ok: r.status === 0,
   };
 }
-// The throwing flavour, for the handful of reads whose failure means the
-// caller was handed something that is not a repo.
-export function gitx(cwd, args) {
-  const r = git(cwd, args);
-  if (!r.ok) throw new Error(`git ${args.join(" ")}: ${r.err || "failed"}`);
-  return r.out;
-}
-
 export function repoRoot(cwd) {
   const r = git(cwd, ["rev-parse", "--show-toplevel"]);
   return r.ok ? r.out : null;

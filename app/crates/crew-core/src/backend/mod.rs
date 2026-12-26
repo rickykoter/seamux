@@ -104,7 +104,8 @@ pub fn current_list_with(panes: &[PaneRow], agent: &dyn Fn(&str) -> Agent) -> se
 }
 
 /// A pane's agent from its pane file: what its launch marked (claude when
-/// nothing did), and its state as `pane_state` reads it.
+/// nothing did), and its state: the hooks' last word, `idle` until they have
+/// written one.
 pub fn pane_agent(state_dir: &Path, pane: &str) -> Agent {
     let p = crate::status::read(state_dir, pane);
     Agent {
@@ -117,12 +118,6 @@ pub fn pane_agent(state_dir: &Path, pane: &str) -> Agent {
     }
 }
 
-/// What a pane's agent is doing, from its pane file in crew's `state_dir`:
-/// the hooks' last word, `idle` until they have written one.
-pub fn pane_state(state_dir: &Path, pane: &str) -> String {
-    crate::status::read(state_dir, pane).map(|p| p.state).filter(|s| !s.is_empty()).unwrap_or_else(|| "idle".into())
-}
-
 /// What the app asks of wherever its sessions live.
 pub trait Backend: Send + Sync {
     fn kind(&self) -> Kind;
@@ -130,11 +125,6 @@ pub trait Backend: Send + Sync {
     fn workspaces(&self) -> Result<Vec<WorkspaceRow>, String>;
     /// The terminal panes of `ws`, or of every workspace.
     fn panes(&self, ws: Option<&str>) -> Result<Vec<PaneRow>, String>;
-    /// Every workspace and pane, from a read at most `max_age` old when one
-    /// was kept. For polls only: a decision about one pane reads fresh.
-    fn rows_within(&self, _max_age: std::time::Duration) -> Result<(Vec<WorkspaceRow>, Vec<PaneRow>), String> {
-        Ok((self.workspaces()?, self.panes(None)?))
-    }
     /// A new workspace at `cwd` running `cmd` (Claude and its first prompt),
     /// in worktree::create's opener shape: its ref, and its id when known.
     fn open_workspace(&self, cwd: &Path, cmd: &str) -> Result<(String, Option<String>), String>;

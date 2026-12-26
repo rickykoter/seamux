@@ -40,8 +40,6 @@ export class DockView {
   private sheet = new Sheet();
   /** The workspace shown; "" until one is picked or a default is found. */
   private ws = "";
-  /** Picked in the board (or a family chip): kept, never replaced by a default. */
-  private picked = false;
   private tiles: Tile[] = [];
   private decisions: Decision[] = [];
   /** Muted and tucked workspaces, for the board's ⋯ menu (its Undo). */
@@ -63,7 +61,7 @@ export class DockView {
    *  frames catch up (it is not in them for a second or two). */
   private fresh: { ws: string; until: number } | null = null;
 
-  constructor(private root: HTMLElement) {
+  constructor(root: HTMLElement) {
     root.classList.add("dockview");
     this.board.className = "dock-board";
     this.note.className = "note";
@@ -130,7 +128,7 @@ export class DockView {
     this.newws.onMade = (ws) => {
       this.fresh = { ws, until: Date.now() + 20_000 };
       this.sheet.leaveFull();
-      this.select(ws, true);
+      this.select(ws);
       // Its band sweeps in once, when its colour first arrives.
       this.sheet.sweepFor(ws);
     };
@@ -151,16 +149,15 @@ export class DockView {
       label: "Resize the Dock",
       measure: () => this.board.getBoundingClientRect().width,
     });
-    this.sheet.onPlace = (ws) => this.select(ws, true);
+    this.sheet.onPlace = (ws) => this.select(ws);
     // A link in the Dock's terminal opens its page here, beside it.
     setDockSheet(this.sheet);
     // A reclaimed workspace is gone: show another.
     // "Sort it out with Claude": show its new pane.
-    this.reclaim.onClaude = (ws, pane) => this.select(ws, true, "any", pane);
+    this.reclaim.onClaude = (ws, pane) => this.select(ws, "any", pane);
     this.reclaim.onReclaimed = (ws) => {
       if (this.ws !== ws) return;
       this.ws = "";
-      this.picked = false;
       this.fallback();
     };
     this.board.append(this.boardView.el);
@@ -171,12 +168,12 @@ export class DockView {
       if (d?.crew === "away") void invoke("focus_away").catch(() => {});
       // A pane row names its pane: the sheet shows that pane's terminal.
       if (d?.crew === "select" && typeof d.ws === "string" && d.ws) {
-        this.select(d.ws, true, typeof d.show === "string" ? d.show : "any", typeof d.pane === "string" ? d.pane : "");
+        this.select(d.ws, typeof d.show === "string" ? d.show : "any", typeof d.pane === "string" ? d.pane : "");
       }
       // A PR pill: that workspace's Wake, on the pill's group of its PRs.
       const pg = d as { group?: unknown } | null;
       if (d?.crew === "prs" && typeof d.ws === "string" && d.ws) {
-        this.select(d.ws, true, "wake");
+        this.select(d.ws, "wake");
         this.sheet.showPrs(typeof pg?.group === "string" ? pg.group : "");
       }
       // The board's ⋯ menu: mute, snooze, tuck away, park or bring back, as
@@ -220,7 +217,7 @@ export class DockView {
       const g = d as { path?: unknown; title?: unknown } | null;
       if (d?.crew === "page" && typeof d.ws === "string" && d.ws && typeof g?.path === "string" && AGENT_PAGE.test(g.path)) {
         const ws = d.ws;
-        this.select(ws, true);
+        this.select(ws);
         void this.sheet.open({ path: g.path, title: typeof g.title === "string" && g.title ? g.title : "Agent", workspace: ws });
       }
       // A held command's run held, copy held or dismiss held (ADR 0094):
@@ -230,7 +227,7 @@ export class DockView {
       if (d?.crew === "held" && typeof d.ws === "string" && d.ws && typeof d.pane === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(d.pane) &&
           (h?.act === "run" || h?.act === "copy" || h?.act === "dismiss") && typeof h.at === "number" && Number.isFinite(h.at)) {
         const pane = d.pane, act = h.act, at = h.at;
-        this.select(d.ws, true, "any", pane);
+        this.select(d.ws, "any", pane);
         void answerHeld(pane, act, at).then((r) => {
           if (r === null) say("Couldn't open that pane to answer: answer from its banner", undefined, true);
         });
@@ -319,7 +316,7 @@ export class DockView {
     if (!order.length) return false;
     const next = order[(order.indexOf(this.ws) + 1) % order.length];
     this.sheet.leaveFull();
-    this.select(next, true, "any", "", true);
+    this.select(next, "any", "", true);
     return true;
   }
 
@@ -333,7 +330,7 @@ export class DockView {
   jump(ws: string, pane: string): void {
     // To see that pane: a full-screen Wake would cover it.
     this.sheet.leaveFull();
-    if (ws) this.select(ws, true, "any", pane);
+    if (ws) this.select(ws, "any", pane);
   }
 
   /** Another view (Voyages) opens an intent-server page in the side
@@ -366,7 +363,6 @@ export class DockView {
     // One just made here stays while the frames catch up to it.
     if (this.fresh && this.fresh.ws === this.ws && Date.now() < this.fresh.until) return;
     this.fresh = null;
-    this.picked = false;
     const waiting = this.decisions.filter((d) => d.kind === "question" || d.kind === "asked").map((d) => d.ws);
     const agents = this.tiles.filter((t) => t.agent && t.state !== "ended");
     const order = [
@@ -380,13 +376,20 @@ export class DockView {
     // a level for it (its tile can come first).
     const tucked = (w: string) => this.levels[w] === "tuck" || (this.levels[w] === undefined && this.migrate.restartedTucked(w));
     const ws = order.find((w) => !tucked(w) && this.tiles.some((t) => t.workspace === w)) ?? "";
-    if (ws && ws !== this.ws) this.select(ws, false);
+    if (ws && ws !== this.ws) this.show(ws);
     else if (!ws) this.draw();
   }
 
-  /** `peek`: ⌘. chose it, so the board opens its card only for the visit. */
-  private select(ws: string, picked: boolean, show = "any", pane = "", peek = false): void {
-    if (picked) this.picked = true;
+  /** The person went to `ws`. `peek`: ⌘. chose it, so the board opens its
+   *  card only for the visit. */
+  private select(ws: string, show = "any", pane = "", peek = false): void {
+    // Going there is seeing it: ⌘. stops offering a command that ended.
+    if (this.tiles.some((t) => t.workspace === ws && t.exited)) void invoke("wall_heard", { workspace: ws }).catch(() => {});
+    this.show(ws, show, pane, peek);
+  }
+
+  /** Show `ws`, whoever chose it. */
+  private show(ws: string, show = "any", pane = "", peek = false): void {
     this.peek = peek ? ws : "";
     this.ws = ws;
     this.sheet.focusWorkspace(ws, show, pane);
@@ -411,7 +414,7 @@ export class DockView {
     say(`Reviewing ${name}…`);
     try {
       const id = await invoke<string>("board_diff", { ws });
-      this.select(ws, true);
+      this.select(ws);
       await this.sheet.open({ path: `/review/${id}`, title: `${name} review`, workspace: ws });
     } catch (err) {
       say(`Couldn't review ${name}: ${err}`, undefined, true);

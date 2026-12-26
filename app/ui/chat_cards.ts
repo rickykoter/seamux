@@ -728,8 +728,6 @@ function scrollPart(n: HTMLElement, d: number, vertical: boolean): number {
   return take;
 }
 
-/** The tallest a card's stage grows before it scrolls. */
-const STAGE_MAX = 480;
 /** How many times, and how often, a card whose chart the Wake has not
  *  indexed yet looks again (Open in studio needs the row). */
 const ROW_TRIES = 6;

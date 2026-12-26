@@ -24,10 +24,8 @@
 .tuck-sep { height: 1px; margin: 3px 5px; background: var(--line); }
 
 /* Muted: present, quiet. */
-.d-card.muted, .m-tile.muted, .t-lane.muted { opacity: 0.55; }
-.d-card.muted:hover, .m-tile.muted:hover, .t-lane.muted:hover, .d-card.muted.on { opacity: 0.85; }
-.t-name-top { display: flex; align-items: center; gap: 4px; min-width: 0; }
-.t-name-top b { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.d-card.muted { opacity: 0.55; }
+.d-card.muted:hover, .d-card.muted.on { opacity: 0.85; }
 
 .tuck-note {
   position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 50; display: flex; align-items: center; gap: 12px;
@@ -71,14 +69,10 @@
 .palette-name { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .palette-name b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .palette-meta { font: var(--fs-1) ui-monospace, Menlo, monospace; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.palette-level { font-size: var(--fs-1); padding: 1px 7px; border-radius: var(--r-ctl); background: var(--term); color: var(--muted); }
-.palette-level.tuck { color: var(--fg); }
 .palette-when { font-size: var(--fs-2); color: var(--muted); }
 .palette-when.asks { color: var(--ask-t); font-weight: 600; }
 /* Placeholders in the quiet text role (ADR 0044), never the browser's grey. */
 .palette-q::placeholder, .newws-card input::placeholder, .newws-card textarea::placeholder, .r-input::placeholder { color: var(--muted); opacity: 1; }
-.palette-back { font: inherit; font-size: var(--fs-2); padding: 3px 10px; border-radius: var(--r-ctl); border: 1px solid var(--line2); background: var(--on); color: var(--fg); cursor: pointer; }
-.palette-empty { margin: 14px; color: var(--muted); text-align: center; }
 .palette-foot { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 7px 14px; border-top: 1px solid var(--line); font-size: var(--fs-2); color: var(--muted); }
 .palette-foot kbd { font: inherit; color: var(--fg); padding: 0 5px; border: 1px solid var(--line); border-radius: var(--r-chip); }
 

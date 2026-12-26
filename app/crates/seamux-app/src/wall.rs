@@ -518,6 +518,16 @@ impl Wall {
         *self.signals.lock().unwrap() = Some(probe);
     }
 
+    /// The person looked at `workspace`: forget the commands that ended there.
+    /// True when there was one.
+    pub fn heard(&self, workspace: &str) -> bool {
+        let mut st = self.state.lock().unwrap();
+        let panes: HashSet<String> = st.terms.iter().filter(|t| t.workspace == workspace).map(|t| t.surface.to_uppercase()).collect();
+        let had = st.exited.len();
+        st.exited.retain(|s, _| !panes.contains(s));
+        st.exited.len() < had
+    }
+
     /// Fill an agent's `unknown` state from `hint`, which is asked once per
     /// poll and only then.
     pub fn set_state_hint(&self, hint: StateHint) {
@@ -688,10 +698,13 @@ impl Wall {
             .unwrap_or(0);
         let live: HashSet<&str> = st.terms.iter().map(|t| t.surface.as_str()).collect();
         st.since.retain(|s, _| live.contains(s.as_str()));
+        // A bell asks for you, as Claude's own question does, from when it rang.
+        let rung: HashSet<String> = st.signals.iter().filter(|(_, s)| s.bell).map(|(k, _)| k.clone()).collect();
+        let shown = |t: &Terminal| if t.state != "ended" && rung.contains(&t.surface.to_uppercase()) { "needs_input".to_string() } else { t.state.clone() };
         for t in &st.terms {
-            let keep = st.since.get(&t.surface).is_some_and(|(s, _)| *s == t.state);
+            let keep = st.since.get(&t.surface).is_some_and(|(s, _)| *s == shown(t));
             if !keep {
-                st.since.insert(t.surface.clone(), (t.state.clone(), now));
+                st.since.insert(t.surface.clone(), (shown(t), now));
             }
         }
         // Only native panes report what they run; the rest are left out.
@@ -718,8 +731,7 @@ impl Wall {
                     label: t.label.clone(),
                     cwd: t.cwd.clone(),
                     agent: t.agent.clone(),
-                    // A bell asks for you, as Claude's own question does.
-                    state: if st.signals.get(&t.surface.to_uppercase()).is_some_and(|s| s.bell) && t.state != "ended" { "needs_input".into() } else { t.state.clone() },
+                    state: shown(t),
                     lines,
                     error,
                     color: st.colors.get(&t.workspace).cloned(),

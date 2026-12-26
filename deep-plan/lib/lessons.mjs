@@ -28,7 +28,6 @@ export const CANDIDATES_SUFFIX = ".lessons.jsonl";
 export const LESSON_CAP = 30;
 // How much of one rule a session start tells.
 export const RULE_CAP = 500;
-export const SOURCES = ["correction", "grade", "force", "review", "retry"];
 export const candidatesPath = slug => path.join(STATE_DIR, slug + CANDIDATES_SUFFIX);
 
 // ------------------------------------------------------------ candidates

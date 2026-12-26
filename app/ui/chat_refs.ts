@@ -14,8 +14,6 @@
  *  page: a bare #412 is then a ref with repo "" and no href yet. */
 export type RefCtx = { repo: string | null; jira: string; shortcut: string };
 
-export const NO_REFS: RefCtx = { repo: "", jira: "", shortcut: "" };
-
 /** A ref found: its kind, the text the chip shows, and where it goes. A
  *  GitHub ref also carries its repo and number: repo "" (and href "") for a
  *  bare #412 in a chat whose repo is not known yet. */

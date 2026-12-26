@@ -198,10 +198,6 @@
 .radar-partner + .radar-partner { border-top: 1px solid var(--line); }
 .radar-partner > .radar-list { margin-top: 4px; }
 .radar-row.pair.now { box-shadow: inset 2px 0 0 var(--radar-hot); }
-/* Each side of a pair gets its own line, so a long first name never hides the second. */
-.radar-side { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.radar-side .radar-name { flex: 1 1 auto; }
-.radar-side .radar-ask { margin-left: 0; }
 .radar-open {
   flex: none; font: inherit; font-size: var(--fs-1); padding: 1px 8px; min-height: var(--tap); border-radius: var(--r-ctl); cursor: pointer;
   border: 1px solid var(--line2); background: transparent; color: var(--fg);
@@ -225,7 +221,6 @@
 .radar-row.hot > .radar-path { color: var(--bad-t); }
 .radar-row-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .radar-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.radar-and { color: var(--muted); font-weight: 400; }
 .radar-path { font: var(--fs-2) var(--ef-mono); min-width: 0; overflow-wrap: anywhere; }
 .radar-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: var(--fs-2); color: var(--muted); padding-left: 4px; overflow-wrap: anywhere; }
 .radar-row-top + .radar-meta, .radar-row.static .radar-meta { padding-left: 24px; }

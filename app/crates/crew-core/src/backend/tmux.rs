@@ -102,6 +102,12 @@ pub fn server_gone(err: &str) -> bool {
 const CLOSE_HOOK: &str = "session-closed[87]";
 /// The file it writes, beside the registry.
 pub const TOUCHED: &str = "sessions.touch";
+/// The alert-bell slots seamux's hooks take: one marks the session, the next
+/// tells the app.
+const BELL_HOOK: &str = "alert-bell[87]";
+const BELL_TOLD_HOOK: &str = "alert-bell[88]";
+/// The file a bell writes, beside the registry.
+pub const BELLED: &str = "bells.touch";
 
 /// `s` inside a tmux command's double quotes, its formats not expanded.
 fn tmux_quote(s: &str) -> String {
@@ -178,6 +184,14 @@ pub fn pane_of(t: &Target) -> String {
 /// A `ps -o comm=` line that is Claude Code: its name, or a path ending in it.
 pub fn is_claude(comm: &str) -> bool {
     comm.trim().rsplit('/').next() == Some("claude")
+}
+
+/// Have the server at `socket` mark a session that rings the bell, even in
+/// the window a client shows, where tmux sets no flag of its own. A slot of
+/// its own in the hook's list, so a tmux.conf's own bell hooks keep running,
+/// and setting it again changes nothing.
+pub fn mark_bells(socket: &str) -> Result<(), String> {
+    tmux_ok(socket, &["set-hook", "-g", BELL_HOOK, "set-option @seamux_bell 1"]).map(|_| ())
 }
 
 /// Type `text` into the tmux session `t`, as is (a trailing \r is Enter).
@@ -374,8 +388,7 @@ impl TmuxBackend {
     /// `claude_on` start three processes a pane. Holds only the panes that
     /// look settles: ask about any other by itself.
     pub fn claude_by_pane(&self) -> HashMap<String, bool> {
-        let Ok(reg) = self.read() else { return HashMap::new() };
-        let panes: Vec<(String, Target)> = list(&reg, "panes").iter().map(|p| (s(p, "id").to_ascii_uppercase(), self.pane_target(p))).collect();
+        let panes = self.pane_targets();
         let sockets: HashSet<&str> = panes.iter().map(|(_, t)| t.socket.as_str()).collect();
         // (socket, session) -> its main pane's terminal, picked as main_pane does.
         let mut ttys: HashMap<(String, String), String> = HashMap::new();
@@ -664,6 +677,25 @@ impl TmuxBackend {
         tmux_ok(&self.socket(), &["set-hook", "-g", CLOSE_HOOK, &format!("run-shell -b {}", tmux_quote(&run))]).map(|_| ())
     }
 
+    /// Have the server mark a session that rings the bell (`@seamux_bell`,
+    /// until its pane is looked at) and write BELLED, so the app hears it.
+    pub fn tell_bells(&self) -> Result<(), String> {
+        let run = format!("echo > {}", sh_quote(&self.dir.join(BELLED).to_string_lossy()));
+        mark_bells(&self.socket())?;
+        tmux_ok(&self.socket(), &["set-hook", "-g", BELL_TOLD_HOOK, &format!("run-shell -b {}", tmux_quote(&run))]).map(|_| ())
+    }
+
+    /// Wake `key` of `w` when a session here rings the bell.
+    pub fn follow_bells(&self, w: &crate::watch::Watch, key: &str) {
+        w.folders(key, vec![crate::watch::Folder::new(&self.dir, |n| n == BELLED)]);
+    }
+
+    /// Each pane's id, in upper case, and the tmux session behind it.
+    pub fn pane_targets(&self) -> Vec<(String, Target)> {
+        let Ok(reg) = self.read() else { return Vec::new() };
+        list(&reg, "panes").iter().map(|p| (s(p, "id").to_ascii_uppercase(), self.pane_target(p))).collect()
+    }
+
     /// The server's process; None when none answers.
     pub fn server_pid(&self) -> Option<i32> {
         tmux_ok(&self.socket(), &["display-message", "-p", "#{pid}"]).ok()?.trim().parse().ok().filter(|p| *p > 1)
@@ -677,6 +709,7 @@ impl TmuxBackend {
         w.folders(key, vec![crate::watch::Folder::new(&self.dir, |n| n == TOUCHED || n == "workspaces.json")]);
         // A server from before this hook, or one whose hooks were cleared.
         let _ = self.tell_closed();
+        let _ = self.tell_bells();
         match self.server_pid() {
             Some(pid) => {
                 w.exit(key, pid);
@@ -1084,31 +1117,6 @@ impl Backend for TmuxBackend {
         Ok(pane_rows(&self.snapshot()?, ws))
     }
 
-    /// Kept per registry folder, and only while the file has not been written
-    /// since: a workspace or pane this app adds or closes shows at once. A
-    /// session that died outside it shows after `max_age`.
-    fn rows_within(&self, max_age: std::time::Duration) -> Result<(Vec<WorkspaceRow>, Vec<PaneRow>), String> {
-        type Kept = HashMap<PathBuf, (std::time::Instant, Option<std::time::SystemTime>, (Vec<WorkspaceRow>, Vec<PaneRow>))>;
-        static KEPT: std::sync::Mutex<Option<Kept>> = std::sync::Mutex::new(None);
-        if max_age.is_zero() {
-            return self.rows();
-        }
-        let written = || std::fs::metadata(self.dir.join("workspaces.json")).and_then(|m| m.modified()).ok();
-        // Held through the read, so two polls that meet share it.
-        let mut kept = KEPT.lock().unwrap_or_else(|p| p.into_inner());
-        let kept = kept.get_or_insert_with(HashMap::new);
-        if let Some((at, was, rows)) = kept.get(&self.dir) {
-            if at.elapsed() < max_age && *was == written() {
-                return Ok(rows.clone());
-            }
-        }
-        // Stamped after: the read itself may write (a dead pane dropped).
-        // A write that lands between is caught by the age.
-        let rows = self.rows()?;
-        kept.insert(self.dir.clone(), (std::time::Instant::now(), written(), rows.clone()));
-        Ok(rows)
-    }
-
     fn open_workspace(&self, cwd: &Path, cmd: &str) -> Result<(String, Option<String>), String> {
         self.open_workspace_titled(cwd, cmd, None)
     }
@@ -1221,26 +1229,6 @@ mod tests {
         assert_eq!(shown_title(&json!({"title": "shop", "custom_title": ""})), "shop");
         assert!(crew_named("PROJ-1 / web"));
         assert!(!crew_named("PROJ-1/web") && !crew_named("proj-1") && !crew_named("PROJ-"));
-    }
-
-    #[test]
-    fn a_kept_read_shows_what_this_app_changed_and_a_fresh_one_shows_the_rest() {
-        if !have_tmux() {
-            return;
-        }
-        let f = Fixture::new("kept");
-        let (b, hour) = (&f.0, std::time::Duration::from_secs(3600));
-        let cwd = f.1.to_string_lossy().into_owned();
-        let (ws, _) = b.open_workspace(&f.1, "sleep 600").unwrap();
-        let panes = |age| b.rows_within(age).unwrap().1.len();
-        assert_eq!(panes(hour), 1);
-        let p = b.start_session(&ws, &cwd, "sleep 600").unwrap();
-        assert_eq!(panes(hour), 2, "a pane added here moves the registry: no kept read hides it");
-        let t = b.target(&p).unwrap().unwrap();
-        tmux(&t.socket, &["kill-session", "-t", &format!("={}", t.session)]).unwrap();
-        assert_eq!(panes(hour), 2, "one that died outside the app waits for the kept read to age");
-        assert_eq!(panes(std::time::Duration::ZERO), 1, "a fresh read never reuses one");
-        assert_eq!(panes(hour), 1);
     }
 
     /// A backend followed under "reg", past its first wakes.

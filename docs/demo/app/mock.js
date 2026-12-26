@@ -3036,6 +3036,7 @@ const handlers = {
   migrate_forget: ({ pane }) => (dropOffer(pane), null),
   backend_status: () => ({ state: "connected", backend, workspaces: ws.map((w) => ({ id: w.id, ref: w.ref, title: w.title })) }),
   wall_frame: wallFrame,
+  wall_heard: () => null,
   views_frame: viewsFrame,
   // The board, drawn in the app's page (board.ts): the shop cast, as the
   // hub would build it; a click is taken and does nothing.

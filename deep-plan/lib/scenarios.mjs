@@ -909,7 +909,6 @@ export function harnessStep(v, wt) {
   const env = Object.fromEntries(Object.entries(v.env || {}).map(([k, x]) => [k, String(x).replaceAll("${worktree}", wt)]));
   return { command, env, label: `recipe ${v.recipe}: ${v.run}`, ...(v.timeout ? { timeout: v.timeout } : {}) };
 }
-export const HARNESS_FIELDS = ["description", "setup", "start", "ready", "teardown", "export", "env", "judgeEnv", "timeout"];
 // recipes: false checks a recipe step's shape only, leaving it unresolved
 // (a pack's scenarios block, read before it lands in a repo).
 export function scenariosConfig(root, { recipes = true } = {}) {

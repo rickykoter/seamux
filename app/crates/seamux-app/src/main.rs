@@ -26,6 +26,7 @@ macro_rules! handlers {
             crate::shell::focus_away,
             crate::focus_log::focus_tab,
             crate::wall_app::wall_frame,
+            crate::wall_app::wall_heard,
             crate::wall_app::wall_jump,
             crate::wall_app::workspace_sessions,
             crate::wall_app::session_last_exchange,
@@ -347,8 +348,9 @@ fn subcommand(args: &[String]) -> Option<&str> {
     args.get(1).map(String::as_str).filter(|a| !a.starts_with('-'))
 }
 
-/// What the app runs beside its window, for the shipped app and the
-/// bridge alike: the board's server, the notifier, and the watches.
+/// The build stamp and start_background, for the bridge. The shipped app does
+/// each itself: the second waits for Full Disk Access.
+#[cfg(feature = "bridge")]
 fn start_watches(app: &rt::AppHandle) {
     // What is running, for a landing that waits on it: the commit
     // this app was built from (plan landing).
@@ -356,7 +358,8 @@ fn start_watches(app: &rt::AppHandle) {
     start_background(app);
 }
 
-/// start_watches less the build stamp: what waits for Full Disk Access.
+/// What the app runs beside its window: the board's server, the notifier, and
+/// the watches.
 fn start_background(app: &rt::AppHandle) {
     // The board's server, on this app's backend.
     std::thread::spawn(|| {
