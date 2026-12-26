@@ -7,6 +7,7 @@ const CONFIRM = "confirm: ";
 import { flagOf, nearAttend, needsPerson, type Frame as WallFrame, type Tile } from "./tiles";
 import { Wake } from "./wake";
 import { TermSlot } from "./native";
+import { openShare, shareItem } from "./sharechip";
 import { splitter } from "./splitter";
 import { familyOf, memberState, type FamilyBrief } from "./family";
 import { pointNub } from "./menunub";
@@ -26,6 +27,7 @@ import { awayLabel, openElsewhere, openFramed, type Away } from "./panelinks";
 import { chatFlow } from "./chat_rail";
 import { promptRenameWorkspace } from "./renamews";
 import { quietSea, setQuietSea } from "./chat_sea_look";
+import { glide } from "./motion";
 
 /** An intent-server page: a plan, a review, an ask, a sub-agent's transcript or a run. */
 export type Page = {
@@ -294,7 +296,7 @@ class Chat {
     this.tabsPrev.hidden = true;
     this.tabsPrev.append(mark("M6.5 2.5 3.5 5l3 2.5"));
     this.tabsPrev.addEventListener("click", () => {
-      this.tabsEl.scrollBy({ left: -140, behavior: "smooth" });
+      this.tabsEl.scrollBy({ left: -140, behavior: glide() });
       window.setTimeout(() => this.clip(), 180);
     });
     this.tabsNext.type = "button";
@@ -304,7 +306,7 @@ class Chat {
     this.tabsNext.hidden = true;
     this.tabsNext.append(mark("M3.5 2.5 6.5 5l-3 2.5"));
     this.tabsNext.addEventListener("click", () => {
-      this.tabsEl.scrollBy({ left: 140, behavior: "smooth" });
+      this.tabsEl.scrollBy({ left: 140, behavior: glide() });
       window.setTimeout(() => this.clip(), 180);
     });
     this.tabsWrap.append(this.tabsPrev, this.tabsEl, this.tabsNext);
@@ -986,6 +988,10 @@ class Chat {
         overflowPane.push(menuBtn("M2 2.5h6v4H5L3 8V6.5H2z", "Switch to chat", tip, () => void this.toChat(t), { disabled: off }));
       }
     }
+
+    // Sharing starts here; the pane shows its chip only while it is shared.
+    const share = shareItem(t.surface);
+    if (share) overflowPane.push(menuBtn("M6.9 3.2a1.9 1.9 0 1 1-3.8 0 1.9 1.9 0 0 1 3.8 0zM1.5 9.2q.6-3 3.5-3t3.5 3", share.label, share.title, () => openShare(t.surface, () => this.bar.querySelector<HTMLElement>(".sheet-chat-more")), { disabled: share.disabled }));
 
     // History button: always directly reachable on the toolbar.
     const hist = document.createElement("button");

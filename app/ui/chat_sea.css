@@ -269,7 +269,8 @@
 .chat-words { position: relative; display: inline-flex; }
 /* The old word is nearly gone before the new one shows: two at once read as neither. */
 .chat-word { color: var(--ef-text); animation: chat-word-in 240ms ease-out 140ms backwards; white-space: pre; }
-.chat-word.chat-wait-st { color: var(--role-attend-t); }
+/* What waits on the person shows at once. */
+.chat-word.chat-wait-st { color: var(--role-attend-t); animation-delay: 0ms; animation-duration: 120ms; }
 .chat-word.now { animation: none; }
 .chat-word.gone { position: absolute; left: 0; top: 0; opacity: 0; transition: opacity 180ms ease-out; }
 @keyframes chat-word-in { from { opacity: 0; } }

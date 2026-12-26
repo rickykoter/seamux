@@ -36,7 +36,7 @@
 }
 .tuck-note.on { opacity: 1; pointer-events: auto; }
 .tuck-note.bad { color: var(--bad-t); }
-.tuck-note button { font: inherit; font-size: var(--fs-2); min-height: 24px; padding: 3px 10px; border-radius: var(--r-ctl); border: 1px solid var(--line); background: var(--on); color: var(--fg); cursor: pointer; }
+.tuck-note button { font: inherit; font-size: var(--fs-2); min-height: 24px; padding: 3px 10px; border-radius: var(--r-ctl); border: 1px solid var(--line2); background: var(--on); color: var(--fg); cursor: pointer; }
 @media (prefers-reduced-motion: reduce) { .tuck-note { transition: none; } }
 /* An Undo or Open in a toast is a finger's size at Touch (the hard bar). */
 :root[data-density="touch"] .tuck-note button { min-height: 44px; padding: 6px 14px; }
@@ -77,7 +77,7 @@
 .palette-when.asks { color: var(--ask-t); font-weight: 600; }
 /* Placeholders in the quiet text role (ADR 0044), never the browser's grey. */
 .palette-q::placeholder, .newws-card input::placeholder, .newws-card textarea::placeholder, .r-input::placeholder { color: var(--muted); opacity: 1; }
-.palette-back { font: inherit; font-size: var(--fs-2); padding: 3px 10px; border-radius: var(--r-ctl); border: 1px solid var(--line); background: var(--on); color: var(--fg); cursor: pointer; }
+.palette-back { font: inherit; font-size: var(--fs-2); padding: 3px 10px; border-radius: var(--r-ctl); border: 1px solid var(--line2); background: var(--on); color: var(--fg); cursor: pointer; }
 .palette-empty { margin: 14px; color: var(--muted); text-align: center; }
 .palette-foot { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 7px 14px; border-top: 1px solid var(--line); font-size: var(--fs-2); color: var(--muted); }
 .palette-foot kbd { font: inherit; color: var(--fg); padding: 0 5px; border: 1px solid var(--line); border-radius: var(--r-chip); }
@@ -100,7 +100,7 @@
 }
 .search-sect {
   margin: 8px 10px 3px; padding-top: 6px; border-top: 1px solid var(--line);
-  font-size: var(--fs-1); font-weight: 600; color: var(--muted);
+  font-size: var(--fs-1); font-weight: 600; color: var(--fg);
 }
 .search-sect::first-letter { text-transform: uppercase; }
 /* The tier colours, as the board wears them: the needs-you and working

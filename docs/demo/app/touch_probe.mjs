@@ -18,7 +18,7 @@
 //             did before densities (the audit in the touch-density plan)
 //   touch     at Touch the top bar's controls and the band's are 44px to a
 //             finger
-//   reveal    at Touch the board card's ⋯, Radar's Open, the Share chip and a
+//   reveal    at Touch the board card's ⋯, Radar's Open and a
 //             code block's Copy show with no pointer near them; at
 //             Comfortable they wait for it, as before
 //   menu      a right click on a board card (mactouch's long press) opens
@@ -107,7 +107,7 @@ export const targets = (page) =>
   }, CONTROLS);
 
 /** How strongly each hover-only action shows with the pointer away from it:
- *  the board card's ⋯, Radar's Open, the Share chip, a code block's Copy. */
+ *  the board card's ⋯, Radar's Open, a code block's Copy. */
 async function reveals(page, url) {
   const got = {};
   await show(page, url, "dock");
@@ -124,10 +124,6 @@ async function reveals(page, url) {
     const o = r.width ? Number(getComputedStyle(tk).opacity) : 0;
     if (had) tk.classList.add("tkv");
     return o;
-  });
-  got.share = await page.evaluate(() => {
-    const c = document.querySelector(".share-chip:not([hidden])");
-    return c ? Number(getComputedStyle(c).opacity) : null;
   });
   // No demo view shows a reply with code, so one is drawn the way chat.ts draws it.
   got.copy = await page.evaluate(() => {
@@ -307,7 +303,7 @@ export async function touchChecks(url) {
     for (const [d, shown] of [["comfortable", false], ["touch", true]]) {
       await page.evaluate((d) => localStorage.setItem("seamux.density", d), d);
       const got = await reveals(page, url);
-      for (const [k, name] of [["tk", "the board card's ⋯"], ["open", "Radar's Open"], ["share", "the Share chip"], ["copy", "a code block's Copy"]]) {
+      for (const [k, name] of [["tk", "the board card's ⋯"], ["open", "Radar's Open"], ["copy", "a code block's Copy"]]) {
         if (got[k] === null) { fail.push(`reveal: no ${name} to look at on the demo`); continue; }
         if (shown && got[k] !== 1) fail.push(`reveal: at Touch ${name} shows at ${got[k]} with no pointer near it, not 1`);
         if (!shown && got[k] >= 1) fail.push(`reveal: at Comfortable ${name} shows at full strength with no pointer near it; it should wait for hover`);

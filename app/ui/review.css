@@ -11,7 +11,7 @@
 .r-side[hidden] { display: none; }
 .r-list-btn { margin-left: -8px; padding-left: 8px; padding-right: 8px; }
 .r-form { padding: 16px 14px 12px; display: flex; flex-direction: column; gap: 8px; border-bottom: 1px solid var(--line); }
-.r-title { font-size: var(--fs-1); font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--section); }
+.r-title { font-size: var(--fs-2); font-weight: 700; color: var(--fg); }
 .r-field { position: relative; }
 .r-input { width: 100%; box-sizing: border-box; font: inherit; font-size: var(--fs-3); padding: 7px 10px; border-radius: var(--r-ctl); border: 1px solid var(--line); background: var(--card); color: var(--fg); }
 /* Two to a row, Review in the last cell: four in one row of 270px cut every
@@ -19,8 +19,8 @@
    with the state. */
 .r-opts { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
 .r-opts .r-select { min-width: 0; }
-.r-select { font: inherit; font-size: var(--fs-2); padding: 5px 4px; border-radius: var(--r-ctl); border: 1px solid var(--line); background: var(--card); color: var(--fg); }
-.r-btn { font: inherit; font-size: var(--fs-3); padding: 5px 11px; border-radius: var(--r-ctl); cursor: pointer; border: 1px solid var(--line); background: var(--card); color: var(--fg); white-space: nowrap; }
+.r-select { font: inherit; font-size: var(--fs-2); padding: 5px 4px; border-radius: var(--r-ctl); border: 1px solid var(--line2); background: var(--card); color: var(--fg); }
+.r-btn { font: inherit; font-size: var(--fs-3); padding: 5px 11px; border-radius: var(--r-ctl); cursor: pointer; border: 1px solid var(--line2); background: var(--card); color: var(--fg); white-space: nowrap; }
 .r-btn:hover:not(:disabled) { border-color: var(--accent); }
 .r-btn:disabled { opacity: 0.45; cursor: default; }
 .r-btn.primary { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
@@ -33,7 +33,7 @@
 /* suggestions under the input */
 .r-picks { position: absolute; z-index: 5; top: calc(100% + 4px); left: 0; width: max(100%, 340px); max-height: 60vh; overflow-y: auto; background: var(--menu-bg); border: 1px solid var(--menu-edge); border-radius: var(--menu-radius); box-shadow: var(--menu-shadow); padding: 4px; animation: menu-rise 140ms cubic-bezier(0.23, 1, 0.32, 1); }
 .r-picks[hidden] { display: none; }
-.r-pick-sec { margin: 8px 8px 2px; font-size: var(--fs-1); font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--section); }
+.r-pick-sec { margin: 8px 8px 2px; font-size: var(--fs-2); font-weight: 700; color: var(--section); }
 .r-pick { display: flex; flex-direction: column; gap: 1px; width: 100%; text-align: left; font: inherit; padding: 6px 8px; border: 0; border-radius: var(--r-ctl); background: none; color: var(--fg); cursor: pointer; }
 .r-pick:hover { background: var(--term); }
 .r-pick-title { font-size: var(--fs-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -41,7 +41,7 @@
 
 /* the list */
 .r-list { flex: 1; overflow-y: auto; padding: 6px 8px 16px; display: flex; flex-direction: column; gap: 2px; }
-.r-sec { margin: 12px 8px 4px; font-size: var(--fs-1); font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--section); }
+.r-sec { margin: 12px 8px 4px; font-size: var(--fs-3); font-weight: 700; color: var(--fg); }
 .r-none { margin: 4px 8px; font-size: var(--fs-2); color: var(--muted); }
 .r-item { display: flex; flex-direction: column; gap: 2px; text-align: left; font: inherit; padding: 7px 10px 7px 12px; border: 0; border-radius: var(--r-ctl); background: none; color: var(--fg); cursor: pointer; position: relative; }
 .r-item:hover { background: var(--term); }
@@ -127,7 +127,7 @@ button.r-link:hover { text-decoration: underline; }
 /* The ask's width at rest too, so the second click lands where the first did. */
 .rw-stop { margin-left: auto; min-width: 214px; min-height: 28px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; font: inherit; font-size: var(--fs-3); padding: 4px 11px; border-radius: var(--r-ctl);
   border: 1px solid var(--muted); background: none; color: var(--fg); cursor: pointer; white-space: nowrap;
-  transition: color 120ms cubic-bezier(.2,.8,.2,1), border-color 120ms cubic-bezier(.2,.8,.2,1), background-color 120ms cubic-bezier(.2,.8,.2,1), transform 120ms cubic-bezier(.2,.8,.2,1); }
+  transition: color 120ms cubic-bezier(.23,1,.32,1), border-color 120ms cubic-bezier(.23,1,.32,1), background-color 120ms cubic-bezier(.23,1,.32,1), transform 120ms cubic-bezier(.23,1,.32,1); }
 @media (hover: hover) and (pointer: fine) { .rw-stop:hover:not(:disabled) { border-color: var(--bad-t); } }
 .rw-stop[data-ask="1"] { border-color: var(--bad-t); color: var(--bad-t); background: color-mix(in srgb, var(--bad) 8%, transparent); font-weight: 600; }
 .rw-stop:active:not(:disabled) { transform: scale(0.97); }
@@ -375,7 +375,7 @@ button.r-link:hover { text-decoration: underline; }
 }
 .r-post-preview[open] summary { color: var(--fg); border-bottom: 1px solid var(--line); }
 .r-post-preview-body { padding: 10px; display: flex; flex-direction: column; gap: 8px; max-height: 260px; overflow-y: auto; }
-.r-prev-head { font-size: var(--fs-1); font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--section); }
+.r-prev-head { font-size: var(--fs-2); font-weight: 700; color: var(--section); }
 .r-prev-card { border: 1px solid var(--line); border-radius: var(--r-ctl); overflow: hidden; background: var(--bg); }
 .r-prev-loc { padding: 4px 8px; font: var(--fs-1) ui-monospace, Menlo, monospace; color: var(--muted); border-bottom: 1px solid var(--line); background: var(--card); }
 .r-prev-md {
@@ -395,6 +395,7 @@ button.r-link:hover { text-decoration: underline; }
    whole line takes the tick, so the box itself stays the system's size. */
 :root[data-density="touch"] :is(.r-btn, .r-rail-stage) { min-height: var(--tap); min-width: var(--tap); box-sizing: border-box; }
 :root[data-density="touch"] .r-btn { display: inline-flex; align-items: center; justify-content: center; }
+:root[data-density="touch"] .r-menu .r-btn:not(.r-menu-row .r-btn) { justify-content: flex-start; }
 :root[data-density="touch"] .r-findings label { min-height: var(--tap); box-sizing: border-box; align-items: center; padding-top: 6px; padding-bottom: 6px; }
 :root[data-density="touch"] .r-findings input { align-self: center; margin-top: 0; }
 :root[data-density="touch"] .r-link { display: inline-flex; align-items: center; min-height: var(--tap); min-width: var(--tap); }

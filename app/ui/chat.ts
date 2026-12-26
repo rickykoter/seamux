@@ -11,8 +11,8 @@ import { mdBlocks, type Block, type Span } from "./bosun_model";
 import "./chat.css";
 import {
   stableCut, textEdit, keyedDiff, toolShape, cardShape, nextPinned, REPIN_GAP, type CardShape, type Question,
-  apply, contextGauge, ownPrompts, recallStep, editBack, canEditQueued, compactOffer, answerWithFiles, COMPACT_FROM, type CacheClock, type Recall, oldRelay, settled, clipOutput, composerKey, endText, infoTone, infoLabel, tokens, permissionChoices, denyResponse, oldestWaiting, pinnedWaiting, waitingPosition, answeredCount, questionsOf, questionResponse,
-  imageSizeText, refusalParts, refusedTitle, hookGroups, answerWords, answerPicks, refusedHook, slashMatches, slashRoute, BTW, VOYAGE, modeName, modelLabel, pillModes, pillModels, type Choice, type SlashItem, fresh, heldLine, sleepWords, queueCount, noteText, toolDiff, toolState, toolSummary,
+  apply, contextGauge, ownPrompts, recallStep, editBack, canEditQueued, compactOffer, answerWithFiles, COMPACT_FROM, type CacheClock, type Recall, oldRelay, refuser, refusedBy, settled, clipOutput, composerKey, endText, infoTone, infoLabel, tokens, permissionChoices, denyResponse, oldestWaiting, pinnedWaiting, waitingPosition, answeredCount, questionsOf, questionResponse,
+  imageSizeText, refusalParts, hookGroups, answerWords, answerPicks, refusedHook, slashMatches, slashRoute, BTW, VOYAGE, modeName, modelLabel, pillModes, pillModels, type Choice, type SlashItem, fresh, heldLine, sleepWords, queueCount, noteText, toolDiff, toolState, toolSummary,
   groupTurns, activitySummary, isEmptyThinking, busyStep, busyWord, isInFlight, rawName, type ActivitySummary, type Turn,
   type Chat, type Ev, type ExtItem, type Item, type Line, type Tool,
 } from "./chat_model";
@@ -31,11 +31,14 @@ import { company, sceneOf } from "./chat_sea_model";
 import { ChatSearch, searchable, type Searchable } from "./chat_search";
 import { ChatWaypoints, type Ref } from "./chat_waypoints";
 import { promptRenameWorkspace } from "./renamews";
+import { glide } from "./motion";
 
 /** What an extension of the chat view may reach: the chat, its pane, the
  *  composer's box, and ways to redraw an entry or the dock and to say
  *  something. */
 export type ChatHost = {
+  /** What an empty box invites, for the placeholder. */
+  idleSay(): string;
   chat(): Chat;
   surface(): string;
   box: HTMLTextAreaElement;
@@ -476,6 +479,14 @@ function codeBox(code: string, lang = ""): HTMLElement {
   return box;
 }
 
+/** The composer's placeholder while a card waits: a digit in an empty box answers it. */
+/** What the empty box says while `card` waits: the keys that answer it. */
+function cardSay(card: Ev): string {
+  const qs = card.kind === "permission" ? [] : questionsOf(card);
+  const n = Math.min(9, qs.length ? qs.reduce((s, q) => s + q.options.length, 0) : permissionChoices(card).length);
+  const keys = n > 1 ? `1–${n}` : "1";
+  return qs.some((q) => q.multi) ? `Press ${keys} to pick, ↵ to submit` : `Press ${keys}, or type`;
+}
 /** The composer's placeholder while a turn runs: Enter queues. */
 const QUEUE_PH = "Queue a message for after this turn";
 
@@ -590,6 +601,8 @@ export class ChatView {
   private old = el("div", "chat-gone chat-old");
   private held = el("p", "chat-held-line");
   private queueEl = el("div", "chat-queue");
+  /** What the queue last drew. */
+  private queueSig = "";
   private extDock = el("div", "chat-extdock");
   /** Shows and hides the queue (and its held line), which float over the
    *  feed's foot and cover what is there; hidden, it stays as this count. */
@@ -648,6 +661,8 @@ export class ChatView {
   private typed = new Map<string, string>();
   /** The permission card whose Deny asks for a reason now. */
   private denying = "";
+  /** The placeholder a waiting card last put in the box. */
+  private cardPh = "";
   /** A question card's Other box that is open, as "request id\nquestion". */
   private other = "";
   /** The option whose preview a question card shows, by request id. */
@@ -717,6 +732,17 @@ export class ChatView {
   private sizes = new ResizeObserver(() => {
     if (this.pinned && this.holdTo === null) this.stickToEnd();
   });
+  /** The feed's end keeps room for what floats over it, all but Latest
+   *  (which shows only away from the end). */
+  private floatSizes = new ResizeObserver(() => {
+    let h = 0;
+    for (const e of this.floatEl.children) if (e !== this.latest) h += (e as HTMLElement).offsetHeight && (e as HTMLElement).offsetHeight + 6;
+    // Next frame: padding set here would resize the feed inside this pass.
+    requestAnimationFrame(() => {
+      this.feed.style.setProperty("--chat-float-h", `${h}px`);
+      if (this.pinned && this.holdTo === null) this.stickToEnd();
+    });
+  });
   /** Tracks whether a capped pinned card overflows vertically. */
   private pinSizes = new ResizeObserver(() => this.syncPinOverflow());
   /** a chat pane's turn extras, through the seam. */
@@ -761,6 +787,7 @@ export class ChatView {
       chat: () => this.c,
       surface: () => this.surface,
       box: this.box,
+      idleSay: () => this.idleSay(),
       redraw: (k) => this.redraw(k),
       dock: () => this.drawDock(),
       note: (m) => this.onNote(m),
@@ -854,6 +881,15 @@ export class ChatView {
         return;
       }
       if (this.recallKey(e)) return;
+      // An empty box: Enter submits a pick-any card once it is answered.
+      if (e.key === "Enter" && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey && !e.isComposing && !this.box.value && !this.ext.attachments?.() && !this.pinEl.hidden) {
+        const go = this.pinEl.querySelector<HTMLButtonElement>('[data-k="submit"]:not(:disabled)');
+        if (go) {
+          e.preventDefault();
+          go.click();
+          return;
+        }
+      }
       const what = composerKey(e, this.box.value);
       if (what === "send") {
         e.preventDefault();
@@ -1009,6 +1045,7 @@ export class ChatView {
     for (const end of ["pointerup", "pointercancel"]) window.addEventListener(end, () => setTimeout(() => (this.pressed = null)));
     this.sizes.observe(this.feed);
     this.pinSizes.observe(this.pinEl);
+    this.floatSizes.observe(this.floatEl);
     this.drawDock();
   }
 
@@ -1017,6 +1054,11 @@ export class ChatView {
     if (!this.pinned) return;
     this.pinned = false;
     this.drawLatest();
+  }
+
+  /** What an empty box invites: the Bosun's own chat names the Bosun. */
+  idleSay(): string {
+    return this.el.closest(".bosun-host") ? "Message the Bosun" : "Message Claude";
   }
 
   /** Scroll the feed to its end without redundant scrollTop commits. */
@@ -2317,21 +2359,23 @@ export class ChatView {
   }
 
   /** A call a hook refused (the deep-plan gate, bash-guard), or Claude Code
-   *  did without asking: its own card, with the refuser's words and nothing
-   *  to press. */
+   *  did without asking: it is over, so it folds to a row like a failed step (what was refused, and by whom),
+   *  and opens for the refuser's words. The gate's buttons go in there too
+   *  (chat_cards.ts GateCard). */
   private denied(t: Tool): HTMLElement {
-    const d = el("div", "chat-deny");
     const h = refusalParts(t.hook!);
-    const head = el("p", "chat-deny-t");
-    head.append(icon("M6 1.5a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9zM3 3l6 6"), document.createTextNode(refusedTitle(t.hook!, t.name)));
-    d.append(head);
-    if (h.on) d.append(el("span", "chat-chip", h.on));
     const arg = toolSummary(t.name, t.input);
-    if (arg) d.append(el("code", "chat-card-arg", arg));
+    const by = t.hook!.by ? refuser(t.hook!) : refusedBy(h);
+    const sum = [icon("M6 1.5a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9zM3 3l6 6"), el("span", "chat-deny-t", `${t.name} refused`), el("code", "chat-tool-arg", arg), el("span", "chat-deny-by", by)];
+    const d = this.fold(t.key, "chat-deny", sum, () => []);
+    if (this.raw.has(t.key)) d.open = true;
+    const body = el("div", "chat-deny-body");
+    // Not twice: many refusals quote the command they refused.
+    if (arg && !h.message.includes(arg)) body.append(el("code", "chat-card-arg", arg));
     const msg = el("p", "chat-deny-msg", h.message);
-    d.append(msg);
     const raw = this.patchRawLink(null, t.key, () => t.hook!.raw);
-    d.append(raw.box);
+    body.append(msg, raw.box);
+    d.append(body);
     this.denySlots.set(d, { msg, raw });
     return d;
   }
@@ -2748,7 +2792,7 @@ export class ChatView {
     const moreLabel = pin.ev.kind === "permission" ? "More choices" : questionsOf(pin.ev).length > 1 ? "More questions" : "More options";
     more.append(icon("M3 4.5 6 7.5 9 4.5"), document.createTextNode(moreLabel));
     more.addEventListener("click", () => {
-      scroller.scrollBy({ top: Math.max(100, Math.round(scroller.clientHeight * 0.7)), behavior: "smooth" });
+      scroller.scrollBy({ top: Math.max(100, Math.round(scroller.clientHeight * 0.7)), behavior: glide() });
     });
     foot.append(more);
     scroller.append(body);
@@ -2863,7 +2907,15 @@ export class ChatView {
         b.dataset.k = `opt:${q.question}:${o.label}`;
         b.setAttribute(q.multi ? "aria-pressed" : "aria-checked", "false");
         if (!q.multi) b.setAttribute("role", "radio");
-        b.append(el("kbd", "", String(n)), el("span", "chat-choice-l", o.label));
+        b.append(el("kbd", n > 9 ? "none" : "", String(Math.min(n, 9))), el("span", "chat-choice-l", o.label));
+        if (n > 9) b.firstElementChild!.setAttribute("aria-hidden", "true");
+        if (o.description.length + o.label.length > 48) b.classList.add("wide");
+        if (q.multi) {
+          b.classList.add("multi");
+          const tick = el("span", "chat-opt-box");
+          tick.append(icon("M2.5 6.3 5 8.8l4.5-5.3"));
+          b.append(tick);
+        }
         if (o.description) b.append(el("span", "chat-choice-d", o.description));
         b.addEventListener("click", () => this.pick(id, q.question, o.label, q.multi));
         if (o.preview) {
@@ -3002,9 +3054,10 @@ export class ChatView {
           f.addEventListener("submit", (ev) => {
             ev.preventDefault();
             const said = answerWithFiles(words.value, this.answerFiles.get(key) ?? []);
-            if (!said) return;
+            // Emptied, a typed answer to pick-any comes off the picks.
+            if (!said && !qb.q.multi) return;
             this.other = "";
-            this.pick(id, qb.q.question, said, false, true);
+            this.pick(id, qb.q.question, said, qb.q.multi, true);
           });
           qb.otherForm = f;
           qb.box.append(f);
@@ -3019,7 +3072,6 @@ export class ChatView {
           const o = el("button", "chat-other", "Other…");
           o.type = "button";
           o.dataset.k = `other:${qb.q.question}`;
-          o.title = "Answer in your own words";
           o.addEventListener("click", () => {
             this.other = key;
             this.redraw(`card:${id}`);
@@ -3027,9 +3079,18 @@ export class ChatView {
           qb.otherBtn = o;
           qb.box.append(o);
         }
+        // An answer already typed shows on the button; a press edits it.
+        const typed = mine.find((m) => !qb.opts.some((o) => o.label === m));
+        patchText(qb.otherBtn, typed ? `Other: ${typed}` : "Other…");
+        qb.otherBtn.classList.toggle("on", !!typed);
+        qb.otherBtn.title = typed ? "Change your answer" : "Answer in your own words";
       }
     }
-    if (slots.submitBtn) slots.submitBtn.disabled = !questionResponse(e, picks);
+    if (slots.submitBtn) {
+      slots.submitBtn.disabled = !questionResponse(e, picks);
+      const n = (slots.qBlocks ?? []).reduce((sum, qb) => sum + (picks[qb.q.question]?.length ?? 0), 0);
+      patchText(slots.submitBtn, n ? `Submit (${n})` : "Submit");
+    }
     if (slots.progEl) {
       const prog = answeredCount(e, picks);
       patchText(slots.progEl, `${prog.done} of ${prog.total} answered`);
@@ -3075,12 +3136,21 @@ export class ChatView {
     if (!card) return;
     const picks = { ...(this.picks.get(id) ?? {}) };
     const had = picks[question] ?? [];
-    picks[question] = multi && !own ? (had.includes(label) ? had.filter((x) => x !== label) : [...had, label]) : [label];
+    if (!multi) picks[question] = [label];
+    else if (own) {
+      // A typed answer joins the ticks, in place of the one typed before it.
+      const listed = questionsOf(card).find((q) => q.question === question)?.options.map((o) => o.label) ?? [];
+      picks[question] = [...new Set([...had.filter((x) => listed.includes(x)), ...(label ? [label] : [])])];
+    } else picks[question] = had.includes(label) ? had.filter((x) => x !== label) : [...had, label];
     this.picks.set(id, picks);
     const done = questionResponse(card, picks);
     const anyMulti = questionsOf(card).some((q) => q.multi);
     if (done && !anyMulti) void this.answer(id, done, undefined, said(done));
-    else this.redraw(`card:${id}`, multi ? `opt:${question}:${label}` : undefined);
+    else {
+      // A number typed in the empty box leaves the keys there: more numbers,
+      // then Enter to submit.
+      this.redraw(`card:${id}`, multi && document.activeElement !== this.box ? `opt:${question}:${label}` : undefined);
+    }
   }
 
   /** Whether `e` shows whole inside `box`, clear of `insetBottom` pixels.
@@ -3523,9 +3593,8 @@ export class ChatView {
       this.hint.title = `Runs in ${this.cwd || "the chat's folder"}; cd and exports carry to the next command. Claude does not see it unless you send it.`;
       return;
     }
-    const keys = card && !this.box.value ? "1–9 answer · " : "";
     const stop = c.running ? "esc stop · " : "";
-    this.hint.textContent = off ? "" : `${keys}${stop}${this.ext.hint?.(c) ?? ""}${c.running ? "↵ queue" : "↵ send"} · ⇧↵ new line`;
+    this.hint.textContent = off ? "" : `${stop}${this.ext.hint?.(c) ?? ""}${c.running ? "↵ queue" : "↵ send"} · ⇧↵ new line`;
     // One line that may end in an ellipsis: the whole of it on hover.
     this.hint.title = this.hint.textContent;
   }
@@ -3653,7 +3722,10 @@ export class ChatView {
     this.qToggle.setAttribute("aria-expanded", String(!hide));
     this.qToggle.title = hide ? "Show the queued messages" : "Hide the queued messages: they still send in turn";
     this.qToggle.replaceChildren(document.createTextNode(queueCount(c.queue)), icon(hide ? "M3 7.5 6 4.5l3 3" : "M3 4.5 6 7.5l3-3"));
-    this.queueEl.replaceChildren(
+    // Built again only when it changes: a running turn draws the dock many
+    // times a second, and a button swapped mid-press loses its click.
+    const qSig = JSON.stringify([this.surface, transport().kind, c.queue.map((q) => [q.id, q.text, !!q.held, canEditQueued(q)])]);
+    if (qSig !== this.queueSig) this.queueEl.replaceChildren(
       ...c.queue.map((q) => {
         const chip = el("div", `chat-q${q.held ? " held" : ""}`);
         chip.dataset.id = q.id;
@@ -3682,6 +3754,7 @@ export class ChatView {
         return chip;
       }),
     );
+    this.queueSig = qSig;
     // What the session is doing, the plugins' lines, and the last turn's use.
     this.drawSea(c);
     this.busy = this.seaSig();
@@ -3718,11 +3791,25 @@ export class ChatView {
     this.sendBtn.setAttribute("aria-label", verb);
     // While a turn runs, the box says what Enter does with its text. The
     // rest of the time the placeholder is chat_turns' (a suggestion).
-    if (c.running && this.box.placeholder !== QUEUE_PH) this.box.placeholder = QUEUE_PH;
-    else if (!c.running && this.box.placeholder === QUEUE_PH) this.box.placeholder = "Message Claude";
+    // While a card waits, an empty box's digits answer it, so the box says so.
+    const own = this.box.placeholder === QUEUE_PH || this.box.placeholder === this.cardPh;
+    const waits = c.pending.get(oldestWaiting(c) ?? "");
+    const say = waits && !this.cmdMode ? cardSay(waits) : c.running ? QUEUE_PH : "";
+    if (waits && say) this.cardPh = say;
+    if (say && this.box.placeholder !== say) this.box.placeholder = say;
+    else if (!say && own) this.box.placeholder = this.idleSay();
+    if (!this.cmdMode) this.box.setAttribute("aria-label", waits ? `${this.idleSay()}. ${say}` : this.idleSay());
     this.drawSend();
     this.drawPills();
     this.drawHint();
+    // Nothing left over the feed: no room to keep, in this same frame (a
+    // frame late, a message just sent landed high and dropped).
+    if ([...this.floatEl.children].every((e) => e === this.latest || (e as HTMLElement).hidden)) {
+      this.feed.style.setProperty("--chat-float-h", "0px");
+      // The shorter feed moves its scroll up; that is not the person leaving
+      // its end, so follow on.
+      if (this.pinned && this.holdTo === null) this.stickToEnd();
+    }
   }
 
   /** Send quiets while there is nothing to send (no text, no image); it
@@ -3747,8 +3834,8 @@ export class ChatView {
     this.cmdBtn.setAttribute("aria-label", on ? "Command mode on: leave it" : "Command mode: run a command in the chat's shell");
     this.cmdBtn.title = on ? "Leave command mode (⌫ on an empty line)" : "Command mode: run a command in the chat's shell (type ! first)";
     const where = this.cwd ? this.cwd.replace(/\/+$/, "").split("/").pop() : "";
-    this.box.placeholder = on ? `Run a command${where ? ` in ${where}` : ""}` : "Message Claude";
-    this.box.setAttribute("aria-label", on ? "Command for the chat's shell" : "Message Claude");
+    this.box.placeholder = on ? `Run a command${where ? ` in ${where}` : ""}` : this.idleSay();
+    this.box.setAttribute("aria-label", on ? "Command for the chat's shell" : this.idleSay());
     this.box.spellcheck = !on;
     this.box.autocapitalize = on ? "off" : "sentences";
     this.shell.history.reset();

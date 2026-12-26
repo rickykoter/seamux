@@ -544,8 +544,26 @@ export class ChatWaypoints {
     }
     this.pinBtn.hidden = false;
     const w = this.pinBtn.offsetWidth || 22;
-    this.pinBtn.style.top = `${Math.max(fr.top - rr.top + 2, top - w / 2)}px`;
-    this.pinBtn.style.left = `${box.right - rr.left - w / 2}px`;
+    // A finger's star is too big to sit on the words. It stands in the space
+    // left of a bubble. A reply has none: there it goes past the end of the
+    // last line, or in the gap above when that line runs the full width.
+    const big = w > 30;
+    const beside = box.left - rr.left - w - 4;
+    if (big && beside >= fr.left - rr.left) {
+      this.pinBtn.style.top = `${Math.max(fr.top - rr.top + 2, top)}px`;
+      this.pinBtn.style.left = `${beside}px`;
+      return;
+    }
+    const words = document.createRange();
+    words.selectNodeContents(p.node);
+    const last = big ? [...words.getClientRects()].filter((r) => r.width > 0).pop() : undefined;
+    if (last && last.right + w + 4 <= box.right && last.bottom <= fr.bottom) {
+      this.pinBtn.style.top = `${Math.max(fr.top - rr.top + 2, last.top - rr.top - 6)}px`;
+      this.pinBtn.style.left = `${box.right - rr.left - w}px`;
+      return;
+    }
+    this.pinBtn.style.top = `${Math.max(fr.top - rr.top + 2, top - (big ? w * 0.85 : w / 2))}px`;
+    this.pinBtn.style.left = `${box.right - rr.left - (big ? w : w / 2)}px`;
   }
 
   private togglePin(key: string): void {

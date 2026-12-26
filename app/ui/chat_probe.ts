@@ -7,7 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  apply, contextGauge, ownPrompts, recallStep, editBack, canEditQueued, compactOffer, answerWithFiles, oldRelay, settled, stableCut, textEdit, keyedDiff, toolShape, cardShape, nextPinned, REPIN_GAP, sleepWords, RELAY_PROTOCOL, clipOutput, composerKey, tokens, permissionChoices, denyResponse, oldestWaiting, pinnedWaiting, waitingPosition, answeredCount, questionsOf, questionResponse, hookParts, imageNote, imageSizeText, refusalParts, refusedTitle, hookGroups, refusedHook, answerWords, answerPicks, modelName, slashMatches, slashRoute, needsTerminal, modeName, PILL_MODES, pillModes, endText, infoTone, infoLabel, apiErrorText, fresh, heldLine, queueCount, noteText, senderName, toolDiff, toolState, toolSummary, localAside, asideEnd,
+  apply, contextGauge, ownPrompts, recallStep, editBack, canEditQueued, compactOffer, answerWithFiles, oldRelay, settled, stableCut, textEdit, keyedDiff, toolShape, cardShape, nextPinned, REPIN_GAP, sleepWords, RELAY_PROTOCOL, clipOutput, composerKey, tokens, permissionChoices, denyResponse, oldestWaiting, pinnedWaiting, waitingPosition, answeredCount, questionsOf, questionResponse, hookParts, refusedBy, imageNote, imageSizeText, refusalParts, refusedTitle, hookGroups, refusedHook, answerWords, answerPicks, modelName, slashMatches, slashRoute, needsTerminal, modeName, PILL_MODES, pillModes, endText, infoTone, infoLabel, apiErrorText, fresh, heldLine, queueCount, noteText, senderName, toolDiff, toolState, toolSummary, localAside, asideEnd,
   groupTurns, activitySummary, isRefusedTool, isRunningTask, isActivityItem, busyWord, rawName, type Turn,
   type Chat, type Ev, type Item, type Tool,
 } from "./chat_model.ts";
@@ -450,6 +450,10 @@ ok("tokens: short counts", tokens(950) === "950" && tokens(27_400) === "27k" && 
 {
   const h = hookParts("PreToolUse:Bash hook error: demo-guard: commands that name DENYME are refused.");
   ok("hook: the event and tool, then what it said", h.on === "PreToolUse:Bash" && h.message === "demo-guard: commands that name DENYME are refused.", h);
+  ok("hook: a refusal's row names our guards, else the hook's event",
+    refusedBy(hookParts("PreToolUse:Bash hook error: Blocked by bash-guard: git checkout -- (discards)")) === "bash-guard"
+    && refusedBy(hookParts("PreToolUse:Edit hook error: deep-plan gate [coupons-ui]: not in increment 1")) === "deep-plan gate"
+    && refusedBy(h) === "PreToolUse:Bash hook" && refusedBy(hookParts("blocked by policy")) === "a hook");
   ok("hook: a reason in another shape stays whole", hookParts("blocked by policy").message === "blocked by policy" && hookParts("blocked by policy").on === "");
 }
 

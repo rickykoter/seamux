@@ -249,7 +249,8 @@ export const HU_CSS = `
 :root[data-density="touch"] .dp-fold{width:44px;height:44px;margin-left:-46px}
 @media (max-width:979px){:root[data-density="touch"] .dp-fold{margin-left:-12px}}
 :root[data-density="touch"] .dp-hu-t{white-space:normal;overflow:visible;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
-@media (prefers-reduced-motion:reduce){.dp-commits>summary::before,.dp-files>summary::before,.dp-tree summary::before{transition:none}}
+/* ADR 0021: under reduced motion nothing on the page moves or fades. */
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none !important;animation:none !important}}
 /* Raised for you (deep_plan.mjs RAISED_SLOT, filled by serve/plan.js): findings
    the agent was unsure of, open until the person resolves or dismisses them. */
 .dp-raised{border:1px solid var(--warn);border-left-width:4px;border-radius:12px;background:var(--card2);padding:12px 16px;margin:0 0 18px}
@@ -514,7 +515,6 @@ body.dp-lb-open{overflow:hidden}
 .dp-help-box dl{display:grid;grid-template-columns:max-content 1fr;gap:5px 14px;margin:0;font-size:var(--fs-3)}
 .dp-help-box dt{font:600 var(--fs-2)/1.6 var(--mono);color:var(--fg)}
 .dp-help-box dd{margin:0;color:var(--dim)}
-@media (prefers-reduced-motion:reduce){.dp-fold svg,#dp-margin .dp-quote{transition:none}}
 /* Narrow, the Heads Up lists the increments: the top bar's chips would say it twice. */
 @media (max-width:979px){body:has(#dp-headsup) .dp-toc .dp-sub{display:none}}
 </style>`;
@@ -747,10 +747,12 @@ addEventListener("message", function (e) {
     settleTimer = setTimeout(function () { if (id === flight) settle(); }, ms);
   }
   function settle() { if (flight) { flight = 0; clearTimeout(settleTimer); unpin(); } }
+  // Reduced motion: a jump lands at once, nothing glides (ADR 0021).
+  function calm() { return matchMedia("(prefers-reduced-motion: reduce)").matches; }
   function jump(target, noHistory) {
     reveal(target);
     var y = Math.max(0, target.getBoundingClientRect().top + window.scrollY - stickyOffset());
-    window.scrollTo({ top: y, behavior: "smooth" });
+    window.scrollTo({ top: y, behavior: calm() ? "auto" : "smooth" });
     if (!noHistory) try { history.replaceState(null, "", "#" + target.id); } catch (e) {}
     pinned = linkFor(target);
     flight++;
@@ -1417,7 +1419,7 @@ addEventListener("message", function (e) {
       reveal(c.range.startContainer);
       var r = rangeRect(c.range);
       if (r && (r.top < stickyOffset() || r.bottom > window.innerHeight - 80))
-        window.scrollTo({ top: Math.max(0, r.top + window.scrollY - window.innerHeight / 3), behavior: "smooth" });
+        window.scrollTo({ top: Math.max(0, r.top + window.scrollY - window.innerHeight / 3), behavior: calm() ? "auto" : "smooth" });
     }
     if (!WIDE.matches && c.range) { openNote = c; layoutNotes(); }
     setActive(c);

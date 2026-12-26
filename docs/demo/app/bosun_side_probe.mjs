@@ -141,6 +141,31 @@ try {
   check((await tab()) === "dock" && !(await page.locator(".bosun-drop.down").count()), "Open in the Dock goes there", await tab());
   check(await page.locator(".dockview .sheet .sheet-pane:not([hidden]) iframe[title='localhost:8099/coupons']").isVisible(), "and the page is in its side column");
   await shot("dock");
+
+  // The share popover in the drop-down has the keyboard to itself.
+  await page.locator('#strip .tab[data-tab="dock"]').click();
+  await cmdB();
+  await drop.locator(".bosun-share").waitFor({ timeout: 4000 });
+  await sleep(300);
+  await drop.locator(".bosun-share").click();
+  const pop = drop.locator(".share-pop");
+  await pop.getByText("Start sharing").click();
+  await pop.getByText("Stop sharing").waitFor({ timeout: 6000 });
+  await page.evaluate(() => window.__seamuxDemo.guestsPrompting());
+  const kick = pop.locator('.sp-kick[data-k^="kick:"]');
+  await kick.nth(1).waitFor({ timeout: 4000 });
+  await kick.first().focus();
+  const onKey = () => page.evaluate(() => document.activeElement?.dataset?.k ?? "");
+  const mine = await onKey();
+  await sleep(1300);
+  check(mine && (await onKey()) === mine, "a redraw keeps the focus on the same guest", [mine, await onKey()]);
+  await page.evaluate((id) => window.__TAURI_INTERNALS__.invoke("share_kick", { id: Number(id) }), mine.split(":")[1]);
+  await sleep(1300);
+  check((await kick.count()) === 1 && (await pop.evaluate((p) => p === document.activeElement)), "a guest who left hands nobody else's Kick the focus", [await kick.count(), await onKey()]);
+  await page.keyboard.press("Escape");
+  await sleep(300);
+  check((await pop.isHidden()) && (await drop.isVisible()), "Escape closes the popover, not the Bosun");
+  check(await page.evaluate(() => document.activeElement?.classList.contains("bosun-share")), "and the focus goes back to Share");
 } catch (e) {
   check(false, `it ran to the end: ${e.message.split("\n").slice(0, 3).join(" ")}`);
   await shot("failed");

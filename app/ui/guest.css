@@ -252,3 +252,8 @@ body {
   pointer-events: none;
 }
 .guest-chat-failed { margin: 24px; color: var(--text-dim, #6e7781); }
+
+/* Reduced motion means nothing animates, as in the app's window (index.html). */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
+}

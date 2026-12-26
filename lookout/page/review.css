@@ -640,7 +640,9 @@ ul.watch li { margin: 1px 0; }
 .strip .note-body { padding: 0 10px 8px 30px; }
 .strip.ask { color: var(--accent-t); }
 tr.line.flash td { background: var(--flash); transition: background .6s; }
-@media (prefers-reduced-motion: reduce) { .card.flash, .note.flash, tr.line.flash td { transition: none; } }
+/* ADR 0021: under reduced motion nothing on the page moves or fades, the
+   diagram viewer's popups included. */
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }
 @media (max-width: 760px) { .ov { padding: 10px 16px 32px; } }
 
 /* A keyboard ring on anything Tab reaches; a mouse click draws none. */

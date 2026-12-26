@@ -1,5 +1,6 @@
 // The host's share controls on a native pane (plan share-session): a Share
-// chip in the pane's top-right, its popover (tunnel status, both links,
+// chip in the pane's top-right while it is shared (the pane's ⋯ menu starts
+// a share, through openShare), its popover (tunnel status, both links,
 // guests with Kick, New links, Stop sharing), a banner in the pane for each
 // join request, and, while the pane is shared, an amber ring and a LIVE
 // pill. All of it draws from share_app.rs's ShareView (share_model.ts).
@@ -7,7 +8,9 @@
 // None of it takes the keyboard (lesson L12): every control is out of the
 // tab order and keeps its mousedown from moving focus, so keys typed with
 // the popover open still go to the terminal, Escape and ⌘-digits included.
-// Clicks are its own, never tmux's.
+// Clicks are its own, never tmux's. Opened from a menu (openShare) is the
+// exception: the person left the terminal for it, so the popover takes the
+// focus, Tab walks it, and Escape closes it and gives the focus back.
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import "./share.css";
@@ -20,6 +23,9 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text?: s
   if (text !== undefined) e.textContent = text;
   return e;
 }
+
+/** What a popover button is, across redraws. */
+const keyOf = (b: HTMLElement): string => b.dataset.k ?? `${b.classList[0]} ${b.getAttribute("aria-label") ?? b.title}`;
 
 /** A control that never takes focus from the terminal. */
 function button(cls: string, text: string, title: string, on: () => void): HTMLButtonElement {
@@ -57,6 +63,26 @@ const PERSON = '<svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="tru
 /** What sharing a chat pane gives its guests (plan chat-share). */
 const CHAT_SHARE = "Guests open a link in their browser and see this chat live. Anyone with the read-write link can act in it as you: send, stop, answer permission cards and revert turns, so every join needs your Allow. Cloudflare carries the traffic.";
 
+/** The share controls on the page for `surface`, or null. A chat with its
+ *  terminal beside it has two; the chat's own is the one that shows. */
+function shownFor(surface: string): ShareChip | null {
+  return [...panes].find((p) => p.shows(surface)) ?? null;
+}
+
+/** What a menu's Share item says for `surface`, or null where the pane has
+ *  no share controls (a pane drawn as plain text). */
+export function shareItem(surface: string): { label: string; title: string; disabled: boolean } | null {
+  if (!shownFor(surface)) return null;
+  const c = chip(view, surface);
+  return { label: sharedHere(view, surface) ? "Sharing this pane…" : "Share this pane…", title: c.title, disabled: c.disabled };
+}
+
+/** Open `surface`'s share popover, with the keyboard in it. `from` finds
+ *  the control that opened it: the popover hangs under it, and Escape goes back. */
+export function openShare(surface: string, from?: () => HTMLElement | null): void {
+  shownFor(surface)?.show(from ?? null);
+}
+
 export class ShareChip {
   /** The chip, the LIVE pill, the popover and the join banner: the pane appends these. */
   readonly chip: HTMLButtonElement;
@@ -73,6 +99,11 @@ export class ShareChip {
   private isChat = false;
   private open = false;
   private busy = false;
+  /** Opened from a menu: the popover has the keyboard. */
+  private keys = false;
+  private back: (() => HTMLElement | null) | null = null;
+  /** The button the keyboard was on, while a redraw has it off or gone. */
+  private want = "";
   private note = "";
   /** The host pressed "Restart with a channel": the ask is showing. */
   private asking = false;
@@ -88,6 +119,7 @@ export class ShareChip {
     this.pill.hidden = true;
     this.pop.hidden = true;
     this.banner.hidden = true;
+    this.pop.tabIndex = -1;
     this.pop.setAttribute("role", "dialog");
     this.pop.setAttribute("aria-label", "Share this pane");
     this.banner.setAttribute("role", "alert");
@@ -98,6 +130,21 @@ export class ShareChip {
         e.preventDefault();
       }, true);
     }
+    this.pop.addEventListener("keydown", (e) => {
+      // Plain keys stay here; the app's own ⌘ shortcuts pass.
+      if (!e.metaKey) e.stopPropagation();
+      if (e.key === "Tab") {
+        // Tab walks the popover round, so Escape stays in reach.
+        const all = [...this.pop.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
+        const at = all.indexOf(document.activeElement as HTMLButtonElement);
+        e.preventDefault();
+        all[e.shiftKey ? (at <= 0 ? all.length : at) - 1 : (at + 1) % all.length]?.focus();
+        return;
+      }
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      this.leave();
+    });
     // A click anywhere else closes the popover (keys never do: they are the terminal's).
     document.addEventListener("mousedown", (e) => {
       if (this.open && e.target instanceof Node && !this.parts.some((p) => p.contains(e.target as Node))) this.close();
@@ -127,6 +174,31 @@ export class ShareChip {
     this.draw();
   }
 
+  /** Whether these are the controls on the page for `surface`. */
+  shows(surface: string): boolean {
+    return !!surface && this.surface === surface && this.pane.getClientRects().length > 0 && !this.pane.closest(".term-slot.chat > .chat-side");
+  }
+
+  /** Open the popover, from a menu or a header's button. */
+  show(back: (() => HTMLElement | null) | null): void {
+    this.keys = true;
+    // Asked again on closing: a toolbar can have drawn a new button since.
+    this.back = back;
+    const from = back?.() ?? null;
+    const edge = from ? this.pane.getBoundingClientRect().right - from.getBoundingClientRect().right : 0;
+    this.pop.style.right = edge > 12 ? `${edge}px` : "";
+    if (!this.open) this.toggle();
+    else this.drawPop();
+    this.pop.querySelector<HTMLElement>("button:not(.sp-x):not(:disabled)")?.focus();
+  }
+
+  /** Close, and put the focus back where it came from. */
+  private leave(): void {
+    const had = this.pop.contains(document.activeElement);
+    this.close();
+    if (had) this.back?.()?.focus();
+  }
+
   private toggle(): void {
     if (this.open) return this.close();
     this.open = true;
@@ -141,6 +213,8 @@ export class ShareChip {
 
   private close(): void {
     this.open = false;
+    this.keys = false;
+    this.pop.style.right = "";
     clearInterval(this.ticker);
     this.draw();
   }
@@ -184,7 +258,8 @@ export class ShareChip {
     const here = sharedHere(view, s);
     this.pane.classList.toggle("share-live", here);
     const c = chip(view, s);
-    this.bar.hidden = !s;
+    this.bar.hidden = !here;
+    this.pop.classList.toggle("alone", !here);
     this.chipText.textContent = c.text;
     const n = chipCount(view, s);
     this.chipCount.hidden = !n;
@@ -229,12 +304,31 @@ export class ShareChip {
   private drawPop(): void {
     this.pop.hidden = !this.open || !this.surface;
     if (this.pop.hidden) return;
+    // Drawn again each second: the focus stays on the same button, known by
+    // what it acts on and never by its place (a guest who left would hand it
+    // the next guest's Kick). Off or gone, the popover itself holds it.
+    const on = document.activeElement;
+    const was = on === this.pop ? this.want : on instanceof HTMLButtonElement && this.pop.contains(on) ? keyOf(on) : null;
+    this.fillPop();
+    if (!this.keys) return;
+    const all = [...this.pop.querySelectorAll("button")];
+    for (const b of all) b.tabIndex = 0;
+    if (was === null) return;
+    this.want = was;
+    (all.find((b) => !b.disabled && keyOf(b) === was) ?? this.pop).focus();
+  }
+
+  private fillPop(): void {
     const v = view;
     const s = this.surface;
     const here = sharedHere(v, s);
     this.pop.replaceChildren();
     const head = el("div", "sp-head");
     head.append(el("span", "sp-title", "Share this pane"), el("span", `sp-status sp-${here ? v.status : v.status === "error" ? "error" : "off"}`, statusLine(v, s)));
+    const x = button("sp-x", "", "Close (Esc)", () => this.leave());
+    x.setAttribute("aria-label", "Close");
+    x.insertAdjacentHTML("afterbegin", '<svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><path d="M3 3l6 6M9 3 3 9"/></svg>');
+    head.append(x);
     this.pop.append(head);
     if (!here) {
       const what = el("p", this.isChat ? "sp-say sp-chat" : "sp-say", this.isChat ? CHAT_SHARE : "Guests open a link in their browser and see this pane live. Anyone with the read-write link can type here, which means running commands as you, so every join needs your Allow. Cloudflare carries the traffic.");
@@ -268,7 +362,9 @@ export class ShareChip {
         dot.title = g.typing ? "Typing" : "";
         const name = el("span", "sp-guest-name", g.name);
         name.title = "The name they typed";
-        row.append(dot, name, el("span", `sp-level sp-${g.level}`, levelText(g.level)), button("sp-kick", "Kick", `Disconnect ${g.name}`, () => void this.run(() => invoke("share_kick", { id: g.id }))));
+        const kick = button("sp-kick", "Kick", `Disconnect ${g.name}`, () => void this.run(() => invoke("share_kick", { id: g.id })));
+        kick.dataset.k = `kick:${g.id}`;
+        row.append(dot, name, el("span", `sp-level sp-${g.level}`, levelText(g.level)), kick);
         list.append(row);
       }
       this.pop.append(list);
@@ -367,11 +463,13 @@ export class ShareChip {
       row.dataset.state = p.state;
       const text = el("span", "sp-prompt-text", firstLine(p.text));
       text.title = p.text;
+      const drop = button("sp-kick", "Drop", `Drop ${p.name}'s prompt: it never reaches Claude`, () => void this.run(() => invoke("share_drop", { id: p.id })));
+      drop.dataset.k = `drop:${p.id}`;
       row.append(
         el("span", "sp-prompt-name", p.name),
         text,
         el("span", "sp-prompt-state", p.state === "held" ? heldText(p.why) : "next"),
-        button("sp-kick", "Drop", `Drop ${p.name}'s prompt: it never reaches Claude`, () => void this.run(() => invoke("share_drop", { id: p.id }))),
+        drop,
       );
       box.append(row);
     }

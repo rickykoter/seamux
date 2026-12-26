@@ -102,6 +102,7 @@ class ChatFlow {
         if (this.sheet && this.tile) this.sheet.openWeb(url, { workspace: this.tile.workspace });
       },
       cwd: () => this.chat?.cwd ?? "",
+      note: (m) => v.onNote(m),
       items: () => v.items(),
     });
     v.decorate = (it, node) => cards.decorate(it, node);
@@ -257,7 +258,8 @@ class ChatFlow {
     // Only the phases this session entered: a step ahead is not drawn.
     for (const p of f.entered) {
       if (steps.length) steps.push(el("span", "chat-rail-ln"));
-      const cls = p === f.now ? "now" : "done";
+      const at = f.now ? f.entered.indexOf(f.now) : -1;
+      const cls = p === f.now ? "now" : at >= 0 && f.entered.indexOf(p) > at ? "left" : "done";
       const b = el("button", `chat-rail-st ${cls}`);
       b.type = "button";
       b.append(el("i"), document.createTextNode(NAMES[p]));

@@ -10,6 +10,7 @@ import { chartRefIds, classify, newestCharts, peerOf, type Meaning } from "./cha
 import { visualHeight } from "./chat_turns_model";
 import type { Entry } from "./bosun_model";
 import { mdInto } from "./chat";
+import { sourceChip } from "./chat_aside";
 import "./chat_flow.css";
 
 /** chat_flow_app.rs's flow_plan. */
@@ -308,7 +309,8 @@ class QuizCard implements Card {
     for (const o of q.options) {
       const b = button("", `quiz-${q.id}-${o.letter}`, "chat-opt");
       b.setAttribute("aria-pressed", "false");
-      b.append(el("kbd", "", o.letter), el("span", "", o.text));
+      // A letter, not a key: no key press picks it.
+      b.append(el("span", "flow-q-l", o.letter), el("span", "", o.text));
       b.addEventListener("click", () => {
         this.picked.set(q.id, o.letter);
         for (const x of opts.querySelectorAll<HTMLButtonElement>("button")) {
@@ -388,6 +390,8 @@ export type CardHost = {
   openWeb: (url: string) => void;
   /** The chat's working folder. */
   cwd: () => string;
+  /** Say something outside the feed. */
+  note?: (m: string) => void;
   /** The chat's entries now, so a card drawn before the next settle is
    *  shaped by them (whole or a line) rather than guessed. */
   items?: () => Item[];
@@ -1474,9 +1478,10 @@ class BosunCard implements Card {
   private looked = "";
   private question = "";
 
-  constructor() {
+  constructor(private host: CardHost) {
+    this.src.setAttribute("aria-label", "Sources");
     const head = el("p", "chat-card-t flow-card-t");
-    head.append(icon(ICON_BOSUN), el("span", "", "Asked the Bosun"));
+    head.append(icon(ICON_BOSUN), el("span", "", "Bosun"), el("span", "flow-by", "Claude asked"));
     this.src.hidden = true;
     this.el.append(head, this.q, this.answer, this.src);
   }
@@ -1534,8 +1539,7 @@ class BosunCard implements Card {
       }
       if (!e.sources.length || id !== this.looked) return;
       this.src.replaceChildren(
-        el("b", "", `Sources (${e.sources.length}) `),
-        ...e.sources.map((s) => el("span", "chat-chip flow-src", s.label || s.ref || s.kind)),
+        ...e.sources.map((s) => sourceChip(s, (m) => this.host.note?.(m))),
       );
       this.src.hidden = false;
     } catch {
@@ -1776,10 +1780,14 @@ export class ChatCards {
     if (card instanceof ChartCard) this.shape(card);
     // A gate refusal's buttons go inside the chat's own refusal card.
     if (m.kind === "gate") {
-      if (card.el.parentElement !== node) {
-        const prev = node.querySelector<HTMLElement>(":scope > .flow-acts");
+      const into = node.querySelector<HTMLElement>(":scope > .chat-deny-body") ?? node;
+      if (card.el.parentElement !== into) {
+        const prev = into.querySelector<HTMLElement>(":scope > .flow-acts");
         if (prev) prev.replaceWith(card.el);
-        else node.append(card.el);
+        else into.append(card.el);
+        // Folded, the row says there is something to do about it.
+        const by = node.querySelector<HTMLElement>(":scope > summary > .chat-deny-by");
+        if (by && into !== node) by.textContent = "deep-plan gate · 3 options";
       }
       return node;
     }
@@ -1809,7 +1817,7 @@ export class ChatCards {
       case "chart-reply":
         return new ChartReplyLine(this.host);
       case "bosun":
-        return new BosunCard();
+        return new BosunCard(this.host);
       default:
         return null;
     }

@@ -53,7 +53,7 @@
 .chat-map-tip[hidden] { display: none; }
 
 /* The pin button, over the entry under the pointer. */
-.chat-pin-btn { position: absolute; z-index: 3; width: 22px; height: 22px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--ef-line2); border-radius: 50%; background: var(--ef-card); color: var(--ef-text-dim); cursor: pointer; opacity: 0.9; box-shadow: 0 2px 6px rgb(0 0 0 / 0.2); }
+.chat-pin-btn { position: absolute; z-index: 3; width: 24px; height: 24px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--ef-line2); border-radius: 50%; background: var(--ef-card); color: var(--ef-text-dim); cursor: pointer; opacity: 0.9; box-shadow: 0 2px 6px rgb(0 0 0 / 0.2); }
 .chat-pin-btn[hidden] { display: none; }
 .chat-pin-btn:hover, .chat-pin-btn:focus-visible { color: var(--ef-purple); opacity: 1; }
 .chat-pin-btn .chat-ico { width: 11px; height: 11px; }
@@ -87,7 +87,7 @@
 
 /* The outline's button at the rail's top, and the rail below it. */
 .chat-map { margin-top: 28px; }
-.chat-map-open { position: absolute; top: 6px; right: 0; z-index: 3; width: 18px; height: 18px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 4px; background: none; color: var(--ef-text-faint); cursor: pointer; }
+.chat-map-open { position: absolute; top: 3px; right: 0; z-index: 3; width: 24px; height: 24px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 4px; background: none; color: var(--ef-text-faint); cursor: pointer; }
 .chat-map-open[hidden] { display: none; }
 .chat-map-open:hover, .chat-map-open:focus-visible, .chat-map-open[aria-expanded="true"] { background: var(--ef-bg2); color: var(--ef-text); }
 .chat-map-open .chat-ico { width: 12px; height: 12px; }
@@ -99,7 +99,7 @@
 .chat-outline[hidden] { display: none; }
 @keyframes chat-outline-in { from { opacity: 0; transform: scale(0.97) translateY(-4px); } }
 .chat-outline-head { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--ef-line); }
-.chat-outline-title { flex: none; font-size: var(--fs-1); font-weight: 600; color: var(--ef-text-dim); text-transform: uppercase; letter-spacing: 0.04em; }
+.chat-outline-title { flex: none; font-size: var(--fs-2); font-weight: 700; color: var(--ef-text-dim); }
 .chat-outline-q { flex: 1; min-width: 0; height: 26px; box-sizing: border-box; padding: 0 8px; border: 1px solid var(--ef-line2); border-radius: 6px; background: var(--ef-bg); color: var(--ef-text); font: inherit; font-size: var(--fs-2); outline: none; }
 .chat-outline-q:focus-visible { border-color: var(--role-focus); }
 .chat-outline-list { list-style: none; margin: 0; padding: 4px; overflow-y: auto; }
@@ -124,3 +124,5 @@
 :root[data-density="touch"] .chat-outline { top: calc(var(--tap) + 8px); right: 26px; }
 :root[data-density="touch"] .chat-outline-q { height: var(--tap); }
 :root[data-density="touch"] .chat-outline-row { min-height: var(--tap); }
+/* What floats over the feed stops short of the rail's marks. */
+:root[data-density="touch"] .chat-view:has(.chat-map.on) .chat-float { right: 24px; }

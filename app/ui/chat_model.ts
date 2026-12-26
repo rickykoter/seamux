@@ -1706,6 +1706,14 @@ export function hookParts(reason: string): { on: string; message: string } {
   return m ? { on: m[1], message: m[2].trim() } : { on: "", message: reason.trim() };
 }
 
+/** Who refused a call, as its folded row says it: our own two guards by
+ *  name, else the hook's event. */
+export function refusedBy(h: { on: string; message: string }): string {
+  if (/deep-plan gate \[/.test(h.message)) return "deep-plan gate";
+  if (/\bbash-guard\b/.test(h.message)) return "bash-guard";
+  return h.on ? `${h.on} hook` : "a hook";
+}
+
 type HookChip = Extract<Item, { k: "hooks" }>["chips"][number];
 
 /** A hook's label: Claude names one by its event (PreToolUse:Bash, Stop),

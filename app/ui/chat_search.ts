@@ -162,6 +162,11 @@ export class ChatSearch {
     this.el.setAttribute("role", "search");
     this.ticks.setAttribute("aria-hidden", "true");
     const row = el("div", "chat-find-row");
+    const group = (cls: string, ...kids: HTMLElement[]) => {
+      const g = el("span", cls);
+      g.append(...kids);
+      return g;
+    };
     const lens = el("span", "chat-find-lens");
     lens.append(icon(ICON.lens));
     this.q.type = "text";
@@ -197,14 +202,12 @@ export class ChatSearch {
     this.listBtn.classList.add("chat-find-opt");
     row.append(
       lens, this.q,
-      opt("c", "Aa", "Match case (⌥C)"), opt("w", "ab", "Match whole word (⌥W)"),
-      opt("r", ".*", "Use regular expression (⌥R)"), opt("z", "~", "Fuzzy match, ranked (⌥Z)"),
-      this.n,
+      group("chat-find-opts", opt("c", "Aa", "Match case (⌥C)"), opt("w", "ab", "Match whole word (⌥W)"),
+      opt("r", ".*", "Use regular expression (⌥R)"), opt("z", "~", "Fuzzy match, ranked (⌥Z)")),
+      group("chat-find-nav", this.n,
       btn(ICON.up, "Previous match (⇧Enter)", () => this.step(-1)),
       btn(ICON.down, "Next match (Enter)", () => this.step(1)),
-      this.listBtn,
-      this.outlineBtn(),
-      btn(ICON.x, "Close (Esc)", () => this.close()),
+      btn(ICON.x, "Close (Esc)", () => this.close())),
     );
     this.err.hidden = true;
     this.list.hidden = true;
@@ -222,8 +225,8 @@ export class ChatSearch {
       this.chipBtns.set(c.id, b);
       this.chips.append(b);
     }
-    this.chips.append(el("span", "chat-find-hint", "or type bash:, file:, web:, tool:Name"));
-    this.el.append(row, this.chips, this.err, this.list);
+    this.q.title = "Narrow it by typing bash:, file:, web: or tool:Name first";
+    this.el.append(row, group("chat-find-in", this.chips, this.listBtn, this.outlineBtn()), this.err, this.list);
     this.syncOpts();
     this.syncChip();
     // What floats over the feed's top corner (the share chip) moves below
@@ -368,6 +371,9 @@ export class ChatSearch {
     localStorage.setItem(LIST_KEY, on ? "1" : "0");
     this.syncOpts();
     this.drawList();
+    // The list takes height from the feed, or gives it back: the current match
+    // stays in view. No fold opens for it.
+    if (this.cur >= 0) this.showDrawn(true);
   }
 
   private syncOpts(): void {
@@ -410,20 +416,28 @@ export class ChatSearch {
     return 0;
   }
 
-  /** Bring the armed hit into view when it is drawn, without opening anything. */
-  private showDrawn(): void {
+  /** Bring the armed (or, `anyway`, the current) hit into view when it is drawn, without opening anything. */
+  private showDrawn(anyway = false): void {
     const mine = this.jump;
     requestAnimationFrame(() => {
-      if (mine !== this.jump || !this.armed || this.el.hidden) return;
+      if (mine !== this.jump || !(this.armed || anyway) || this.el.hidden) return;
       this.paint();
       const r = this.curRange()?.getBoundingClientRect();
       if (!r || (!r.width && !r.height)) return;
       const f = this.host.feed, fr = f.getBoundingClientRect();
-      if (r.top >= fr.top && r.bottom <= fr.bottom) return;
+      // The list just resized the feed: following its end would scroll the
+      // match away again.
+      if (anyway) this.host.unpin();
+      if (r.top >= fr.top && r.bottom <= fr.bottom - this.over()) return;
       this.host.unpin();
       f.scrollTop = Math.max(0, f.scrollTop + (r.top - fr.top) - f.clientHeight / 3);
       this.drawTicks();
     });
+  }
+
+  /** How much of the feed's foot is under what floats over it (chat.ts). */
+  private over(): number {
+    return parseFloat(this.host.feed.style.getPropertyValue("--chat-float-h")) || 0;
   }
 
   private step(by: number): void {
@@ -447,7 +461,7 @@ export class ChatSearch {
     const target = this.curRange()?.getBoundingClientRect() ?? (node ?? this.host.anchorOf(h.doc))?.getBoundingClientRect();
     if (target) {
       const f = this.host.feed, fr = f.getBoundingClientRect();
-      const out = target.top < fr.top || target.bottom > fr.bottom;
+      const out = target.top < fr.top || target.bottom > fr.bottom - this.over();
       if (!soft || out) {
         this.host.unpin();
         f.scrollTop = Math.max(0, f.scrollTop + (target.top - fr.top) - f.clientHeight / 3);
@@ -567,7 +581,7 @@ export class ChatSearch {
   private drawTicks(): void {
     const f = this.host.feed;
     // The ticks fill the minimap rail (chat_waypoints.ts) beside the feed.
-    const H = f.scrollHeight, track = this.ticks.clientHeight || f.clientHeight;
+    const H = f.scrollHeight;
     const fr = f.getBoundingClientRect();
     const want: HTMLElement[] = [];
     this.res.hits.slice(0, TICKS_MAX).forEach((h, k) => {
@@ -575,7 +589,8 @@ export class ChatSearch {
       if (!a || !H) return;
       const y = a.getBoundingClientRect().top - fr.top + f.scrollTop;
       const i = el("i", k === this.cur ? "cur" : "");
-      i.style.top = `${Math.round(Math.max(0, Math.min(1, y / H)) * (track - 3))}px`;
+      // A share of the rail, so it holds when the list or the composer resizes it.
+      i.style.top = `calc((100% - 3px) * ${Math.max(0, Math.min(1, y / H)).toFixed(4)})`;
       want.push(i);
     });
     this.ticks.replaceChildren(...want);

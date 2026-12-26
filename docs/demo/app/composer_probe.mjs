@@ -91,7 +91,21 @@ try {
   await view.locator(".chat-stop").waitFor({ state: "hidden", timeout: 5000 });
   await box.fill("Which one?");
   await box.press("Enter");
-  await view.locator(".chat-other").first().click({ timeout: 10000 });
+  await view.locator(".chat-other").first().waitFor({ timeout: 10000 });
+  // Each option's key has its own column: made two digits, or a larger text
+  // size, it still ends before the words start.
+  const over = await view.evaluate((v) => {
+    const opts = [...v.querySelectorAll(".chat-opt")];
+    const bad = () => opts.filter((o) => o.querySelector("kbd").getBoundingClientRect().right > o.querySelector(".chat-choice-l").getBoundingClientRect().left).length;
+    const got = [opts.length, bad()];
+    const was = opts.map((o) => o.querySelector("kbd").textContent);
+    for (const o of opts) { o.querySelector("kbd").textContent = "12"; o.querySelector("kbd").style.fontSize = "18px"; }
+    got.push(bad());
+    opts.forEach((o, i) => { o.querySelector("kbd").textContent = was[i]; o.querySelector("kbd").style.fontSize = ""; });
+    return got;
+  });
+  check(over[0] > 0 && !over[1] && !over[2], "an option's number never overlaps its words", over);
+  await view.locator(".chat-other").first().click();
   const words = view.locator(".chat-other-in").first();
   await words.fill("Like this");
   await words.evaluate((w) => {
@@ -107,6 +121,38 @@ try {
   await words.press("Enter");
   await view.locator(".chat-feed").getByText("[attached file: /tmp/seamux-paste/pasted-1.png]").first().waitFor({ timeout: 5000 });
   check(true, "the answer carries its path");
+
+  // A pick-any card, by keys alone: numbers pick, Enter submits.
+  await page.evaluate(() => window.__seamuxDemo.chat([{ kind: "question", request_id: "pick-any", questions: [{ header: "Any", question: "Which tabs?", multiSelect: true, options: ["Dock", "Bosun", "Radar"].map((label) => ({ label, description: "" })) }] }]));
+  await view.locator(".chat-opt.multi").first().waitFor({ timeout: 5000 });
+  await box.focus();
+  await box.press("1");
+  await box.press("3");
+  const submit = view.locator('[data-k="submit"]');
+  check((await submit.innerText()) === "Submit (2)", "numbers pick, and Submit counts them", await submit.innerText());
+  // A typed answer joins the ticks, shows on its button, and can be changed.
+  const other = view.locator(".chat-other").last();
+  for (const say of ["And Keys", "And Wake"]) {
+    await other.click();
+    await view.locator(".chat-other-in").last().fill(say);
+    await view.locator(".chat-other-in").last().press("Enter");
+    await view.locator(".chat-other", { hasText: `Other: ${say}` }).waitFor({ timeout: 3000 });
+  }
+  await other.click();
+  await view.locator(".chat-other-in").last().fill("Dock");
+  await view.locator(".chat-other-in").last().press("Enter");
+  await view.locator(".chat-other-in").last().waitFor({ state: "detached", timeout: 3000 });
+  check((await submit.innerText()) === "Submit (2)", "typing a ticked option doesn't answer it twice", await submit.innerText());
+  await other.click();
+  await view.locator(".chat-other-in").last().fill("And Wake");
+  await view.locator(".chat-other-in").last().press("Enter");
+  await view.locator(".chat-other", { hasText: "Other: And Wake" }).waitFor({ timeout: 3000 });
+  check((await submit.innerText()) === "Submit (3)" && (await view.locator(".chat-opt.multi.on").count()) === 2, "a typed answer joins the ticks", await submit.innerText());
+  await box.focus();
+  await box.press("Enter");
+  await submit.waitFor({ state: "detached", timeout: 5000 });
+  await view.locator(".chat-feed").getByText("Dock, Radar, And Wake").first().waitFor({ timeout: 5000 });
+  check(true, "Enter in the empty box submits the picks");
 } finally {
   await browser.close();
   await srv.close();

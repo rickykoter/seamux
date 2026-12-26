@@ -29,7 +29,7 @@
 .pane-find[hidden] { display: none; }
 .pane-find input { width: 180px; border: 0; outline: 0; background: transparent; color: inherit; font: inherit; }
 .pane-find-count { min-width: 4.5em; text-align: right; opacity: 0.6; font-variant-numeric: tabular-nums; }
-.pane-find-close { display: grid; place-items: center; width: 20px; height: 20px; border: 0; border-radius: var(--r-chip); background: transparent; color: inherit; opacity: 0.6; cursor: pointer; }
+.pane-find-close { display: grid; place-items: center; width: 24px; height: 24px; border: 0; border-radius: var(--r-chip); background: transparent; color: inherit; opacity: 0.6; cursor: pointer; }
 .pane-find-close:hover { opacity: 1; background: color-mix(in srgb, var(--fg) 10%, transparent); }
 
 /* The cat over the pane is panecat.css. */
@@ -114,7 +114,7 @@
 .bg-exit { color: var(--bad-t); font: var(--fs-1) ui-monospace, Menlo, monospace; flex: none; }
 .bg-cmd { color: var(--muted); font: var(--fs-1) ui-monospace, Menlo, monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bg-btn {
-  flex: none; font: var(--fs-1) -apple-system, system-ui, sans-serif; padding: 2px 8px; border-radius: var(--r-chip); cursor: pointer;
+  flex: none; min-height: var(--tap); font: var(--fs-1) -apple-system, system-ui, sans-serif; padding: 2px 8px; border-radius: var(--r-chip); cursor: pointer;
   background: var(--strip); color: var(--fg); border: 1px solid var(--line);
 }
 .bg-btn:hover { border-color: var(--accent); }
@@ -227,7 +227,7 @@
 }
 .scroll-lab[hidden] { display: none; }
 .sl-head { display: flex; align-items: center; justify-content: space-between; font-weight: 600; }
-.sl-close { display: grid; place-items: center; width: 20px; height: 20px; border: 0; border-radius: var(--r-chip); background: transparent; color: inherit; opacity: 0.6; cursor: pointer; }
+.sl-close { display: grid; place-items: center; width: 24px; height: 24px; border: 0; border-radius: var(--r-chip); background: transparent; color: inherit; opacity: 0.6; cursor: pointer; }
 .sl-close:hover { opacity: 1; background: color-mix(in srgb, var(--fg) 10%, transparent); }
 .sl-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .sl-row > span { color: var(--muted); }
@@ -241,3 +241,4 @@
 .sl-stats dt { color: var(--muted); }
 .sl-stats dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
 .sl-stats dd.bad { color: var(--bad-t); }
+:root[data-density="touch"] .bg-summary { height: var(--tap); }
