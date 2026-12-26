@@ -28,8 +28,6 @@ export type Tile = {
   root?: string;
   /** The plan this pane owns, by slug (deep-plan's owner pane). */
   owner?: string | null;
-  /** The pane's cwd has left the workspace's pinned worktree. */
-  outside?: boolean;
   /** What the agent's launch marked: its model, its models profile and that
    *  profile's slot map, and whether it runs ungated (wall.rs Tile). */
   model?: string | null;

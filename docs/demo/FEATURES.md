@@ -158,7 +158,7 @@ code. Each row names the shot that covers it: a screenshot in
 | Chat at Ship: a turn's diff with Review in Lookout and Revert, a PR chip, the Ship panel | chat_phase.ts, chat_rail.ts | S-app-chat-ship |
 | Subagent and Workflow lanes | chat_lanes.ts | S-app-chat-lanes |
 | Split terminal under a chat, and Send to Claude | chat_shell.ts, ADR 0140 | S-app-chat-drawer |
-| Pane chips `[plan]` / `[outside]`; links open in VS Code, Dock, PR hover cards | panechips.ts, panelinks.ts | S-app-dock (card) |
+| Links open in VS Code, Dock, PR hover cards | panelinks.ts | S-app-dock (card) |
 
 ## Team rollout (ADOPTING.md)
 

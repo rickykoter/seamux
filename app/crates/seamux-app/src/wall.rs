@@ -180,18 +180,6 @@ pub fn owners(dir: &std::path::Path) -> HashMap<String, String> {
         .collect()
 }
 
-/// Whether `cwd` is outside the pinned worktree `root`, compared as real
-/// paths (a symlinked spelling of the same tree is inside).
-pub fn is_outside(cwd: &str, root: &str) -> bool {
-    if cwd.is_empty() || root.is_empty() {
-        return false;
-    }
-    let real = |p: &str| std::fs::canonicalize(p).map(|x| x.to_string_lossy().into_owned()).unwrap_or_else(|_| p.to_string());
-    let (c, r) = (real(cwd), real(root.trim_end_matches('/')));
-    let r = r.trim_end_matches('/');
-    !(c == r || c.starts_with(&format!("{r}/")))
-}
-
 /// Workspace UUID to its colour, from workspace.list: the colour crew-color
 /// registered for its worktree (the root: pin in its description, else its
 /// folder or the worktree that folder sits in: colors::peek_within), the same
@@ -367,8 +355,6 @@ pub struct Tile {
     /// The command this native pane last ran, if it ended and nothing has
     /// run since: shown on the tile, which rings its bell.
     pub exited: Option<Exited>,
-    /// The pane's cwd has left the workspace's pinned worktree.
-    pub outside: bool,
     /// Its Claude's task list, "3/5 · what is in progress" (its pane file).
     pub progress: Option<String>,
     /// The agent's model, as its launch marked it.
@@ -743,7 +729,6 @@ impl Wall {
                     topic: st.signals.get(&t.surface.to_uppercase()).and_then(|s| s.topic.clone()),
                     root: st.pins.get(&t.workspace).cloned().unwrap_or_default(),
                     owner: st.owners.get(&t.surface.to_uppercase()).cloned(),
-                    outside: st.pins.get(&t.workspace).is_some_and(|r| is_outside(&t.cwd, r)),
                     progress: st.progress.get(&t.surface.to_uppercase()).cloned(),
                     model: t.model.clone(),
                     profile: t.profile.clone(),

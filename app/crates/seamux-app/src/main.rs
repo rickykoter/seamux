@@ -27,7 +27,6 @@ macro_rules! handlers {
             crate::focus_log::focus_tab,
             crate::wall_app::wall_frame,
             crate::wall_app::wall_heard,
-            crate::wall_app::wall_jump,
             crate::wall_app::workspace_sessions,
             crate::wall_app::session_last_exchange,
             crate::wall_app::session_resume,
