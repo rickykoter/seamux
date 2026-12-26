@@ -376,12 +376,20 @@ export class DockView {
     // a level for it (its tile can come first).
     const tucked = (w: string) => this.levels[w] === "tuck" || (this.levels[w] === undefined && this.migrate.restartedTucked(w));
     const ws = order.find((w) => !tucked(w) && this.tiles.some((t) => t.workspace === w)) ?? "";
-    if (ws && ws !== this.ws) this.select(ws);
+    if (ws && ws !== this.ws) this.show(ws);
     else if (!ws) this.draw();
   }
 
-  /** `peek`: ⌘. chose it, so the board opens its card only for the visit. */
+  /** The person went to `ws`. `peek`: ⌘. chose it, so the board opens its
+   *  card only for the visit. */
   private select(ws: string, show = "any", pane = "", peek = false): void {
+    // Going there is seeing it: ⌘. stops offering a command that ended.
+    if (this.tiles.some((t) => t.workspace === ws && t.exited)) void invoke("wall_heard", { workspace: ws }).catch(() => {});
+    this.show(ws, show, pane, peek);
+  }
+
+  /** Show `ws`, whoever chose it. */
+  private show(ws: string, show = "any", pane = "", peek = false): void {
     this.peek = peek ? ws : "";
     this.ws = ws;
     this.sheet.focusWorkspace(ws, show, pane);

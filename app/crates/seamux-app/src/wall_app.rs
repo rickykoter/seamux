@@ -19,6 +19,13 @@ pub fn tmux_wall() -> Result<Arc<Wall>, String> {
     // The interval is unused: the hub says when to tick.
     let wall = Arc::new(Wall::new(vec![src], Duration::from_secs(3600)));
     wall.set_crew_dirs(crew_board::state::state_dir(), crew_core::history::dir());
+    // A bell, what a companion shell runs, and Claude's topic; the hub hears
+    // when what runs ends.
+    wall.set_signals_probe(Box::new(|| {
+        let (signals, jobs) = seamux_app::pty::signals_now(&crew_core::backend::tmux::TmuxBackend::default());
+        jobs.into_iter().for_each(crate::hub_app::watch_job);
+        signals
+    }));
     let _ = WALL.set(wall.clone());
     Ok(wall)
 }
@@ -41,6 +48,14 @@ pub fn last_frame() -> Option<Frame> {
 
 fn wall() -> Result<&'static Arc<Wall>, String> {
     WALL.get().ok_or_else(|| "the wall has not started yet".to_string())
+}
+
+/// The person went to `workspace`: its commands that ended are seen.
+#[tauri::command]
+pub fn wall_heard(workspace: String) {
+    if WALL.get().is_some_and(|w| w.heard(&workspace)) {
+        crate::hub_app::wake("signals");
+    }
 }
 
 /// The last frame, for a page that loads after it was sent.
