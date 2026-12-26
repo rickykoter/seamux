@@ -685,7 +685,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let b = TmuxBackend::at(dir.clone());
         let sock = b.socket();
-        let _server = Server(sock.clone());
+        let server = Server(sock.clone());
         std::fs::write(dir.join("workspaces.json"), r#"{"version":1,"workspaces":[],"panes":[{"id":"p-one","session":"c"}]}"#).unwrap();
         tmux(&sock, &["-f", "/dev/null", "new-session", "-d", "-s", "c", "-x", "80", "-y", "30", "sh"]);
         let t = Target { socket: sock.clone(), session: "c".into() };
@@ -724,6 +724,8 @@ mod tests {
         // SAFETY: kill(2) on the sleep this test started.
         assert_eq!(unsafe { libc::kill(jobs[0] as i32, libc::SIGTERM) }, 0);
         until("its end", &|s| s.running.is_none());
+        // Before its folder goes: the server is stopped through the socket in it.
+        drop(server);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
