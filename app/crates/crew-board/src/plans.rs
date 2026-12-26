@@ -164,7 +164,7 @@ pub fn increment(slug: &str, n: &str, action: &str, why: &str) -> (bool, String)
         return (false, "deep-plan did not finish in 90s".into());
     };
     let all = format!("{out}{err}");
-    let detail: String = all.trim().split('\n').last().unwrap_or("").chars().take(160).collect();
+    let detail: String = all.trim().split('\n').next_back().unwrap_or("").chars().take(160).collect();
     if code != 0 {
         log(&format!("FAIL inc {action} {slug} {n}: {detail}"));
         return (false, if detail.is_empty() { "deep-plan refused it".into() } else { detail });

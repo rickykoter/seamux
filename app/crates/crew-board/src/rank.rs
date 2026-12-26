@@ -690,13 +690,12 @@ pub fn rank_with_landings(wss: &[Value], plan_by_root: &Map<String, Value>, scre
                     chips = vec!["retry land".into(), "land log".into(), "dismiss land".into()];
                 }
             }
-        } else if plan.is_some() && phase == "review" {
+        } else if let Some(p) = plan.filter(|_| phase == "review") {
             (kind, badge) = (Some("attend"), "review");
             said = format!("{{{{Alignment check not taken.}}}} {} increments are locked behind it — \
-nothing in this worktree can be edited until it passes.", pct_d(get(progress(plan.unwrap()), "total")));
+nothing in this worktree can be edited until it passes.", pct_d(get(progress(p), "total")));
             chips = vec!["take the check".into(), "plan".into()];
-        } else if plan.is_some() && !gate_allow {
-            let p = plan.unwrap();
+        } else if let Some(p) = plan.filter(|_| !gate_allow) {
             let nxt = get(progress(p), "next");
             let nxt = if truthy(nxt) { nxt.clone() } else { json!({}) };
             (kind, badge) = (Some("attend"), "gate shut");

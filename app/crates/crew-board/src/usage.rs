@@ -150,7 +150,7 @@ pub fn usage_data(days: usize) -> Value {
 
     let mut rows: Vec<Value> = get(&ask(&["daily"]), "daily").as_array().cloned().unwrap_or_default()
         .into_iter().filter(|r| truthy(get(r, "period"))).collect();
-    rows.sort_by(|a, b| py_str(get(a, "period")).cmp(&py_str(get(b, "period"))));
+    rows.sort_by_key(|a| py_str(get(a, "period")));
     let from = rows.len().saturating_sub(days);
     out.insert("daily".into(), json!(rows[from..].iter().map(|r| json!({
         "period": r["period"], "tokens": or(get(r, "totalTokens"), json!(0)),
@@ -164,7 +164,7 @@ pub fn usage_data(days: usize) -> Value {
             truthy(&p).then_some((p, r))
         })
         .collect();
-    wrows.sort_by(|a, b| py_str(&a.0).cmp(&py_str(&b.0)));
+    wrows.sort_by_key(|a| py_str(&a.0));
     if let Some((p, cur)) = wrows.last() {
         let env_week = env_budget("CREW_WEEK_BUDGET");
         let week_budget = if env_week != 0 { json!(env_week) }
@@ -314,7 +314,7 @@ fn cache_rewrites() -> Option<Value> {
         return None;
     }
     sessions.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
-    causes.sort_by(|a, b| b.1.cmp(&a.1));
+    causes.sort_by_key(|x| std::cmp::Reverse(x.1));
     let mut cm = Map::new();
     for (k, n) in causes {
         cm.insert(k, json!(n));

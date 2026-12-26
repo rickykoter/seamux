@@ -272,6 +272,7 @@ impl Queue {
 ///   a question in plain text, where a prompt is the answer;
 /// - "host-typing": the host pressed a key in the last moment, so a paste
 ///   would land in the middle of what they are writing.
+///
 /// A busy Claude is no reason: Claude Code queues a prompt sent while it
 /// works.
 pub fn hold_reason(claude: Option<bool>, question_open: bool, screen: &str, host_typing: bool) -> &'static str {

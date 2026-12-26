@@ -220,8 +220,8 @@ mod tests {
     fn every_length_form_round_trips_through_a_mask() {
         round(b"");
         round(b"hi");
-        round(&vec![7u8; 125]);
-        round(&vec![7u8; 126]);
+        round(&[7u8; 125]);
+        round(&[7u8; 126]);
         round(&vec![9u8; 70_000]);
     }
 

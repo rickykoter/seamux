@@ -493,7 +493,7 @@ fn scan(projects_dir: &Path) {
     }
     println!("{n_files} transcripts, {n_breaks} breaks, {:.1}M tokens re-cached", tokens / 1e6);
     // Counter.most_common: count descending, ties in first-seen order.
-    causes.sort_by(|a, b| b.1.cmp(&a.1));
+    causes.sort_by_key(|x| std::cmp::Reverse(x.1));
     for (cause, count) in causes {
         println!("  {cause:14} {count}");
     }

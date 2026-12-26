@@ -136,8 +136,8 @@ mod tests {
         let old = inv.read_write().to_string();
         inv.renew();
         assert_eq!(inv.check(&old, SystemTime::now()), None);
-        assert_eq!(inv.check(&inv.read_write().to_string(), SystemTime::now()), Some(Level::ReadWrite));
-        assert_eq!(inv.check(&inv.read_write().to_string(), inv.until()), None);
+        assert_eq!(inv.check(inv.read_write(), SystemTime::now()), Some(Level::ReadWrite));
+        assert_eq!(inv.check(inv.read_write(), inv.until()), None);
     }
 
     #[test]

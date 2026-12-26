@@ -1897,7 +1897,7 @@ plugin:engineering:google calendar:  (HTTP) - - Not configured\n";
         let src = json!([{"kind": "ticket", "ref": "PROJ-9", "label": "PROJ-9"}]);
         let needs = |t: &str, l: &str| json!({"title": t, "status": "needs", "line": l, "sources": src});
         done(&d, &run, &json!({"answer": "two wait", "docWhy": "test", "sections": [needs("Tickets", "PROJ-9 is blocked on you"), needs("Notes", "a note waits")]}), 200).unwrap();
-        assert_eq!(banner_pass(&d, &notes, 210), [run.clone()]);
+        assert_eq!(banner_pass(&d, &notes, 210), std::slice::from_ref(&run));
         let files: Vec<_> = fs::read_dir(&notes).unwrap().flatten().collect();
         assert_eq!(files.len(), 1);
         let n: Value = serde_json::from_str(&fs::read_to_string(files[0].path()).unwrap()).unwrap();
@@ -2198,7 +2198,7 @@ plugin:engineering:google calendar:  (HTTP) - - Not configured\n";
         assert_eq!(rub["line"], format!("Fails what kept run {monday} passed: Every line names its source"));
         assert!(rub["detail"].as_str().unwrap().contains("- Every line names its source: seen in this run"));
         assert!(!rub["line"].as_str().unwrap().contains("repeats"), "a criterion the kept run failed too is no regression");
-        assert_eq!(banner_pass(&d, &notes, 410), [thursday.clone()], "the Rubric section needs the person, so it posts a banner");
+        assert_eq!(banner_pass(&d, &notes, 410), std::slice::from_ref(&thursday), "the Rubric section needs the person, so it posts a banner");
         // A run that holds up adds no Rubric section.
         let friday = one(500);
         let e = done(&d, &friday, &results(graded(&[("Every line names its source", true), ("No line repeats another", true)]), true), 600).unwrap();

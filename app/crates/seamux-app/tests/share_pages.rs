@@ -747,7 +747,7 @@ fn pictures_stop_at_media_max_newest_first() {
             WakeItem { kind: "image".into(), title: format!("p{i:04}"), path: f.to_string_lossy().into_owned(), at: format!("{i:04}"), ..Default::default() }
         })
         .collect();
-    let got = extra_pages(&[], &wake, &[dir.clone()]);
+    let got = extra_pages(&[], &wake, std::slice::from_ref(&dir));
     let media: Vec<&str> = got.iter().filter(|p| p.kind == "media").map(|p| p.label.as_str()).collect();
     assert_eq!(media.len(), MEDIA_MAX);
     assert_eq!(media[0], format!("p{:04}", MEDIA_MAX + 19));

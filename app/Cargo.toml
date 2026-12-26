@@ -17,3 +17,9 @@ publish = false
 # a float parses to the exact f64 Python reads, so it re-prints the same digits.
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 crew-core = { path = "crates/crew-core" }
+
+# CI refuses any clippy warning (probes.yml). Every crate opts in with
+# [lints] workspace = true.
+[workspace.lints.clippy]
+# A long type used once reads better in place than behind a name.
+type_complexity = "allow"

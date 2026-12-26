@@ -689,7 +689,7 @@ fn gate_decisions(plans: &[Value], panes: &Panes) -> Vec<Decision> {
         if s(p, "phase") != "implementing" {
             continue;
         }
-        let ws = plan_ws(&panes, p);
+        let ws = plan_ws(panes, p);
         let Some(ws) = ws else { continue };
         let progress = p.get("progress").cloned().unwrap_or(Value::Null);
         let open = progress.get("open").and_then(Value::as_array).and_then(|a| a.first()).cloned();
@@ -1115,7 +1115,7 @@ impl Feed {
             }
         }
         let mut revs: Vec<&(String, ReviewSummary)> = reviews.iter().filter(|(_, r)| r.open + r.addressed > 0).collect();
-        revs.sort_by(|a, b| b.1.since.cmp(&a.1.since));
+        revs.sort_by_key(|x| std::cmp::Reverse(x.1.since));
         for (ws, r) in revs {
             let state = match (r.open, r.addressed) {
                 (o, 0) => format!("{o} open"),
@@ -1163,7 +1163,7 @@ impl Feed {
                 root: s(&v, "cwd"),
             });
         }
-        asks.sort_by(|a, b| b.since.cmp(&a.since));
+        asks.sort_by_key(|x| std::cmp::Reverse(x.since));
         out.extend(asks);
         out
     }
@@ -1205,7 +1205,7 @@ impl Feed {
         };
         let woken = |e: &crate::tuck::Entry| match e.level {
             Level::Mute => asks(&under(&e.path)).iter().any(|at| *at > e.at),
-            Level::Snooze => e.until.map_or(true, |u| u <= now_ms) || asks(&under(&e.path)).iter().any(|at| *at > e.at),
+            Level::Snooze => e.until.is_none_or(|u| u <= now_ms) || asks(&under(&e.path)).iter().any(|at| *at > e.at),
             Level::Tuck => false,
         };
         let (gone, kept): (Vec<_>, Vec<_>) = entries.drain(..).partition(|e| woken(e));
@@ -1248,7 +1248,7 @@ impl Feed {
 fn plan_briefs(rows: &[Value], panes: &Panes) -> Vec<PlanBrief> {
     let mut by_ws: HashMap<String, PlanBrief> = HashMap::new();
     for p in rows {
-        let Some(ws) = plan_ws(&panes, p) else { continue };
+        let Some(ws) = plan_ws(panes, p) else { continue };
         let progress = p.get("progress").cloned().unwrap_or(Value::Null);
         let open = progress.get("open").and_then(Value::as_array).and_then(|a| a.first()).cloned();
         let next = progress.get("next").filter(|n| n.is_object()).cloned();

@@ -86,9 +86,9 @@ pub fn group(rows: Vec<Value>, quiet: Vec<Value>) -> (Vec<Value>, Vec<Value>) {
     }
 
     let mut units: Vec<(Key, Vec<usize>)> = Vec::new();
-    for i in 0..n_rows {
-        if family(&all[i]).is_none() {
-            units.push((own(i, &all[i]), vec![i]));
+    for (i, r) in all.iter().enumerate().take(n_rows) {
+        if family(r).is_none() {
+            units.push((own(i, r), vec![i]));
         }
     }
     for (fam, members) in &fams {
@@ -115,9 +115,9 @@ pub fn group(rows: Vec<Value>, quiet: Vec<Value>) -> (Vec<Value>, Vec<Value>) {
         }
         units.push((lead, ordered));
     }
-    for i in n_rows..all.len() {
-        if family(&all[i]).is_none() {
-            units.push((own(i, &all[i]), vec![i]));
+    for (i, r) in all.iter().enumerate().skip(n_rows) {
+        if family(r).is_none() {
+            units.push((own(i, r), vec![i]));
         }
     }
 

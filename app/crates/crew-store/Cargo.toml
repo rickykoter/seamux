@@ -15,3 +15,6 @@ regex = "1"
 # it writes is the same SQLite 3 format Python's sqlite3 reads.
 rusqlite = { version = "0.43", features = ["bundled"] }
 sha1_smol = "1"
+
+[lints]
+workspace = true

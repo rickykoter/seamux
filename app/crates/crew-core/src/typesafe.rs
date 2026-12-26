@@ -198,6 +198,18 @@ pub fn main(args: &[String]) -> i32 {
     }
 }
 
+/// Python truthiness of a JSON value.
+pub fn is_falsy(v: &Value) -> bool {
+    match v {
+        Value::Null => true,
+        Value::Bool(b) => !b,
+        Value::Number(n) => n.as_f64() == Some(0.0),
+        Value::String(s) => s.is_empty(),
+        Value::Array(a) => a.is_empty(),
+        Value::Object(o) => o.is_empty(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -209,17 +221,5 @@ mod tests {
         assert!(!super::no_proxy_for("http://127.0.0.1:9090/x"));
         assert!(!super::no_proxy_for("https://api.typesafe.ai/v1"));
         std::env::remove_var("no_proxy");
-    }
-}
-
-/// Python truthiness of a JSON value.
-pub fn is_falsy(v: &Value) -> bool {
-    match v {
-        Value::Null => true,
-        Value::Bool(b) => !b,
-        Value::Number(n) => n.as_f64() == Some(0.0),
-        Value::String(s) => s.is_empty(),
-        Value::Array(a) => a.is_empty(),
-        Value::Object(o) => o.is_empty(),
     }
 }

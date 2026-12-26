@@ -263,7 +263,7 @@ fn terms_of(query: &str) -> Vec<String> {
     query.to_lowercase().split(crate::pyval::py_space).filter(|t| !t.is_empty()).map(String::from).collect()
 }
 
-fn scoped<'a>(rows: &'a [Row], scope_root: &str) -> Vec<Row> {
+fn scoped(rows: &[Row], scope_root: &str) -> Vec<Row> {
     if scope_root.is_empty() {
         rows.to_vec()
     } else {

@@ -154,7 +154,7 @@ pub fn input_empty(screen: &str) -> Option<bool> {
 pub fn input_text(screen: &str) -> Option<String> {
     let line = screen.lines().rev().find(|l| l.contains('❯'))?;
     let after = &line[line.find('❯')? + '❯'.len_utf8()..];
-    let after = after.trim_start_matches(|c: char| c == '\u{a0}' || c == ' ');
+    let after = after.trim_start_matches(['\u{a0}', ' ']);
     if after.starts_with("\x1b[2m") {
         return Some(String::new());
     }

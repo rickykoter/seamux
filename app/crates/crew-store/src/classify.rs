@@ -279,7 +279,7 @@ pub fn media_paths(cmd: &str, cwd: &str, home: &str) -> Vec<String> {
 pub fn chart_ref_ids(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     for m in chart_ref_re().captures_iter(text) {
-        if &m[1] == &m[2] && &m[1] == &m[3] {
+        if m[1] == m[2] && m[1] == m[3] {
             let id = m[1].to_string();
             if !out.contains(&id) {
                 out.push(id);

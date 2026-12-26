@@ -65,6 +65,6 @@ pub fn adapter(ctx: &Context) -> Value {
             "start": start, "end": end, "agents": [agent],
         })));
     }
-    runs.sort_by(|a, b| b.0.cmp(&a.0));
+    runs.sort_by_key(|x| std::cmp::Reverse(x.0));
     json!({"schema": SCHEMA, "runs": runs.into_iter().take(MAX).map(|(_, r)| r).collect::<Vec<_>>()})
 }

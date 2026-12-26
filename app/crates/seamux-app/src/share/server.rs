@@ -786,7 +786,7 @@ fn channel_loop(sh: Arc<Shared>, sock: std::path::PathBuf) {
             let mut link = sh.link.lock().unwrap();
             link.nonce = nonce.clone();
             let line = format!("{}\n", json!({"t": "probe", "nonce": nonce}));
-            if !link.conn.as_mut().is_some_and(|c| c.write_all(line.as_bytes()).is_ok()) {
+            if link.conn.as_mut().is_none_or(|c| c.write_all(line.as_bytes()).is_err()) {
                 *link = Link::default();
                 drop(link);
                 reader = None;

@@ -158,7 +158,7 @@ pub fn start(app: AppHandle) {
 
 fn snapshot() -> Vec<Job> {
     let mut v = jobs().lock().map(|j| j.clone()).unwrap_or_default();
-    v.sort_by(|a, b| b.started.cmp(&a.started));
+    v.sort_by_key(|x| std::cmp::Reverse(x.started));
     v
 }
 

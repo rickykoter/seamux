@@ -70,7 +70,7 @@ impl Stop {
     pub fn report(&self) -> i32 {
         match self {
             Stop::Die(m) => {
-                eprint!("\x1b[31m✗\x1b[0m {m}\n");
+                eprintln!("\x1b[31m✗\x1b[0m {m}");
                 1
             }
             Stop::Crash(m) => pyerr::crash(m),

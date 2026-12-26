@@ -439,7 +439,7 @@ fn tick(app: &AppHandle, keys: &mut HashMap<String, (String, String)>) -> bool {
             _ => None,
         };
         let note = with_index(&home, |idx| {
-            let Some(x) = idx.get_mut(&id) else { return None };
+            let x = idx.get_mut(&id)?;
             match planned {
                 Ok(r) if r.is_empty() => { x.recipes = r; x.told = "none".into(); None }
                 Ok(r) => {

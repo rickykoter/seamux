@@ -93,7 +93,7 @@ pub fn last_rows(jsonl: &str, n: usize) -> Vec<String> {
     let mut groups: Vec<(Vec<String>, bool)> = Vec::new();
     let mut count = 0;
     for line in jsonl.lines().rev() {
-        if count >= n + 1 {
+        if count > n {
             break;
         }
         let Ok(v) = serde_json::from_str::<Value>(line) else { continue };
