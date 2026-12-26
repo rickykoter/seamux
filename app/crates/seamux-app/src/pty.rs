@@ -64,28 +64,32 @@ fn base(word: &str) -> &str {
     word.trim_start_matches('-').rsplit('/').next().unwrap_or(word)
 }
 
-/// The script a shell was given, past its options and their values. None for
-/// `-c` and `-s`, which take none: what runs in those is named instead.
+/// The script a shell was given, past its options. None when it was given
+/// commands (`-c`, `-s`) or a startup file, whose path may hold spaces `ps`
+/// does not quote, and for fish with any option, whose letters mean other
+/// things: what runs in those is named instead.
 fn script_of<'a>(argv: &[&'a str]) -> Option<&'a str> {
+    let shell = base(argv.first()?);
     let mut words = argv.iter().skip(1).copied();
     while let Some(w) = words.next() {
         if w == "--" {
             return words.next();
-        } else if w.starts_with("--") {
-            if matches!(w, "--rcfile" | "--init-file") {
-                words.next();
-            } else if w.contains("command") {
-                return None;
-            }
-        } else if let Some(flags) = w.strip_prefix(['-', '+']) {
-            if flags.contains(['c', 'C', 's']) {
-                return None;
-            }
-            if flags.contains(['o', 'O']) {
-                words.next();
-            }
-        } else {
-            return Some(w);
+        }
+        let Some(flags) = w.strip_prefix(['-', '+']) else { return Some(w) };
+        if shell == "fish" || matches!(w, "--rcfile" | "--init-file") {
+            return None;
+        }
+        if w.starts_with("--") {
+            continue;
+        }
+        // zsh alone takes an option's name joined on (`-oerrexit`).
+        let name = flags.find('o').filter(|_| shell == "zsh");
+        let letters = &flags[..name.map_or(flags.len(), |at| at + 1)];
+        if letters.contains(['c', 's']) {
+            return None;
+        }
+        if name.map_or(letters.contains(['o', 'O']) && shell != "zsh", |at| at + 1 == flags.len()) {
+            words.next();
         }
     }
     None
@@ -548,10 +552,10 @@ mod tests {
         // A script is one command, whatever it runs; a shell opened inside is not.
         let script = "10 1 -zsh\n11 10 bash ./tools/build.sh\n12 11 sleep 600\n";
         assert_eq!(running_under(10, script), Some((11, "build.sh".into())));
-        for run in ["bash -e /w/x.sh", "bash -eo pipefail /w/x.sh", "bash --norc -- /w/x.sh"] {
+        for run in ["bash -e /w/x.sh", "bash -eo pipefail /w/x.sh", "bash --norc -- /w/x.sh", "bash -C /w/x.sh", "zsh -oerrexit /w/x.sh", "zsh -eo errexit /w/x.sh", "fish /w/x.sh"] {
             assert_eq!(running_under(10, &format!("10 1 -zsh\n11 10 {run}\n12 11 sleep 9\n")), Some((11, "x.sh".into())), "{run}");
         }
-        for shell in ["bash -l", "bash --rcfile /tmp/nix/rc", "bash -o pipefail", "bash +o history", "bash -c make"] {
+        for shell in ["bash -l", "bash --rcfile /tmp/nix/rc", "bash -o pipefail", "bash +o history", "bash -c make", "bash --rcfile /w/My Files/rc", "zsh -o errexit", "fish -C make"] {
             assert_eq!(running_under(10, &format!("10 1 -zsh\n11 10 {shell}\n12 11 make all\n")), Some((12, "make all".into())));
             assert_eq!(running_under(10, &format!("10 1 -zsh\n11 10 {shell}\n")), None, "at its prompt");
         }
