@@ -65,8 +65,8 @@ fn base(word: &str) -> &str {
 }
 
 /// The script a shell was given, past its options. None when it was given
-/// commands (`-c`, `-s`) or a startup file, whose path may hold spaces `ps`
-/// does not quote, and for fish with any option, whose letters mean other
+/// commands (`-c`, `-s`), a startup file (its path may hold spaces `ps` does
+/// not quote) or a shell to act as, and for fish with any option, whose letters mean other
 /// things: what runs in those is named instead.
 fn script_of<'a>(argv: &[&'a str]) -> Option<&'a str> {
     let shell = base(argv.first()?);
@@ -76,7 +76,7 @@ fn script_of<'a>(argv: &[&'a str]) -> Option<&'a str> {
             return words.next();
         }
         let Some(flags) = w.strip_prefix(['-', '+']) else { return Some(w) };
-        if shell == "fish" || matches!(w, "--rcfile" | "--init-file") {
+        if shell == "fish" || matches!(w, "--rcfile" | "--init-file" | "--emulate") {
             return None;
         }
         if w.starts_with("--") {
@@ -555,7 +555,7 @@ mod tests {
         for run in ["bash -e /w/x.sh", "bash -eo pipefail /w/x.sh", "bash --norc -- /w/x.sh", "bash -C /w/x.sh", "zsh -oerrexit /w/x.sh", "zsh -eo errexit /w/x.sh", "fish /w/x.sh"] {
             assert_eq!(running_under(10, &format!("10 1 -zsh\n11 10 {run}\n12 11 sleep 9\n")), Some((11, "x.sh".into())), "{run}");
         }
-        for shell in ["bash -l", "bash --rcfile /tmp/nix/rc", "bash -o pipefail", "bash +o history", "bash -c make", "bash --rcfile /w/My Files/rc", "zsh -o errexit", "fish -C make"] {
+        for shell in ["bash -l", "bash --rcfile /tmp/nix/rc", "bash -o pipefail", "bash +o history", "bash -c make", "bash --rcfile /w/My Files/rc", "zsh -o errexit", "zsh --emulate sh", "fish -C make"] {
             assert_eq!(running_under(10, &format!("10 1 -zsh\n11 10 {shell}\n12 11 make all\n")), Some((12, "make all".into())));
             assert_eq!(running_under(10, &format!("10 1 -zsh\n11 10 {shell}\n")), None, "at its prompt");
         }
