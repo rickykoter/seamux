@@ -10,7 +10,6 @@ import "./tray.css";
 import "./newws.css";
 import "./reclaim.css";
 import "./wake.css";
-import "./panechips.css";
 import "./navbar.css";
 import { ReviewView } from "./review";
 import "./review.css";

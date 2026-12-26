@@ -162,19 +162,3 @@ pub async fn session_resume(surface_id: String, session_id: String, cwd: String)
     .await
     .map_err(|e| e.to_string())?
 }
-
-/// Show the pane in the Dock, as a banner's click does.
-#[tauri::command]
-pub async fn wall_jump(app: crate::rt::AppHandle, surface_id: String) -> Result<(), String> {
-    use crew_core::backend::Backend;
-    let pane = tauri::async_runtime::spawn_blocking(move || {
-        crew_core::backend::tmux::TmuxBackend::default().panes(None).ok()?
-            .into_iter().find(|p| p.id.eq_ignore_ascii_case(&surface_id))
-    })
-    .await
-    .map_err(|e| e.to_string())?
-    .ok_or("that pane is no longer open")?;
-    crate::shell::summon(&app);
-    let _ = app.emit("notify:jump", serde_json::json!({"ws": pane.workspace, "pane": pane.id}));
-    Ok(())
-}

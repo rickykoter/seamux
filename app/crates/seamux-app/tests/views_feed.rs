@@ -68,7 +68,6 @@ fn tile(surface: &str, ws: &str, cwd: &str, state: &str) -> Tile {
         root: String::new(),
         owner: None,
         exited: None,
-        outside: false,
         progress: None,
         model: None,
         profile: None,

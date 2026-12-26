@@ -421,7 +421,6 @@ function tiles() {
       bell: false,
       root: treeOf(w),
       owner: w.agent && w.plan ? w.plan.slug : null,
-      outside: false,
       // wall.rs Tile.held: a live held record in this pane (HELD below).
       held: !!HELD[w.surface] && !!w.agent && w.state !== "ended",
     });
@@ -444,7 +443,6 @@ function tiles() {
         bell: false,
         root: treeOf(w),
         owner: null,
-        outside: false,
         view: c.terminal ? null : "chat",
       });
     }
@@ -465,7 +463,6 @@ function tiles() {
         bell: false,
         root: treeOf(w),
         owner: null,
-        outside: false,
       });
     }
   }
@@ -3042,7 +3039,6 @@ const handlers = {
   // hub would build it; a click is taken and does nothing.
   board_state: () => boardCast(Math.floor(Date.now() / 1000)),
   board_act: () => ({ ok: true, detail: "demo" }),
-  wall_jump: () => null,
   desk_cleanup_plan: () => [],
   desk_cleanup_run: () => ({ ok: true, steps: [] }),
   hide_overlay: () => null,
