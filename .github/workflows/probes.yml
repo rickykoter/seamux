@@ -183,7 +183,7 @@ jobs:
         with:
           workspaces: app
 
-      # Before cargo: the Tauri crate's build script reads app/dist.
+      # Before cargo: compiling the Tauri crate reads app/dist.
       - name: app pages (tsc and vite build)
         working-directory: app
         run: npm ci && npm run build

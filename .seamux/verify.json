@@ -127,7 +127,7 @@
     "match": ["seamux-mods/**"], "default": true },
   {"id":"app-rust","kind":"test","run":"{ test -d app/dist || (cd app && npm ci --silent && npm run build --silent); } && cargo test --manifest-path app/Cargo.toml --workspace","match":["app/**"],"default":true,"note":"every crate in the app/ cargo workspace: seamux-app, seamux-cli, crew-core and the ports","pack":"seamux@1.7.0"},
   { "id": "app-clippy", "pack": "seamux@1.7.0", "kind": "test",
-    "run": "{ test -d app/dist || (cd app && npm ci --silent && npm run build --silent); } && v=$(sed -n 's/.*toolchain: \"\\(.*\\)\"/\\1/p' .github/workflows/probes.yml) && deny=$(rustc --version | grep -qF \"rustc $v \" && echo '-D warnings' || true) && cargo clippy --manifest-path app/Cargo.toml --workspace --all-targets --locked -- $deny",
+    "run": "{ test -d app/dist || (cd app && npm ci --silent && npm run build --silent); } && v=$(sed -n 's/^ *toolchain: *[^0-9]*\\([0-9.][0-9.]*\\).*/\\1/p' .github/workflows/probes.yml) && { test -n \"$v\" || { echo 'no Rust version found in probes.yml' >&2; false; }; } && deny=$(rustc --version | grep -qF \"rustc $v \" && echo '-D warnings' || true) && cargo clippy --manifest-path app/Cargo.toml --workspace --all-targets --locked -- $deny",
     "match": ["app/crates/**", "app/Cargo.toml", "app/Cargo.lock"], "default": true,
     "note": "clippy over every crate; a warning fails it only on the Rust version CI pins (probes.yml), since another version has other lints" },
   { "id": "app-bridge", "kind": "test",
