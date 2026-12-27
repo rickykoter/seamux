@@ -1,0 +1,63 @@
+/* The composer's @ menu (chat_files.ts): where to search, the files and the
+   worktree's plans and PRs, and a look at the picked file. It floats above
+   the box like the slash menu, so opening it never moves the feed. */
+.at-menu { position: absolute; left: 0; right: 0; bottom: calc(100% + 4px); z-index: 6; display: flex; flex-direction: column; max-height: min(460px, 62vh); border: 1px solid var(--ef-line2); border-radius: var(--r-ctl); background: var(--ef-bg1); box-shadow: 0 8px 24px var(--shade, rgb(0 0 0 / 0.4)); font-size: var(--fs-2); overflow: hidden; }
+.at-menu[hidden] { display: none; }
+
+.at-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 34px; padding: 4px 10px 4px 5px; border-bottom: 1px solid var(--ef-line); }
+.at-scopes { display: flex; gap: 2px; min-width: 0; }
+.at-scope { font: inherit; font-size: var(--fs-1); min-height: 24px; padding: 1px 9px; border: 0; border-radius: var(--r-chip); background: none; color: var(--ef-text-dim); white-space: nowrap; cursor: pointer; transition: background-color 120ms ease-out, color 120ms ease-out; }
+.at-scope:hover { color: var(--ef-text); background: var(--ef-bg2); }
+.at-scope[aria-pressed="true"] { color: var(--ef-text); background: color-mix(in srgb, var(--role-link) 20%, transparent); }
+.at-count { margin-left: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: var(--fs-1); color: var(--ef-text-faint); white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+.at-body { flex: 1; min-height: 0; display: flex; }
+.at-list { flex: 1 1 56%; min-width: 0; overflow-y: auto; overscroll-behavior: contain; padding: 4px 0; }
+.at-h { padding: 5px 10px 3px; font-size: var(--fs-1); color: var(--ef-text-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.at-sec + .at-sec { margin-top: 4px; border-top: 1px solid var(--ef-line); padding-top: 2px; }
+.at-row { display: flex; align-items: center; gap: 7px; min-height: 26px; padding: 2px 10px; color: var(--ef-text); cursor: pointer; }
+.at-row.on { background: color-mix(in srgb, var(--role-link) 16%, transparent); box-shadow: inset 3px 0 0 var(--role-link); }
+.at-row mark, .at-dir mark { background: none; color: var(--role-link); font-weight: 700; }
+.at-name { flex: 0 1 auto; min-width: 6ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.at-dir { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-1); color: var(--ef-text-faint); }
+.at-dir mark { font-weight: 600; }
+.at-tag { flex: none; max-width: 16em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-1); color: var(--ef-text-faint); }
+.at-tag.repo { padding: 0 6px; border: 1px solid var(--ef-line2); border-radius: var(--r-chip); color: var(--ef-text-dim); }
+.at-st { flex: none; width: 1.2em; text-align: center; font: 600 var(--fs-1) var(--ef-mono); color: var(--role-attend-t, var(--ef-text-dim)); }
+.at-st.s-A { color: var(--ef-text-green); }
+.at-st.s-U { color: var(--ef-text-red); }
+.at-kind { flex: none; min-width: 4.5em; font-size: var(--fs-1); color: var(--ef-text-dim); }
+.at-i { flex: none; width: 13px; height: 13px; color: var(--ef-text-faint); }
+.at-i.dir { color: var(--role-link); }
+.at-more, .at-none { padding: 4px 10px; font-size: var(--fs-1); color: var(--ef-text-faint); }
+.at-none { padding: 12px 10px; font-size: var(--fs-2); color: var(--ef-text-dim); }
+.at-menu.busy .at-row { opacity: 0.75; }
+
+/* The look: beside the list, or below it where the chat is narrow. */
+.at-look { display: none; min-width: 0; overflow: auto; overscroll-behavior: contain; background: var(--ef-bg); }
+.at-menu.looks .at-look { display: block; }
+.at-menu.looks.beside .at-body { height: 320px; }
+.at-menu.beside .at-look { flex: 1 1 44%; border-left: 1px solid var(--ef-line); }
+.at-menu:not(.beside) .at-body { flex-direction: column; }
+.at-menu:not(.beside) .at-list { flex: 0 1 auto; }
+.at-menu:not(.beside) .at-look { flex: 0 0 128px; border-top: 1px solid var(--ef-line); }
+.at-menu:not(.beside) .at-tip { display: none; }
+.at-look-h { position: sticky; top: 0; left: 0; display: flex; justify-content: space-between; gap: 10px; padding: 6px 10px; font-size: var(--fs-1); color: var(--ef-text-faint); background: var(--ef-bg); border-bottom: 1px solid var(--ef-line); }
+.at-look-h b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--ef-text-dim); }
+.at-look-h span { flex: none; }
+.at-look-say { margin: 0; padding: 8px 10px 0; font-size: var(--fs-1); color: var(--ef-text-dim); overflow-wrap: anywhere; }
+.at-look-img { display: block; max-width: calc(100% - 20px); max-height: 240px; margin: 10px auto; }
+.at-look-dir { display: flex; flex-direction: column; gap: 3px; padding: 8px 10px; font-size: var(--fs-1); color: var(--ef-text-dim); }
+.at-look-dir > span { display: flex; align-items: center; gap: 6px; }
+.at-code { width: max-content; min-width: 100%; padding: 6px 0; font: var(--fs-1)/1.55 var(--ef-mono); color: var(--ef-text-dim); }
+.at-code > div { display: flex; padding-right: 10px; }
+.at-code > div.on { background: color-mix(in srgb, var(--role-link) 16%, transparent); color: var(--ef-text); }
+.at-code i { flex: none; width: 3.6em; padding-right: 1em; text-align: right; font-style: normal; color: var(--ef-text-faint); }
+.at-code span { white-space: pre; tab-size: 2; }
+
+.at-foot { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; padding: 5px 10px; border-top: 1px solid var(--ef-line); font-size: var(--fs-1); color: var(--ef-text-faint); }
+.at-key { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.at-key kbd { font: inherit; color: var(--ef-text-dim); }
+.at-tip { margin-left: auto; white-space: nowrap; }
+.at-said { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@media (prefers-reduced-motion: reduce) { .at-scope { transition: none; } }

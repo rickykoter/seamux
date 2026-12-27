@@ -23,6 +23,7 @@ pub mod dp_engine;
 pub mod families;
 pub mod held;
 pub mod landing;
+pub mod filefind;
 pub mod focus;
 pub mod githead;
 pub mod delegate;

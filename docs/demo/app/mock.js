@@ -2405,6 +2405,112 @@ const CHAT_REFS = [
   { kind: "session", id: "ws-2", title: "payments-retry", detail: "~/code/shop.worktrees/payments-retry", text: "The session in workspace payments-retry (~/code/shop.worktrees/payments-retry): find it with ListAgents and ask it with SendMessage." },
 ];
 
+// The @ menu's files, as chat_files answers for the demo: the chat's worktree,
+// two more repos, and what Spotlight would find in the home folder. The app
+// ranks with crew-core's filefind; this one looks for the letters in a row,
+// then in order, which is enough to drive the page.
+const FILES = {
+  own: [
+    "README.md", "package.json", "e2e/checkout.js", "scripts/serve.mjs", "web/checkout.html", "web/checkout/CouponField.js", "web/checkout/CouponField.test.js",
+    "web/checkout/route.js", "web/checkout/total.js", "web/checkout/coupon-messages.json", "web/styles/checkout.css", "web/styles/coupon-field.css", "web/img/coupon-tag.png",
+    "web/cart/Cart.js", "web/cart/cart-total.js", "docs/coupons.md", "docs/launch notes.md",
+  ],
+  status: { "web/checkout/CouponField.js": "M", "web/checkout/route.js": "M", "web/checkout/CouponField.test.js": "A" },
+  ignored: [".env.local"],
+  repos: { "shop-admin": ["README.md", "src/coupons/CouponTable.tsx", "src/reports/refund-export.ts"], "design-tokens": ["README.md", "tokens/color.json", "tokens/space.json"] },
+  mac: ["Documents/Coupon launch brief.pdf", "Desktop/coupon-sketch.png", "Documents/refund-policy.docx", "Documents/refund.pdf"],
+};
+const fileText = {
+  "web/checkout/CouponField.js": `import { lookup } from "./route.js";
+import { money } from "./total.js";
+import messages from "./coupon-messages.json";
+
+/** The coupon field: a code, and what it takes off or why not. */
+export function CouponField({ cart, onApply }) {
+  const [code, setCode] = useState("");
+  const [error, setError] = useState(null);
+
+  async function apply() {
+    const res = await lookup(code.trim().toUpperCase());
+    if (!res.ok) {
+      setError(messages[res.reason] ?? messages.unknown);
+      return;
+    }
+    setError(null);
+    onApply(res.coupon);
+  }
+
+  return (
+    <div className="coupon-field">
+      <label htmlFor="coupon">Coupon code</label>
+      <input id="coupon" value={code} onChange={(e) => setCode(e.target.value)} />
+      <button type="button" onClick={apply}>Apply</button>
+      {error && <p role="alert">{error}</p>}
+      <output>{money(cart.total)}</output>
+    </div>
+  );
+}`,
+};
+const fileDirs = (list) => [...new Set(list.flatMap((p) => p.split("/").slice(0, -1).map((_, i, a) => a.slice(0, i + 1).join("/"))))];
+function fileMatch(q, path) {
+  const [l, p, from] = [q.toLowerCase(), path.toLowerCase(), path.lastIndexOf("/") + 1];
+  const inName = p.indexOf(l, from);
+  const i = inName >= 0 ? inName : p.indexOf(l);
+  if (i >= 0) return { score: (inName === from ? 3000 : inName >= 0 ? 2000 : 1000) - path.length, at: [...l].map((_, n) => i + n) };
+  const at = [];
+  for (const c of l) {
+    const n = p.indexOf(c, at.length ? at[at.length - 1] + 1 : 0);
+    if (n < 0) return null;
+    at.push(n);
+  }
+  return at[at.length - 1] - at[0] > l.length * 3 ? null : { score: 500 - path.length, at };
+}
+async function chatFiles({ cwd, q, scope, picked, claude }) {
+  await wait(scope === "mac" ? 500 : 40);
+  const rows = (root, list, repo) => [...list.map((path) => ({ path, kind: "file" })), ...fileDirs(list).map((path) => ({ path, kind: "dir" }))].map((e) => {
+    const abs = `${root}/${e.path}`;
+    const near = repo ? "" : (picked ?? []).includes(abs) ? "picked" : (claude ?? []).includes(abs) ? "claude" : "";
+    return {
+      ...e, abs, at: [], insert: (repo ? abs.replace(HOME, "~") : e.path) + (e.kind === "dir" ? "/" : ""), ...(repo ? { repo } : {}), ...(near ? { why: near } : {}),
+      ...(!repo && FILES.status[e.path] ? { status: FILES.status[e.path] } : {}), ...(FILES.ignored.includes(e.path) ? { ignored: true } : {}),
+    };
+  });
+  const own = rows(cwd, [...FILES.own, ...FILES.ignored]);
+  const others = Object.entries(FILES.repos).flatMap(([r, l]) => rows(`${HOME}/code/${r}`, l, r));
+  if (/^(?:~|\.\.?)?\//.test(q) || q === "~" || q === "..") {
+    if (!q.startsWith("~/code/") || q.split("/").length > 3) throw `No folder ${q.slice(0, q.lastIndexOf("/") + 1)}`;
+    const names = ["design-tokens", "shop", "shop-admin"].filter((n) => n.startsWith(q.slice(7)));
+    return { dir: "~/code", total: names.length, hits: names.map((n) => ({ abs: `${HOME}/code/${n}`, path: n, insert: `~/code/${n}/`, kind: "dir", at: [] })) };
+  }
+  const all = scope === "worktree" ? own : [...own, ...others, ...(scope === "mac" ? rows(HOME, FILES.mac, "home").filter((e) => e.kind === "file") : [])];
+  const count = { files: all.filter((e) => e.kind === "file").length, ...(scope === "repos" ? { repos: 3 } : {}) };
+  const named = q.endsWith("/") && own.find((e) => e.kind === "dir" && `${e.path}/` === q);
+  if (named) {
+    const hits = own.filter((e) => e.path.startsWith(q) && !e.path.slice(q.length).includes("/")).sort((a, b) => (a.kind > b.kind) - (a.kind < b.kind));
+    return { hits, total: hits.length, ...count };
+  }
+  if (!q) {
+    const rank = (e) => (e.why === "picked" ? 0 : e.why === "claude" ? 1 : e.status ? 2 : 3);
+    const hits = own.filter((e) => rank(e) < 3 || (!e.path.includes("/") && !e.ignored)).sort((a, b) => rank(a) - rank(b)).slice(0, 60);
+    return { hits, total: count.files, ...count };
+  }
+  const hits = all.map((e) => ({ e, m: fileMatch(q.replace(/\/$/, ""), e.path) })).filter((x) => x.m)
+    .sort((a, b) => b.m.score - a.m.score + (a.e.ignored ? 2500 : 0) - (b.e.ignored ? 2500 : 0) - (a.e.why || a.e.status ? 30 : 0) + (b.e.why || b.e.status ? 30 : 0))
+    .map(({ e, m }) => ({ ...e, at: m.at }));
+  return { hits: hits.slice(0, 60), total: hits.length, ...count };
+}
+async function chatFilePeek({ cwd, path, line }) {
+  await wait(20);
+  const own = path.startsWith(`${cwd}/`) ? path.slice(cwd.length + 1) : "";
+  const under = own && FILES.own.filter((p) => p.startsWith(`${own}/`)).map((p) => p.slice(own.length + 1).split("/"));
+  if (under?.length) return { kind: "dir", more: 0, names: [...new Map(under.map((p) => [p[0], p.length > 1])).entries()].sort((a, b) => b[1] - a[1]) };
+  if (/\.png$/.test(path)) return { kind: "image", size: 18_432, data: demoShot(3) };
+  if (/\.(pdf|docx)$/.test(path)) return { kind: "binary", size: 284_120 };
+  const lines = (fileText[own] ?? `# ${path.split("/").pop()}\n\nA demo file.\n`).split("\n");
+  const from = Math.max(1, (line ?? 1) - 3);
+  return { kind: "text", from, lines: lines.slice(from - 1, from + 59), size: lines.join("\n").length };
+}
+
 function chatSnapAfter(c) {
   if (!c.snap) return;
   const commit = chatHex(c.next + 7);
@@ -2651,6 +2757,8 @@ const chatHandlers = {
     await wait(120);
     return CHAT_REFS;
   },
+  chat_files: chatFiles,
+  chat_file_peek: chatFilePeek,
   // chat_refchip.ts: the chat's GitHub repo and the ticket sites (none here).
   chat_ticket_refs: ({ cwd }) => ({ repo: cwd ? GH : "", jira: "", shortcut: "" }),
   // crew's limits.json until the chat's first rate_limit: a little behind it.
@@ -2967,7 +3075,14 @@ function monitor(name) {
 const handlers = {
   // chat_refchip.ts: where a chat's #412, sc-1234 and ABC-123 refs go.
   chat_ticket_refs: () => ({ repo: GH, jira: "demo-shop.atlassian.net", shortcut: "demo-shop" }),
-  chat_resolve_paths: ({ paths }) => (Array.isArray(paths) ? paths.map(() => null) : []),
+  // Nothing the demo's replies name is on disk but the files @ offers.
+  chat_resolve_paths: ({ cwd, paths }) => (Array.isArray(paths) ? paths : []).map((p) => {
+    const m = /^@"?([^"#]+)"?(?:#L(\d+)[-\d]*"?)?$/.exec(p);
+    if (!m) return null;
+    const path = m[1].replace(/\/$/, "");
+    if (fileDirs(FILES.own).includes(path)) return { kind: "dir", abs: `${cwd}/${path}` };
+    return FILES.own.includes(path) ? { kind: "file", abs: `${cwd}/${path}`, ...(m[2] ? { line: Number(m[2]) } : {}) } : null;
+  }),
   ...chatHandlers,
   "plugin:window|current_monitor": monitorNow,
   ...shellHandlers,

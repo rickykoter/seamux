@@ -612,6 +612,16 @@ fn chat_app_op(cmd: &str, a: serde_json::Value) -> Result<serde_json::Value, Str
     let need = |k: &str| s(k).ok_or_else(|| format!("{cmd} wants {k}"));
     match cmd {
         "chat_refs" => block_on(crate::chat_turns_app::chat_refs(need("cwd")?)),
+        // The chat's worktree only: chat_files_app refuses a guest the rest.
+        "chat_files" => {
+            let list = |k: &str| a.get(k).and_then(serde_json::Value::as_array).map(|l| l.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()).unwrap_or_default();
+            use crate::chat_files_app::{files, Ask, Who};
+            files(Ask { cwd: need("cwd")?, q: s("q").unwrap_or_default(), scope: s("scope").unwrap_or_else(|| "worktree".into()), picked: list("picked"), claude: list("claude") }, Who::Guest)
+        }
+        "chat_file_peek" => {
+            let line = a.get("line").and_then(serde_json::Value::as_u64).map(|n| n as usize);
+            crate::chat_files_app::peek(&need("cwd")?, &need("path")?, line, crate::chat_files_app::Who::Guest)
+        }
         "chat_usage" => block_on(crate::chat_turns_app::chat_usage()),
         "chat_diff" => block_on(crate::chat_turns_app::chat_diff(need("cwd")?, need("scope")?, s("before"), s("after"), s("commit"), s("session"), s("turn"))),
         "chat_revert" => block_on(crate::chat_turns_app::chat_revert(
@@ -661,7 +671,7 @@ mod tests {
         // args each asks for its first one, so none runs for real (L10).
         // chat_usage takes none, so it is only routed here.
         assert_eq!(seamux_app::share::chat::route("chat_usage"), Ok(seamux_app::share::chat::Route::App));
-        for c in ["chat_refs", "chat_diff", "chat_revert", "chat_run", "chat_visual_put", "chat_chart_news", "ship_view", "flow_plan", "flow_review", "flow_chart"] {
+        for c in ["chat_refs", "chat_files", "chat_file_peek", "chat_diff", "chat_revert", "chat_run", "chat_visual_put", "chat_chart_news", "ship_view", "flow_plan", "flow_review", "flow_chart"] {
             assert_eq!(seamux_app::share::chat::route(c), Ok(seamux_app::share::chat::Route::App), "{c}");
             assert!(chat_app_op(c, serde_json::json!({})).is_err_and(|e| e.starts_with(&format!("{c} wants "))), "{c}");
         }

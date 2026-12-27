@@ -10,10 +10,11 @@ import { settled, type Chat, type ExtItem, type Tool } from "./chat_model";
 import {
   chipLabel, commentOn, diffArgs, effortName, imagesLine, imageWhyNot, parsePatch, pasteNeedsClip, pastePrefersImage, rangeText, reviewTitle, sizeText, snapNote, snapOf,
   stashKey, stashLabel, stashPush, stashRead, statLine, steerKey, withChips, EFFORTS, FILE_LINES, IMAGES_MAX, IMAGE_TYPES, SCOPES, STASH_KEY,
-  atQuery, dropAt, refMatches, suggestKey, usageOfEvent, usageOfLimits, usageParts, REF_KINDS, USAGE_WARN,
+  suggestKey, usageOfEvent, usageOfLimits, usageParts, USAGE_WARN,
   visualGone, visualHeight, visualOf, visualSlug, type Visual, agentPath, chartNewsLine, type ChartNews,
-  type Ref, type Usage, type Chip, type Commit, type DiffAnswer, type FilePatch, type Scope, type Snap, type Stashed,
+  type Usage, type Chip, type Commit, type DiffAnswer, type FilePatch, type Scope, type Snap, type Stashed,
 } from "./chat_turns_model";
+import { atMenu } from "./chat_files";
 import { piePart } from "./chat_glyphs";
 import "./chat_turns.css";
 
@@ -57,8 +58,6 @@ const NOTE_ICON = "M2 2.5h8v5.5H5.5L3 10V8H2z";
 const X_ICON = "M3 3l6 6M9 3 3 9";
 /** A picture: a frame, a hill and a sun. */
 const AT_ICON = "M8 6a2 2 0 1 1-4 0 2 2 0 0 1 4 0zM8 6v1a1.5 1.5 0 0 0 3 0V6a5 5 0 1 0-2 4";
-/** How long an @ menu's list is kept before chat_refs is asked again. */
-const REFS_FOR_MS = 30_000;
 const IMG_ICON = "M1.5 2.5h9v7h-9zM1.5 8l3-3 2.5 2.5L8.5 6l2 2M8 4.2h.01";
 const VIDEO_ICON = "M1.5 2.5h9v7h-9zM4.8 4.2 8.2 6 4.8 7.8z";
 
@@ -203,16 +202,14 @@ export function chatTurns(host: ChatHost): ChatExt {
   const suggOf = new Map<string, string>();
   /** The five-hour window per chat, and whether a rate_limit event said it. */
   const usageOf = new Map<string, { u: Usage | null; live: boolean }>();
-  /** chat_refs' answer per folder (the call itself while it runs), and when
-   *  it was asked. */
-  const refsOf = new Map<string, { at: number; refs: Promise<Ref[]> }>();
-  /** The @ menu: the word it is for, its rows and the picked one. */
-  let atMenu: { from: number; q: string; rows: Ref[]; at: number } | null = null;
-  const atEl = el("div", "turn-at");
-  atEl.id = "turn-at";
-  atEl.hidden = true;
-  atEl.setAttribute("role", "listbox");
-  atEl.setAttribute("aria-label", "Plans, reviews, charts, PRs and sessions: Enter or Tab adds one");
+  /** The @ menu: files, then plans, reviews, charts, PRs and sessions. */
+  const at = atMenu(
+    host,
+    (r) => {
+      if (!chips.some((c) => c.k === "ref" && c.r.kind === r.kind && c.r.id === r.id)) addChip({ id: `c${serial++}`, k: "ref", r });
+    },
+    (m) => say(m),
+  );
   const chipsEl = el("div", "turn-chips");
   chipsEl.setAttribute("role", "list");
   chipsEl.setAttribute("aria-label", "Goes with your next message");
@@ -224,7 +221,7 @@ export function chatTurns(host: ChatHost): ChatExt {
     if (row && !chipsEl.isConnected) row.parentElement?.insertBefore(chipsEl, row);
     if (row && !stashEl.isConnected) row.parentElement?.insertBefore(stashEl, chipsEl);
     if (row && !toast.isConnected) row.parentElement?.insertBefore(toast, stashEl);
-    if (row && !atEl.isConnected) row.parentElement?.insertBefore(atEl, toast);
+    if (row && !at.el.isConnected) row.parentElement?.insertBefore(at.el, toast);
     if (!fileIn.isConnected) attachBtn.after(fileIn);
     if (wired) return;
     wired = true;
@@ -341,10 +338,8 @@ export function chatTurns(host: ChatHost): ChatExt {
     host.box.addEventListener("input", () => stashOpen && closeStash());
     host.box.addEventListener("blur", () => stashOpen && closeStash());
     // The @ menu follows the word the caret is in.
-    host.box.addEventListener("input", () => void drawAt());
-    host.box.addEventListener("blur", () => closeAt());
-    // A row takes a click without the box losing focus first.
-    atEl.addEventListener("mousedown", (e) => e.preventDefault());
+    host.box.addEventListener("input", () => at.input());
+    host.box.addEventListener("blur", () => at.close());
   };
 
   // ---- the suggestion: claude's predicted next prompt, after a turn ----
@@ -360,105 +355,6 @@ export function chatTurns(host: ChatHost): ChatExt {
     else suggOf.delete(surface);
     showSugg();
     host.dock();
-  };
-
-  // ---- the @ menu: this worktree's plans, reviews, charts, PRs, sessions ----
-
-  const closeAt = () => {
-    if (!atMenu && atEl.hidden) return;
-    atMenu = null;
-    atEl.hidden = true;
-    atEl.replaceChildren();
-    host.box.removeAttribute("aria-activedescendant");
-    host.box.removeAttribute("aria-controls");
-  };
-
-  const refsFor = (cwd: string): Promise<Ref[]> => {
-    const kept = refsOf.get(cwd);
-    if (kept && Date.now() - kept.at < REFS_FOR_MS) return kept.refs;
-    // Kept from the moment it is asked: typing on while it runs asks once.
-    const refs = invoke<Ref[]>("chat_refs", { cwd }).catch((e) => {
-      say(`@ list: ${e}`);
-      refsOf.delete(cwd);
-      return [] as Ref[];
-    });
-    refsOf.set(cwd, { at: Date.now(), refs });
-    return refs;
-  };
-
-  const drawAt = async () => {
-    const box = host.box;
-    const w = document.activeElement === box ? atQuery(box.value, box.selectionStart ?? box.value.length) : null;
-    const c = host.chat();
-    if (!w || !c.cwd) return closeAt();
-    const mine = surface;
-    const refs = await refsFor(c.cwd);
-    // The box moved on while the list came: the newest input draws it.
-    const now = document.activeElement === box ? atQuery(box.value, box.selectionStart ?? box.value.length) : null;
-    if (mine !== surface || !now || now.from !== w.from || now.q !== w.q) return;
-    const rows = refMatches(refs, w.q);
-    const at = atMenu && atMenu.from === w.from ? Math.min(atMenu.at, Math.max(0, rows.length - 1)) : 0;
-    atMenu = { ...w, rows, at };
-    paintAt();
-  };
-
-  const paintAt = () => {
-    const m = atMenu;
-    if (!m) return;
-    atEl.hidden = false;
-    if (!m.rows.length) {
-      atEl.replaceChildren(el("div", "turn-at-none", m.q ? `Nothing here matches “${m.q}”` : "No plans, reviews, charts, PRs or other sessions for this worktree"));
-      host.box.removeAttribute("aria-activedescendant");
-      return;
-    }
-    atEl.replaceChildren(
-      el("div", "turn-at-h", "↑↓ pick · ↵ or ⇥ add · esc"),
-      ...m.rows.map((r, i) => {
-        const row = el("div", `turn-at-row${i === m.at ? " on" : ""}`);
-        row.id = `turn-at-${i}`;
-        row.setAttribute("role", "option");
-        row.setAttribute("aria-selected", String(i === m.at));
-        row.dataset.k = `turn-at:${r.kind}:${r.id}`;
-        const kind = el("span", "turn-at-kind", REF_KINDS[r.kind] ?? r.kind);
-        kind.dataset.kind = r.kind;
-        row.append(kind, el("span", "turn-at-t", r.title));
-        if (r.detail) row.append(el("span", "turn-at-d", r.detail));
-        row.addEventListener("click", () => takeAt(i));
-        return row;
-      }),
-    );
-    host.box.setAttribute("aria-controls", "turn-at");
-    host.box.setAttribute("aria-activedescendant", `turn-at-${m.at}`);
-    atEl.querySelector(".on")?.scrollIntoView({ block: "nearest" });
-  };
-
-  const takeAt = (i: number) => {
-    const m = atMenu;
-    const r = m?.rows[i];
-    if (!m || !r) return;
-    const box = host.box;
-    const caret = box.selectionStart ?? box.value.length;
-    const after = dropAt(box.value, m.from, caret);
-    closeAt();
-    box.value = after.value;
-    box.dispatchEvent(new Event("input"));
-    box.setSelectionRange(after.caret, after.caret);
-    if (!chips.some((c) => c.k === "ref" && c.r.kind === r.kind && c.r.id === r.id)) addChip({ id: `c${serial++}`, k: "ref", r });
-    box.focus();
-  };
-
-  const atKeyDown = (e: KeyboardEvent): boolean => {
-    const m = atMenu;
-    if (!m || e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return false;
-    const n = m.rows.length;
-    if ((e.key === "ArrowDown" || e.key === "ArrowUp") && n) {
-      m.at = (m.at + (e.key === "ArrowDown" ? 1 : n - 1)) % n;
-      paintAt();
-    } else if ((e.key === "Enter" || e.key === "Tab") && !e.shiftKey && n) takeAt(m.at);
-    else if (e.key === "Escape") closeAt();
-    else return false;
-    e.preventDefault();
-    return true;
   };
 
   // ---- the five-hour usage, in the status line ----
@@ -806,7 +702,8 @@ export function chatTurns(host: ChatHost): ChatExt {
     chips = chipsOf.get(surface) ?? [];
     imgs = imgsOf.get(surface) ?? [];
     closeStash();
-    closeAt();
+    at.close();
+    at.forget();
     showSugg();
     cards.clear();
     opened.clear();
@@ -1615,6 +1512,7 @@ export function chatTurns(host: ChatHost): ChatExt {
     },
     compose(text) {
       here();
+      at.forget();
       goingOf.set(surface, { imgs: [...imgs], chips: [...chips] });
       if (!chips.length) return text;
       sentWith = withChips(chips, text);
@@ -1623,7 +1521,7 @@ export function chatTurns(host: ChatHost): ChatExt {
     },
     key(e) {
       here();
-      if (atMenu && atKeyDown(e)) return true;
+      if (at.key(e)) return true;
       if (stashOpen && stashKeyDown(e)) return true;
       const sugg = suggOf.get(surface) ?? "";
       const sk = suggestKey(e, host.box.value === "", !!sugg && !host.chat().running);

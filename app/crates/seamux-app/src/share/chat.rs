@@ -105,7 +105,7 @@ pub fn route(cmd: &str) -> Result<Route, &'static str> {
         "chat_band" => Route::Relay("band"),
         "chat_set" => Route::Relay("set"),
         // Reads and the turn's own file actions, run by the app.
-        "chat_refs" | "chat_usage" | "chat_diff" | "chat_revert" | "chat_run" | "chat_visual_put" | "chat_chart_news" | "ship_view" | "flow_plan" | "flow_review" | "flow_chart" => Route::App,
+        "chat_refs" | "chat_files" | "chat_file_peek" | "chat_usage" | "chat_diff" | "chat_revert" | "chat_run" | "chat_visual_put" | "chat_chart_news" | "ship_view" | "flow_plan" | "flow_review" | "flow_chart" => Route::App,
         _ => return Err(HOST_ONLY),
     })
 }
