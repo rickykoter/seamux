@@ -395,6 +395,10 @@ export type CardHost = {
   /** The chat's entries now, so a card drawn before the next settle is
    *  shaped by them (whole or a line) rather than guessed. */
   items?: () => Item[];
+  /** Draw the turns a chat just shown has not drawn yet. */
+  whole?: () => void;
+  /** Said after scrolling the feed to something in a card. */
+  jumped?: () => void;
 };
 
 /** chat_flow_app.rs's flow_review. */
@@ -845,6 +849,8 @@ class ChartCard implements Card {
    *  focused tab keeps its focus through a read. */
   private tabsSig = "";
   private focusN = 0;
+  /** A thread to open once the chart is read. */
+  private focusNext = "";
   id = "";
   /** The feed entry it draws under, for newestCharts. */
   key = "";
@@ -979,12 +985,15 @@ class ChartCard implements Card {
       this.el.hidden = false;
       this.c = c;
       this.draw(c);
+      if (this.focusNext) this.focusThread(this.focusNext);
       if (!c.row && this.tries < ROW_TRIES) {
         this.tries++;
         window.setTimeout(() => this.el.isConnected && !this.c?.row && void this.load(true), ROW_AGAIN_MS);
       }
     } catch (e) {
       if (seq !== this.reads) return;
+      // A read much later is not what the person pressed Show for.
+      this.focusNext = "";
       this.el.hidden = false;
       this.title.textContent = `Chart ${this.id}`;
       this.err.textContent = String(e);
@@ -1229,6 +1238,7 @@ class ChartCard implements Card {
 
   /** Open thread `id`'s row, show its pane and light its pin. */
   focusThread(id: string): void {
+    this.focusNext = this.c ? "" : id;
     const r = this.rows.get(id);
     const t = this.c?.threadList.find((x) => x.id === id);
     if (!r || !t) return;
@@ -1241,6 +1251,7 @@ class ChartCard implements Card {
     this.place();
     for (const x of this.rows.values()) x.el.classList.toggle("on", x === r);
     r.el.scrollIntoView({ block: "nearest" });
+    this.host.jumped?.();
   }
 
   draftToClaude(text: string): void {
@@ -1379,12 +1390,14 @@ class ChartReplyLine implements Card {
     show.addEventListener("click", () => {
       const m = this.m;
       if (!m) return;
+      this.host.whole?.();
       // This feed's card: another chat on the page (the Bosun's) may show
       // the same chart.
       const feed = this.el.closest(".chat-feed");
       const card = [...chartCards].reverse().find((c) => c.el.isConnected && c.el.closest(".chat-feed") === feed && c.id === m.id && !c.el.classList.contains("old"));
       if (card) {
         card.el.scrollIntoView({ block: "nearest" });
+        this.host.jumped?.();
         card.focusThread(m.thread);
       }
     });

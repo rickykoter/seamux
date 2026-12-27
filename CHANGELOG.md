@@ -6,6 +6,10 @@ an entry is live after `/reload-plugins`, and crew's after `crew apply`.
 
 ## Unreleased
 
+- **Long chats open much faster.** A chat shows as soon as its newest turns
+  are drawn, and the older ones fill in behind them, holding off while you type
+  or scroll. Search, the outline and jumps still reach every turn, and the
+  marks beside the chat show once it is all there.
 - **Swapping chats leaves nothing of the old one behind.** While a chat loads,
   the last one's cards, notices, queue and status go, and Stop and the pills
   are off; the box is ready with the new chat's draft. Esc no longer stops the

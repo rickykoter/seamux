@@ -31,8 +31,12 @@ export interface SearchHost {
   anchorOf(doc: Doc): HTMLElement | null;
   /** Open the folds `doc` sits in; resolves to its node once drawn. */
   reveal(doc: Doc): Promise<HTMLElement | null>;
+  /** Draw the turns a chat just shown has not drawn yet. */
+  whole(): void;
   /** Stop the feed following its end (a jump moves it). */
   unpin(): void;
+  /** Said right after a jump scrolled the feed. */
+  jumped(): void;
   /** Focus the composer (or the feed). */
   focus(): void;
   /** Open or close the prompt outline (chat_waypoints.ts). */
@@ -285,6 +289,7 @@ export class ChatSearch {
     this.syncChip();
     this.q.focus();
     this.q.select();
+    this.host.whole();
     this.run(true);
   }
 
@@ -431,6 +436,7 @@ export class ChatSearch {
       if (r.top >= fr.top && r.bottom <= fr.bottom - this.over()) return;
       this.host.unpin();
       f.scrollTop = Math.max(0, f.scrollTop + (r.top - fr.top) - f.clientHeight / 3);
+      this.host.jumped();
       this.drawTicks();
     });
   }
@@ -465,6 +471,7 @@ export class ChatSearch {
       if (!soft || out) {
         this.host.unpin();
         f.scrollTop = Math.max(0, f.scrollTop + (target.top - fr.top) - f.clientHeight / 3);
+        this.host.jumped();
       }
     }
     this.drawTicks();

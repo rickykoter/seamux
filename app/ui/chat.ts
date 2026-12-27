@@ -517,6 +517,23 @@ const SWAP_HOLD_MS = 400;
 const SWAP_REPLAY_MS = 2500;
 /** How long the outgoing chat's ghost takes to fade (chat.css). */
 const SWAP_OUT_MS = 160;
+/** A chat shows with its newest TAIL_TURNS turns drawn; the ones before them
+ *  are drawn behind it, a few at a time (ChatView.drawOlder). */
+const TAIL_TURNS = 12;
+/** The first of those waits for the swap's fade, then one comes each
+ *  FILL_GAP_MS, as many turns as take about FILL_MS to draw. */
+const FILL_AFTER_MS = 220;
+const FILL_GAP_MS = 16;
+const FILL_MS = 12;
+/** At least this many: each step also lays the whole feed out. */
+const FILL_MIN = 8;
+/** They hold off while the person types or scrolls, until FILL_QUIET_MS
+ *  after it, though never longer than FILL_WAIT_MS. */
+const FILL_QUIET_MS = 150;
+const FILL_WAIT_MS = 1500;
+/** How long after the last of them the feed still holds its place as what
+ *  they hold (a chart's card) loads and grows. */
+const FILL_STILL_MS = 5000;
 /** A swap that takes longer than this trades the outgoing chat's ghost for
  *  the loader (a boat on the sea). A quicker one only crossfades, so the
  *  loader never flashes. */
@@ -648,6 +665,20 @@ export class ChatView {
   private wasRunning = false;
   private wasStatus = "";
   private liveTurn = "";
+  /** The first unit drawn, while units before it are still to draw. */
+  private from = "";
+  private fillTimer = 0;
+  private fillSize = FILL_MIN;
+  private slip = 0;
+  /** The turn at the top of the view and where it sits in the feed, while
+   *  older ones draw and load above it (WebKit does not keep it there). */
+  private still: { e: Element; at: number } | null = null;
+  private stillTimer = 0;
+  /** Drawing older units: nothing in them is new to the person. */
+  private filling = false;
+  /** When the person last typed or scrolled here, and since when a fill waits on it. */
+  private handsAt = 0;
+  private waitFrom = 0;
   private observedOut = new WeakSet<HTMLElement>();
   /** Folds the person opened (thinking, tool cards), by key. */
   private opened = new Set<string>();
@@ -744,6 +775,7 @@ export class ChatView {
    *  list, the composer growing, a fold, a visual frame): stay at the end. */
   private sizes = new ResizeObserver(() => {
     if (this.pinned && this.holdTo === null) this.stickToEnd();
+    else this.holdStill();
   });
   /** The feed's end keeps room for what floats over it, all but Latest
    *  (which shows only away from the end). */
@@ -983,7 +1015,9 @@ export class ChatView {
       nodeOf: (key) => this.nodes.get(key) ?? null,
       anchorOf: (d) => this.anchorOf(d),
       reveal: (d) => this.revealEntry(d),
+      whole: () => this.whole(),
       unpin: () => this.unpin(),
+      jumped: () => this.jumped(),
       focus: () => this.focus(),
       outline: () => this.wp.toggleOutline(),
     });
@@ -996,7 +1030,9 @@ export class ChatView {
       nodeOf: (key) => this.nodes.get(key) ?? null,
       anchorOf: (r) => this.anchorOf(r),
       reveal: (r) => this.revealEntry(r),
+      whole: () => this.whole(),
       unpin: () => this.unpin(),
+      jumped: () => this.jumped(),
       session: () => this.session(),
       waiting: () => new Set([...this.c.pending.values()].map((ev) => `tool:${ev.tool_use_id ?? ""}`)),
     });
@@ -1013,7 +1049,10 @@ export class ChatView {
         client: f.clientHeight,
         height: f.scrollHeight,
       });
+      // Not a scroll of ours, which says where it went.
+      if (Math.abs(f.scrollTop - this.lastScrollTop) > 1) this.handsAt = performance.now();
       this.lastScrollTop = f.scrollTop;
+      if (this.still) this.markStill(this.pinned);
       if (next !== this.pinned || (next && this.unseen)) {
         this.pinned = next;
         if (this.pinned) this.unseen = 0;
@@ -1050,7 +1089,18 @@ export class ChatView {
       }
     }, { passive: true });
     for (const end of ["touchend", "touchcancel"]) this.feed.addEventListener(end, () => (this.touchY = null), { passive: true });
+    for (const t of ["keydown", "wheel", "touchmove"]) this.el.addEventListener(t, () => (this.handsAt = performance.now()), { capture: true, passive: true });
     this.feed.addEventListener("keydown", (e) => {
+      // To the chat's start, not to the first turn drawn so far.
+      const up = e.key === "Home" || (e.key === "ArrowUp" && e.metaKey);
+      if (up && this.from && !e.defaultPrevented && !(e.target as Element).matches("input, textarea, select") && !innerHandlesScroll(e.target, this.feed, -1)) {
+        e.preventDefault();
+        this.whole();
+        this.unpin();
+        this.feed.scrollTop = 0;
+        this.jumped();
+        return;
+      }
       if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || !this.pinned) return;
       const t = e.target;
       if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement) return;
@@ -1071,6 +1121,7 @@ export class ChatView {
   private unpin(): void {
     if (!this.pinned) return;
     this.pinned = false;
+    this.jumped();
     this.drawLatest();
   }
 
@@ -1129,6 +1180,7 @@ export class ChatView {
   /** Open the folds search doc `d` sits in, the way a click opens them (so
    *  they stay open), and resolve to its node once drawn. */
   private async revealEntry(d: Ref): Promise<HTMLElement | null> {
+    if (!this.anchorOf(d)) this.whole();
     const opened = (f: HTMLDetailsElement) =>
       new Promise<void>((res) => {
         f.addEventListener("toggle", () => res(), { once: true });
@@ -1204,6 +1256,8 @@ export class ChatView {
     this.frame = 0;
     clearTimeout(this.later);
     this.later = 0;
+    this.filled();
+    this.letMove();
     this.drawnAt.clear();
     this.c = fresh();
     this.nodes.clear();
@@ -1303,17 +1357,27 @@ export class ChatView {
     const g = el("div", "chat-feed chat-feed-ghost");
     g.setAttribute("aria-hidden", "true");
     g.inert = true;
-    Object.assign(g.style, { left: "0", right: "0", top: `${f.offsetTop}px`, height: `${f.offsetHeight}px` });
-    const top = f.scrollTop;
-    g.append(...f.childNodes);
-    f.after(g);
-    g.scrollTop = top;
-    // The pane may put this view back on the page right after show (a
-    // workspace switch does), which resets a scroll: set it again before
-    // the first paint.
-    requestAnimationFrame(() => {
-      g.scrollTop = top;
+    // Only the entries on screen: laying a long chat out again to fade it
+    // costs as much as drawing one.
+    const box = f.getBoundingClientRect();
+    const kids = [...f.children] as HTMLElement[];
+    let lo = 0;
+    for (let hi = kids.length - 1; lo < hi; ) {
+      const mid = (lo + hi) >> 1;
+      if (kids[mid].getBoundingClientRect().bottom <= box.top) lo = mid + 1;
+      else hi = mid;
+    }
+    let end = lo + 1;
+    while (end < kids.length && kids[end].getBoundingClientRect().top < box.bottom) end++;
+    // An empty turn stands for those above, so the first one shown keeps its
+    // divider, and puts it where it was.
+    const above = el("div", "chat-turn");
+    above.style.marginTop = `${kids[lo].getBoundingClientRect().top - box.top - (parseFloat(getComputedStyle(f).rowGap) || 0)}px`;
+    Object.assign(g.style, {
+      left: "0", right: `${f.offsetWidth - f.clientWidth}px`, top: `${f.offsetTop}px`, height: `${f.offsetHeight}px`, paddingTop: "0",
     });
+    g.append(above, ...kids.slice(lo, end));
+    f.after(g);
     return g;
   }
 
@@ -1434,6 +1498,8 @@ export class ChatView {
     // with holdTo non-null so REDRAW_MS throttling, ResizeObserver and scroll
     // listeners stay quiet until the final position is committed.
     if (this.dirty.size || this.dirtyState) this.flush(true);
+    // Short turns, or a tall window: enough to fill it and scroll.
+    while (this.from && this.feed.scrollHeight < 2 * this.feed.clientHeight) this.flush(true, TAIL_TURNS);
     this.holdTo = null;
     this.uncover();
     // The dock and the rail redraw for this chat now, with it, then the feed
@@ -1448,7 +1514,140 @@ export class ChatView {
     const g = this.ghost;
     this.ghost = null;
     if (g) this.fadeOut(g);
+    // Search and the waypoints may have read the chat while it was empty.
+    this.docGen++;
+    this.find.drawn(true);
+    this.wp.drawn(true);
+    this.fillSoon(FILL_AFTER_MS);
     this.sendHeld();
+  }
+
+  // ---- the turns before the newest ----
+
+  /** Draw older units in a while, if any are left. */
+  private fillSoon(ms = FILL_GAP_MS): void {
+    if (!this.from || this.fillTimer || this.holdTo !== null) return;
+    // What sits by the feed's full height (the waypoints, the find ticks)
+    // and what reads it out wait for all of it.
+    this.feedRow.classList.add("filling");
+    if (!this.still) this.markStill();
+    this.feed.setAttribute("aria-busy", "true");
+    this.fillTimer = window.setTimeout(() => {
+      this.fillTimer = 0;
+      const now = performance.now();
+      const f = this.feed;
+      const quiet = now - this.handsAt >= FILL_QUIET_MS && !this.pressed;
+      // Near the top of what is drawn, the person is waiting for more.
+      const wanted = !this.pinned && f.scrollTop < f.clientHeight;
+      if (!quiet && !wanted) {
+        this.waitFrom ||= now;
+        if (now - this.waitFrom < FILL_WAIT_MS) return this.fillSoon(FILL_QUIET_MS);
+      }
+      this.waitFrom = 0;
+      this.drawOlder(this.fillSize);
+      const took = performance.now() - now;
+      this.fillSize = Math.max(FILL_MIN, Math.min(40, Math.round((this.fillSize * FILL_MS) / Math.max(1, took))));
+      this.fillSoon();
+    }, ms);
+  }
+
+  /** Draw `n` more units above the ones drawn, with what is on screen kept
+   *  where it is. */
+  private drawOlder(n: number): void {
+    // What came meanwhile draws first, as new; this step's turns are not.
+    if (this.frame) {
+      cancelAnimationFrame(this.frame);
+      this.flush();
+    }
+    this.holdStill();
+    const f = this.feed;
+    const first = f.firstElementChild;
+    // Its foot: its head may gain a divider from the turn now above it.
+    const was = this.pinned ? 0 : first?.getBoundingClientRect().bottom ?? 0;
+    this.filling = true;
+    this.flush(false, n);
+    this.filling = false;
+    // Pinned, flush took it to its end.
+    if (!this.pinned && first?.isConnected) {
+      // WebKit scrolls by whole pixels: what one step could not go, the next does.
+      const to = f.scrollTop + first.getBoundingClientRect().bottom - was + this.slip;
+      f.scrollTop = to;
+      this.slip = Math.abs(to - f.scrollTop) < 1 ? to - f.scrollTop : 0;
+      this.lastScrollTop = f.scrollTop;
+    }
+    this.markStill(true);
+    if (this.from) return;
+    this.filled();
+    this.stillTimer = window.setTimeout(() => this.letMove(), FILL_STILL_MS);
+    // Every entry has its place now.
+    this.find.drawn(false);
+    this.wp.drawn(true);
+  }
+
+  /** Where `e` sits in the feed, whatever the scroll. */
+  private placeOf(e: Element): number {
+    return e.getBoundingClientRect().top + this.feed.scrollTop;
+  }
+
+  /** Remember the turn at the top of the view, to hold it there. What grew
+   *  since the last mark is made up for first, unless the mark is `stale`
+   *  (the feed followed its end, or drew more, since). */
+  private markStill(stale = false): void {
+    if (!stale) this.holdStill();
+    const f = this.feed;
+    // Chromium's own hold would add to this one.
+    f.style.setProperty("overflow-anchor", "none");
+    const top = f.getBoundingClientRect().top;
+    const kids = f.children;
+    let lo = 0;
+    for (let hi = kids.length - 1; lo < hi; ) {
+      const mid = (lo + hi) >> 1;
+      if (kids[mid].getBoundingClientRect().bottom <= top) lo = mid + 1;
+      else hi = mid;
+    }
+    this.still = kids[lo] ? { e: kids[lo], at: this.placeOf(kids[lo]) } : null;
+  }
+
+  /** Something above the marked turn grew: go down by as much. */
+  private holdStill(): void {
+    const s = this.still;
+    if (!s?.e.isConnected || this.pinned || this.holdTo !== null) return;
+    const at = this.placeOf(s.e);
+    if (Math.abs(at - s.at) < 1) return;
+    this.feed.scrollTop += at - s.at;
+    this.lastScrollTop = this.feed.scrollTop;
+    s.at = at;
+  }
+
+  /** The feed was just scrolled to something: hold that from here. Said at
+   *  once, since what draws before the scroll's own event would be made up
+   *  for by the turn that was on screen before. */
+  jumped(): void {
+    if (this.still) this.markStill(true);
+  }
+
+  private letMove(): void {
+    clearTimeout(this.stillTimer);
+    this.stillTimer = 0;
+    this.still = null;
+    this.feed.style.removeProperty("overflow-anchor");
+  }
+
+  /** No unit is left to draw (or the chat is let go). */
+  private filled(): void {
+    clearTimeout(this.fillTimer);
+    this.fillTimer = 0;
+    this.from = "";
+    this.fillSize = FILL_MIN;
+    this.slip = 0;
+    this.waitFrom = 0;
+    this.feedRow.classList.remove("filling");
+    this.feed.removeAttribute("aria-busy");
+  }
+
+  /** Draw every turn now: something needs one that may not be drawn yet. */
+  whole(): void {
+    if (this.from && this.holdTo === null) this.drawOlder(Infinity);
   }
 
   /** Whether what a send does cannot be told yet (is a turn running, does a
@@ -1566,7 +1765,7 @@ export class ChatView {
     if (!node || e.tools.some((t) => ready.has(t.key) || this.laneOf.get(t.key) !== node)) {
       node = this.lanes.sync(e, this.c);
       if (!had) {
-        if (!this.pinned) this.unseen++;
+        if (!this.pinned && !this.filling) this.unseen++;
         this.sizes.observe(node);
       }
       this.laneEls.set(e.key, node);
@@ -1587,8 +1786,9 @@ export class ChatView {
 
   /** Draw what changed since the last frame, keeping the feed at its end
    *  when it was there. `revealing` builds a held chat's feed in one pass
-   *  before reveal() updates the dock, rail and scroll position. */
-  private flush(revealing = false): void {
+   *  before reveal() updates the dock, rail and scroll position. `older`
+   *  draws that many more units before the first one drawn. */
+  private flush(revealing = false, older = 0): void {
     this.frame = 0;
     const f = this.feed;
     // An entry already drawn redraws at most every REDRAW_MS: a long reply
@@ -1632,7 +1832,7 @@ export class ChatView {
     let fastDone = false;
     // Whether this frame drew any entry: the find bar searches again.
     const drewAny = ready.size > 0;
-    if (!runChanged && !this.liveTurn && ready.size > 0) {
+    if (!older && !runChanged && !this.liveTurn && ready.size > 0) {
       let allText = true;
       for (const key of ready) {
         const it = this.c.index.get(key)?.it;
@@ -1657,12 +1857,14 @@ export class ChatView {
       }
     }
 
-    if (!fastDone && (ready.size || runChanged)) {
-      const units = groupTurns(this.c.items, {
-        breaks: this.c.turnBreaks,
-        keepOut: (it) => this.keepOut(it),
-        outCard: (it) => this.hasOutCard(it),
-      });
+    if (!fastDone && (ready.size || runChanged || older)) {
+      let units = this.units();
+      // An empty feed starts at the newest turns. An entry before the first
+      // drawn is drawn as it stands when its turn comes, dirty or not.
+      let from = this.from ? units.findIndex((u) => u.key === this.from) - older : f.firstChild ? 0 : units.length - TAIL_TURNS;
+      from = Math.max(0, from);
+      this.from = from ? units[from].key : "";
+      if (from) units = units.slice(from);
       let lastTurn: Turn | null = null;
       for (let i = units.length - 1; i >= 0; i--) {
         if (units[i].k === "turn") {
@@ -1812,6 +2014,7 @@ export class ChatView {
       }, REDRAW_MS);
     }
     if (revealing) return;
+    this.fillSoon();
     // The status line's word and its sea follow the running tools, which a
     // tool call or result changes without changing the chat's state.
     const busy = this.seaSig();
@@ -1839,7 +2042,7 @@ export class ChatView {
     const next = was?.nextSibling ?? null;
     const node = was ? this.updateNode(was, it) : this.item(it);
     if (!was) {
-      if (!this.pinned) this.unseen++;
+      if (!this.pinned && !this.filling) this.unseen++;
       this.sizes.observe(node);
     } else if (was !== node) {
       if (parentNode === parent) replaceEntry(was, node, parentNode, next);
@@ -1914,7 +2117,7 @@ export class ChatView {
       });
       this.sizes.observe(det);
       this.actEls.set(u.key, det);
-      if (!this.pinned) this.unseen++;
+      if (!this.pinned && !this.filling) this.unseen++;
       // Attach to turnEl now so moving an open subagent into det uses moveBefore
       // on a connected parent, keeping its inner scroll and selection intact.
       if (turnEl.isConnected) turnEl.append(det);
