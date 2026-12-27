@@ -58,27 +58,34 @@ pub struct Folder {
     pub keep: Keep,
     /// Files in the folders under it too.
     pub deep: bool,
+    /// A file or folder in it that does not count, nor anything under it.
+    but: Option<&'static str>,
 }
 
 impl Folder {
     pub fn new(dir: impl Into<PathBuf>, keep: impl Fn(&str) -> bool + Send + Sync + 'static) -> Folder {
-        Folder { dir: dir.into(), keep: Arc::new(keep), deep: false }
+        Folder { dir: dir.into(), keep: Arc::new(keep), deep: false, but: None }
     }
 
     pub fn deep(self) -> Folder {
         Folder { deep: true, ..self }
     }
 
+    pub fn but(self, name: &'static str) -> Folder {
+        Folder { but: Some(name), ..self }
+    }
+
     /// Whether a change at `path` is one of this folder's.
     fn hears(&self, path: &Path) -> bool {
         let inside = if self.deep { path.starts_with(&self.dir) && path != self.dir } else { path.parent() == Some(&self.dir) };
-        inside && path.file_name().is_some_and(|n| (self.keep)(&n.to_string_lossy()))
+        let left_out = || self.but.is_some_and(|b| path.starts_with(self.dir.join(b)));
+        inside && !left_out() && path.file_name().is_some_and(|n| (self.keep)(&n.to_string_lossy()))
     }
 }
 
 enum Msg {
     Heard(notify::Result<notify::Event>),
-    Folders(String, Vec<Folder>),
+    Folders(Vec<(String, Vec<Folder>)>),
     At(String, Option<SystemTime>),
     Now(String),
     /// The kqueue thread ended: nothing more comes of exits and files.
@@ -339,7 +346,13 @@ impl Watch {
     /// key wakes once they are watched, so a caller that reads on that wake
     /// misses nothing written before.
     pub fn folders(&self, key: &str, folders: Vec<Folder>) {
-        let _ = self.tx.send(Msg::Folders(key.into(), folders));
+        self.folders_of(vec![(key.into(), folders)]);
+    }
+
+    /// `folders` for many keys at once: the system's watch is set up again
+    /// once, not once for each.
+    pub fn folders_of(&self, of: Vec<(String, Vec<Folder>)>) {
+        let _ = self.tx.send(Msg::Folders(of));
     }
 
     /// Wake `key` once at `when`, in place of any moment it had; None for none.
@@ -425,14 +438,17 @@ fn hear(files: &mut Files, core: &mut Core, m: Msg) {
             eprintln!("seamux: watch: {e}");
             core.mark_full(now, Full::Dropped);
         }
-        Msg::Folders(key, folders) => {
-            if folders.is_empty() {
-                files.want.remove(&key);
-            } else {
-                files.want.insert(key.clone(), folders);
+        Msg::Folders(of) => {
+            let keys: Vec<String> = of.iter().map(|(k, _)| k.clone()).collect();
+            for (key, folders) in of {
+                if folders.is_empty() {
+                    files.want.remove(&key);
+                } else {
+                    files.want.insert(key, folders);
+                }
             }
             settle(files, core);
-            core.mark(now, &key);
+            keys.iter().for_each(|k| core.mark(now, k));
         }
         Msg::At(key, None) => {
             core.at.remove(&key);
@@ -974,7 +990,7 @@ mod tests {
         let watcher = notify::RecommendedWatcher::new(|_| {}, notify::Config::default()).unwrap();
         let mut files = Files { watcher, want: BTreeMap::new(), on: BTreeMap::new(), known: BTreeMap::new() };
         let mut core = Core::new((Instant::now(), SystemTime::now()), SWEEP);
-        hear(&mut files, &mut core, Msg::Folders("k".into(), vec![Folder::new(&d.0, json)]));
+        hear(&mut files, &mut core, Msg::Folders(vec![("k".into(), vec![Folder::new(&d.0, json)])]));
         core.keys.clear();
         // What FSEvents sends for a chmod of a folder made a moment before.
         let made = || notify::Event::new(notify::EventKind::Create(notify::event::CreateKind::Folder)).add_path(d.0.clone());

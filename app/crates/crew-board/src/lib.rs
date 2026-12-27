@@ -16,6 +16,7 @@ pub mod ask;
 pub mod backend;
 pub mod board_feed;
 pub mod companion;
+pub mod git_kept;
 pub mod judgments;
 pub mod plans;
 pub mod proxy;

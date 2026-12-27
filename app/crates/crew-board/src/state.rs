@@ -39,61 +39,6 @@ fn pin_of(w: &Value) -> Option<String> {
     crew_core::worktree::root_of(get(w, "description").as_str().unwrap_or("")).filter(|r| std::path::Path::new(r).is_dir())
 }
 
-/// How long a folder's git state is kept: a build runs on every pane-file
-/// write, and `git status` in each worktree was most of what one cost. A build
-/// that reused any says so (took_kept_git), and the feed builds again once it
-/// has aged: the edits of a turn that just ended show within this long.
-pub const GIT_KEEP: Duration = Duration::from_secs(10);
-
-static KEPT_GIT_USED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// Whether a build reused kept git state since this was last asked.
-pub fn took_kept_git() -> bool {
-    KEPT_GIT_USED.swap(false, std::sync::atomic::Ordering::Relaxed)
-}
-
-/// git_state, kept per folder for GIT_KEEP in this process.
-fn git_state(dir: &str) -> (String, bool) {
-    type Kept = HashMap<String, (std::time::Instant, (String, bool))>;
-    static KEPT: Mutex<Option<Kept>> = Mutex::new(None);
-    let lock = || KEPT.lock().unwrap_or_else(|p| p.into_inner());
-    if let Some((at, st)) = lock().as_ref().and_then(|m| m.get(dir)) {
-        if at.elapsed() < GIT_KEEP {
-            KEPT_GIT_USED.store(true, std::sync::atomic::Ordering::Relaxed);
-            return st.clone();
-        }
-    }
-    let st = git_state_now(dir);
-    let mut kept = lock();
-    let m = kept.get_or_insert_with(HashMap::new);
-    m.retain(|_, (at, _)| at.elapsed() < GIT_KEEP);
-    m.insert(dir.to_string(), (std::time::Instant::now(), st.clone()));
-    st
-}
-
-/// `git branch --show-current` ("none" when detached or not a repo) and
-/// whether `git status --porcelain` lists anything, in `dir`.
-fn git_state_now(dir: &str) -> (String, bool) {
-    let run = |args: &[&str]| {
-        std::process::Command::new("git")
-            .arg("-C")
-            .arg(dir)
-            .args(args)
-            .stdin(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .output()
-            .ok()
-            .filter(|o| o.status.success())
-            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-    };
-    // The branch from git's own files (crew_core::githead); only the dirty
-    // mark needs git, and only inside a checkout.
-    let Some(top) = crew_core::githead::toplevel(std::path::Path::new(dir)) else { return ("none".into(), false) };
-    let branch = Some(crew_core::githead::branch(&top)).filter(|b| !b.is_empty()).unwrap_or_else(|| "none".into());
-    let dirty = run(&["status", "--porcelain"]).is_some_and(|s| !s.is_empty());
-    (branch, dirty)
-}
-
 // ------------------------------------------------------------------ gather
 
 /// deep-plan's tracked plans, keyed by worktree root. Works with the backend down.
@@ -171,9 +116,10 @@ pub fn tmux_rows(
     facts: &Facts,
     color: &dyn Fn(&str) -> Option<String>,
 ) -> Vec<Value> {
+    crate::git_kept::follow(rows.iter().map(|w| w.cwd.as_str()));
     rows.iter()
         .map(|w| {
-            let (branch, dirty) = if w.cwd.is_empty() { ("none".to_string(), false) } else { git_state(&w.cwd) };
+            let (branch, dirty) = if w.cwd.is_empty() { ("none".to_string(), false) } else { crate::git_kept::state(&w.cwd) };
             let mine: Vec<&crew_core::backend::PaneRow> = live.iter().filter(|p| p.workspace.eq_ignore_ascii_case(&w.id)).collect();
             // The phase: token comes from the panes' own files, rolled up as
             // the hook rolls them up.
