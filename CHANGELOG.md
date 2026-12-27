@@ -6,6 +6,9 @@ an entry is live after `/reload-plugins`, and crew's after `crew apply`.
 
 ## Unreleased
 
+- **Terminals run on xterm.js 6.** Find in a pane (⌘F) now shows the current
+  match in the selection's colour, apart from the other matches. A selection
+  clears when the pane's height changes.
 - **A pane's bell, topic and shell are noticed again.** A pane that rings the
   terminal bell counts as waiting on you until you look at it. Search and the
   palette find a terminal session by the topic Claude gave it. When a command
