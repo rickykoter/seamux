@@ -77,10 +77,18 @@ impl Folder {
 
     /// Whether a change at `path` is one of this folder's.
     fn hears(&self, path: &Path) -> bool {
-        let inside = if self.deep { path.starts_with(&self.dir) && path != self.dir } else { path.parent() == Some(&self.dir) };
-        let left_out = || self.but.is_some_and(|b| path.starts_with(self.dir.join(b)));
+        let inside = under(path, &self.dir) && (self.deep || path.parent() == Some(&self.dir)) && path != self.dir;
+        let left_out = || self.but.is_some_and(|b| under(path, &self.dir.join(b)));
         inside && !left_out() && path.file_name().is_some_and(|n| (self.keep)(&n.to_string_lossy()))
     }
+}
+
+/// Whether `path` is `dir` or in it: Path::starts_with, by bytes. A build
+/// writes thousands of files, and each is held against every folder.
+fn under(path: &Path, dir: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let (p, d) = (path.as_os_str().as_bytes(), dir.as_os_str().as_bytes());
+    p.strip_prefix(d).is_some_and(|rest| rest.is_empty() || rest[0] == b'/' || d.ends_with(b"/"))
 }
 
 enum Msg {
@@ -298,7 +306,7 @@ impl Files {
                 if f.hears(path) {
                     keys.insert(key.clone());
                 }
-                moved |= f.dir.starts_with(path);
+                moved |= under(&f.dir, path);
             }
         }
         (keys, moved)
@@ -982,6 +990,19 @@ mod tests {
         assert!(!heard(&rx, "k", QUIET));
         fs::rename(&sub, d.0.join("moved")).unwrap();
         assert!(heard(&rx, "k", SOON), "the folder itself moved away");
+    }
+
+    #[test]
+    fn a_path_is_under_its_folders_and_not_one_named_alike() {
+        let u = |p: &str, d: &str| under(Path::new(p), Path::new(d));
+        assert!(u("/a/b", "/a/b") && u("/a/b/c/d", "/a/b") && u("/a", "/"));
+        assert!(!u("/a/bc", "/a/b") && !u("/a", "/a/b"));
+        let f = Folder::new("/w", |_| true).deep().but(".git");
+        let h = |p: &str| f.hears(Path::new(p));
+        assert!(h("/w/a") && h("/w/a/b") && h("/w/.gitignore") && h("/w/a/.git"));
+        assert!(!h("/w") && !h("/w/.git") && !h("/w/.git/index") && !h("/w2/a"));
+        let flat = Folder::new("/w", |_| true);
+        assert!(flat.hears(Path::new("/w/a")) && !flat.hears(Path::new("/w/a/b")));
     }
 
     #[test]
