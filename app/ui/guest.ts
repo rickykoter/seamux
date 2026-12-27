@@ -321,12 +321,14 @@ function tookHistory(msg: { id?: unknown; busy?: unknown; data?: unknown }): voi
 
 // The wheel: never to tmux. Up on the live terminal opens the view; on the
 // view it scrolls the view, and down past its bottom closes it.
-term.attachCustomWheelEventHandler((e) => {
+// Both are taken on the way down: xterm's scroller keeps a wheel it scrolls
+// by from xterm's own wheel handler (the live terminal has rows to scroll
+// when the host's tmux keeps clients off the alternate screen).
+termEl.addEventListener("wheel", (e) => {
+  if (histEl.contains(e.target as Node)) return;
   if (e.deltaY < 0) openHistory();
-  return false;
-});
-// Taken on the way down: xterm's scroller keeps a wheel it scrolls by from
-// xterm's own wheel handler.
+  e.stopPropagation();
+}, true);
 const histWheel = (e: WheelEvent): boolean => {
   const atBottom = () => histTerm.buffer.active.viewportY >= histTerm.buffer.active.baseY;
   if (e.deltaY < 0) {
