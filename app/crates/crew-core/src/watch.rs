@@ -348,6 +348,25 @@ impl Drop for Stop {
     }
 }
 
+/// Let this process have `n` files open, if it may not already; false when it
+/// cannot. An app opened from the Finder gets 256, and macOS opens several for
+/// each folder watched: past the limit notify refuses folders for every
+/// watcher in the process (it shares limit/12 among them), or crashes.
+pub fn allow_files(n: u64) -> bool {
+    let mut l = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+    // SAFETY: both calls only read or fill `l`, which outlives them.
+    unsafe {
+        if libc::getrlimit(libc::RLIMIT_NOFILE, &mut l) != 0 {
+            return false;
+        }
+        if l.rlim_cur >= n {
+            return true;
+        }
+        l.rlim_cur = n;
+        l.rlim_max >= n && libc::setrlimit(libc::RLIMIT_NOFILE, &l) == 0
+    }
+}
+
 impl Watch {
     pub fn start() -> Result<(Watch, Receiver<Wake>), String> {
         Watch::start_with(SWEEP)
@@ -1008,6 +1027,21 @@ mod tests {
         assert!(!heard(&rx, "k", QUIET));
         fs::rename(&sub, d.0.join("moved")).unwrap();
         assert!(heard(&rx, "k", SOON), "the folder itself moved away");
+    }
+
+    #[test]
+    fn the_file_limit_is_raised_and_never_past_what_is_allowed() {
+        let now = || {
+            let mut l = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+            assert_eq!(unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut l) }, 0);
+            l
+        };
+        let was = now();
+        assert!(allow_files(1) && now().rlim_cur == was.rlim_cur, "enough already: left alone");
+        if was.rlim_cur < was.rlim_max {
+            assert!(allow_files(was.rlim_cur + 1));
+            assert_eq!(now().rlim_cur, was.rlim_cur + 1);
+        }
     }
 
     #[test]

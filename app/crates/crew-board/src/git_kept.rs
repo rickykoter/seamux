@@ -25,6 +25,10 @@ pub const GIT_KEEP: Duration = Duration::from_secs(10);
 /// How often every folder is looked at whatever was heard.
 const SWEEP: Duration = Duration::from_secs(900);
 
+/// The files this process may have open before it watches: about ten for each
+/// checkout, and what else it does.
+const FILES: u64 = 10_240;
+
 /// A folder's branch ("none" when detached or not a repo), and whether
 /// `git status` lists anything there.
 pub type State = (String, bool);
@@ -105,7 +109,11 @@ fn folders(dir: &Path) -> Vec<Folder> {
     if let Some(g) = git {
         out.push(Folder::new(g.join("logs"), |n| n == "HEAD"));
         out.push(Folder::new(g.join("modules"), |n| n == "HEAD" || n == "index").deep());
-        out.push(Folder::new(crew_core::githead::common_dir(&g).join("info"), |n| n == "exclude"));
+        let common = crew_core::githead::common_dir(&g);
+        out.push(Folder::new(common.join("info"), |n| n == "exclude"));
+        // Heard for nothing itself: it covers the git folder of each of the
+        // repo's worktrees, so the system watches one folder for them all.
+        out.push(Folder::new(common, |_| false).deep());
         out.push(Folder::new(g, |n| n == "HEAD" || n == "index"));
     }
     out
@@ -122,7 +130,8 @@ static KEPT_USED: AtomicBool = AtomicBool::new(false);
 /// Hear of changes from here on, for the process's life.
 pub fn start() {
     static ONCE: std::sync::Once = std::sync::Once::new();
-    ONCE.call_once(|| match Watch::start_with(SWEEP) {
+    let begun = || if crew_core::watch::allow_files(FILES) { Watch::start_with(SWEEP) } else { Err(format!("not allowed {FILES} open files")) };
+    ONCE.call_once(|| match begun() {
         Ok((w, rx)) => {
             let _ = WATCH.set(w);
             std::thread::spawn(move || {
