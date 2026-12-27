@@ -74,6 +74,7 @@
 /* tmux and Claude scroll, not this: no bar, and no strip kept for one (native.ts WideFit). */
 .native-term .xterm .xterm-viewport { overflow: hidden; scrollbar-width: none; }
 .native-term .xterm .xterm-viewport::-webkit-scrollbar { display: none; }
+.native-term .xterm-scrollable-element > .scrollbar { display: none; }
 .native-term.has-bg .pane-pill, .native-term.has-bg .pane-note { bottom: 36px; }
 /* The sprite peeks over the strip, not onto it. */
 .native-term.has-bg .pane-cat-box { bottom: 36px; }

@@ -12,6 +12,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { WebglAddon } from "@xterm/addon-webgl";
 import "@xterm/xterm/css/xterm.css";
+import { altArrow } from "./altarrow";
 import "./everforest.css";
 import "./guest.css";
 import { setTransport } from "./chat_transport";
@@ -148,6 +149,13 @@ term.onData((d) => {
   }
   sendKeys(enc.encode(d));
 });
+term.attachCustomKeyEventHandler((e) => {
+  const word = e.type === "keydown" && altArrow(e);
+  if (!word) return true;
+  e.preventDefault();
+  term.input(word);
+  return false;
+});
 term.onBinary((d) => {
   if (!hist.open && !isMouseReport(d)) sendKeys(Uint8Array.from(d, (c) => c.charCodeAt(0)));
 });
@@ -203,7 +211,7 @@ withWebgl(histTerm, () => {
  *  box holds. */
 function histSize(cols: number, rows: number, again = true): void {
   // The cell as xterm measured it (what FitAddon reads too; FitAddon would
-  // also take 15px for a scrollbar this view doesn't show).
+  // also take 14px for a scrollbar this view doesn't show).
   // If a later xterm moves that field, the drawn screen's width over its
   // columns gives the same.
   const drawn = histEl.querySelector(".xterm-screen")?.getBoundingClientRect().width ?? 0;
@@ -317,7 +325,9 @@ term.attachCustomWheelEventHandler((e) => {
   if (e.deltaY < 0) openHistory();
   return false;
 });
-histTerm.attachCustomWheelEventHandler((e) => {
+// Taken on the way down: xterm's scroller keeps a wheel it scrolls by from
+// xterm's own wheel handler.
+const histWheel = (e: WheelEvent): boolean => {
   const atBottom = () => histTerm.buffer.active.viewportY >= histTerm.buffer.active.baseY;
   if (e.deltaY < 0) {
     hist.wentUp = true;
@@ -335,7 +345,8 @@ histTerm.attachCustomWheelEventHandler((e) => {
     });
   }
   return true;
-});
+};
+histEl.addEventListener("wheel", (e) => histWheel(e) || e.stopPropagation(), true);
 term.onResize(({ cols, rows }) => {
   // The history view keeps the live terminal's size, so its rows line up.
   if (hist.open) histSize(cols, rows);
