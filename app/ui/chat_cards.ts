@@ -992,6 +992,8 @@ class ChartCard implements Card {
       }
     } catch (e) {
       if (seq !== this.reads) return;
+      // A read much later is not what the person pressed Show for.
+      this.focusNext = "";
       this.el.hidden = false;
       this.title.textContent = `Chart ${this.id}`;
       this.err.textContent = String(e);
