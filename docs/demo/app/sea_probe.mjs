@@ -6,7 +6,9 @@
 // and then stops all motion; the quiet look, picked in the pane's menu, shows
 // one small scene instead and is kept; the words and the gauges stay readable on
 // every sky in every theme and clear of the boat; and with reduced motion
-// each scene is a still picture.
+// each scene is a still picture. What loops is a transform or an opacity on a
+// box of its own, in every scene: anything else, or a part inside an SVG, has
+// WebKit draw the whole page again on every frame (app/ui/layers.ts).
 //
 //   node docs/demo/app/sea_probe.mjs
 import { launch, startServer } from "./shoot.mjs";
@@ -54,6 +56,23 @@ async function open({ width = 1440, still = false, quiet = false } = {}) {
   };
 }
 
+/** The chat's looping animations the page must redraw for, frame by frame. */
+const costly = (page) => page.evaluate(() => {
+  const free = new Set(["transform", "translate", "rotate", "scale", "opacity", "offset", "computedOffset", "easing", "composite"]);
+  const out = new Set();
+  for (const a of document.getAnimations()) {
+    const t = a.effect?.target;
+    if (a.playState !== "running" || a.effect.getTiming().iterations !== Infinity || !t?.closest(".chat-view")) continue;
+    const props = a.effect.getKeyframes().flatMap((k) => Object.keys(k)).filter((k) => !free.has(k));
+    if (t.ownerSVGElement || props.length) out.add(`${a.animationName}${t.ownerSVGElement ? " in an SVG" : ""}${props.length ? ` moves ${[...new Set(props)].join(", ")}` : ""}`);
+  }
+  return [...out];
+});
+const cheap = async (o, what) => {
+  const c = await costly(o.page);
+  check(c.length === 0, `${what}: nothing that loops redraws the page`, c);
+};
+
 // ---- a whole turn, moving ----
 async function moving() {
   const o = await open();
@@ -68,12 +87,15 @@ async function moving() {
   check(strip.h === 25 && strip.edge, "the strip is 25px, edge to edge", strip);
   check(strip.hit === "row", "it takes no click", strip);
   check(strip.hidden === "true" && strip.said === "Working", "a reader hears one word, not the art", strip);
+  check(await page.evaluate(() => !!document.querySelector(".chat-view .lanes.live .lane-ring-halo")), "an agent's lane is live beside it");
+  await cheap(o, "Bash");
   check(await page.evaluate(() => document.querySelectorAll(".chat-view .sea-mate.out").length === 1 && !!document.querySelector(".chat-view .sea-buoy.out")), "the agent out has a boat, the dev server a buoy");
 
   for (const [name, scene, word] of [["Grep", "search", "Sweeping the light…"], ["Edit", "edit", "Shaping the hull…"], ["Write", "write", "Laying planks…"], ["Read", "sail", "Reading the charts…"]]) {
     await o.tool(name);
     check(await o.scene(scene), `${name} plays ${scene}`);
     check((await o.word()) === word, `and says "${word}"`, await o.word());
+    await cheap(o, name);
   }
   // A redraw of the row (a gauge moves) restarts nothing.
   const ride = () => page.evaluate(() => { const a = document.querySelector(".chat-view .sea-ride").getAnimations()[0]; return a.startTime; });
@@ -107,8 +129,10 @@ async function moving() {
   await o.tool("");
   await o.send([{ kind: "thinking_delta", message_id: "th", index: 0, text: "hm" }]);
   check(await o.scene("think"), "a thought plots a course");
+  await cheap(o, "a thought");
   await o.send([{ kind: "thinking", message_id: "th", index: 0, text: "hm" }, { kind: "permission", request_id: "pp", tool: "Bash", input: { command: "touch x" } }]);
   check(await o.scene("needs", 400), "a card cuts in at once");
+  await cheap(o, "a card");
   await o.wait(400);
   const cat = await page.evaluate(() => {
     const up = [...document.querySelectorAll(".pane-cat")].filter((c) => c.dataset.at === "peek" && c.checkVisibility() && !c.closest("[hidden]"));
@@ -124,6 +148,7 @@ async function moving() {
 
   await o.end();
   check(await o.scene("port", 400), "the turn's end comes into port");
+  await cheap(o, "port");
   check((await o.word()) === "Made port · 1m 12s", "with the time it took", await o.word());
   await o.wait(1750);
   check(await page.evaluate(() => ["up", "air"].includes(document.querySelector(".chat-seabox .pane-cat").dataset.at)), "the cat hops when a long turn lands");
@@ -200,6 +225,7 @@ async function words() {
   await page.setViewportSize({ width: 2100, height: 900 });
   await o.send([{ kind: "status", status: "retrying · attempt 2 of 10" }]);
   check(await o.scene("squall", 600), "a retry is a squall, at once");
+  await cheap(o, "a retry");
   await clear("a retry");
   await o.send([{ kind: "status", status: "" }]);
   await o.scene("sail");
@@ -288,6 +314,7 @@ async function quiet() {
   check(q.left === 0 && q.gap === 10, "beside the word, at the row's start", q);
   check(q.outside === 0 && q.letters === 0, "and nothing moves but the scene", q);
   check(q.on, "the focus is back on the menu's button", q);
+  await cheap(o, "quiet, Bash");
   check(JSON.stringify(await o.heights()) === JSON.stringify(h0), "it takes no room of its own", [h0, await o.heights()]);
   for (const [name, scene, parts] of [["Grep", "search", "vig-search"], ["Edit", "edit", "vig-edit"], ["Write", "write", "vig-write"], ["Read", "sail", "vig-boat"]]) {
     await o.tool(name);
@@ -295,6 +322,7 @@ async function quiet() {
     await o.wait(600);
     const at = await look();
     check(at.parts === parts, `${name} shows ${parts} alone`, at);
+    await cheap(o, `quiet, ${name}`);
   }
   // The next message leaves port: the boat slides off the sand, never jumps.
   await o.end();

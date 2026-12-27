@@ -6,6 +6,9 @@ an entry is live after `/reload-plugins`, and crew's after `crew apply`.
 
 ## Unreleased
 
+- **A working chat uses far less CPU.** The sea, the crew and a running
+  agent's border look the same, but moving them no longer redraws the whole
+  window on every frame.
 - **Terminals run on xterm.js 6.** Find in a pane (⌘F) now shows the current
   match in the selection's colour, apart from the other matches. A selection
   clears when the pane's height changes.
