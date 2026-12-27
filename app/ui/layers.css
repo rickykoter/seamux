@@ -1,0 +1,5 @@
+/* Art taken apart into boxes, so what moves costs the page nothing (layers.ts). */
+:where(.layers) { position: relative; }
+/* No weight of its own: a part's own rule places it otherwise. */
+:where(.layer) { position: absolute; inset: 0; transform-origin: var(--o, 0 0); }
+.layers svg { position: absolute; left: 0; top: 0; display: block; overflow: visible; }

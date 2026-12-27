@@ -439,8 +439,9 @@ code.chat-card-sumarg { font-family: var(--ef-mono); font-size: 0.92em; }
 .chat-q-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* A held message waits for the person: amber, solid, and it pulses until
    they send it or take it out. */
-.chat-q.held { border: 1px solid var(--role-attend); background: var(--ef-bg-yellow); color: var(--ef-text); animation: chat-held 1.6s ease-in-out infinite; }
-@keyframes chat-held { 50% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--role-attend) 35%, transparent); } }
+.chat-q.held { border: 1px solid var(--role-attend); background: var(--ef-bg-yellow); color: var(--ef-text); position: relative; }
+.chat-q.held::after { content: ""; position: absolute; inset: -1px; border-radius: inherit; pointer-events: none; opacity: 0; box-shadow: 0 0 0 3px color-mix(in srgb, var(--role-attend) 35%, transparent); animation: chat-held 1.6s ease-in-out infinite; }
+@keyframes chat-held { 50% { opacity: 1; } }
 .chat-q button { font: inherit; font-size: var(--fs-1); border: 1px solid var(--ef-line2); background: var(--ef-bg1); color: var(--ef-text); border-radius: var(--r-chip); padding: 2px 8px; cursor: pointer; }
 .chat-q .chat-q-edit { min-height: 24px; }
 .chat-q .chat-q-send { background: var(--role-primary); color: var(--role-on-primary); border-color: var(--role-primary); font-weight: 600; }
@@ -567,7 +568,8 @@ code.chat-card-sumarg { font-family: var(--ef-mono); font-size: 0.92em; }
   .chat-think > summary::before, .chat-note-fold > summary::before, .chat-tool > summary::before, .chat-deny > summary::before, .chat-act > summary::before { transition: none; }
   .chat-act-dot, .chat-tool-st.run::before { animation: none; }
   .chat-card.pinned::before, .chat-pin-foot::before { transition: none; }
-  .chat-q.held { animation: none; box-shadow: 0 0 0 2px color-mix(in srgb, var(--role-attend) 45%, transparent); }
+  .chat-q.held::after { animation: none; }
+  .chat-q.held { box-shadow: 0 0 0 2px color-mix(in srgb, var(--role-attend) 45%, transparent); }
   .chat-msg-a.streaming > :last-child::after { animation: none; }
   .chat-copy, .chat-code-lang, .chat-compose-row { transition: none; }
   .chat-boat-hull, .chat-boat-wave, .chat-busy-c { animation: none; }

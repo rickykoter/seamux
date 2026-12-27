@@ -8,11 +8,13 @@
 // scene was moving is carried to where the next one has it.
 import "./chat_sea.css";
 import "./chat_sea_quiet.css";
+import "./layers.css";
 import { PaneCat } from "./panecat";
 import type { Chat } from "./chat_model";
 import { quietSea } from "./chat_sea_look";
 import { MAX_MATES, PORT_MS, Pacer, portWord, skyAt, type Cue, type Scene } from "./chat_sea_model";
 import { vignette } from "./chat_sea_quiet";
+import { layered } from "./layers";
 
 /** What the chat is doing, as chat.ts reads it at each dock redraw. */
 export type SeaState = {
@@ -60,21 +62,23 @@ const OUT_MS = 220;
 const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 // ---- the art: viewBox units are the strip's own pixels ----
+//
+// `data-m` marks a part that moves, which layers.ts gives a box of its own.
 
 const COURSE = "M14 18 L112 7 L206 17 L318 8 L432 15";
 
-const chart = (id: string) => `<svg class="sea-map" viewBox="0 0 560 25" width="560" height="25"><defs><mask id="${id}-course" maskUnits="userSpaceOnUse" x="0" y="0" width="560" height="25"><path class="sea-plot" d="${COURSE}" pathLength="100" fill="none" stroke="#fff" stroke-width="6"/></mask></defs>
+const chart = `<svg class="sea-map" viewBox="0 0 560 25" width="560" height="25">
 <g class="sea-grid">${[40, 110, 180, 250, 320, 390, 460, 530].map((x) => `<path d="M${x} 0V25"/>`).join("")}<path d="M0 8.5H560M0 17H560"/></g>
 <path class="sea-coast" d="M76 25q8-7 24-6t26-3 22 5 14 4zM352 0q6 5 20 4t18 3 16-3 4-4z"/><path class="sea-coast" d="M462 25q2-8 14-11t16-9 24-5h44v25z"/>
 <g class="sea-depths">${[[62, 7, 12], [170, 7, 9], [252, 7, 15], [284, 22, 7], [378, 22, 11]].map(([x, y, n]) => `<text x="${x}" y="${y}">${n}</text>`).join("")}</g>
-<path class="sea-course" d="${COURSE}" mask="url(#${id}-course)"/>
-${[[14, 18], [112, 7], [206, 17], [318, 8]].map(([x, y], i) => `<circle class="sea-wpt sea-wpt${i}" cx="${x}" cy="${y}" r="2.4"/>`).join("")}<path class="sea-wpt sea-wpt4" d="M428.5 11.5l7 7m0-7l-7 7"/>
-<g class="sea-pen"><path d="M0 0 2.5-5.5 9-14l3 2.3L5-3.5z" fill="#dbbc7f"/><path d="M0 0 2.5-5.5 5-3.5z" fill="#d3c6aa"/></g></svg>`;
+<g data-m class="sea-plot"><g data-m class="sea-plot-in"><path class="sea-course" d="${COURSE}"/></g></g>
+${[[14, 18], [112, 7], [206, 17], [318, 8]].map(([x, y], i) => `<circle data-m data-o="${x} ${y}" class="sea-wpt sea-wpt${i}" cx="${x}" cy="${y}" r="2.4"/>`).join("")}<path data-m data-o="432 15" class="sea-wpt sea-wpt4" d="M428.5 11.5l7 7m0-7l-7 7"/>
+<g data-m class="sea-pen"><path d="M0 0 2.5-5.5 9-14l3 2.3L5-3.5z" fill="#dbbc7f"/><path d="M0 0 2.5-5.5 5-3.5z" fill="#d3c6aa"/></g></svg>`;
 
-const glint = (x: number, y: number, i: number) => `<path class="sea-glint sea-glint${i}" d="M${x} ${y}l.9 2.6 2.6.9-2.6.9-.9 2.6-.9-2.6-2.6-.9 2.6-.9z"/>`;
+const glint = (x: number, y: number, i: number) => `<path data-m data-o="${x} ${y + 3.5}" class="sea-glint sea-glint${i}" d="M${x} ${y}l.9 2.6 2.6.9-2.6.9-.9 2.6-.9-2.6-2.6-.9 2.6-.9z"/>`;
 const light = (id: string) => `<div class="sea-light"><svg viewBox="-300 0 420 25" width="420" height="25"><defs><linearGradient id="${id}-beam" x1="0" x2="1"><stop class="sea-beam-a" offset="0"/><stop class="sea-beam-b" offset=".45"/><stop class="sea-beam-c" offset="1"/></linearGradient><radialGradient id="${id}-flare"><stop class="sea-beam-a" offset=".2"/><stop class="sea-beam-c" offset="1"/></radialGradient></defs>
-<g transform="translate(0 6)"><path class="sea-beam" d="M0-1 280-6V17L0 1z" fill="url(#${id}-beam)"/></g>${glint(-88, 8.5, 0)}${glint(-158, 12.5, 1)}${glint(-226, 7.5, 2)}
-<path d="M-14 25q3-5 8-5.5h12q6 1 9 5.5z" fill="#5c6a72"/><path d="M-3.2 8.5h6.4L4.6 21h-9.2z" fill="#e3dac2"/><path d="M-3.6 12h7.2l.4 3.3h-8zM-4.3 18.3h8.6l.3 2.7h-9.2z" fill="#e67e80"/><path d="M-4.2 7.8h8.4V9h-8.4z" fill="#859289"/><path d="M-2.4 4.2h4.8v3.6h-4.8z" fill="#ffe9a8"/><path d="M-3.2 4.3 0 1.3l3.2 3z" fill="#e67e80"/><circle class="sea-flare" cy="6" r="8" fill="url(#${id}-flare)"/></svg></div>`;
+<g transform="translate(0 6)"><path data-m class="sea-beam" d="M0-1 280-6V17L0 1z" fill="url(#${id}-beam)"/></g>${glint(-88, 8.5, 0)}${glint(-158, 12.5, 1)}${glint(-226, 7.5, 2)}
+<path d="M-14 25q3-5 8-5.5h12q6 1 9 5.5z" fill="#5c6a72"/><path d="M-3.2 8.5h6.4L4.6 21h-9.2z" fill="#e3dac2"/><path d="M-3.6 12h7.2l.4 3.3h-8zM-4.3 18.3h8.6l.3 2.7h-9.2z" fill="#e67e80"/><path d="M-4.2 7.8h8.4V9h-8.4z" fill="#859289"/><path d="M-2.4 4.2h4.8v3.6h-4.8z" fill="#ffe9a8"/><path d="M-3.2 4.3 0 1.3l3.2 3z" fill="#e67e80"/><circle data-m data-o="0 6" class="sea-flare" cy="6" r="8" fill="url(#${id}-flare)"/></svg></div>`;
 
 const HULL = "M2 15.5H92Q102 14.5 110 9.5Q106 20 97 25H11Q4 22 2 15.5z";
 /** The side's planks, low row stem to stern and the high row back again. */
@@ -83,25 +87,25 @@ const PLANKS = Array.from({ length: 8 }, (_, i) => {
   const x = c * 24 + (c ? 2 : -2);
   const [y, h, w] = [i < 4 ? 19.4 : 15.5, i < 4 ? 5.6 : 3.8, (c === 3 ? 36 : c ? 24 : 28) - 0.5];
   const nail = (dx: number) => `<circle cx="${x + dx}" cy="${y + 1.9}" r=".6" fill="#2f2820"/>`;
-  return `<g class="sea-plank sea-plank${i}"><path d="M${x} ${y}h${w}v${h}h-${w}z" fill="${["#8f7049", "#a3835a", "#997a51"][i % 3]}"/>${i === 4 ? `<path d="M90 15.6Q102 14.5 111 9V19.3H90z" fill="#a3835a"/>` : ""}${nail(5)}${nail(20)}</g>`;
+  return `<g data-m class="sea-plank sea-plank${i}"><path d="M${x} ${y}h${w}v${h}h-${w}z" fill="${["#8f7049", "#a3835a", "#997a51"][i % 3]}"/>${i === 4 ? `<path d="M90 15.6Q102 14.5 111 9V19.3H90z" fill="#a3835a"/>` : ""}${nail(5)}${nail(20)}</g>`;
 }).join("");
 
 const CURL = `<path d="M0 0q-1-5-5-4t-2.5 4 3.2.8-.4-2" class="sea-shaving" stroke-width="1.4" stroke-linecap="round"/>`;
-const TOOLS = `<g class="sea-arm sea-arm-flag"><path d="M1-8.6 6-8"/><path d="M5-4.5 8.5-14.2" stroke="#c9ab7c" stroke-width="1.2"/><path class="sea-flag" d="M8.5-14.2q4-1.8 6.5 0t6 .2l-2 6.2q-3 .8-5.5-.6t-7 .4z"/></g><path class="sea-arm sea-arm-push" d="M1-8.6 6.5-4.2"/><g class="sea-arm sea-arm-mallet"><path d="M1-8.6 7-8.2"/><path d="M6-8.2 14-9.5" stroke="#dbbc7f" stroke-width="1.3"/><path d="M12.3-12.3l3.2-.5.9 5.8-3.2.5z" fill="#dbbc7f" stroke="#5a3d28" stroke-width=".6"/></g>`;
-const PLANE = `<g class="sea-plane"><g transform="translate(7 -5)">${[0, 1, 2].map((i) => `<g class="sea-curl sea-curl${i}">${CURL}</g>`).join("")}</g><path d="M5-.5V-3.6q0-1.2 1.2-1.2H18q3 0 4 4.3z" fill="#c98d5c" stroke="#5a3d28" stroke-width=".7"/><path d="M12.5-.3 15.5-7h1.7L14.5-.3z" fill="#dfe5e2"/></g>`;
-const sailor = (n: 0 | 1, shirt: string) => `<g class="sea-hand sea-hand${n}"><g class="sea-lean"><path d="M1-5-1 0M1-5 4 0" stroke="#44525f" stroke-width="1.7" stroke-linecap="round"/><path d="M1-5V-9.3" stroke="${shirt}" stroke-width="3.1" stroke-linecap="round"/><circle cx="1.2" cy="-12.2" r="1.9" fill="#e8cfa8"/><path d="M-.9-12.5a2.1 2.1 0 0 1 4.2 0z" fill="#f2efdf"/><path class="sea-arm sea-arm-rope" d="M1-8.7 7-7.2"/>${n ? "" : TOOLS}</g>${n ? "" : PLANE}</g>`;
+const TOOLS = `<g data-m data-o="4 -7" class="sea-arm sea-arm-flag"><path d="M1-8.6 6-8"/><path d="M5-4.5 8.5-14.2" stroke="#c9ab7c" stroke-width="1.2"/><path class="sea-flag" d="M8.5-14.2q4-1.8 6.5 0t6 .2l-2 6.2q-3 .8-5.5-.6t-7 .4z"/></g><path class="sea-arm sea-arm-push" d="M1-8.6 6.5-4.2"/><g data-m data-o="1 -8.6" class="sea-arm sea-arm-mallet"><path d="M1-8.6 7-8.2"/><path d="M6-8.2 14-9.5" stroke="#dbbc7f" stroke-width="1.3"/><path d="M12.3-12.3l3.2-.5.9 5.8-3.2.5z" fill="#dbbc7f" stroke="#5a3d28" stroke-width=".6"/></g>`;
+const PLANE = `<g class="sea-plane"><g transform="translate(7 -5)">${[0, 1, 2].map((i) => `<g data-m data-o="-3.95 -1.22" class="sea-curl sea-curl${i}">${CURL}</g>`).join("")}</g><path d="M5-.5V-3.6q0-1.2 1.2-1.2H18q3 0 4 4.3z" fill="#c98d5c" stroke="#5a3d28" stroke-width=".7"/><path d="M12.5-.3 15.5-7h1.7L14.5-.3z" fill="#dfe5e2"/></g>`;
+const sailor = (n: 0 | 1, shirt: string) => `<g data-m class="sea-hand sea-hand${n}"><g data-m class="sea-lean"><path d="M1-5-1 0M1-5 4 0" stroke="#44525f" stroke-width="1.7" stroke-linecap="round"/><path d="M1-5V-9.3" stroke="${shirt}" stroke-width="3.1" stroke-linecap="round"/><circle cx="1.2" cy="-12.2" r="1.9" fill="#e8cfa8"/><path d="M-.9-12.5a2.1 2.1 0 0 1 4.2 0z" fill="#f2efdf"/><path class="sea-arm sea-arm-rope" d="M1-8.7 7-7.2"/>${n ? "" : TOOLS}</g>${n ? "" : PLANE}</g>`;
 
 /** The rail before the plane has been over it: a rough edge, the same each time. */
 const ROUGH = [13, 13.4, 13.9, 12.8, 12.8, 12.3, 11.8, 11.9, 11.3, 13.4, 12.2, 12.5, 13.4, 14, 12.6, 12.7, 13.4, 13.4, 13.5, 12.1, 12.2, 11.4, 14, 12.5, 13, 11.6, 12.5].map((y, i) => `L${i * 3} ${y}`).join("");
 
-const ship = (id: string) => `<div class="sea-ship"><div class="sea-squall"><div class="sea-ride"><svg viewBox="0 0 136 25" width="136" height="25"><defs><clipPath id="${id}-hull"><path d="M2-20V15.5Q4 22 11 25H97Q106 20 110 9.5V-20z"/></clipPath></defs>
+const ship = `<div class="sea-ship"><div class="sea-squall"><div class="sea-ride"><svg viewBox="0 0 136 25" width="136" height="25">
 <path d="M62-16V16" stroke="#c9ab7c" stroke-width="1.6"/><path class="sea-sail" d="M61-17V13H37Q50 2 61-17z"/><path class="sea-sail sea-jib" d="M63.4-14V13H87Q71 4 63.4-14z"/><path d="M36 13.7H61" stroke="#c9ab7c" stroke-width="1.2"/>
-<path d="${HULL}" fill="#3a3129"/><g stroke="#8b7355" stroke-width="1.6">${[8, 19, 30, 41, 52, 63, 74, 85, 96].map((x) => `<path d="M${x} 15.5V25"/>`).join("")}</g><g clip-path="url(#${id}-hull)">${PLANKS}</g><path class="sea-rail" d="M2 15.5H92Q102 14.5 110 9.5" stroke="#e0c592" stroke-width="1.3" fill="none"/></svg>
-<div class="sea-rough"><svg viewBox="0 0 78 25" width="78" height="25"><path d="M0 16.5${ROUGH}V16.5z" fill="#6a5744"/></svg></div>
-<svg viewBox="0 0 136 25" width="136" height="25"><defs><linearGradient id="${id}-wet" x1="0" y1="0" x2="0" y2="1"><stop offset=".78" stop-color="#fff"/><stop offset=".9" stop-color="#fff" stop-opacity=".2"/></linearGradient><mask id="${id}-water" maskUnits="userSpaceOnUse" x="100" y="0" width="36" height="25"><path d="M100 0h36v25h-36z" fill="url(#${id}-wet)"/></mask></defs>
-<g class="sea-gear"><path d="M105 12 111.5 4" stroke="#c9ab7c" stroke-width="1.8"/><g mask="url(#${id}-water)"><g transform="translate(-20 -4.8)"><g class="sea-anchor"><path class="sea-rope" d="M139 9V-30"/><circle cx="139" cy="10.3" r="1.7" class="sea-iron" stroke-width="1.4"/><path d="M139 12V22M135 14.2h8M131.5 17.5q1 5 7.5 5t7.5-5M131.5 17.5l-1.4 2.6M131.5 17.5l2.5 1.5M146.5 17.5l1.4 2.6M146.5 17.5l-2.5 1.5" class="sea-iron" stroke-width="2.1" stroke-linecap="round"/></g></g></g><path class="sea-rope sea-hawser" d="M5 10.5 27 8.3H49L111 1.9Q119 .5 119 4"/><circle cx="112" cy="4" r="2.3" fill="#3d484d" stroke="#d3c6aa" stroke-width="1.1"/><g class="sea-splash"><ellipse cx="119" cy="19" rx="9" ry="1.8"/><path d="M111 17l-3-4M119 15v-5M127 17l3-4"/></g></g>${sailor(1, "#7fbbb3")}${sailor(0, "#e67e80")}</svg></div></div></div>`;
+<path d="${HULL}" fill="#3a3129"/><g stroke="#8b7355" stroke-width="1.6">${[8, 19, 30, 41, 52, 63, 74, 85, 96].map((x) => `<path d="M${x} 15.5V25"/>`).join("")}</g><g data-m class="sea-hull">${PLANKS}</g><path data-m class="sea-rail" d="M2 15.5H92Q102 14.5 110 9.5" stroke="#e0c592" stroke-width="1.3" fill="none"/></svg>
+<div class="sea-rough"><div class="sea-rough-in"><svg viewBox="0 0 78 25" width="78" height="25"><path d="M0 16.5${ROUGH}V16.5z" fill="#6a5744"/></svg></div></div>
+<svg viewBox="0 0 136 25" width="136" height="25">
+<g class="sea-gear"><path d="M105 12 111.5 4" stroke="#c9ab7c" stroke-width="1.8"/><g data-m class="sea-under"><g transform="translate(-20 -4.8)"><g data-m class="sea-anchor"><path class="sea-rope" d="M139 9V-30"/><circle cx="139" cy="10.3" r="1.7" class="sea-iron" stroke-width="1.4"/><path d="M139 12V22M135 14.2h8M131.5 17.5q1 5 7.5 5t7.5-5M131.5 17.5l-1.4 2.6M131.5 17.5l2.5 1.5M146.5 17.5l1.4 2.6M146.5 17.5l-2.5 1.5" class="sea-iron" stroke-width="2.1" stroke-linecap="round"/></g></g></g>${[0, 1, 2].map((i) => `<g data-m class="sea-hawser sea-hawser${i}"><g data-m class="sea-hawser-in"><path class="sea-rope" d="M0 1.5H100"/></g></g>`).join("")}<path class="sea-rope" d="M111 1.9Q119 .5 119 4"/><circle cx="112" cy="4" r="2.3" fill="#3d484d" stroke="#d3c6aa" stroke-width="1.1"/><g data-m data-o="119 19.72" class="sea-splash"><ellipse cx="119" cy="19" rx="9" ry="1.8"/><path d="M111 17l-3-4M119 15v-5M127 17l3-4"/></g></g>${sailor(1, "#7fbbb3")}${sailor(0, "#e67e80")}</svg></div></div></div>`;
 
-const land = `<div class="sea-land"><svg viewBox="0 0 230 25" width="230" height="25"><path d="M30 25Q44 11 72 9.5T128 8q34-1 60 9l42 8z" fill="#5f7a4f"/><path d="M8 25Q22 19.5 40 17.5T96 15.5q50 0 134 9.5z" fill="#d9bf8c"/><path d="M0 16.5H27" stroke="#a3835a" stroke-width="2.4"/><path d="M5 17V25M14 17V25M23 17V22" stroke="#7b613f" stroke-width="1.8"/><path d="M44 18.5Q45.5 11 50 5.5" stroke="#8f7049" stroke-width="2" fill="none" stroke-linecap="round"/><g class="sea-frond" stroke="#8fb06a" stroke-width="1.9" fill="none" stroke-linecap="round"><path d="M50 5.5q-5-4-10 0M50 5.5q-3-5-8-4M50 5.5q5-4.5 10 .5M50 5.5q2-5 7-4.5M50 5.5q3 1 4 5"/></g><path d="M72 8.5h17v8H72z" fill="#a3835a"/><path d="M69.5 9 80.5 2.5 91.5 9z" fill="#e67e80"/><path d="M78 11h4.5v5.5H78z" fill="#ffe9a8"/></svg></div>`;
+const land = `<div class="sea-land"><svg viewBox="0 0 230 25" width="230" height="25"><path d="M30 25Q44 11 72 9.5T128 8q34-1 60 9l42 8z" fill="#5f7a4f"/><path d="M8 25Q22 19.5 40 17.5T96 15.5q50 0 134 9.5z" fill="#d9bf8c"/><path d="M0 16.5H27" stroke="#a3835a" stroke-width="2.4"/><path d="M5 17V25M14 17V25M23 17V22" stroke="#7b613f" stroke-width="1.8"/><path d="M44 18.5Q45.5 11 50 5.5" stroke="#8f7049" stroke-width="2" fill="none" stroke-linecap="round"/><g data-m data-o="50 10.5" class="sea-frond" stroke="#8fb06a" stroke-width="1.9" fill="none" stroke-linecap="round"><path d="M50 5.5q-5-4-10 0M50 5.5q-3-5-8-4M50 5.5q5-4.5 10 .5M50 5.5q2-5 7-4.5M50 5.5q3 1 4 5"/></g><path d="M72 8.5h17v8H72z" fill="#a3835a"/><path d="M69.5 9 80.5 2.5 91.5 9z" fill="#e67e80"/><path d="M78 11h4.5v5.5H78z" fill="#ffe9a8"/></svg></div>`;
 
 const mate = (n: number) => `<div class="sea-mate sea-mate${n}"><svg viewBox="0 0 22 14" width="20" height="13"><path d="M11 1.5v7.5" class="sea-mate-mast"/><path d="M11 2 16 8h-5z" class="sea-mate-sail"/><path d="M10.4 3.5 6.5 8h3.9z" class="sea-mate-jib"/><path d="M5 9.5h12l-2 2.5H7z" fill="#a3835a"/></svg></div>`;
 
@@ -117,7 +121,7 @@ export class ChatSea {
   private words = document.createElement("span");
   private said = document.createElement("span");
   private word: HTMLElement | null = null;
-  private crew: SVGElement[] = [];
+  private crew: HTMLElement[] = [];
   private mates: HTMLElement[] = [];
   private buoy: HTMLElement;
   private pace = new Pacer();
@@ -135,8 +139,9 @@ export class ChatSea {
     this.el.hidden = true;
     this.el.setAttribute("aria-hidden", "true");
     this.el.dataset.scene = "";
-    this.el.innerHTML = `<div class="sea-stage"><i class="sea-orb"></i><i class="sea-star sea-star0"></i><i class="sea-star sea-star1"></i><i class="sea-star sea-star2"></i></div><div class="sea-wave sea-wave1"><i></i></div><div class="sea-stage"><div class="sea-buoy"></div>${Array.from({ length: MAX_MATES }, (_, i) => mate(i)).join("")}${land}${ship(id)}${light(id)}</div><div class="sea-wave sea-wave2"><i></i></div><div class="sea-rain"></div><div class="sea-stage sea-stage-map">${chart(id)}</div>${vignette(id)}`;
-    this.crew = [...this.el.querySelectorAll<SVGElement>(".sea-hand, .sea-lean, .sea-plank, .sea-rail")];
+    this.el.innerHTML = `<div class="sea-stage"><i class="sea-orb"></i><i class="sea-star sea-star0"></i><i class="sea-star sea-star1"></i><i class="sea-star sea-star2"></i></div><div class="sea-wave sea-wave1"><i></i></div><div class="sea-stage"><div class="sea-buoy"></div>${Array.from({ length: MAX_MATES }, (_, i) => mate(i)).join("")}${land}${ship}${light(id)}</div><div class="sea-wave sea-wave2"><i></i></div><div class="sea-rain"></div><div class="sea-stage sea-stage-map">${chart}</div>${vignette(id)}`;
+    layered(this.el);
+    this.crew = [...this.el.querySelectorAll<HTMLElement>(".sea-hand, .sea-lean, .sea-plank, .sea-rail")];
     this.mates = [...this.el.querySelectorAll<HTMLElement>(".sea-mate")];
     this.buoy = this.el.querySelector<HTMLElement>(".sea-buoy")!;
     this.lead.className = "chat-lead";

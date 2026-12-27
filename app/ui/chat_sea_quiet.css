@@ -21,7 +21,7 @@
     -webkit-mask-composite: source-in; mask-composite: intersect;
   }
 }
-.sea-vig svg { display: block; }
+.sea-vig .layers { overflow: hidden; }
 /* Too narrow for the scene, the word and the gauges: the scene goes. */
 :root[data-sea="quiet"] .chat-seabox { container: chat-seabox / inline-size; }
 @container chat-seabox (max-width: 370px) {
@@ -39,10 +39,10 @@
 .chat-sea:is([data-scene="needs"], [data-scene="squall"]) .sea-vig * { transition-delay: 0ms; }
 
 .vig-water { transition: opacity 320ms ease-in-out; }
-.vig-water path { animation: vig-drift 6.4s linear infinite; }
+.vig-swell { animation: vig-drift 6.4s linear infinite; }
 .vig-water1 { fill: var(--sea-far); }
 .vig-water2 { fill: var(--sea-near); }
-.vig-water2 path { animation-duration: 4.8s; }
+.vig-water2 .vig-swell { animation-duration: 4.8s; }
 .chat-sea[data-scene="think"] .vig-water { opacity: 0; }
 @keyframes vig-drift { to { transform: translateX(-20px); } }
 
@@ -63,8 +63,8 @@
 .vig-flag { transform-origin: 14.6px 7px; }
 .chat-sea.on-needs .vig-flag { animation: chat-sea-flag 750ms ease-in-out 8 alternate; }
 .vig-rain { fill: none; stroke: var(--sea-rain); stroke-width: 1; stroke-linecap: round; }
-.chat-sea.on-squall .vig-rain path { animation: vig-rain 900ms linear infinite; }
-.chat-sea.on-squall .vig-rain path:nth-child(2n) { animation-delay: -450ms; }
+.chat-sea.on-squall .vig-drops { animation: vig-rain 900ms linear infinite; }
+.chat-sea.on-squall .vig-drops1 { animation-delay: -450ms; }
 .chat-sea.on-squall .vig-ride { animation: vig-squall 2.4s ease-in-out infinite; }
 @keyframes vig-rain { 0% { opacity: 0; transform: translate(1px, -4px); } 40%, 60% { opacity: 1; } 100% { opacity: 0; transform: translate(-1px, 4px); } }
 @keyframes vig-squall { 0%, 100% { transform: translateY(0.6px) rotate(-4deg); } 50% { transform: translateY(-0.6px) rotate(3deg); } }
@@ -87,14 +87,17 @@
 /* An edit: one long pass, and the plane is set back at the start. */
 .vig-plane { transform: translateX(15px); }
 /* At rest, only what is ahead of the plane is rough. */
-.vig-rough { opacity: 0; clip-path: inset(0 0 0 64%); }
-.vig-curl { fill: none; stroke: var(--sea-shaving); stroke-width: 1.4; stroke-linecap: round; transform-box: fill-box; transform-origin: 80% 100%; }
+.vig-rough { opacity: 0; overflow: hidden; transform: translateX(64%); }
+.vig-rough-in { transform: translateX(-64%); }
+.vig-curl { fill: none; stroke: var(--sea-shaving); stroke-width: 1.4; stroke-linecap: round; }
 .chat-sea.on-edit .vig-plane { animation: vig-plane 5.4s infinite; }
 .chat-sea.on-edit .vig-curl { animation: vig-curl 5.4s infinite; }
 .chat-sea.on-edit .vig-rough { opacity: 1; animation: vig-rough 5.4s infinite; }
+.chat-sea.on-edit .vig-rough-in { animation: vig-rough-in 5.4s infinite; }
 @keyframes vig-plane { 0%, 6% { transform: none; opacity: 1; animation-timing-function: cubic-bezier(0.45, 0, 0.3, 1); } 56%, 88% { transform: translateX(31px); opacity: 1; } 93% { transform: translateX(31px); opacity: 0; } 94% { transform: none; opacity: 0; } 100% { transform: none; opacity: 1; } }
 @keyframes vig-curl { 0%, 14% { opacity: 0; transform: scale(0.2); animation-timing-function: ease-out; } 50% { opacity: 1; transform: none; } 58% { opacity: 1; transform: none; animation-timing-function: ease-in; } 72%, 100% { opacity: 0; transform: translate(-7px, 5px) rotate(-120deg); } }
-@keyframes vig-rough { 0%, 6% { clip-path: inset(0 0 0 0); opacity: 1; animation-timing-function: cubic-bezier(0.45, 0, 0.3, 1); } 56%, 88% { clip-path: inset(0 0 0 88%); opacity: 1; } 89% { clip-path: inset(0 0 0 88%); opacity: 0; } 90% { clip-path: inset(0 0 0 0); opacity: 0; } 100% { clip-path: inset(0 0 0 0); opacity: 1; } }
+@keyframes vig-rough { 0%, 6% { transform: translateX(0%); opacity: 1; animation-timing-function: cubic-bezier(0.45, 0, 0.3, 1); } 56%, 88% { transform: translateX(88%); opacity: 1; } 89% { transform: translateX(88%); opacity: 0; } 90% { transform: translateX(0%); opacity: 0; } 100% { transform: translateX(0%); opacity: 1; } }
+@keyframes vig-rough-in { 0%, 6% { transform: translateX(0%); animation-timing-function: cubic-bezier(0.45, 0, 0.3, 1); } 56%, 88% { transform: translateX(-88%); } 89% { transform: translateX(-88%); } 90% { transform: translateX(0%); } 100% { transform: translateX(0%); } }
 
 /* A new file: four boards, a tap each, and the side stands finished a while. */
 .vig-mallet { transform: translate(37px, 9px); }
@@ -113,16 +116,18 @@
 @keyframes vig-board3 { 0%, 44% { opacity: 0; transform: translateY(-4px); } 50%, 90% { opacity: 1; transform: none; } 97%, 100% { opacity: 0; transform: none; } }
 
 /* A search: the beam opens over the water and closes again. */
-.vig-glint { fill: var(--sea-glint); transform-box: fill-box; transform-origin: center; }
+.vig-glint { fill: var(--sea-glint); }
 .chat-sea.on-search .vig-beam { animation: vig-beam 4.2s ease-in-out infinite; }
 .chat-sea.on-search .vig-glint { animation: vig-glint 4.2s ease-in-out infinite; }
 @keyframes vig-beam { 0%, 100% { opacity: 0.1; transform: scaleX(0.15); } 40%, 60% { opacity: 1; transform: none; } }
 @keyframes vig-glint { 0%, 34%, 78%, 100% { opacity: 0; transform: scale(0.3); } 48%, 58% { opacity: 1; transform: none; } }
 
 /* A thought: three legs, a stop at each mark, then the X. */
-.vig-plot { stroke-dasharray: 100; }
-.vig-x { fill: none; stroke: #e67e80; stroke-width: 2; stroke-linecap: round; transform-box: fill-box; transform-origin: center; }
+.vig-plot { overflow: hidden; }
+.vig-x { fill: none; stroke: #e67e80; stroke-width: 2; stroke-linecap: round; }
 .chat-sea.on-think .vig-plot { animation: vig-plot 5.4s cubic-bezier(0.45, 0, 0.3, 1) infinite; }
+.chat-sea.on-think .vig-plot-in { animation: vig-plot-in 5.4s cubic-bezier(0.45, 0, 0.3, 1) infinite; }
 .chat-sea.on-think .vig-x { animation: vig-x 5.4s ease-out infinite; }
-@keyframes vig-plot { 0%, 5% { stroke-dashoffset: 100; opacity: 1; } 21%, 26% { stroke-dashoffset: 66; } 42%, 47% { stroke-dashoffset: 33; } 63%, 92% { stroke-dashoffset: 0; opacity: 1; } 100% { stroke-dashoffset: 0; opacity: 0; } }
+@keyframes vig-plot { 0%, 5% { transform: translateX(-46px); opacity: 1; } 21%, 26% { transform: translateX(-35px); } 42%, 47% { transform: translateX(-21px); } 63%, 92% { transform: translateX(-8px); opacity: 1; } 100% { transform: translateX(-8px); opacity: 0; } }
+@keyframes vig-plot-in { 0%, 5% { transform: translateX(46px); } 21%, 26% { transform: translateX(35px); } 42%, 47% { transform: translateX(21px); } 63%, 92% { transform: translateX(8px); } 100% { transform: translateX(8px); } }
 @keyframes vig-x { 0%, 60% { opacity: 0; transform: scale(0.4); } 67%, 92% { opacity: 1; transform: none; } 100% { opacity: 0; transform: none; } }

@@ -38,11 +38,13 @@ function svg(w: number, h: number, cls: string): SVGSVGElement {
 
 /** A lane's state ring, as the /run page's mark() draws it: hollow while it
  *  runs, dashed while queued, filled once it ended. */
-function ring(state: Lane["state"]): SVGSVGElement {
-  const s = svg(12, 12, `lane-ring ${state}`);
+function ring(state: Lane["state"]): HTMLElement {
+  const box = el("span", `lane-ring ${state}`);
+  const s = svg(12, 12, "");
   s.append(node("circle", { cx: 6, cy: 6, r: 4.2 }, "lane-ring-c"));
-  if (state === "running" || state === "needs") s.append(node("circle", { cx: 6, cy: 6, r: 4.2 }, "lane-ring-halo"));
-  return s;
+  if (state === "running" || state === "needs") box.append(el("i", "lane-ring-halo"));
+  box.prepend(s);
+  return box;
 }
 
 /** One mark's shape, centred at x, on a track `h` high. */
