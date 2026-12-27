@@ -186,7 +186,9 @@ pub fn ask(cwds: &[&str]) -> HashMap<String, Value> {
     for cwd in cwds {
         let Some(top) = crew_core::githead::toplevel(Path::new(cwd)) else { continue };
         let (branch, Some(key)) = (crew_core::githead::branch(&top), config_key(&top)) else { continue };
-        if branch.is_empty() {
+        // No branch, or a reftable repo, whose HEAD file reads ".invalid"
+        // whatever is checked out (no real branch starts with a dot).
+        if branch.is_empty() || branch.starts_with('.') {
             continue;
         }
         let cfg = configs.entry(key).or_insert_with(|| {
