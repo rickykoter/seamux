@@ -53,13 +53,18 @@ fn github_repo(url: &str) -> Option<String> {
     (!owner.is_empty() && !repo.is_empty() && !repo.contains('/')).then(|| format!("{owner}/{repo}"))
 }
 
-/// `git config --null --get-regexp`'s output: the last value of each key.
+/// `git config --null --get-regexp`'s output: the last value of each key, but
+/// the first of a remote's URLs, which is the one git and gh read from.
 fn parse_config(text: &str) -> HashMap<String, String> {
-    text.split('\0')
-        .filter(|e| !e.is_empty())
-        .map(|e| e.split_once('\n').unwrap_or((e, "")))
-        .map(|(k, v)| (k.to_string(), v.to_string()))
-        .collect()
+    let mut out = HashMap::new();
+    for e in text.split('\0').filter(|e| !e.is_empty()) {
+        let (k, v) = e.split_once('\n').unwrap_or((e, ""));
+        if k.starts_with("remote.") && k.ends_with(".url") && out.contains_key(k) {
+            continue;
+        }
+        out.insert(k.to_string(), v.to_string());
+    }
+    out
 }
 
 /// The repo gh would look in for `branch`'s PR, under this config, when it
@@ -153,13 +158,14 @@ fn answers(text: &str, branches: &[&str]) -> Vec<Option<Value>> {
     branches.iter().enumerate().map(|(i, b)| pick(repo, i, b)).collect()
 }
 
-/// The folder a checkout's config is read for, once: the git folder a linked
-/// worktree shares, or its own where it has settings of its own
-/// (extensions.worktreeConfig).
-fn config_dir(top: &Path) -> Option<PathBuf> {
+/// What a checkout's config is kept under, so it is read once: the git folder
+/// linked worktrees share, or the checkout's own config.worktree where it has
+/// one (extensions.worktreeConfig; the main checkout can too).
+fn config_key(top: &Path) -> Option<PathBuf> {
     let dir = crew_core::githead::git_dir(top)?;
-    if dir.join("config.worktree").exists() {
-        return Some(dir);
+    let own = dir.join("config.worktree");
+    if own.exists() {
+        return Some(own);
     }
     match std::fs::read_to_string(dir.join("commondir")) {
         Ok(rel) => std::fs::canonicalize(dir.join(rel.trim())).ok(),
@@ -179,11 +185,11 @@ pub fn ask(cwds: &[&str]) -> HashMap<String, Value> {
     let mut by_repo: BTreeMap<String, BTreeMap<String, Vec<&str>>> = BTreeMap::new();
     for cwd in cwds {
         let Some(top) = crew_core::githead::toplevel(Path::new(cwd)) else { continue };
-        let (branch, Some(dir)) = (crew_core::githead::branch(&top), config_dir(&top)) else { continue };
+        let (branch, Some(key)) = (crew_core::githead::branch(&top), config_key(&top)) else { continue };
         if branch.is_empty() {
             continue;
         }
-        let cfg = configs.entry(dir).or_insert_with(|| {
+        let cfg = configs.entry(key).or_insert_with(|| {
             facts::git(&["-C", cwd, "config", "--null", "--get-regexp", CONFIG], 5).map(|r| parse_config(&r.stdout)).unwrap_or_default()
         });
         if let Some(repo) = repo_for(cfg, &branch) {
@@ -244,6 +250,30 @@ mod tests {
         ] {
             assert_eq!(github_repo(url).as_deref(), want, "{url}");
         }
+    }
+
+    #[test]
+    fn a_remotes_first_url_is_the_one_read_from() {
+        let c = parse_config("remote.origin.url\ngit@github.com:o/r.git\0remote.origin.url\ngit@github.com:o/mirror.git\0push.default\nsimple\0push.default\ncurrent\0");
+        assert_eq!(repo_for(&c, "x"), Some("o/r".into()));
+        assert_eq!(c["push.default"], "current", "any other key: the last");
+    }
+
+    #[test]
+    fn a_checkout_with_settings_of_its_own_shares_no_config() {
+        let root = std::env::temp_dir().join(format!("crew-ghask-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (main, wt) = (root.join("main"), root.join("wt"));
+        std::fs::create_dir_all(&main).unwrap();
+        let git = |args: &[&str]| assert!(std::process::Command::new("git").current_dir(&main).args(args).output().unwrap().status.success(), "git {args:?}");
+        git(&["init", "-q", "-b", "main"]);
+        git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x"]);
+        git(&["worktree", "add", "-q", "-b", "wt", wt.to_str().unwrap()]);
+        assert!(config_key(&main).is_some());
+        assert_eq!(config_key(&main), config_key(&wt), "one config, read once");
+        std::fs::write(main.join(".git/config.worktree"), "").unwrap();
+        assert_ne!(config_key(&main), config_key(&wt), "the main checkout's own settings are not the worktree's");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

@@ -590,16 +590,20 @@ fn gh_kept(p: &Paths, cwd: &str, ttl: i64) -> Option<Map<String, Value>> {
     num(c.get("at")).is_some_and(|at| py::now() - at < ttl as f64).then_some(c)
 }
 
-/// Whether gh_state would ask GitHub about this worktree.
+/// How long before its time a worktree's state counts as due, so that one
+/// ageing out while a run is under way is asked about with the others.
+const GH_EARLY: i64 = 30;
+
+/// Whether this run is to ask GitHub about this worktree.
 pub fn gh_due(p: &Paths, cwd: &str, ttl: i64) -> bool {
-    gh_kept(p, cwd, ttl).is_none()
+    gh_kept(p, cwd, ttl - GH_EARLY).is_none()
 }
 
 /// Cached PR state for a worktree; `{}`-like when there is no PR. A probe
 /// that could not tell carries the previous answer and never earns a fresh `at`.
 /// `asked` is what ghask already read for it: the PR, or Null for none.
 pub fn gh_state(p: &Paths, cwd: &str, ttl: i64, asked: Option<&Value>) -> Map<String, Value> {
-    if let Some(c) = gh_kept(p, cwd, ttl) {
+    if let (None, Some(c)) = (asked, gh_kept(p, cwd, ttl)) {
         return c;
     }
     let path = gh_cache_path(p, cwd);
