@@ -799,7 +799,7 @@ function event(c: Chat, e: Ev, ch: Change): void {
       const t = findTool(c, str(e.tool_use_id));
       if (!t) {
         // No call here to say it on: a notice, so it is not lost.
-        const h = { by: str(e.by) };
+        const h = { by: str(e.by), reason: str(e.reason) };
         add({ k: "info", key: serial("info"), content: `${refusedTitle(h, str(e.tool) || "tool")}: ${str(e.reason)}`, level: "warning" });
         return;
       }
@@ -1136,6 +1136,14 @@ export function clipOutput(text: string, max = 24): { text: string; more: number
   return { text: lines.slice(0, max).join("\n"), more: Math.max(0, lines.length - max) };
 }
 
+/** Whether auto mode's check gave no verdict on a call: it was down, cut off,
+ *  or the chat was too long for it. Claude Code blocks the call all the same,
+ *  so the card must not read as a decision. The words are Claude Code's own. */
+export function noVerdict(h: { reason?: string; by?: string }): boolean {
+  return (h.by === "classifier" || !!h.by?.startsWith("auto_mode"))
+    && /^classifier (unavailable|transcript exceeded|request (aborted|blocked by a safety monitor))/i.test((h.reason ?? "").trim());
+}
+
 /** What refused a call, for the middle of a sentence. */
 export function refuser(h: { by?: string }): string {
   switch (h.by) {
@@ -1149,7 +1157,8 @@ export function refuser(h: { by?: string }): string {
 }
 
 /** A refusal card's title. */
-export function refusedTitle(h: { by?: string }, tool: string): string {
+export function refusedTitle(h: { reason?: string; by?: string }, tool: string): string {
+  if (noVerdict(h)) return `Auto mode's check gave no answer, so this ${tool} call did not run`;
   const who = refuser(h);
   return `${who.charAt(0).toUpperCase()}${who.slice(1)} refused this ${tool} call`;
 }
@@ -1157,6 +1166,7 @@ export function refusedTitle(h: { by?: string }, tool: string): string {
 /** A refusal's words for its card: a hook's split from the event it ran on
  *  (hookParts), Claude Code's own as they are. */
 export function refusalParts(h: { decision: string; reason: string; by?: string }): { on: string; message: string } {
+  if (noVerdict(h)) return { on: "", message: `Auto mode's check gave no answer, so this call did not run. That does not mean the call was unsafe.\nClaude Code said: ${h.reason.trim()}` };
   if (h.by) return { on: "", message: h.reason.trim() || "Claude Code gave no reason." };
   const p = hookParts(h.reason);
   return { on: p.on, message: p.message || `The hook said ${h.decision}.` };
@@ -1165,7 +1175,7 @@ export function refusalParts(h: { decision: string; reason: string; by?: string 
 /** A tool card's state word: running, done, failed, refused (and by what),
  *  or a subagent's status. */
 export function toolState(t: Tool): { word: string; cls: "run" | "ok" | "bad" } {
-  if (t.hook && t.hook.decision !== "allow" && t.hook.decision !== "approve") return { word: `refused by ${refuser(t.hook)}`, cls: "bad" };
+  if (t.hook && t.hook.decision !== "allow" && t.hook.decision !== "approve") return { word: noVerdict(t.hook) ? "blocked, no answer from auto mode's check" : `refused by ${refuser(t.hook)}`, cls: "bad" };
   // A subagent or background task: its own status, whatever its call
   // returned (a background one returns at once and runs on).
   if (t.task) {

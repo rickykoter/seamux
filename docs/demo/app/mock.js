@@ -1955,6 +1955,10 @@ const CHAT_DP_CARDS = [
   { kind: "tool_call", id: "dc-denied", name: "Bash", input: { command: "rm -f $S/*" }, message_id: "dc1" },
   { kind: "permission_denied", tool_use_id: "dc-denied", tool: "Bash", by: "safetyCheck", reason: "Dangerous rm operation on possibly-empty variable path: $S/* in `rm -f $S/*` (rewrite it as \"${S:?}\"/* or use a literal path)" },
   { kind: "tool_result", tool_use_id: "dc-denied", content: "Permission for this command was denied by a built-in Claude Code safety check, not by the user.", is_error: true },
+  // Auto mode's check gave no verdict: blocked, and not called a refusal.
+  { kind: "tool_call", id: "dc-mute", name: "Bash", input: { command: "npm run build" }, message_id: "dc1" },
+  { kind: "permission_denied", tool_use_id: "dc-mute", tool: "Bash", by: "classifier", reason: "Classifier unavailable" },
+  { kind: "tool_result", tool_use_id: "dc-mute", content: "The server-side auto mode classifier gave no verdict.", is_error: true },
   // An image Claude Code shrank for Claude: the size shows inside the Read.
   { kind: "tool_call", id: "dc-image", name: "Read", input: { file_path: "/work/shots/checkout-full.png" }, message_id: "dc1" },
   { kind: "tool_result", tool_use_id: "dc-image", content: "", is_error: false },

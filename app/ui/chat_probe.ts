@@ -7,7 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  apply, contextGauge, ownPrompts, recallStep, editBack, canEditQueued, compactOffer, answerWithFiles, oldRelay, settled, stableCut, textEdit, keyedDiff, toolShape, cardShape, nextPinned, REPIN_GAP, sleepWords, RELAY_PROTOCOL, clipOutput, composerKey, tokens, permissionChoices, denyResponse, oldestWaiting, pinnedWaiting, waitingPosition, answeredCount, questionsOf, questionResponse, hookParts, refusedBy, imageNote, imageSizeText, refusalParts, refusedTitle, hookGroups, refusedHook, answerWords, answerPicks, modelName, slashMatches, slashRoute, needsTerminal, modeName, PILL_MODES, pillModes, endText, infoTone, infoLabel, apiErrorText, fresh, heldLine, queueCount, noteText, senderName, toolDiff, toolState, toolSummary, localAside, asideEnd,
+  apply, contextGauge, ownPrompts, recallStep, editBack, canEditQueued, compactOffer, answerWithFiles, oldRelay, settled, stableCut, textEdit, keyedDiff, toolShape, cardShape, nextPinned, REPIN_GAP, sleepWords, RELAY_PROTOCOL, clipOutput, composerKey, tokens, permissionChoices, denyResponse, oldestWaiting, pinnedWaiting, waitingPosition, answeredCount, questionsOf, questionResponse, hookParts, refusedBy, imageNote, imageSizeText, refusalParts, noVerdict, refusedTitle, hookGroups, refusedHook, answerWords, answerPicks, modelName, slashMatches, slashRoute, needsTerminal, modeName, PILL_MODES, pillModes, endText, infoTone, infoLabel, apiErrorText, fresh, heldLine, queueCount, noteText, senderName, toolDiff, toolState, toolSummary, localAside, asideEnd,
   groupTurns, activitySummary, isRefusedTool, isRunningTask, isActivityItem, busyWord, rawName, type Turn,
   type Chat, type Ev, type Item, type Tool,
 } from "./chat_model.ts";
@@ -1109,6 +1109,13 @@ ok("end: a failed turn says why", endText("failed", "error_max_turns", "") === "
   const who = (by: string) => refusedTitle({ by }, "Edit");
   ok("denied: each decider is named", who("classifier") === "Auto mode refused this Edit call" && who("rule") === "A permission rule refused this Edit call" && who("mode") === "The permission mode refused this Edit call");
   ok("denied: a decider this page does not know is Claude Code", who("brand_new") === "Claude Code refused this Edit call" && who("") === "Claude Code refused this Edit call");
+  // Auto mode's check gave no verdict: blocked all the same, but no decision.
+  const mute = { decision: "deny", by: "classifier", reason: "Classifier unavailable" };
+  ok("denied: a check that gave no answer is not a refusal", refusedTitle(mute, "Bash") === "Auto mode's check gave no answer, so this Bash call did not run"
+    && toolState({ ...(t as Extract<typeof t, { k: "tool" }>), hook: { ...mute, raw: "" } }).word === "blocked, no answer from auto mode's check"
+    && refusalParts(mute).message.includes("does not mean the call was unsafe") && refusalParts(mute).message.endsWith("Claude Code said: Classifier unavailable"), refusalParts(mute));
+  ok("denied: every no-answer wording Claude Code uses", ["Classifier unavailable - blocking for safety", "Classifier transcript exceeded context window", "Classifier request aborted", "Classifier request blocked by a safety monitor - no verdict, do not retry"].every((reason) => noVerdict({ by: "classifier", reason })));
+  ok("denied: a real decision keeps its words", !noVerdict({ by: "classifier", reason: "Deletes files the user did not name" }) && !noVerdict({ by: "rule", reason: "Classifier unavailable" }));
   // Inside a subagent the card sits under its call.
   ev({ kind: "tool_call", id: "a1", name: "Agent", input: {} });
   ev({ kind: "tool_call", id: "p2", name: "Bash", input: { command: "x" }, parent: "a1" });
@@ -1120,6 +1127,9 @@ ok("end: a failed turn says why", endText("failed", "error_max_turns", "") === "
   ev({ kind: "permission_denied", tool_use_id: "p3", tool: "Bash", by: "other", reason: "denied" });
   const p3 = c.items[2];
   ok("denied: a hook's own words stay", p3.k === "tool" && toolState(p3).word === "refused by a hook", p3);
+  ev({ kind: "permission_denied", tool_use_id: "gone0", tool: "Bash", by: "classifier", reason: "Classifier unavailable" });
+  const lone = c.items[c.items.length - 1];
+  ok("denied: no answer and no call here is said plainly too", lone.k === "info" && lone.content === "Auto mode's check gave no answer, so this Bash call did not run: Classifier unavailable", lone);
   ev({ kind: "permission_denied", tool_use_id: "gone", tool: "Write", by: "rule", reason: "Write is denied" });
   const last = c.items[c.items.length - 1];
   ok("denied: without its call it is a warning", last.k === "info" && last.level === "warning" && last.content === "A permission rule refused this Write call: Write is denied", last);

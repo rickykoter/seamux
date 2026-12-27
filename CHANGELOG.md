@@ -6,6 +6,8 @@ an entry is live after `/reload-plugins`, and crew's after `crew apply`.
 
 ## Unreleased
 
+- **A call blocked because auto mode's check didn't answer says so.** Its card
+  no longer calls that a refusal by auto mode.
 - **A working chat uses far less CPU.** The sea, the crew and a running
   agent's border look the same, but moving them no longer redraws the whole
   window on every frame.
