@@ -32,6 +32,12 @@ eq("relative dir without trailing slash", cands("Check app/crates/seamux-app"), 
 eq("bare image filename", cands("Attached screenshot.PNG and diagram.svg"), ["screenshot.PNG", "diagram.svg"]);
 eq("bare video filename", cands("Watch walkthrough.webm or take.m4v"), ["walkthrough.webm", "take.m4v"]);
 
+// @ mentions, any file, with their lines
+eq("mention: a file with lines", marked("Why does @app/ui/chat.ts#L4-12 redraw?"), "Why does [@app/ui/chat.ts#L4-12] redraw?");
+eq("mention: a bare name, and its full stop outside", marked("See @README.md."), "See [@README.md].");
+eq("mention: quoted, for a space", cands('Use @"my notes/to do.md#L2" and @~/code/x.rs'), ['@"my notes/to do.md#L2"', "@~/code/x.rs"]);
+eq("mention: an email is none", cands("Mail sam@example.com"), []);
+
 // Non-paths stay plain text
 eq("URLs are not paths", cands("Visit https://github.com/octo/shop/tree/main"), []);
 eq("numeric ratios and dates stay text", cands("Passed 3/5 checks on 12/15/2026"), []);

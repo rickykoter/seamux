@@ -2,9 +2,10 @@
 // pill with its kind's glyph and the ref, opening in the browser. A GitHub
 // chip, once on screen, learns where a bare #412 goes from its chat's repo
 // and tints by the pull request's or issue's state (gh_card); hovering shows
-// the GitHub card. Local paths to directories, images, and videos (chat_paths.ts)
+// the GitHub card. Local paths to directories, images, and videos, and any
+// file named with @ (chat_paths.ts),
 // settle on disk the same way: directories offer Finder / GitHub options, and
-// images and videos open in the Sheet preview. Everything reaches the app
+// images and videos open in the Sheet preview, and a file opens as a link to it does. Everything reaches the app
 // through the chat transport.
 import { follow, invoke, openMedia, transport } from "./chat_transport";
 import { cardFor, HoverCard, type Card } from "./gh_card";
@@ -23,6 +24,7 @@ const GLYPH: Record<string, string> = {
   sc: "M3 10.5V1.8M3 2h6l-1.4 2.2L9 6.4H3",
   jira: "M6 1.5 10.5 6 6 10.5 1.5 6zM6 4.2 7.8 6 6 7.8 4.2 6z",
   dir: "M1.5 3h3l1 1.2h5v5.3h-9z",
+  file: "M3 1.5h4l2 2v7H3zM7 1.5v2h2",
   image: "M1.5 2.5h9v7h-9zM1.5 8l3-3 2.5 2.5L8.5 6l2 2M8 4.2h.01",
   video: "M1.5 2.5h9v7h-9zM4.8 4.3l3.2 1.7-3.2 1.7z",
 };
@@ -143,7 +145,7 @@ export function refChip(r: Ref): HTMLAnchorElement {
 
 // ---- local paths (directories, images, videos) ----
 
-type PathInfo = { kind: "dir" | "image" | "video"; abs: string; github?: string };
+type PathInfo = { kind: "dir" | "image" | "video" | "file"; abs: string; github?: string; line?: number };
 
 const PATH_TTL_MS = 15_000;
 const pathCache = new Map<string, { info: PathInfo | null; at: number }>();
@@ -258,16 +260,25 @@ class DirMenu {
 
 const dirMenus = new WeakMap<Element, DirMenu>();
 
+/** An @ mention's words on its chip: the path, then its lines after a colon
+ *  ("chat.ts:4-12"). Any other label is itself. */
+function mentionLabel(label: string): string {
+  return label.startsWith("@") ? label.slice(1).replace(/"/g, "").replace(/#L(\d+(?:-\d+)?)$/, ":$1") : label;
+}
+
 function pathChip(label: string, info: PathInfo): HTMLButtonElement {
   const b = document.createElement("button");
   b.type = "button";
   b.className = `chat-ref r-${info.kind}`;
-  b.append(glyph(info.kind), Object.assign(document.createElement("span"), { textContent: label }));
+  b.append(glyph(info.kind), Object.assign(document.createElement("span"), { textContent: mentionLabel(label) }));
   if (info.kind === "dir") {
     b.title = info.github ? `${info.abs} — Open in Finder or GitHub` : `${info.abs} — Open in Finder`;
     b.setAttribute("aria-label", `Directory ${label}: open options`);
     b.setAttribute("aria-haspopup", "menu");
     b.setAttribute("aria-expanded", "false");
+  } else if (info.kind === "file") {
+    b.title = `Open ${info.abs}${info.line ? ` at line ${info.line}` : ""}`;
+    b.setAttribute("aria-label", `Open ${mentionLabel(label)}`);
   } else {
     b.title = `Preview ${info.abs}`;
     b.setAttribute("aria-label", `Preview ${info.kind} ${label}`);
@@ -280,6 +291,9 @@ function pathChip(label: string, info: PathInfo): HTMLButtonElement {
       const menu = view ? dirMenus.get(view) : undefined;
       if (menu) menu.toggle(b, info);
       else void invoke("open_in_finder", { path: info.abs }).catch(() => {});
+    } else if (info.kind === "file") {
+      const url = `file://${info.abs.split("/").map(encodeURIComponent).join("/")}`;
+      void (info.line ? invoke("open_in_editor", { path: info.abs, line: info.line, col: null }) : follow(url, ev)).catch(() => {});
     } else {
       void openMedia(info.abs, info.kind, ev).catch(() => {});
     }

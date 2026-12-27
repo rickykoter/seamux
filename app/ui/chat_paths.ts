@@ -15,12 +15,15 @@ export const MEDIA_EXT = /\.(?:png|jpe?g|gif|webp|svg|mp4|m4v|mov|webm)$/i;
 /** A pure numeric ratio/date like "3/5" or "12/15/2026" is not a path. */
 const NUMERIC_SLASH = /^\d+(?:\/\d+)+\/?$/;
 
-// One pass over plain text for path candidates:
+// One pass over plain text for path candidates, after @ mentions:
 // 1. Rooted/explicit paths: /foo/bar, ~/code/seamux, ./app/ui, ../docs/
 // 2. Relative slash-containing paths: app/ui, docs/, out/demo.mp4
 // 3. Bare media filenames: shot.png, demo.mp4, walk.webm
 const PATH_RE = new RegExp(
   [
+    // An @ mention, as the composer's finder writes it: any file, quoted when
+    // its path has a space, with the lines it points at.
+    String.raw`(?<![\w./~@+-])(@(?:"[^"\n]+"|(?:~?\/|\.{1,2}\/)?[\w.][\w@.+/-]*(?:#L\d+(?:-\d+)?)?))`,
     // Explicit prefix: ~/, ./, ../, or / followed by at least one path segment.
     String.raw`(?<![\w./~@+-])((?:~\/|\.{1,2}\/|\/)[\w@.+-]+(?:\/[\w@.+-]+)*\/?)`,
     // Relative path with a slash: either seg/seg... or seg/ (trailing slash dir).

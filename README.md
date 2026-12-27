@@ -722,6 +722,17 @@ a profile keeps its own model.
   transcript.
 - **Refs are chips.** A GitHub `#412`, a Shortcut `sc-1234` and a Jira
   `ABC-123` in a reply open in the browser.
+- **`@` finds files.** It searches this worktree as you type, leading with
+  files you picked, files Claude used and files that changed, and shows the
+  picked one beside the list. ⇧⇥ widens the search to every repo in your code
+  folder, then to your whole Mac; if this worktree has no match, the other
+  repos are searched for you. `@~/` and `@../` walk any folder.
+  `@chat.ts:12-40` sends just those lines, ⌘↵ adds a file and picks another,
+  and ⌥↵ opens it. The path goes into your sentence, so Claude knows which
+  file each word is about. Plans, reviews, charts, PRs and other sessions are
+  below the files ([ADR 0155](docs/adr/0155-an-at-file-pick-goes-into-the-message-as-text-and-the-app-does-the-search.md)).
+
+  ![the @ menu over the composer: files matching "coupon" with their changes marked, and the picked file's code with lines 10 to 16 lit](docs/demo/media/app-chat-files.png)
 - **↑ brings back what you sent.** In an empty composer, ↑ and ↓ walk your
   earlier prompts. A queued message has an **Edit** button that takes it back
   into the composer.

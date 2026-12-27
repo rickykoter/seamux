@@ -125,19 +125,35 @@ pub async fn chat_ticket_refs(cwd: String) -> Result<Value, String> {
     .map_err(|e| e.to_string())?
 }
 
-/// A resolved path in a chat message: a directory, image, or video on disk.
+/// An `@` mention as the path and first line it names: `@"a b.md#L4-9"` is
+/// `a b.md` at 4. None for text that is no mention.
+fn mention(cand: &str) -> Option<(String, Option<u32>)> {
+    let m = cand.strip_prefix('@')?.replace('"', "");
+    let line = |s: &str| s.split('-').next().and_then(|n| n.parse().ok());
+    Some(match m.rsplit_once("#L") {
+        Some((p, l)) if line(l).is_some() => (p.to_string(), line(l)),
+        _ => (m, None),
+    })
+}
+
+/// A resolved path in a chat message: a directory, image, or video on disk,
+/// or any file an `@` names.
 #[derive(serde::Serialize, Debug, Clone, PartialEq)]
 pub struct ChatPath {
-    /// "dir", "image", or "video".
+    /// "dir", "image", "video", or "file" for an `@` mention's.
     pub kind: &'static str,
     pub abs: String,
+    /// The first line an `@` mention points at.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line: Option<u32>,
     /// For directories inside a git repo with a GitHub origin, its GitHub URL.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub github: Option<String>,
 }
 
 /// Resolve path-like text in a chat message against `cwd` and `~`: only
-/// existing directories, images, and videos become clickable chips.
+/// existing directories, images, and videos become clickable chips, and any
+/// file named with `@`.
 #[tauri::command]
 pub async fn chat_resolve_paths(cwd: String, paths: Vec<String>) -> Result<Vec<Option<ChatPath>>, String> {
     if paths.len() > 200 {
@@ -177,6 +193,8 @@ pub async fn chat_resolve_paths(cwd: String, paths: Vec<String>) -> Result<Vec<O
         Ok(paths
             .iter()
             .map(|cand| {
+                let named = mention(cand);
+                let (cand, line) = named.as_ref().map_or((cand.as_str(), None), |(p, l)| (p.as_str(), *l));
                 // Without a cwd, only absolute and ~/ paths can resolve.
                 if cwd.is_empty() && !cand.starts_with('/') && !cand.starts_with("~/") {
                     return None;
@@ -186,13 +204,13 @@ pub async fn chat_resolve_paths(cwd: String, paths: Vec<String>) -> Result<Vec<O
                 let abs_s = abs.to_string_lossy().into_owned();
                 if meta.is_dir() {
                     let github = dir_github(&abs);
-                    return Some(ChatPath { kind: "dir", abs: abs_s, github });
+                    return Some(ChatPath { kind: "dir", abs: abs_s, line: None, github });
                 }
                 if meta.is_file() {
-                    let (kind, _) = crate::wake_app::show_kind(&abs_s)?;
-                    if kind == "image" || kind == "video" {
-                        return Some(ChatPath { kind, abs: abs_s, github: None });
+                    if let Some((kind @ ("image" | "video"), _)) = crate::wake_app::show_kind(&abs_s) {
+                        return Some(ChatPath { kind, abs: abs_s, line: None, github: None });
                     }
+                    return named.is_some().then_some(ChatPath { kind: "file", abs: abs_s, line, github: None });
                 }
                 None
             })
@@ -483,6 +501,31 @@ mod settings_tests {
         std::fs::write(format!("{d}/.vscode/settings.json"), "{}").unwrap();
         Command::new("/usr/bin/git").args(["-C", &d, "add", ".vscode/settings.json"]).status().unwrap();
         assert!(super::settings_ok(&d).is_err());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_mention_names_any_file_and_its_first_line() {
+        assert_eq!(mention("@a/b.rs#L4-9"), Some(("a/b.rs".into(), Some(4))));
+        assert_eq!(mention("@\"my dir/b c.md#L2\""), Some(("my dir/b c.md".into(), Some(2))));
+        assert_eq!(mention("@notes#Later"), Some(("notes#Later".into(), None)));
+        assert_eq!(mention("a/b.rs"), None);
+        let d = std::env::temp_dir().join(format!("mention-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("src")).unwrap();
+        std::fs::write(d.join("src/a.rs"), "").unwrap();
+        let ask = |p: &str| {
+            let r = tauri::async_runtime::block_on(chat_resolve_paths(d.to_string_lossy().into_owned(), vec![p.into()])).unwrap();
+            r[0].clone().map(|c| (c.kind, c.line))
+        };
+        assert_eq!(ask("@src/a.rs#L3"), Some(("file", Some(3))));
+        assert_eq!(ask("src/a.rs"), None, "a file no one named with @ stays text");
+        assert_eq!(ask("@src/"), Some(("dir", None)));
+        assert_eq!(ask("@types/node"), None);
         let _ = std::fs::remove_dir_all(&d);
     }
 }
