@@ -11,6 +11,8 @@ an entry is live after `/reload-plugins`, and crew's after `crew apply`.
 - **Checking pull requests costs much less in the background.** Every few
   minutes the app started one GitHub command per workspace. It now asks about
   a repo's branches together, and picks the same pull request for each.
+- **The board no longer checks every worktree for uncommitted work over and
+  over.** It looks again only where something changed.
 - **A working chat uses far less CPU.** The sea, the crew and a running
   agent's border look the same, but moving them no longer redraws the whole
   window on every frame.

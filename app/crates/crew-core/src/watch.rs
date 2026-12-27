@@ -45,6 +45,9 @@ pub struct Wake {
     /// The keys that may have changed. With `full`, every key has.
     pub keys: BTreeSet<String>,
     pub full: Option<Full>,
+    /// The keys with a folder the system would not watch: a change there is
+    /// not heard until a later try takes (each full wake makes one).
+    pub deaf: BTreeSet<String>,
 }
 
 /// The names that count in a folder.
@@ -58,27 +61,42 @@ pub struct Folder {
     pub keep: Keep,
     /// Files in the folders under it too.
     pub deep: bool,
+    /// A file or folder in it that does not count, nor anything under it.
+    but: Option<&'static str>,
 }
 
 impl Folder {
     pub fn new(dir: impl Into<PathBuf>, keep: impl Fn(&str) -> bool + Send + Sync + 'static) -> Folder {
-        Folder { dir: dir.into(), keep: Arc::new(keep), deep: false }
+        Folder { dir: dir.into(), keep: Arc::new(keep), deep: false, but: None }
     }
 
     pub fn deep(self) -> Folder {
         Folder { deep: true, ..self }
     }
 
+    pub fn but(self, name: &'static str) -> Folder {
+        Folder { but: Some(name), ..self }
+    }
+
     /// Whether a change at `path` is one of this folder's.
     fn hears(&self, path: &Path) -> bool {
-        let inside = if self.deep { path.starts_with(&self.dir) && path != self.dir } else { path.parent() == Some(&self.dir) };
-        inside && path.file_name().is_some_and(|n| (self.keep)(&n.to_string_lossy()))
+        let inside = under(path, &self.dir) && (self.deep || path.parent() == Some(&self.dir)) && path != self.dir;
+        let left_out = || self.but.is_some_and(|b| under(path, &self.dir.join(b)));
+        inside && !left_out() && path.file_name().is_some_and(|n| (self.keep)(&n.to_string_lossy()))
     }
+}
+
+/// Whether `path` is `dir` or in it: Path::starts_with, by bytes. A build
+/// writes thousands of files, and each is held against every folder.
+fn under(path: &Path, dir: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let (p, d) = (path.as_os_str().as_bytes(), dir.as_os_str().as_bytes());
+    p.strip_prefix(d).is_some_and(|rest| rest.is_empty() || rest[0] == b'/' || d.ends_with(b"/"))
 }
 
 enum Msg {
     Heard(notify::Result<notify::Event>),
-    Folders(String, Vec<Folder>),
+    Folders(Vec<(String, Vec<Folder>)>),
     At(String, Option<SystemTime>),
     Now(String),
     /// The kqueue thread ended: nothing more comes of exits and files.
@@ -155,7 +173,7 @@ impl Core {
             return None;
         }
         self.due = None;
-        let w = Wake { keys: std::mem::take(&mut self.keys), full: self.full.take() };
+        let w = Wake { keys: std::mem::take(&mut self.keys), full: self.full.take(), deaf: BTreeSet::new() };
         // Any full read puts the next sweep a whole period off.
         if w.full.is_some() {
             self.sweep = now.0 + self.every;
@@ -179,6 +197,8 @@ struct Files {
     on: BTreeMap<PathBuf, bool>,
     /// Each wanted folder as last seen on disk.
     known: BTreeMap<PathBuf, Option<Id>>,
+    /// What the last settle could not watch.
+    failed: BTreeSet<PathBuf>,
 }
 
 /// Which folder is at a path: its device and inode.
@@ -241,11 +261,13 @@ impl Files {
         }
         let gone: Vec<PathBuf> = self.on.keys().filter(|p| !need.contains_key(*p)).cloned().collect();
         let new: Vec<(PathBuf, bool)> = need.into_iter().filter(|(p, deep)| self.on.get(p) != Some(deep)).collect();
+        // Until the batch below says otherwise.
+        self.failed = new.iter().map(|(p, _)| p.clone()).collect();
         if gone.is_empty() && new.is_empty() {
             return Ok(BTreeSet::new());
         }
         let mut moved = BTreeSet::new();
-        let mut failed = Vec::new();
+        let mut failed = BTreeSet::new();
         for p in gone {
             self.on.remove(&p);
             // A folder that went is no longer watched; unwatching it may fail.
@@ -262,7 +284,7 @@ impl Files {
                 Ok(()) => {}
                 Err(e) => {
                     if let Some(PathOp::Watch(p, _)) = &e.origin {
-                        failed.push(p.clone());
+                        failed.insert(p.clone());
                     }
                     ops = e.remaining;
                     if e.origin.is_none() {
@@ -278,7 +300,17 @@ impl Files {
                 self.on.insert(p, deep);
             }
         }
+        self.failed = failed;
         Ok(moved)
+    }
+
+    /// The keys with a folder that could not be watched.
+    fn deaf(&self) -> BTreeSet<String> {
+        if self.failed.is_empty() {
+            return BTreeSet::new();
+        }
+        let lost = |f: &Folder| anchor(&f.dir).is_some_and(|a| self.failed.contains(&a));
+        self.want.iter().filter(|(_, folders)| folders.iter().any(lost)).map(|(k, _)| k.clone()).collect()
     }
 
     /// The keys a change at `path` is for, and whether it is at a wanted
@@ -291,7 +323,7 @@ impl Files {
                 if f.hears(path) {
                     keys.insert(key.clone());
                 }
-                moved |= f.dir.starts_with(path);
+                moved |= under(&f.dir, path);
             }
         }
         (keys, moved)
@@ -316,6 +348,25 @@ impl Drop for Stop {
     }
 }
 
+/// Let this process have `n` files open, if it may not already; false when it
+/// cannot. An app opened from the Finder gets 256, and macOS opens several for
+/// each folder watched: past the limit notify refuses folders for every
+/// watcher in the process (it shares limit/12 among them), or crashes.
+pub fn allow_files(n: u64) -> bool {
+    let mut l = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+    // SAFETY: both calls only read or fill `l`, which outlives them.
+    unsafe {
+        if libc::getrlimit(libc::RLIMIT_NOFILE, &mut l) != 0 {
+            return false;
+        }
+        if l.rlim_cur >= n {
+            return true;
+        }
+        l.rlim_cur = n;
+        l.rlim_max >= n && libc::setrlimit(libc::RLIMIT_NOFILE, &l) == 0
+    }
+}
+
 impl Watch {
     pub fn start() -> Result<(Watch, Receiver<Wake>), String> {
         Watch::start_with(SWEEP)
@@ -330,7 +381,7 @@ impl Watch {
         let watcher = notify::RecommendedWatcher::new(move |e| { let _ = t.send(Msg::Heard(e)); }, config).map_err(|e| e.to_string())?;
         let t = tx.clone();
         let kq = kq::Queue::start(move |key| { let _ = t.send(key.map_or(Msg::Failed, Msg::Now)); })?;
-        let files = Files { watcher, want: BTreeMap::new(), on: BTreeMap::new(), known: BTreeMap::new() };
+        let files = Files { watcher, want: BTreeMap::new(), on: BTreeMap::new(), known: BTreeMap::new(), failed: BTreeSet::new() };
         std::thread::Builder::new().name("watch".into()).spawn(move || run(files, every, &rx, &out)).map_err(|e| e.to_string())?;
         Ok((Watch { _stop: Arc::new(Stop(tx.clone())), tx, kq: Arc::new(kq) }, wakes))
     }
@@ -339,7 +390,13 @@ impl Watch {
     /// key wakes once they are watched, so a caller that reads on that wake
     /// misses nothing written before.
     pub fn folders(&self, key: &str, folders: Vec<Folder>) {
-        let _ = self.tx.send(Msg::Folders(key.into(), folders));
+        self.folders_of(vec![(key.into(), folders)]);
+    }
+
+    /// `folders` for many keys at once: the system's watch is set up again
+    /// once, not once for each.
+    pub fn folders_of(&self, of: Vec<(String, Vec<Folder>)>) {
+        let _ = self.tx.send(Msg::Folders(of));
     }
 
     /// Wake `key` once at `when`, in place of any moment it had; None for none.
@@ -381,11 +438,12 @@ fn run(mut files: Files, every: Duration, rx: &Receiver<Msg>, out: &Sender<Wake>
             Ok(m) => hear(&mut files, &mut core, m),
             Err(RecvTimeoutError::Timeout) => {}
         }
-        if let Some(w) = core.take(clock()) {
+        if let Some(mut w) = core.take(clock()) {
             // What could not be watched before is tried again.
             if w.full.is_some() {
                 settle(&mut files, &mut core);
             }
+            w.deaf = files.deaf();
             if out.send(w).is_err() {
                 return;
             }
@@ -425,14 +483,17 @@ fn hear(files: &mut Files, core: &mut Core, m: Msg) {
             eprintln!("seamux: watch: {e}");
             core.mark_full(now, Full::Dropped);
         }
-        Msg::Folders(key, folders) => {
-            if folders.is_empty() {
-                files.want.remove(&key);
-            } else {
-                files.want.insert(key.clone(), folders);
+        Msg::Folders(of) => {
+            let keys: Vec<String> = of.iter().map(|(k, _)| k.clone()).collect();
+            for (key, folders) in of {
+                if folders.is_empty() {
+                    files.want.remove(&key);
+                } else {
+                    files.want.insert(key, folders);
+                }
             }
             settle(files, core);
-            core.mark(now, &key);
+            keys.iter().for_each(|k| core.mark(now, k));
         }
         Msg::At(key, None) => {
             core.at.remove(&key);
@@ -639,7 +700,7 @@ mod tests {
         for s in 1..=3600 {
             let now = (t.0 + S(s), t.1 + S(s));
             if let Some(w) = c.take(now) {
-                assert_eq!(w, Wake { keys: keys(&[]), full: Some(Full::Sweep) });
+                assert_eq!(w, Wake { keys: keys(&[]), full: Some(Full::Sweep), deaf: keys(&[]) });
                 woke += 1;
             }
         }
@@ -683,7 +744,7 @@ mod tests {
         c.at.insert("limit".into(), t.1 + S(600));
         // An hour asleep: the timers moved a second.
         let w = c.take((t.0 + S(1), t.1 + S(3600))).expect("a wake at the first look");
-        assert_eq!(w, Wake { keys: keys(&["limit"]), full: Some(Full::Slept) });
+        assert_eq!(w, Wake { keys: keys(&["limit"]), full: Some(Full::Slept), deaf: keys(&[]) });
         // A clock set back is a jump too: its deadlines have moved away.
         let back = (t.0 + S(2), t.1 + S(60));
         assert_eq!(c.take(back), None, "gathered first");
@@ -880,7 +941,7 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         let t = tx.clone();
         let watcher = notify::RecommendedWatcher::new(move |e| { let _ = t.send(Msg::Heard(e)); }, notify::Config::default()).unwrap();
-        let mut files = Files { watcher, want: BTreeMap::new(), on: BTreeMap::new(), known: BTreeMap::new() };
+        let mut files = Files { watcher, want: BTreeMap::new(), on: BTreeMap::new(), known: BTreeMap::new(), failed: BTreeSet::new() };
         let mut core = Core::new((Instant::now(), SystemTime::now()), SWEEP);
         let e = notify::Event::new(notify::EventKind::Other).set_flag(notify::event::Flag::Rescan).add_path("/".into());
         hear(&mut files, &mut core, Msg::Heard(Ok(e)));
@@ -969,12 +1030,55 @@ mod tests {
     }
 
     #[test]
+    fn the_file_limit_is_raised_and_never_past_what_is_allowed() {
+        let now = || {
+            let mut l = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+            assert_eq!(unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut l) }, 0);
+            l
+        };
+        let was = now();
+        assert!(allow_files(1) && now().rlim_cur == was.rlim_cur, "enough already: left alone");
+        if was.rlim_cur < was.rlim_max {
+            assert!(allow_files(was.rlim_cur + 1));
+            assert_eq!(now().rlim_cur, was.rlim_cur + 1);
+        }
+    }
+
+    #[test]
+    fn a_folder_that_could_not_be_watched_names_its_keys() {
+        let d = Dir::new("deaf");
+        let (a, b) = (d.0.join("a"), d.0.join("b"));
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        let watcher = notify::RecommendedWatcher::new(|_| {}, notify::Config::default()).unwrap();
+        let want = [("a", &a), ("b", &b)].map(|(k, p)| (k.to_string(), vec![Folder::new(p, |_| true)]));
+        let mut files = Files { watcher, want: want.into(), on: BTreeMap::new(), known: BTreeMap::new(), failed: BTreeSet::new() };
+        files.failed = BTreeSet::from([a]);
+        assert_eq!(files.deaf(), keys(&["a"]));
+        files.settle().unwrap();
+        assert_eq!(files.deaf(), keys(&[]), "both are watched now");
+    }
+
+    #[test]
+    fn a_path_is_under_its_folders_and_not_one_named_alike() {
+        let u = |p: &str, d: &str| under(Path::new(p), Path::new(d));
+        assert!(u("/a/b", "/a/b") && u("/a/b/c/d", "/a/b") && u("/a", "/"));
+        assert!(!u("/a/bc", "/a/b") && !u("/a", "/a/b"));
+        let f = Folder::new("/w", |_| true).deep().but(".git");
+        let h = |p: &str| f.hears(Path::new(p));
+        assert!(h("/w/a") && h("/w/a/b") && h("/w/.gitignore") && h("/w/a/.git"));
+        assert!(!h("/w") && !h("/w/.git") && !h("/w/.git/index") && !h("/w2/a"));
+        let flat = Folder::new("/w", |_| true);
+        assert!(flat.hears(Path::new("/w/a")) && !flat.hears(Path::new("/w/a/b")));
+    }
+
+    #[test]
     fn an_event_that_claims_a_folder_was_made_wakes_nobody_unless_it_was() {
         let d = Dir::new("claims");
         let watcher = notify::RecommendedWatcher::new(|_| {}, notify::Config::default()).unwrap();
-        let mut files = Files { watcher, want: BTreeMap::new(), on: BTreeMap::new(), known: BTreeMap::new() };
+        let mut files = Files { watcher, want: BTreeMap::new(), on: BTreeMap::new(), known: BTreeMap::new(), failed: BTreeSet::new() };
         let mut core = Core::new((Instant::now(), SystemTime::now()), SWEEP);
-        hear(&mut files, &mut core, Msg::Folders("k".into(), vec![Folder::new(&d.0, json)]));
+        hear(&mut files, &mut core, Msg::Folders(vec![("k".into(), vec![Folder::new(&d.0, json)])]));
         core.keys.clear();
         // What FSEvents sends for a chmod of a folder made a moment before.
         let made = || notify::Event::new(notify::EventKind::Create(notify::event::CreateKind::Folder)).add_path(d.0.clone());

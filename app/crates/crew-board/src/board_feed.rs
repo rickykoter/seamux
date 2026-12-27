@@ -13,6 +13,7 @@ use serde_json::Value;
 
 use crew_core::pyjson;
 
+use crate::git_kept;
 use crate::server::{dp_state, log};
 use crate::state::{self, Opts};
 
@@ -30,7 +31,7 @@ fn heartbeat() -> Duration {
 
 /// How long to wait for a wake before building anyway.
 fn next_build(heartbeat: Duration, kept_git: bool) -> Duration {
-    if kept_git { heartbeat.min(state::GIT_KEEP) } else { heartbeat }
+    if kept_git { heartbeat.min(git_kept::GIT_KEEP) } else { heartbeat }
 }
 
 pub type Sub = Arc<Mutex<VecDeque<String>>>;
@@ -159,7 +160,7 @@ impl Feed {
         let mut idle_since: Option<Instant> = None;
         loop {
             // A build that reused git state is followed by one that cannot have.
-            let woke = self.wait_dirty(next_build(heartbeat(), state::took_kept_git()));
+            let woke = self.wait_dirty(next_build(heartbeat(), git_kept::took_kept()));
             {
                 let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
                 let nobody = inner.subs.is_empty();
@@ -206,6 +207,7 @@ impl Feed {
     }
 
     fn watch_plans(&self) {
+        git_kept::start();
         // Plan state files, the app's tucked.json (a tuck shows at once) and
         // resume.json (arming shows at once), the pane-status files and the
         // registry (a Claude that asks there is only a pane file write), the
@@ -251,7 +253,7 @@ mod tests {
     #[test]
     fn a_build_on_kept_git_state_is_followed_once_it_has_aged() {
         let s = Duration::from_secs;
-        assert_eq!(next_build(s(30), true), state::GIT_KEEP);
+        assert_eq!(next_build(s(30), true), git_kept::GIT_KEEP);
         assert_eq!(next_build(s(30), false), s(30));
         assert_eq!(next_build(s(1), true), s(1), "never later than the heartbeat");
     }
