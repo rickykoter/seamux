@@ -339,8 +339,8 @@ struct Look {
     asked: u64,
     /// Those that have it open, Claude left out, and when each began.
     by: Vec<(u32, u64)>,
-    /// The file when it was found unwritten, and whether a look before this
-    /// one had found it so too: one may have come too early, or failed.
+    /// The file when it was found unwritten, and whether a look
+    /// WRITTEN_MS before had found it so too: one may have failed.
     file: Stamp,
     twice: bool,
 }
@@ -412,26 +412,34 @@ fn written(outputs: &[&str]) -> HashMap<String, bool> {
         let writers = writers(&pids, &procs);
         let by = pids.iter().filter(|p| writers.contains(p)).filter_map(|p| Some((*p, began(*p)?))).collect();
         let v = !writers.is_empty();
-        let twice = !v && g.get(o).is_some_and(|l| !l.written);
+        let twice = !v && g.get(o).is_some_and(|l| !l.written && now.saturating_sub(l.at) >= WRITTEN_MS);
         g.insert(o.to_string(), Look { written: v, at: now, asked: now, by, file, twice });
         out.insert(o.to_string(), v);
     }
     out
 }
 
-/// Who has each of `paths` open, from one `lsof -F pn`: path to pids.
+/// Who has each of `paths` open, to write to, from one `lsof -F pan`: path to
+/// pids. One that only reads it (an editor, this app showing it) is no writer.
 fn holders(paths: &[&str]) -> Option<HashMap<String, Vec<u32>>> {
-    let o = std::process::Command::new("/usr/sbin/lsof").args(["-w", "-F", "pn", "--"]).args(paths).output().ok()?;
+    let o = std::process::Command::new("/usr/sbin/lsof").args(["-w", "-F", "pan", "--"]).args(paths).output().ok()?;
     Some(parse_lsof(&String::from_utf8_lossy(&o.stdout)))
 }
 
-/// lsof's -F pn output: `p<pid>` starts a process, `n<path>` names a file it has open.
+/// lsof's -F pan output: `p<pid>` starts a process, `f<fd>` one of its open
+/// files, `a<mode>` how it is open (r, w or u for both), `n<path>` its name.
 pub fn parse_lsof(text: &str) -> HashMap<String, Vec<u32>> {
     let mut out: HashMap<String, Vec<u32>> = HashMap::new();
-    let mut pid = None;
+    let (mut pid, mut reads) = (None, false);
     for l in text.lines() {
         if let Some(p) = l.strip_prefix('p') {
             pid = p.trim().parse::<u32>().ok();
+        } else if l.starts_with('f') {
+            reads = false;
+        } else if let Some(a) = l.strip_prefix('a') {
+            reads = a == "r";
+        } else if reads {
+            continue;
         } else if let (Some(n), Some(p)) = (l.strip_prefix('n'), pid) {
             let e = out.entry(n.to_string()).or_default();
             if !e.contains(&p) {
@@ -738,8 +746,8 @@ mod tests {
     }
 
     #[test]
-    fn lsof_output_names_each_files_holders() {
-        let t = "p100\nn/tmp/a.output\np200\nn/tmp/a.output\nn/tmp/b.output\np300\n";
+    fn lsof_output_names_each_files_writers() {
+        let t = "p100\nf1\naw\nn/tmp/a.output\np200\nf1\nau\nn/tmp/a.output\nf5\nar\nn/tmp/c.output\nf6\na \nn/tmp/b.output\np300\n";
         let h = parse_lsof(t);
         assert_eq!(h.get("/tmp/a.output"), Some(&vec![100, 200]));
         assert_eq!(h.get("/tmp/b.output"), Some(&vec![200]));
@@ -761,7 +769,7 @@ mod tests {
         assert_eq!(left, ["a", "c"]);
     }
 
-    /// Live: a file a running shell writes, and one nothing holds.
+    /// Live: a file a running shell writes, and one that is only being read.
     #[test]
     fn a_held_output_is_written_and_a_loose_one_is_not() {
         if !Path::new("/usr/sbin/lsof").exists() {
@@ -771,6 +779,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let (held, loose) = (dir.join("held.output"), dir.join("loose.output"));
         std::fs::write(&loose, b"done").unwrap();
+        let _reader = std::fs::File::open(&loose).unwrap();
         let out = std::fs::File::create(&held).unwrap();
         let mut child = std::process::Command::new("/bin/sh").args(["-c", "sleep 30"]).stdout(out).spawn().unwrap();
         let (h, l) = (held.to_string_lossy().into_owned(), loose.to_string_lossy().into_owned());
