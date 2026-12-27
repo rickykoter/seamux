@@ -134,7 +134,7 @@ would have overwritten the engine it pointed at.
   such check lived in the export script that produced a now-retired bundle.
 - `.github/workflows/probes.yml` — scrub check, `deep-plan setup` for the
   pinned mermaid, `claude plugin validate` on the marketplace and every plugin,
-  the seamux-mods tests, then the probes, on ubuntu and macos.
+  the seamux-mods tests, then the probes, on ubuntu; on main, on macos too.
 - `crew doctor` — the drift check, an unapplied crew update, double-wired
   hooks, the engine pointer, plus the overlay's own state.
 - `install.sh --check` — the marketplace, each plugin and where it runs from,
