@@ -1,15 +1,21 @@
 # Runs the scrub check, the plugin validation and every probe with no cmux
 # present. Mermaid comes from `deep-plan setup` and highlight.js from `lookout
 # setup`; each carries its pin and sha256 and fails closed on a mismatch.
+#
+# The macOS jobs run on main, not on pull requests: GitHub often has no Mac
+# free, and gives a job up after 15 minutes in the queue, which failed PRs
+# whose tests never began. Run them on your Mac before opening a PR
+# (CLAUDE.md, Tests), or here for a branch: `gh workflow run probes.yml --ref <branch>`.
 name: probes
 
 on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
-# Cancel superseded PR runs so stale commits don't hold macOS runners;
-# pushes to main always run to completion.
+# A PR's newer commit cancels the run of the one before it; pushes to main
+# always run to completion.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -22,9 +28,9 @@ env:
 jobs:
   # The probes in even parts, side by side: tools/probes.py --shard splits the
   # jobs (a probe's each section, or a whole probe) by tools/probe_times.json,
-  # the same way in every part, and runs its part a job per CPU. macOS runs as
-  # a single job (1/1) alongside the app job so a run asks for 2 macOS runners
-  # instead of 3, avoiding GitHub's macOS queue timeouts. OS-independent checks
+  # the same way in every part, and runs its part a job per CPU. macOS is left
+  # out of a pull request, and is a single job (1/1) elsewhere, so with the app
+  # job a run asks for 2 macOS runners. OS-independent checks
   # (lint, plugin validation, seamux-mods, install.sh --dry-run) run only on
   # ubuntu shard 1; bash -n install.sh runs on both OSes for bash 3.2 coverage.
   shards:
@@ -32,11 +38,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { os: ubuntu-latest, shard: 1, of: 3 }
-          - { os: ubuntu-latest, shard: 2, of: 3 }
-          - { os: ubuntu-latest, shard: 3, of: 3 }
-          - { os: macos-latest, shard: 1, of: 1 }
+        os: [ubuntu-latest]
+        shard: [1, 2, 3]
+        of: [3]
+        # Adds the macOS part, or nothing.
+        include: ${{ fromJSON(github.event_name == 'pull_request' && '[]' || '[{"os":"macos-latest","shard":1,"of":1}]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -142,15 +148,23 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
 
-  # The names the main branch's ruleset requires, probes (ubuntu-latest) and
-  # probes (macos-latest): each passes when every part passed. They run on
-  # ubuntu and only read the parts' result, so they hold no macOS runner.
-  probes:
+  # The names the main branch's ruleset requires, with app: each passes when
+  # every part passed. They run on ubuntu and only read the parts' result. On a
+  # pull request the macOS one and app are skipped, which the ruleset takes as
+  # passed, and the PR shows them as skipped.
+  probes-ubuntu:
+    name: probes (ubuntu-latest)
     needs: shards
     if: always()
-    strategy:
-      matrix:
-        os: [ubuntu-latest, macos-latest]
+    runs-on: ubuntu-latest
+    steps:
+      - name: every part passed
+        run: test "${{ needs.shards.result }}" = success
+
+  probes-macos:
+    name: probes (macos-latest)
+    needs: shards
+    if: always() && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - name: every part passed
@@ -162,6 +176,7 @@ jobs:
   # system packages. Ubuntu would need webkit2gtk-4.1, ayatana-appindicator,
   # librsvg and libxdo for Tauri, and would test code paths nobody runs.
   app:
+    if: github.event_name != 'pull_request'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7

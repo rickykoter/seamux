@@ -27,6 +27,11 @@ guessing, preview with `./install.sh --dry-run`, verify with
   `cargo clippy --manifest-path app/Cargo.toml --workspace --all-targets -- -D warnings` and
   `cd app && npm ci && npm run build`. `.seamux/verify.json` holds each as a
   recipe matched to the files it tests, so `deep-plan check run` picks them.
+- Before opening a PR, on a Mac: `python3 tools/probes.py --changed --all`
+  must pass. It runs every probe, cargo test and clippy recipe that covers the
+  files changed. CI runs the macOS jobs (`app`, `probes (macos-latest)`) only
+  on main, so on a PR nothing else runs the Rust suite. If main goes red after
+  a merge, fix that first. No Mac at hand: `gh workflow run probes.yml --ref <branch>`.
 - `python3 tools/probes.py` runs the quick probes side by side (about 4
   minutes on a busy laptop, where one after another takes over 35);
   `--changed` runs only the ones whose files your branch touched, and words
