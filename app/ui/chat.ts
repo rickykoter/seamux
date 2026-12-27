@@ -48,6 +48,8 @@ export type ChatHost = {
   /** Send `text` as the person's turn in chat pane `surface` now (a chip's
    *  Send): rejects when the relay refuses it, and the caller keeps the text. */
   say(surface: string, text: string): Promise<void>;
+  /** `text` went from chat `surface`'s box, shown or not. */
+  took(surface: string, text: string): void;
   /** Put `text` in the composer, to edit and send. */
   draft(text: string): void;
   /** A chart's card, drawn under feed entry `key` (chat_cards.ts). */
@@ -110,8 +112,11 @@ export interface ChatExt {
   /** What goes with the next send besides its text (images), or null. A
    *  send with attachments may have no text. */
   attachments?(): { images: unknown[] } | null;
-  /** The relay took the send. */
-  sent?(): void;
+  /** The relay took what was sent in chat `surface`, shown or not. */
+  sent?(surface: string): void;
+  /** Another chat is shown, still loading: what waits in the composer is its
+   *  own from here on. */
+  swapped?(): void;
   /** Words before the composer's hint. */
   hint?(c: Chat): string;
   /** More nodes for a message the person sent. */
@@ -714,7 +719,15 @@ export class ChatView {
   private later = 0;
   private drawnAt = new Map<string, number>();
   private retry = 0;
-  private sending = false;
+  /** The chats with a send on its way: one waiting on its relay holds up its
+   *  own next send, not another chat's. */
+  private sendingIn = new Set<string>();
+  private get sending(): boolean {
+    return this.sendingIn.has(this.surface);
+  }
+  /** Enter pressed before its chat was known, and the box as it was: sent
+   *  once it is (sendHeld), unless the box or the chat has changed since. */
+  private sendLater: { surface: string; text: string; cmd: boolean } | null = null;
   /** The feed follows its end: true until the person scrolls up, and
    *  again once they scroll back down, press Latest or send. */
   private pinned = true;
@@ -792,6 +805,7 @@ export class ChatView {
       dock: () => this.drawDock(),
       note: (m) => this.onNote(m),
       say: (surface, text) => this.say(surface, text),
+      took: (surface, text) => this.tookFrom(surface, text),
       draft: (text) => this.draft(text),
       chartCard: (id, key) => this.chartCard(id, key),
       takeDrop: (x, y, paths) => this.takeDrop(x, y, paths),
@@ -896,6 +910,8 @@ export class ChatView {
         void this.send();
       } else if (what === "blur") {
         e.preventDefault();
+        // Still loading: no turn on screen to stop, and nothing to leave.
+        if (this.holdTo !== null) return;
         // While a turn runs Escape stops it; otherwise the first Escape
         // leaves the box and the next is the Dock's (it hides the window),
         // as in the terminal.
@@ -913,6 +929,8 @@ export class ChatView {
     // but a box with text in it; Escape in the feed stops a running turn.
     this.el.addEventListener("keydown", (e) => {
       if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
+      // A chat still loading may hold a card or a turn nobody has seen yet.
+      if (this.holdTo !== null) return;
       const tgt = e.target as HTMLElement;
       const typing = tgt instanceof HTMLInputElement || tgt instanceof HTMLSelectElement || (tgt instanceof HTMLTextAreaElement && (tgt !== this.box || this.box.value !== "" || this.cmdMode));
       if (/^[1-9]$/.test(e.key) && !typing && this.numberKey(Number(e.key))) e.preventDefault();
@@ -1164,6 +1182,7 @@ export class ChatView {
     this.box.value = this.drafts.get(surface) ?? "";
     this.recall = null;
     this.setCmd(this.cmdModes.get(surface) ?? false);
+    this.ext.swapped?.();
     this.opened = this.folds.get(surface) ?? new Set();
     this.docGen++;
     this.find.swapped();
@@ -1242,8 +1261,8 @@ export class ChatView {
     this.unseen = 0;
     this.drawLatest();
     this.box.value = "";
-    // Another chat swapping in: the dock, pinned card and phase rail keep
-    // showing the outgoing one until the new one is revealed.
+    // Another chat swapping in: hold() covers the dock and the phase rail,
+    // and reveal() draws them for it.
     if (!swapping) {
       this.drawDock();
       this.onState(this.c, this.surface);
@@ -1307,14 +1326,43 @@ export class ChatView {
   private hold(): void {
     this.holdTo = -2;
     this.feed.classList.add("loading");
-    this.pinEl.inert = true;
-    this.floatEl.inert = true;
+    this.cover();
     clearTimeout(this.holdTimer);
     this.holdTimer = window.setTimeout(() => this.reveal(), SWAP_HOLD_MS);
     if (!this.loader) {
       clearTimeout(this.loaderTimer);
       this.loaderTimer = window.setTimeout(() => this.showLoader(), LOADER_DELAY_MS);
     }
+  }
+
+  /** Take the outgoing chat out of the dock: its cards, notices and queue go,
+   *  its status, plugin lines and phase rail fade (chat.css, .swapping) but
+   *  keep their room, and Stop and the pills are off. The box stays, with the
+   *  new chat's draft. */
+  private cover(): void {
+    const on = document.activeElement;
+    const lost = on !== this.box && [this.pinEl, this.floatEl, this.bandEl, this.pills, this.stopBtn].some((e) => e.contains(on));
+    this.sendLater = null;
+    this.el.classList.add("swapping");
+    this.pinEl.hidden = true;
+    this.pinEl.replaceChildren();
+    for (const e of [this.gone, this.old, this.extDock, this.qToggle, this.held, this.queueEl, this.bandEl]) e.hidden = true;
+    this.bandEl.replaceChildren();
+    this.bandSig = "";
+    this.remotePop?.remove();
+    this.remotePop = null;
+    this.pillSig = "";
+    this.pills.inert = true;
+    this.stopBtn.disabled = true;
+    this.box.disabled = false;
+    this.sendBtn.disabled = false;
+    if (lost) this.box.focus();
+  }
+
+  private uncover(): void {
+    this.el.classList.remove("swapping");
+    this.pills.inert = false;
+    this.stopBtn.disabled = false;
   }
 
   /** The swap is taking a while: the outgoing chat's ghost fades and a boat
@@ -1368,8 +1416,7 @@ export class ChatView {
     this.holdTo = null;
     clearTimeout(this.holdTimer);
     this.holdTimer = 0;
-    this.pinEl.inert = false;
-    this.floatEl.inert = false;
+    this.uncover();
     this.feed.classList.remove("loading");
   }
 
@@ -1388,8 +1435,7 @@ export class ChatView {
     // listeners stay quiet until the final position is committed.
     if (this.dirty.size || this.dirtyState) this.flush(true);
     this.holdTo = null;
-    this.pinEl.inert = false;
-    this.floatEl.inert = false;
+    this.uncover();
     // The dock and the rail redraw for this chat now, with it, then the feed
     // (which their heights move) goes to its end before fading in.
     this.dirtyState = false;
@@ -1402,6 +1448,21 @@ export class ChatView {
     const g = this.ghost;
     this.ghost = null;
     if (g) this.fadeOut(g);
+    this.sendHeld();
+  }
+
+  /** Whether what a send does cannot be told yet (is a turn running, does a
+   *  card wait): the chat is still hidden, or shows with its relay unheard. */
+  private unknown(): boolean {
+    return this.holdTo !== null || (this.c.protocol === 0 && !this.c.gone);
+  }
+
+  /** Send what Enter was pressed on while the chat was unknown. */
+  private sendHeld(): void {
+    const l = this.sendLater;
+    if (!l || this.unknown()) return;
+    this.sendLater = null;
+    if (l.surface === this.surface && l.text === this.box.value && l.cmd === this.cmdMode) void this.send();
   }
 
   /** Attach to the pane's relay: its kept events, then live ones. A relay
@@ -1489,6 +1550,7 @@ export class ChatView {
       return;
     }
     if ((this.dirty.size || this.dirtyState) && !this.frame) this.frame = requestAnimationFrame(() => this.flush());
+    if (l.op === "hello" || l.op === "relay_gone") this.sendHeld();
   }
 
   /** Whether an entry stays outside a turn's folded activity row. */
@@ -3219,6 +3281,7 @@ export class ChatView {
   private async answer(id: string, response: Record<string, unknown>, mode?: string, words?: string): Promise<void> {
     // Asked now: the card's redraw below takes its focused control away.
     const here = this.el.contains(document.activeElement);
+    const c = this.c;
     try {
       await invoke("chat_answer", { surfaceId: this.surface, requestId: id, response, by: "dock" });
       this.picks.delete(id);
@@ -3232,9 +3295,11 @@ export class ChatView {
       }
       if (mode) {
         // The relay's next init says the mode too; the pill shows it now.
-        this.c.mode = mode;
-        this.drawDock();
+        c.mode = mode;
+        if (c === this.c) this.drawDock();
       }
+      // Another chat shows by now: the keys are its.
+      if (c !== this.c) return;
       // Keys go back to the box, where the next message is written.
       if (here && document.activeElement !== this.box) this.focus();
     } catch (e) {
@@ -3243,7 +3308,9 @@ export class ChatView {
   }
 
   private async interrupt(): Promise<void> {
-    if (!this.c.running) return;
+    // A chat still loading has no Stop on screen: a press then was meant for
+    // the one before it.
+    if (!this.c.running || this.holdTo !== null) return;
     try {
       await invoke("chat_interrupt", { surfaceId: this.surface });
     } catch (e) {
@@ -3676,8 +3743,7 @@ export class ChatView {
   }
 
   private drawDock(): void {
-    // A chat swapping in keeps the outgoing chat's dock until reveal() draws
-    // its own: a half-replayed one would flip through states ahead of its feed.
+    // A chat swapping in has its dock covered until reveal() draws it: a half-replayed one would flip through states ahead of its feed.
     if (this.holdTo !== null) return;
     const c = this.c;
     this.drawPin();
@@ -3883,17 +3949,30 @@ export class ChatView {
   private async runCmd(): Promise<void> {
     const cmd = this.box.value.trim();
     if (!cmd || this.sending) return;
-    this.sending = true;
+    const at = this.surface;
+    this.sendingIn.add(at);
     this.shell.history.add(cmd);
     this.toEnd();
     const ok = await this.shell.run(cmd);
-    this.sending = false;
+    this.sendingIn.delete(at);
     // A refusal (the shell is busy) keeps the command to try again.
-    if (ok && this.box.value.trim() === cmd) {
-      this.box.value = "";
+    if (ok) this.tookFrom(at, cmd);
+  }
+
+  /** `text` went from chat `at`'s box: it leaves the box, or the draft kept
+   *  for it when another chat shows by now. One edited since stays; of a
+   *  `message` with more typed after it, the rest does. */
+  private tookFrom(at: string, text: string, message = false): void {
+    const rest = (v: string) => (v.trim() === text.trim() ? "" : message && v.startsWith(text) ? v.slice(text.length).replace(/^\s+/, "") : v);
+    if (at === this.surface) {
+      this.box.value = rest(this.box.value);
       this.grow();
       this.drawSend();
+      return;
     }
+    const left = rest(this.drafts.get(at) ?? "");
+    if (left) this.drafts.set(at, left);
+    else this.drafts.delete(at);
   }
 
   /** Put `cmd` in the composer in command mode, to edit and run. */
@@ -3922,17 +4001,15 @@ export class ChatView {
    *  the name is new), and the toast offers Undo; with none, the voyages are
    *  listed in a note. */
   private async voyageCmd(name: string, text: string): Promise<void> {
-    const clear = () => {
-      if (this.box.value === text) this.box.value = "";
-      this.grow();
-    };
+    const at = this.surface;
+    const session = this.c.session ?? "";
+    const clear = () => this.tookFrom(at, text);
     try {
       const list = await invoke<Listed[]>("voyage_list");
       if (!name) {
         clear();
         return this.onNote(listNote(list));
       }
-      const session = this.c.session ?? "";
       if (!session) return this.onNote("/voyage needs this chat's session: send a first prompt, then try again.");
       const had = findVoyage(list, name);
       const v = had ?? (await invoke<Listed>("voyage_new", { title: name }));
@@ -3963,6 +4040,11 @@ export class ChatView {
   }
 
   private async send(): Promise<void> {
+    if (this.unknown()) {
+      this.sendLater = { surface: this.surface, text: this.box.value, cmd: this.cmdMode };
+      return;
+    }
+    const at = this.surface;
     if (this.cmdMode) return this.runCmd();
     const text = this.box.value;
     if (this.sending || this.box.disabled) return;
@@ -3985,14 +4067,11 @@ export class ChatView {
         this.onNote("/btw takes a question: /btw who else is editing this file?");
         return;
       }
-      this.sending = true;
+      this.sendingIn.add(at);
       this.drawDock();
       this.toEnd();
-      if (await this.aside.ask(route.args)) {
-        if (this.box.value === text) this.box.value = "";
-        this.grow();
-      }
-      this.sending = false;
+      if (await this.aside.ask(route.args)) this.tookFrom(at, text);
+      this.sendingIn.delete(at);
       this.drawDock();
       return;
     }
@@ -4031,27 +4110,25 @@ export class ChatView {
         return;
       }
     }
-    this.sending = true;
+    this.sendingIn.add(at);
     this.drawDock();
+    const cwd = this.cwd;
     try {
       this.toEnd();
-      await invoke("chat_send", { surfaceId: this.surface, text: this.ext.compose ? this.ext.compose(text) : text, sender: null, ...(more ?? {}) });
-      this.ext.sent?.();
+      await invoke("chat_send", { surfaceId: at, text: this.ext.compose ? this.ext.compose(text) : text, sender: null, ...(more ?? {}) });
+      this.ext.sent?.(at);
       // /color also gives the workspace that color, once claude has it: the
       // Dock, the board and VS Code wear it.
       if (route.kind === "color") {
-        void invoke("chat_color", { cwd: this.cwd, name: route.args.split(/\s+/)[0] }).catch((e) => this.onNote(`The workspace kept its color: ${String(e)}`));
+        void invoke("chat_color", { cwd, name: route.args.split(/\s+/)[0] }).catch((e) => this.onNote(`The workspace kept its color: ${String(e)}`));
       }
       // Cleared only once the relay took it: a refusal keeps the text.
-      // What was typed meanwhile stays: only the sent text leaves the box.
-      if (this.box.value === text) this.box.value = "";
-      else if (this.box.value.startsWith(text)) this.box.value = this.box.value.slice(text.length).replace(/^\s+/, "");
-      this.promptEng.clearHistory(this.surface);
-      this.grow();
+      this.tookFrom(at, text, true);
+      this.promptEng.clearHistory(at);
     } catch (e) {
       this.onNote(String(e));
     }
-    this.sending = false;
+    this.sendingIn.delete(at);
     this.drawDock();
   }
 
@@ -4078,33 +4155,38 @@ export class ChatView {
     if (this.resuming || !settled(this.c)) return;
     this.resuming = true;
     this.drawDock();
+    const at = this.surface;
     try {
-      await invoke("chat_restart", { surfaceId: this.surface, cwd: this.cwd });
+      await invoke("chat_restart", { surfaceId: at, cwd: this.cwd });
     } catch (e) {
       this.onNote(String(e));
+      if (at !== this.surface) return;
       this.resuming = false;
       this.drawDock();
       return;
     }
-    this.attach(Date.now() + RETRY_FOR_MS);
+    if (at === this.surface) this.attach(Date.now() + RETRY_FOR_MS);
   }
 
   private async resume(): Promise<void> {
     if (this.resuming) return;
     this.resuming = true;
     this.drawDock();
+    const at = this.surface;
     try {
-      await invoke("chat_resume", { surfaceId: this.surface, cwd: this.cwd });
+      await invoke("chat_resume", { surfaceId: at, cwd: this.cwd });
     } catch (e) {
       // A relay that answers after all, or a claude still starting in the
       // pane: attach to it.
       if (!/still run/.test(String(e))) {
         this.onNote(String(e));
+        if (at !== this.surface) return;
         this.resuming = false;
         this.drawDock();
         return;
       }
     }
-    this.attach(Date.now() + RETRY_FOR_MS);
+    // Another chat shows by now: showing this one again attaches to it.
+    if (at === this.surface) this.attach(Date.now() + RETRY_FOR_MS);
   }
 }

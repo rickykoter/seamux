@@ -195,8 +195,8 @@ export function chatTurns(host: ChatHost): ChatExt {
   fileIn.multiple = true;
   fileIn.hidden = true;
   let wired = false;
-  /** The images the send in flight carries, and its chat. */
-  let going: { from: string; imgs: Img[] } | null = null;
+  /** What each chat's send in flight carries besides its text. */
+  const goingOf = new Map<string, { imgs: Img[]; chips: Chip[] }>();
   /** An effort change claude has not acknowledged: its request and level. */
   let effortAsk: { from: string; id: string; level: string } | null = null;
   /** claude's suggested next prompt, per chat; shown as the placeholder. */
@@ -659,6 +659,15 @@ export function chatTurns(host: ChatHost): ChatExt {
     return true;
   };
 
+  /** These went with a message of chat `of`'s: only they leave, and one
+   *  added meanwhile waits for the next. */
+  const wentFrom = (of: string, wentImgs: Img[], wentChips: Chip[]) => {
+    const left = (l: Img[]) => l.filter((i) => !wentImgs.includes(i));
+    if (of === surface) imgs = left(imgs);
+    else imgsOf.set(of, left(imgsOf.get(of) ?? []));
+    chipsFor(of, (cs) => cs.filter((c) => !wentChips.includes(c)));
+  };
+
   // ---- steer: Cmd+Enter while a turn runs ----
 
   const steer = async () => {
@@ -669,14 +678,8 @@ export function chatTurns(host: ChatHost): ChatExt {
     const goingImgs = [...imgs];
     try {
       await invoke("chat_steer", { surfaceId: mine, text: goingChips.length ? withChips(goingChips, text) : text, sender: null, images: goingImgs.length ? payload(goingImgs) : null });
-      if (mine !== surface) return;
-      if (host.box.value === text) {
-        host.box.value = "";
-        host.box.dispatchEvent(new Event("input"));
-      }
-      chips = chips.filter((c) => !goingChips.includes(c));
-      imgs = imgs.filter((i) => !goingImgs.includes(i));
-      drawChips();
+      host.took(mine, text);
+      wentFrom(mine, goingImgs, goingChips);
     } catch (e) {
       if (mine === surface) host.note(`Steer: ${e}`);
     }
@@ -1612,6 +1615,7 @@ export function chatTurns(host: ChatHost): ChatExt {
     },
     compose(text) {
       here();
+      goingOf.set(surface, { imgs: [...imgs], chips: [...chips] });
       if (!chips.length) return text;
       sentWith = withChips(chips, text);
       sentChips = [...chips];
@@ -1663,19 +1667,14 @@ export function chatTurns(host: ChatHost): ChatExt {
     },
     attachments() {
       here();
-      going = imgs.length ? { from: surface, imgs: [...imgs] } : null;
-      return going ? { images: payload(going.imgs) } : null;
+      return imgs.length ? { images: payload(imgs) } : null;
     },
-    sent() {
-      // Only what went leaves: an image added meanwhile waits for the next.
-      const g = going;
-      going = null;
-      if (!g) return;
-      if (g.from === surface) {
-        imgs = imgs.filter((i) => !g.imgs.includes(i));
-        drawChips();
-      } else imgsOf.set(g.from, (imgsOf.get(g.from) ?? []).filter((i) => !g.imgs.includes(i)));
+    sent(of) {
+      const g = goingOf.get(of);
+      goingOf.delete(of);
+      if (g) wentFrom(of, g.imgs, g.chips);
     },
+    swapped: here,
     pills(c) {
       here();
       mount();

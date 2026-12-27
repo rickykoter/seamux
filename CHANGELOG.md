@@ -6,6 +6,12 @@ an entry is live after `/reload-plugins`, and crew's after `crew apply`.
 
 ## Unreleased
 
+- **Swapping chats leaves nothing of the old one behind.** While a chat loads,
+  the last one's cards, notices, queue and status go, and Stop and the pills
+  are off; the box is ready with the new chat's draft. Esc no longer stops the
+  chat still loading, and a message on its way when you swap no longer comes
+  back as a draft or holds up the other chat. Enter, or an image added, while
+  a chat loads goes to that chat.
 - **A call blocked because auto mode's check didn't answer says so.** Its card
   no longer calls that a refusal by auto mode.
 - **Checking pull requests costs much less in the background.** Every few
