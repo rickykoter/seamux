@@ -314,43 +314,106 @@ pub fn of_session(home: &Path, session: &str) -> Vec<Shell> {
 /// How long a new shell has before a missing writer counts: its process
 /// may not have opened the output file yet.
 const SETTLE_MS: u64 = 5_000;
-/// How long a reading of who writes the output files is kept.
+/// How long a look at who writes an output stands with nothing to go by.
 const WRITTEN_MS: u64 = 10_000;
+/// How long an output two looks found unwritten is believed so, unless the
+/// file changes.
+const LOOSE_MS: u64 = 600_000;
+/// The looks kept go when nobody has asked for them this long.
+const UNASKED_MS: u64 = 1_800_000;
+
+/// A file as last written: when, and how long it is.
+type Stamp = Option<(std::time::SystemTime, u64)>;
+
+fn stamp(p: &str) -> Stamp {
+    std::fs::metadata(p).ok().and_then(|m| Some((m.modified().ok()?, m.len())))
+}
+
+/// What lsof said of one output, and what would make it say something else.
+/// lsof reads every open file on the machine, so it is asked again only when
+/// that has moved.
+#[derive(Clone, Debug)]
+struct Look {
+    written: bool,
+    at: u64,
+    asked: u64,
+    /// Those that have it open, Claude left out, and when each began.
+    by: Vec<(u32, u64)>,
+    /// The file when it was found unwritten, and whether a look before this
+    /// one had found it so too: one may have come too early, or failed.
+    file: Stamp,
+    twice: bool,
+}
+
+impl Look {
+    fn stands(&self, now: u64, began: impl Fn(u32) -> Option<u64>, file: impl FnOnce() -> Stamp) -> bool {
+        let age = now.saturating_sub(self.at);
+        if self.written && !self.by.is_empty() {
+            return self.by.iter().any(|(pid, t)| began(*pid) == Some(*t));
+        }
+        age < WRITTEN_MS || !self.written && self.twice && age < LOOSE_MS && self.file == file()
+    }
+}
+
+/// When process `pid` began (µs since the epoch), while it runs: with it, a
+/// pid given to another process later is not taken for this one. None too
+/// for one this user may not ask about.
+#[cfg(target_os = "macos")]
+fn began(pid: u32) -> Option<u64> {
+    // SAFETY: an all-zero proc_bsdinfo is valid, and the call writes at most
+    // the size it is given.
+    let (n, i) = unsafe {
+        let mut i: libc::proc_bsdinfo = std::mem::zeroed();
+        let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+        (libc::proc_pidinfo(pid as libc::c_int, libc::PROC_PIDTBSDINFO, 0, (&raw mut i).cast(), size) == size, i)
+    };
+    n.then_some(i.pbi_start_tvsec * 1_000_000 + i.pbi_start_tvusec)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn began(_pid: u32) -> Option<u64> {
+    None
+}
 
 /// Of `outputs`, whether anything but Claude has each one open (true), or
 /// none does (false). An output lsof could not be asked about is left out,
-/// so it reads as still running. Kept WRITTEN_MS: lsof is not free.
+/// so it reads as still running.
 fn written(outputs: &[&str]) -> HashMap<String, bool> {
-    static SEEN: std::sync::OnceLock<std::sync::Mutex<HashMap<String, (bool, u64)>>> = std::sync::OnceLock::new();
+    static SEEN: std::sync::OnceLock<std::sync::Mutex<HashMap<String, Look>>> = std::sync::OnceLock::new();
     let seen = SEEN.get_or_init(Default::default);
     let now = crate::history::now_ms();
     let mut out = HashMap::new();
     let mut ask = Vec::new();
     {
         let mut g = seen.lock().unwrap_or_else(|e| e.into_inner());
-        g.retain(|_, (_, at)| now.saturating_sub(*at) < WRITTEN_MS);
+        g.retain(|_, l| now.saturating_sub(l.asked) < UNASKED_MS);
         for o in outputs {
-            match g.get(*o) {
-                Some((v, _)) => {
-                    out.insert(o.to_string(), *v);
+            match g.get_mut(*o) {
+                Some(l) if l.stands(now, began, || stamp(o)) => {
+                    l.asked = now;
+                    out.insert(o.to_string(), l.written);
                 }
-                None => ask.push(*o),
+                _ => ask.push(*o),
             }
         }
     }
-    let ask: Vec<&str> = ask.into_iter().filter(|o| Path::new(o).exists()).collect();
+    // Stamped before lsof is asked: a write during the look counts.
+    let ask: Vec<(&str, Stamp)> = ask.into_iter().map(|o| (o, stamp(o))).filter(|(_, s)| s.is_some()).collect();
     if ask.is_empty() {
         return out;
     }
-    let Some(held) = holders(&ask) else { return out };
+    let Some(held) = holders(&ask.iter().map(|(o, _)| *o).collect::<Vec<_>>()) else { return out };
     let Some(procs) = procs() else { return out };
     let mut g = seen.lock().unwrap_or_else(|e| e.into_inner());
-    for o in ask {
+    for (o, file) in ask {
         // lsof names a file by its real path (/tmp is /private/tmp on a Mac).
         let real = std::fs::canonicalize(o).map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| o.to_string());
         let pids = held.get(&real).or_else(|| held.get(o)).cloned().unwrap_or_default();
-        let v = !writers(&pids, &procs).is_empty();
-        g.insert(o.to_string(), (v, now));
+        let writers = writers(&pids, &procs);
+        let by = pids.iter().filter(|p| writers.contains(p)).filter_map(|p| Some((*p, began(*p)?))).collect();
+        let v = !writers.is_empty();
+        let twice = !v && g.get(o).is_some_and(|l| !l.written);
+        g.insert(o.to_string(), Look { written: v, at: now, asked: now, by, file, twice });
         out.insert(o.to_string(), v);
     }
     out
@@ -715,7 +778,40 @@ mod tests {
         let _ = child.kill();
         let _ = child.wait();
         assert_eq!((w.get(&h), w.get(&l)), (Some(&true), Some(&false)), "{w:?}");
+        assert_eq!(written(&[&h]).get(&h), Some(&!cfg!(target_os = "macos")), "its end is seen at once on a Mac");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_look_stands_while_what_it_saw_does() {
+        let file: Stamp = Some((std::time::UNIX_EPOCH, 3));
+        let held = Look { written: true, at: 0, asked: 0, by: vec![(7, 70), (8, 80)], file, twice: false };
+        let day = 86_400_000;
+        let none = |_: u32| None;
+        assert!(held.stands(day, |p| (p == 8).then_some(80), || None), "one of them still runs");
+        assert!(!held.stands(1, none, || file), "all ended: asked at once");
+        assert!(!held.stands(1, |_| Some(99), || file), "the pids are other processes' now");
+        let unknown = Look { by: vec![], ..held.clone() };
+        assert!(unknown.stands(WRITTEN_MS - 1, none, || file) && !unknown.stands(WRITTEN_MS, none, || file));
+
+        let once = Look { written: false, by: vec![], ..held };
+        assert!(once.stands(WRITTEN_MS - 1, none, || file) && !once.stands(WRITTEN_MS, none, || file), "one look is not trusted long");
+        let twice = Look { twice: true, ..once };
+        assert!(twice.stands(LOOSE_MS - 1, none, || file) && !twice.stands(LOOSE_MS, none, || file));
+        assert!(!twice.stands(WRITTEN_MS, none, || Some((std::time::UNIX_EPOCH, 4))), "written to again");
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn a_process_has_a_beginning_until_it_ends() {
+        let mut child = std::process::Command::new("/bin/sleep").arg("30").spawn().unwrap();
+        let pid = child.id();
+        let t = began(pid).unwrap();
+        assert!((t / 1000).abs_diff(crate::history::now_ms()) < 60_000, "{t}");
+        assert_eq!(began(pid), Some(t));
+        let _ = child.kill();
+        let _ = child.wait();
+        assert_eq!(began(pid), None);
     }
 
     #[test]

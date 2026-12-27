@@ -13,6 +13,9 @@ an entry is live after `/reload-plugins`, and crew's after `crew apply`.
   a repo's branches together, and picks the same pull request for each.
 - **The board no longer checks every worktree for uncommitted work over and
   over.** It looks again only where something changed.
+- **A running background command costs almost nothing to keep track of.** The
+  app searched every open file on the Mac every ten seconds to see whether it
+  was still going. It now looks again only when the command's process ends.
 - **A working chat uses far less CPU.** The sea, the crew and a running
   agent's border look the same, but moving them no longer redraws the whole
   window on every frame.
