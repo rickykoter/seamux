@@ -539,7 +539,11 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
     if (opens(r)) {
       const box = host.box;
       const to = intoDir(box.value, m.from, box.selectionStart ?? box.value.length, isPath(m.q) && !/^[.~/]/.test(r.f.insert) ? `./${r.f.insert}` : r.f.insert);
-      if (to) return setBox(to);
+      if (to) {
+        // Inside one of this worktree's folders, the search is there too.
+        if (!r.f.repo) m.scope = "worktree";
+        return setBox(to);
+      }
     }
     take(i);
   };

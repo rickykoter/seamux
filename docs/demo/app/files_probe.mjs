@@ -90,6 +90,13 @@ try {
   await page.waitForTimeout(100);
   check((await v()) === "@web/styles/" && (await names()).join() === "checkout.css,coupon-field.css", "Tab opens a folder", [await v(), await names()]);
   await type("@styles");
+  await box.press("Shift+Tab");
+  await still();
+  await box.press("Tab");
+  await page.waitForTimeout(60);
+  await still();
+  check((await names()).join() === "checkout.css,coupon-field.css" && (await menu.locator('.at-scope[aria-pressed="true"]').innerText()) === "This worktree", "from All repos too, back in this worktree", await names());
+  await type("@styles");
   await box.press("Enter");
   check((await v()) === "@web/styles/ ", "Enter adds the folder", await v());
 
