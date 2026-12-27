@@ -31,6 +31,8 @@ export interface SearchHost {
   anchorOf(doc: Doc): HTMLElement | null;
   /** Open the folds `doc` sits in; resolves to its node once drawn. */
   reveal(doc: Doc): Promise<HTMLElement | null>;
+  /** Draw the turns a chat just shown has not drawn yet. */
+  whole(): void;
   /** Stop the feed following its end (a jump moves it). */
   unpin(): void;
   /** Focus the composer (or the feed). */
@@ -285,6 +287,7 @@ export class ChatSearch {
     this.syncChip();
     this.q.focus();
     this.q.select();
+    this.host.whole();
     this.run(true);
   }
 

@@ -104,6 +104,7 @@ class ChatFlow {
       cwd: () => this.chat?.cwd ?? "",
       note: (m) => v.onNote(m),
       items: () => v.items(),
+      whole: () => v.whole(),
     });
     v.decorate = (it, node) => cards.decorate(it, node);
     v.hasOutCard = (it) => cards.hasCard(it);

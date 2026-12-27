@@ -395,6 +395,8 @@ export type CardHost = {
   /** The chat's entries now, so a card drawn before the next settle is
    *  shaped by them (whole or a line) rather than guessed. */
   items?: () => Item[];
+  /** Draw the turns a chat just shown has not drawn yet. */
+  whole?: () => void;
 };
 
 /** chat_flow_app.rs's flow_review. */
@@ -1379,6 +1381,7 @@ class ChartReplyLine implements Card {
     show.addEventListener("click", () => {
       const m = this.m;
       if (!m) return;
+      this.host.whole?.();
       // This feed's card: another chat on the page (the Bosun's) may show
       // the same chart.
       const feed = this.el.closest(".chat-feed");

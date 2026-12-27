@@ -113,6 +113,9 @@ export class PaneCat {
   /** A pane just shown: the cat is already where its state puts it. Only a
    *  change seen live moves it (the frequency test: a switch happens all day). */
   private settle(f: () => void): void {
+    // Not drawn, so nothing to keep from moving, and the read below lays the
+    // whole page out.
+    if (!this.el.checkVisibility()) return f();
     this.cat.style.transition = "none";
     f();
     void this.cat.offsetHeight;

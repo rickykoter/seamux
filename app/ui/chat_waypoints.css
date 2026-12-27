@@ -6,6 +6,10 @@
    lane waymarker (chat_lanes.css .lm) and breathes. */
 .chat-map { flex: none; position: relative; width: 8px; margin: 6px 2px 6px 0; border-radius: 4px; }
 .chat-map:not(.on) { visibility: hidden; }
+/* Older turns are still being drawn (chat.ts drawOlder): the marks would slide as
+   the feed grows, so they show once it is whole. */
+.chat-map { transition: opacity 160ms cubic-bezier(0.23, 1, 0.32, 1); }
+.filling > .chat-map { opacity: 0; pointer-events: none; transition: none; }
 .chat-map.on { background: color-mix(in oklab, var(--ef-line) 55%, transparent); }
 .chat-map-marks { position: absolute; inset: 0; }
 .chat-map-mark { position: absolute; left: 50%; width: 14px; height: 10px; margin: -3px 0 0 -7px; padding: 0; border: 0; background: none; cursor: pointer; display: flex; align-items: center; justify-content: center; z-index: 1; }

@@ -39,6 +39,8 @@ export interface WaypointsHost {
   nodeOf(key: string): HTMLElement | null;
   anchorOf(r: Ref): HTMLElement | null;
   reveal(r: Ref): Promise<HTMLElement | null>;
+  /** Draw the turns a chat just shown has not drawn yet. */
+  whole(): void;
   unpin(): void;
   /** The session the chat runs ("" until its relay says). */
   session(): string;
@@ -297,6 +299,7 @@ export class ChatWaypoints {
   }
 
   openOutline(): void {
+    this.host.whole();
     this.update();
     const a = document.activeElement;
     this.oback = a instanceof HTMLElement && this.host.el.contains(a) && !this.outline.contains(a) ? a : null;
@@ -492,6 +495,7 @@ export class ChatWaypoints {
 
   /** ⌥↑ / ⌥↓: the prompt above or below the feed's top edge. */
   private promptJump(dir: -1 | 1): void {
+    this.host.whole();
     const prompts = this.wps.filter((w) => w.kind === "prompt");
     const top = this.host.feed.getBoundingClientRect().top;
     const tops = prompts.map((w) => {
