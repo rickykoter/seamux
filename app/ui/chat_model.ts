@@ -1137,11 +1137,12 @@ export function clipOutput(text: string, max = 24): { text: string; more: number
 }
 
 /** Whether auto mode's check gave no verdict on a call: it was down, cut off,
- *  or the chat was too long for it. Claude Code blocks the call all the same,
+ *  the chat was too long for it, or its verdict was on an older form of the
+ *  call. Claude Code blocks the call all the same,
  *  so the card must not read as a decision. The words are Claude Code's own. */
 export function noVerdict(h: { reason?: string; by?: string }): boolean {
   return (h.by === "classifier" || !!h.by?.startsWith("auto_mode"))
-    && /^classifier (unavailable|transcript exceeded|request (aborted|blocked by a safety monitor))/i.test((h.reason ?? "").trim());
+    && /^classifier (unavailable|verdict out of date|transcript exceeded|request (aborted|blocked by a safety monitor))/i.test((h.reason ?? "").trim());
 }
 
 /** What refused a call, for the middle of a sentence. */

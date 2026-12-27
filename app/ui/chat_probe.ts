@@ -1114,7 +1114,7 @@ ok("end: a failed turn says why", endText("failed", "error_max_turns", "") === "
   ok("denied: a check that gave no answer is not a refusal", refusedTitle(mute, "Bash") === "Auto mode's check gave no answer, so this Bash call did not run"
     && toolState({ ...(t as Extract<typeof t, { k: "tool" }>), hook: { ...mute, raw: "" } }).word === "blocked, no answer from auto mode's check"
     && refusalParts(mute).message.includes("does not mean the call was unsafe") && refusalParts(mute).message.endsWith("Claude Code said: Classifier unavailable"), refusalParts(mute));
-  ok("denied: every no-answer wording Claude Code uses", ["Classifier unavailable - blocking for safety", "Classifier transcript exceeded context window", "Classifier request aborted", "Classifier request blocked by a safety monitor - no verdict, do not retry"].every((reason) => noVerdict({ by: "classifier", reason })));
+  ok("denied: every no-answer wording Claude Code uses", ["Classifier unavailable - blocking for safety", "Classifier transcript exceeded context window", "Classifier request aborted", "Classifier verdict out of date - blocking for a retry", "Classifier request blocked by a safety monitor - no verdict, do not retry"].every((reason) => noVerdict({ by: "classifier", reason })));
   ok("denied: a real decision keeps its words", !noVerdict({ by: "classifier", reason: "Deletes files the user did not name" }) && !noVerdict({ by: "rule", reason: "Classifier unavailable" }));
   // Inside a subagent the card sits under its call.
   ev({ kind: "tool_call", id: "a1", name: "Agent", input: {} });
