@@ -540,8 +540,9 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
       const box = host.box;
       const to = intoDir(box.value, m.from, box.selectionStart ?? box.value.length, isPath(m.q) && !/^[.~/]/.test(r.f.insert) ? `./${r.f.insert}` : r.f.insert);
       if (to) {
-        // Inside one of this worktree's folders, the search is there too.
-        if (!r.f.repo) m.scope = "worktree";
+        // A folder named from the chat's own is searched there. A typed path
+        // lists the same in every scope, so it leaves the scope be.
+        if (!isPath(m.q) && !isPath(r.f.insert)) m.scope = "worktree";
         return setBox(to);
       }
     }
