@@ -2,6 +2,7 @@
 // pure module, which Node runs as TypeScript.
 import { canPrompt, chatWatchText, isChat, composerKey, hasTurn, MAX_PROMPT_BYTES, tooLongText, turnLostText, holdText, hhmm, myChips, refusedText, stateText, turnButton, turnNeededText, turnRefusedText, withPrompts, CHIP_LINGER_MS, type Prompt } from "./guest_model.ts";
 import { badge, canRejoin, canType, chartsOf, first, GAP_ROW, historyRows, hue, HUES, initials, isGrid, joinHistory, keyGoesOn, next, openingPane, outText, paneIn, people, pickChartPane, pickPage, pickTab, tabsOf, tokenOf, type Page, type Screen, clock, evidenceAsked, evidenceGroups, markAt, seeks } from "./guest_model.ts";
+import { altArrow } from "./altarrow.ts";
 
 let pass = 0;
 let fail = 0;
@@ -220,6 +221,15 @@ ok("charts: a page with no chart id is a chart of its own", chartsOf([pg("chart"
   ok("chat: no turn button, even read-write", !turnButton(chat, null).show && turnButton(term, null).show);
   ok("chat: a watcher is told", chatWatchText(admitted("chat", "read-only")).includes("watch"));
   ok("chat: one who can act is told nothing", chatWatchText(chat) === "" && chatWatchText(admitted(undefined, "read-only")) === "");
+}
+
+// Option with an arrow, in both terminals.
+{
+  const k = (key: string, more = {}) => ({ key, altKey: true, shiftKey: false, ctrlKey: false, metaKey: false, ...more });
+  ok("alt arrow: a word back and on, on a Mac", altArrow(k("ArrowLeft"), true) === "\x1bb" && altArrow(k("ArrowRight"), true) === "\x1bf");
+  ok("alt arrow: up and down are xterm's on a Mac", altArrow(k("ArrowUp"), true) === null && altArrow(k("ArrowDown"), true) === null);
+  ok("alt arrow: Ctrl's arrow elsewhere", altArrow(k("ArrowLeft"), false) === "\x1b[1;5D" && altArrow(k("ArrowUp"), false) === "\x1b[1;5A");
+  ok("alt arrow: no other key", altArrow(k("b"), true) === null && altArrow(k("ArrowLeft", { shiftKey: true }), true) === null && altArrow(k("ArrowLeft", { altKey: false }), true) === null);
 }
 
 console.log(`guest_probe: ${pass} passed, ${fail} failed`);

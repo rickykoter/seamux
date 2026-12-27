@@ -18,6 +18,7 @@ import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { WebglAddon } from "@xterm/addon-webgl";
 import "@xterm/xterm/css/xterm.css";
 import "./pane.css";
+import { altArrow } from "./altarrow";
 import { findPrompt, type Prompt } from "./bang";
 import { BangMenu } from "./bangmenu";
 import { BgStrip } from "./bgstrip";
@@ -39,19 +40,12 @@ void invoke("pty_reset").catch(() => {});
  *  bundled, so the system's monospace stands in for it). */
 const FONT = "ui-monospace, Menlo, monospace";
 
-/** Fits the whole width: the addon keeps 15px for a scrollbar the pane never
- *  draws (pane.css), a blank strip down its right side. */
+/** Fits the whole width: the addon keeps 14px for a scrollbar the pane never
+ *  draws (pane.css), a blank strip down its right side. It keeps none for a
+ *  terminal without scrollback, so it is told this is one. */
 class WideFit extends FitAddon {
-  private term: Terminal | null = null;
   override activate(t: Terminal): void {
-    this.term = t;
-    super.activate(t);
-  }
-  override proposeDimensions(): ReturnType<FitAddon["proposeDimensions"]> {
-    // Not in xterm's typings: the width the addon takes off.
-    const v = (this.term as unknown as { _core?: { viewport?: { scrollBarWidth: number } } } | null)?._core?.viewport;
-    if (v) v.scrollBarWidth = 0;
-    return super.proposeDimensions();
+    super.activate(Object.create(t, { options: { value: { scrollback: 0 } } }) as Terminal);
   }
 }
 
@@ -422,12 +416,17 @@ export class NativeTerm {
       },
     });
     // The cursor never blinks: a blink redraws the terminal all day. A program
-    // can ask for one (DECSCUSR, private mode 12), so it is taken back.
+    // can ask for one (DECSCUSR, private mode 12), so it is taken back. xterm
+    // puts DECSCUSR's blink over the option, so only its shape is taken here.
     const solid = () => {
       queueMicrotask(() => (this.term.options.cursorBlink = false));
       return false;
     };
-    this.term.parser.registerCsiHandler({ intermediates: " ", final: "q" }, solid);
+    this.term.parser.registerCsiHandler({ intermediates: " ", final: "q" }, (ps) => {
+      const shape = (["block", "underline", "bar"] as const)[Math.ceil((Number(ps[0]) || 1) / 2) - 1];
+      if (shape) this.term.options.cursorStyle = shape;
+      return true;
+    });
     this.term.parser.registerCsiHandler({ prefix: "?", final: "h" }, (ps) => (ps.includes(12) ? solid() : false));
     this.term.loadAddon(this.fit);
     // Emoji and CJK two cells wide, as tmux counts them, so Claude's boxes
@@ -445,8 +444,6 @@ export class NativeTerm {
     });
     // tmux's copy (a drag, let go) comes as OSC 52: onto the clipboard. A
     // program never reads the clipboard back.
-    // (0.1.0's constructor is (base64, provider), though its typings say
-    // (provider): the provider goes second, or it is never asked.)
     const provider: { readText: () => string; writeText: (sel: ClipboardSelectionType, text: string) => void } = {
       readText: () => "",
       writeText: (_sel: ClipboardSelectionType, text: string) => {
@@ -457,8 +454,7 @@ export class NativeTerm {
         );
       },
     };
-    const makeClipboard = ClipboardAddon as unknown as new (base64: undefined, clipboard: typeof provider) => ClipboardAddon;
-    this.term.loadAddon(new makeClipboard(undefined, provider));
+    this.term.loadAddon(new ClipboardAddon(undefined, provider));
     // Links: tmux has the mouse, so xterm.js alone opens one only on a
     // Command-click; a plain click on the link under the pointer opens it too,
     // before tmux sees the click.
@@ -860,7 +856,8 @@ export class NativeTerm {
     }
     const css = getComputedStyle(this.el);
     // Matches wear the accent (the focus role), not amber: a match is not a
-    // call. A tint of it marks every match, the full colour the current one.
+    // call. A tint of it marks every match; the current one is selected too, and
+    // the selection's colour covers it.
     // As #rrggbb: the built CSS can shorten it to #rgb (Vite 8's minifier).
     const short = css.getPropertyValue("--accent").trim();
     const raw = /^#[0-9a-f]{3}$/i.test(short) ? "#" + [...short.slice(1)].map((x) => x + x).join("") : short;
@@ -1187,6 +1184,12 @@ export class NativeTerm {
     if (enter) {
       e.preventDefault();
       this.send({ data: enter }, true);
+      return false;
+    }
+    const word = altArrow(e);
+    if (word) {
+      e.preventDefault();
+      this.send({ data: word }, true);
       return false;
     }
     if (e.metaKey) {

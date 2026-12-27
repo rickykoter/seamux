@@ -105,7 +105,8 @@ body {
 .p-row[data-state="dropped"] .p-body, .p-row[data-state="failed"] .p-body { color: var(--muted); text-decoration: line-through; }
 .p-row[data-state="held"] .p-state { color: var(--role-attend-t); }
 #term .xterm { height: 100%; }
-#term > .xterm .xterm-viewport { overflow: hidden; scrollbar-width: none; }
+#term .xterm-viewport { overflow: hidden; scrollbar-width: none; background-color: transparent; }
+#term .xterm-scrollable-element > .scrollbar { display: none; }
 
 /* The guest's own history view (guest.ts): over the live terminal, which
    keeps running under it, marked by the bar on the left and Back to live.
@@ -113,7 +114,6 @@ body {
    would no longer line up with the pane's. */
 #term .hist { position: absolute; inset: 8px; z-index: 5; background: var(--term-bg); }
 #term .hist[hidden], #term .hist-back[hidden] { display: none; }
-#term .hist .xterm-viewport { overflow-y: auto; scrollbar-width: none; }
 #term.scrolled { box-shadow: inset 3px 0 0 var(--role-attend); }
 #term .hist-back {
   position: absolute; z-index: 6; right: 16px; bottom: 14px; height: 26px; padding: 0 12px; border-radius: 13px; cursor: pointer;
