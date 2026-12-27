@@ -45,6 +45,9 @@ pub struct Wake {
     /// The keys that may have changed. With `full`, every key has.
     pub keys: BTreeSet<String>,
     pub full: Option<Full>,
+    /// The keys with a folder the system would not watch: a change there is
+    /// not heard until a later try takes (each full wake makes one).
+    pub deaf: BTreeSet<String>,
 }
 
 /// The names that count in a folder.
@@ -170,7 +173,7 @@ impl Core {
             return None;
         }
         self.due = None;
-        let w = Wake { keys: std::mem::take(&mut self.keys), full: self.full.take() };
+        let w = Wake { keys: std::mem::take(&mut self.keys), full: self.full.take(), deaf: BTreeSet::new() };
         // Any full read puts the next sweep a whole period off.
         if w.full.is_some() {
             self.sweep = now.0 + self.every;
@@ -194,6 +197,8 @@ struct Files {
     on: BTreeMap<PathBuf, bool>,
     /// Each wanted folder as last seen on disk.
     known: BTreeMap<PathBuf, Option<Id>>,
+    /// What the last settle could not watch.
+    failed: BTreeSet<PathBuf>,
 }
 
 /// Which folder is at a path: its device and inode.
@@ -256,11 +261,13 @@ impl Files {
         }
         let gone: Vec<PathBuf> = self.on.keys().filter(|p| !need.contains_key(*p)).cloned().collect();
         let new: Vec<(PathBuf, bool)> = need.into_iter().filter(|(p, deep)| self.on.get(p) != Some(deep)).collect();
+        // Until the batch below says otherwise.
+        self.failed = new.iter().map(|(p, _)| p.clone()).collect();
         if gone.is_empty() && new.is_empty() {
             return Ok(BTreeSet::new());
         }
         let mut moved = BTreeSet::new();
-        let mut failed = Vec::new();
+        let mut failed = BTreeSet::new();
         for p in gone {
             self.on.remove(&p);
             // A folder that went is no longer watched; unwatching it may fail.
@@ -277,7 +284,7 @@ impl Files {
                 Ok(()) => {}
                 Err(e) => {
                     if let Some(PathOp::Watch(p, _)) = &e.origin {
-                        failed.push(p.clone());
+                        failed.insert(p.clone());
                     }
                     ops = e.remaining;
                     if e.origin.is_none() {
@@ -293,7 +300,17 @@ impl Files {
                 self.on.insert(p, deep);
             }
         }
+        self.failed = failed;
         Ok(moved)
+    }
+
+    /// The keys with a folder that could not be watched.
+    fn deaf(&self) -> BTreeSet<String> {
+        if self.failed.is_empty() {
+            return BTreeSet::new();
+        }
+        let lost = |f: &Folder| anchor(&f.dir).is_some_and(|a| self.failed.contains(&a));
+        self.want.iter().filter(|(_, folders)| folders.iter().any(lost)).map(|(k, _)| k.clone()).collect()
     }
 
     /// The keys a change at `path` is for, and whether it is at a wanted
@@ -345,7 +362,7 @@ impl Watch {
         let watcher = notify::RecommendedWatcher::new(move |e| { let _ = t.send(Msg::Heard(e)); }, config).map_err(|e| e.to_string())?;
         let t = tx.clone();
         let kq = kq::Queue::start(move |key| { let _ = t.send(key.map_or(Msg::Failed, Msg::Now)); })?;
-        let files = Files { watcher, want: BTreeMap::new(), on: BTreeMap::new(), known: BTreeMap::new() };
+        let files = Files { watcher, want: BTreeMap::new(), on: BTreeMap::new(), known: BTreeMap::new(), failed: BTreeSet::new() };
         std::thread::Builder::new().name("watch".into()).spawn(move || run(files, every, &rx, &out)).map_err(|e| e.to_string())?;
         Ok((Watch { _stop: Arc::new(Stop(tx.clone())), tx, kq: Arc::new(kq) }, wakes))
     }
@@ -402,11 +419,12 @@ fn run(mut files: Files, every: Duration, rx: &Receiver<Msg>, out: &Sender<Wake>
             Ok(m) => hear(&mut files, &mut core, m),
             Err(RecvTimeoutError::Timeout) => {}
         }
-        if let Some(w) = core.take(clock()) {
+        if let Some(mut w) = core.take(clock()) {
             // What could not be watched before is tried again.
             if w.full.is_some() {
                 settle(&mut files, &mut core);
             }
+            w.deaf = files.deaf();
             if out.send(w).is_err() {
                 return;
             }
@@ -663,7 +681,7 @@ mod tests {
         for s in 1..=3600 {
             let now = (t.0 + S(s), t.1 + S(s));
             if let Some(w) = c.take(now) {
-                assert_eq!(w, Wake { keys: keys(&[]), full: Some(Full::Sweep) });
+                assert_eq!(w, Wake { keys: keys(&[]), full: Some(Full::Sweep), deaf: keys(&[]) });
                 woke += 1;
             }
         }
@@ -707,7 +725,7 @@ mod tests {
         c.at.insert("limit".into(), t.1 + S(600));
         // An hour asleep: the timers moved a second.
         let w = c.take((t.0 + S(1), t.1 + S(3600))).expect("a wake at the first look");
-        assert_eq!(w, Wake { keys: keys(&["limit"]), full: Some(Full::Slept) });
+        assert_eq!(w, Wake { keys: keys(&["limit"]), full: Some(Full::Slept), deaf: keys(&[]) });
         // A clock set back is a jump too: its deadlines have moved away.
         let back = (t.0 + S(2), t.1 + S(60));
         assert_eq!(c.take(back), None, "gathered first");
@@ -904,7 +922,7 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         let t = tx.clone();
         let watcher = notify::RecommendedWatcher::new(move |e| { let _ = t.send(Msg::Heard(e)); }, notify::Config::default()).unwrap();
-        let mut files = Files { watcher, want: BTreeMap::new(), on: BTreeMap::new(), known: BTreeMap::new() };
+        let mut files = Files { watcher, want: BTreeMap::new(), on: BTreeMap::new(), known: BTreeMap::new(), failed: BTreeSet::new() };
         let mut core = Core::new((Instant::now(), SystemTime::now()), SWEEP);
         let e = notify::Event::new(notify::EventKind::Other).set_flag(notify::event::Flag::Rescan).add_path("/".into());
         hear(&mut files, &mut core, Msg::Heard(Ok(e)));
@@ -993,6 +1011,21 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_that_could_not_be_watched_names_its_keys() {
+        let d = Dir::new("deaf");
+        let (a, b) = (d.0.join("a"), d.0.join("b"));
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        let watcher = notify::RecommendedWatcher::new(|_| {}, notify::Config::default()).unwrap();
+        let want = [("a", &a), ("b", &b)].map(|(k, p)| (k.to_string(), vec![Folder::new(p, |_| true)]));
+        let mut files = Files { watcher, want: want.into(), on: BTreeMap::new(), known: BTreeMap::new(), failed: BTreeSet::new() };
+        files.failed = BTreeSet::from([a]);
+        assert_eq!(files.deaf(), keys(&["a"]));
+        files.settle().unwrap();
+        assert_eq!(files.deaf(), keys(&[]), "both are watched now");
+    }
+
+    #[test]
     fn a_path_is_under_its_folders_and_not_one_named_alike() {
         let u = |p: &str, d: &str| under(Path::new(p), Path::new(d));
         assert!(u("/a/b", "/a/b") && u("/a/b/c/d", "/a/b") && u("/a", "/"));
@@ -1009,7 +1042,7 @@ mod tests {
     fn an_event_that_claims_a_folder_was_made_wakes_nobody_unless_it_was() {
         let d = Dir::new("claims");
         let watcher = notify::RecommendedWatcher::new(|_| {}, notify::Config::default()).unwrap();
-        let mut files = Files { watcher, want: BTreeMap::new(), on: BTreeMap::new(), known: BTreeMap::new() };
+        let mut files = Files { watcher, want: BTreeMap::new(), on: BTreeMap::new(), known: BTreeMap::new(), failed: BTreeSet::new() };
         let mut core = Core::new((Instant::now(), SystemTime::now()), SWEEP);
         hear(&mut files, &mut core, Msg::Folders(vec![("k".into(), vec![Folder::new(&d.0, json)])]));
         core.keys.clear();

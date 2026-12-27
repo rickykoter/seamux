@@ -22,14 +22,16 @@ fn is_git_folder(dir: &Path) -> bool {
     if !named && !sha {
         return false;
     }
-    let common = match std::fs::read_to_string(dir.join("commondir")) {
-        Ok(rel) => {
-            let rel = rel.trim();
-            if Path::new(rel).is_absolute() { PathBuf::from(rel) } else { dir.join(rel) }
-        }
-        Err(_) => dir.to_path_buf(),
-    };
+    let common = common_dir(dir);
     common.join("objects").is_dir() && common.join("refs").is_dir()
+}
+
+/// The git folder a repo's worktrees share, for the git folder `dir` of one:
+/// the one its `commondir` names, or `dir` itself.
+pub fn common_dir(dir: &Path) -> PathBuf {
+    let Ok(rel) = std::fs::read_to_string(dir.join("commondir")) else { return dir.to_path_buf() };
+    let common = dir.join(rel.trim());
+    std::fs::canonicalize(&common).unwrap_or(common)
 }
 
 /// The git folder of the checkout whose top level is `top`: `top/.git`, or

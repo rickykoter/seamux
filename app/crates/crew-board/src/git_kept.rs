@@ -58,9 +58,13 @@ impl Book {
         self.changed.remove(dir);
     }
 
-    /// What the look at `dir` found, begun at `now`.
-    fn put(&mut self, dir: &str, now: Instant, state: State) {
+    /// What the look at `dir` found, begun at `now`. One git failed at is
+    /// kept no longer than GIT_KEEP.
+    fn put(&mut self, dir: &str, now: Instant, state: State, failed: bool) {
         self.kept.insert(dir.into(), (now, state));
+        if failed {
+            self.changed.insert(dir.into());
+        }
     }
 
     /// The watcher woke. A folder's first wake says it is watched from here
@@ -73,6 +77,8 @@ impl Book {
             self.watched.insert(dir.clone());
             self.changed.insert(dir.clone());
         }
+        // One the system would not watch is asked as if there were no watcher.
+        self.watched.retain(|d| !w.deaf.contains(d));
     }
 
     /// Follow `dirs` and no others: what to tell the watcher, if anything.
@@ -88,14 +94,18 @@ impl Book {
 }
 
 /// What a change of `dir`'s state is written in: any file of its checkout but
-/// git's own, and of git's the index, HEAD and HEAD's log (a soft reset
-/// writes only that).
+/// git's own, and of git's the index, HEAD, HEAD's log (a soft reset writes
+/// only that), the repo's exclude file, and the submodules' HEADs and indexes.
+/// Git's settings are left to SWEEP: every new branch writes the repo's file,
+/// which would have every worktree looked at.
 fn folders(dir: &Path) -> Vec<Folder> {
     let Some(top) = crew_core::githead::toplevel(dir) else { return vec![] };
     let git: Option<PathBuf> = crew_core::githead::git_dir(&top).and_then(|g| std::fs::canonicalize(g).ok());
     let mut out = vec![Folder::new(top, |_| true).deep().but(".git")];
     if let Some(g) = git {
         out.push(Folder::new(g.join("logs"), |n| n == "HEAD"));
+        out.push(Folder::new(g.join("modules"), |n| n == "HEAD" || n == "index").deep());
+        out.push(Folder::new(crew_core::githead::common_dir(&g).join("info"), |n| n == "exclude"));
         out.push(Folder::new(g, |n| n == "HEAD" || n == "index"));
     }
     out
@@ -156,9 +166,9 @@ pub fn state(dir: &str) -> State {
         }
         b.looking(dir);
     }
-    let st = look(dir);
+    let (st, failed) = look(dir);
     let mut b = book();
-    b.put(dir, now, st.clone());
+    b.put(dir, now, st.clone(), failed);
     // With nothing to say a folder left the board, one past its time goes.
     if WATCH.get().is_none() {
         b.kept.retain(|_, (at, _)| at.elapsed() < GIT_KEEP);
@@ -168,17 +178,20 @@ pub fn state(dir: &str) -> State {
 
 /// The branch from git's own files (crew_core::githead); only the dirty mark
 /// needs git, and only inside a checkout. Without its optional locks git
-/// leaves the index alone, so a look is not a change to hear of.
-fn look(dir: &str) -> State {
-    let Some(top) = crew_core::githead::toplevel(Path::new(dir)) else { return ("none".into(), false) };
+/// leaves the index alone, so a look is not a change to hear of. With whether
+/// git failed: the mark is then a guess.
+fn look(dir: &str) -> (State, bool) {
+    let Some(top) = crew_core::githead::toplevel(Path::new(dir)) else { return (("none".into(), false), false) };
     let branch = Some(crew_core::githead::branch(&top)).filter(|b| !b.is_empty()).unwrap_or_else(|| "none".into());
-    let dirty = std::process::Command::new("git")
+    let said = std::process::Command::new("git")
         .args(["--no-optional-locks", "-C", dir, "status", "--porcelain"])
         .stdin(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .output()
-        .is_ok_and(|o| o.status.success() && !o.stdout.trim_ascii().is_empty());
-    (branch, dirty)
+        .ok()
+        .filter(|o| o.status.success());
+    let dirty = said.as_ref().is_some_and(|o| !o.stdout.trim_ascii().is_empty());
+    ((branch, dirty), said.is_none())
 }
 
 #[cfg(test)]
@@ -186,7 +199,7 @@ mod tests {
     use super::*;
 
     fn wake(keys: &[&str]) -> Wake {
-        Wake { keys: keys.iter().map(|k| k.to_string()).collect(), full: None }
+        Wake { keys: keys.iter().map(|k| k.to_string()).collect(), ..Default::default() }
     }
 
     /// A book that follows /w.
@@ -204,13 +217,13 @@ mod tests {
     fn a_watched_folder_keeps_its_state_until_it_changes() {
         let (mut b, t) = (book_of_w(), Instant::now());
         let hour = t + Duration::from_secs(3600);
-        b.put("/w", t, st("a"));
+        b.put("/w", t, st("a"), false);
         assert_eq!(b.get("/w", t), Some((st("a"), true)), "not watched yet: look again soon");
         assert_eq!(b.get("/w", hour), None);
         b.wake(&wake(&["/w"]));
         assert_eq!(b.get("/w", hour), None, "watched from here on, but read before that");
         b.looking("/w");
-        b.put("/w", t, st("b"));
+        b.put("/w", t, st("b"), false);
         assert_eq!(b.get("/w", hour), Some((st("b"), false)), "nothing changed: it stands");
         b.wake(&wake(&["/other"]));
         assert_eq!(b.get("/w", hour), Some((st("b"), false)));
@@ -224,29 +237,46 @@ mod tests {
         let (mut b, t) = (book_of_w(), Instant::now());
         b.wake(&wake(&["/w"]));
         b.looking("/w");
-        b.put("/w", t, st("a"));
+        b.put("/w", t, st("a"), false);
         assert_eq!(b.get("/w", t + Duration::from_secs(3600)), Some((st("a"), false)));
     }
 
     #[test]
     fn a_change_during_the_look_is_not_lost() {
         let (mut b, t) = (book_of_w(), Instant::now());
-        b.put("/w", t, st("a"));
+        b.put("/w", t, st("a"), false);
         b.wake(&wake(&["/w"]));
         b.looking("/w");
         b.wake(&wake(&["/w"]));
-        b.put("/w", t, st("b"));
+        b.put("/w", t, st("b"), false);
         assert_eq!(b.get("/w", t + GIT_KEEP), None);
     }
 
     #[test]
     fn a_sweep_makes_every_state_stale() {
         let (mut b, t) = (book_of_w(), Instant::now());
-        b.put("/w", t, st("a"));
+        b.put("/w", t, st("a"), false);
         b.wake(&wake(&["/w"]));
         b.looking("/w");
-        b.wake(&Wake { keys: Default::default(), full: Some(crew_core::watch::Full::Sweep) });
+        b.wake(&Wake { full: Some(crew_core::watch::Full::Sweep), ..Default::default() });
         assert_eq!(b.get("/w", t + GIT_KEEP), None);
+    }
+
+    #[test]
+    fn a_failed_look_and_an_unwatched_folder_are_asked_again() {
+        let (mut b, t) = (book_of_w(), Instant::now());
+        b.wake(&wake(&["/w"]));
+        b.looking("/w");
+        b.put("/w", t, st("a"), true);
+        assert_eq!(b.get("/w", t), Some((st("a"), true)));
+        assert_eq!(b.get("/w", t + GIT_KEEP), None, "git failed: ask again");
+        b.looking("/w");
+        b.put("/w", t, st("a"), false);
+        assert_eq!(b.get("/w", t + GIT_KEEP), Some((st("a"), false)));
+        b.wake(&Wake { deaf: BTreeSet::from(["/w".to_string()]), ..wake(&["/w"]) });
+        b.looking("/w");
+        b.put("/w", t, st("a"), false);
+        assert_eq!(b.get("/w", t + GIT_KEEP), None, "not watched: as with no watcher");
     }
 
     #[test]
@@ -255,7 +285,7 @@ mod tests {
         let mut b = Book::default();
         assert_eq!(b.follow(set(&["/a", "/b"])).len(), 2);
         assert!(b.follow(set(&["/a", "/b"])).is_empty(), "the same ones: nothing to say");
-        b.put("/a", Instant::now(), st("a"));
+        b.put("/a", Instant::now(), st("a"), false);
         let tell = b.follow(set(&["/b", "/c"]));
         assert_eq!(tell.iter().map(|(d, _)| d.as_str()).collect::<Vec<_>>(), ["/a", "/c"]);
         b.wake(&wake(&["/a"]));
@@ -296,15 +326,22 @@ mod tests {
         assert_eq!(heard(1200), BTreeSet::from([m.clone(), w.clone()]), "both watched");
         std::fs::write(wt.join("src/a"), "2").unwrap();
         assert_eq!(heard(1200), only(&w), "an edit in the worktree is its alone");
-        assert_eq!(look(&w), ("wt".into(), true));
-        assert_eq!(look(&m), ("main".into(), false));
+        assert_eq!(look(&w), (("wt".into(), true), false));
+        assert_eq!(look(&m), (("main".into(), false), false));
         assert!(heard(1200).is_empty(), "looking changes nothing");
         git(&wt, &["commit", "-q", "-am", "two"]);
         assert_eq!(heard(1200), only(&w), "a commit");
-        assert_eq!(look(&w), ("wt".into(), false));
+        assert_eq!(look(&w), (("wt".into(), false), false));
         git(&wt, &["reset", "-q", "--soft", "HEAD~1"]);
         assert_eq!(heard(1200), only(&w), "a soft reset, which leaves the index and the files");
-        assert_eq!(look(&w), ("wt".into(), true));
+        assert_eq!(look(&w), (("wt".into(), true), false));
+        std::fs::create_dir_all(main.join(".git/info")).unwrap();
+        assert!(heard(1200).is_subset(&BTreeSet::from([m.clone(), w.clone()])));
+        std::fs::write(main.join(".git/info/exclude"), "x\n").unwrap();
+        assert_eq!(heard(1200), BTreeSet::from([m.clone(), w.clone()]), "the exclude file is both's");
+        std::fs::create_dir_all(main.join(".git/modules/sub")).unwrap();
+        std::fs::write(main.join(".git/modules/sub/HEAD"), "x").unwrap();
+        assert_eq!(heard(1200), only(&m), "a commit in a submodule");
         let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -30,6 +30,7 @@ pub fn start<R: Runtime>(app: AppHandle<R>) {
     if ASK.set(Mutex::new(tx)).is_err() {
         return;
     }
+    crew_board::git_kept::start();
     std::thread::spawn(move || {
         while rx.recv().is_ok() {
             // What was asked while the last build ran is this one.
