@@ -136,6 +136,8 @@ macro_rules! handlers {
             crate::wake_app::wake_plans,
             crate::wake_app::wake_charts,
             crate::wake_app::wake_open,
+            crate::connections_app::connections_state,
+            crate::connections_app::connections_set,
             crate::voyage_app::voyage_list,
             crate::voyage_app::voyage_show,
             crate::voyage_app::voyage_new,
@@ -215,6 +217,7 @@ mod bridge;
 mod rt;
 mod bosun_app;
 mod clip_app;
+mod connections_app;
 mod held_app;
 mod hub_app;
 mod land_watch;

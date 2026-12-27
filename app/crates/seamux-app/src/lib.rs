@@ -4,6 +4,8 @@
 pub mod actions;
 pub mod build_stamp;
 pub mod chat_shell;
+// The Connections page: today's ticket settings, read and changed (plan voyage-connections).
+pub mod connections;
 pub mod backend;
 // Radar's reading lives in crew-core, so the seamux CLI runs it too
 // (`seamux bosun context radar`); these paths stay for the app's callers.
