@@ -42,6 +42,8 @@ export interface WaypointsHost {
   /** Draw the turns a chat just shown has not drawn yet. */
   whole(): void;
   unpin(): void;
+  /** Said right after a jump scrolled the feed. */
+  jumped(): void;
   /** The session the chat runs ("" until its relay says). */
   session(): string;
   /** The calls a permission card waits on, by entry key. */
@@ -485,6 +487,7 @@ export class ChatWaypoints {
     const f = this.host.feed;
     this.host.unpin();
     f.scrollTop = Math.max(0, f.scrollTop + node.getBoundingClientRect().top - f.getBoundingClientRect().top - AT);
+    this.host.jumped();
     if (flash) {
       node.classList.remove("chat-wp-flash");
       void node.offsetWidth;

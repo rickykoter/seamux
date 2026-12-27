@@ -1017,6 +1017,7 @@ export class ChatView {
       reveal: (d) => this.revealEntry(d),
       whole: () => this.whole(),
       unpin: () => this.unpin(),
+      jumped: () => this.jumped(),
       focus: () => this.focus(),
       outline: () => this.wp.toggleOutline(),
     });
@@ -1031,6 +1032,7 @@ export class ChatView {
       reveal: (r) => this.revealEntry(r),
       whole: () => this.whole(),
       unpin: () => this.unpin(),
+      jumped: () => this.jumped(),
       session: () => this.session(),
       waiting: () => new Set([...this.c.pending.values()].map((ev) => `tool:${ev.tool_use_id ?? ""}`)),
     });
@@ -1096,6 +1098,7 @@ export class ChatView {
         this.whole();
         this.unpin();
         this.feed.scrollTop = 0;
+        this.jumped();
         return;
       }
       if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || !this.pinned) return;
@@ -1118,7 +1121,7 @@ export class ChatView {
   private unpin(): void {
     if (!this.pinned) return;
     this.pinned = false;
-    if (this.still) this.markStill(true);
+    this.jumped();
     this.drawLatest();
   }
 
@@ -1614,6 +1617,13 @@ export class ChatView {
     this.feed.scrollTop += at - s.at;
     this.lastScrollTop = this.feed.scrollTop;
     s.at = at;
+  }
+
+  /** The feed was just scrolled to something: hold that from here. Said at
+   *  once, since what draws before the scroll's own event would be made up
+   *  for by the turn that was on screen before. */
+  jumped(): void {
+    if (this.still) this.markStill(true);
   }
 
   private letMove(): void {

@@ -75,7 +75,10 @@ try {
       S.say = args.onEvent.onmessage;
       setTimeout(() => {
         S.say({ op: "hello", protocol: 3, model: 1, next_seq: seq, replay_from: 0, started: 1, session_id: "s-long", pending: [], queue: [], running: false });
-        S.say(events);
+        // A chart card is kept by its call's id: a new id each visit, so each
+        // reads its chart again, and grows.
+        S.visit = (S.visit ?? 0) + 1;
+        S.say(JSON.parse(JSON.stringify(events).replaceAll('"m10c"', `"m10c-${S.visit}"`)));
       });
       return Promise.resolve(9000);
     };
@@ -210,10 +213,25 @@ try {
   at = await inView("number 0,");
   check(at === true, "Home goes to the chat's first turn", at);
 
-  await again();
-  await view.locator('[data-k="ch-reply-show"]').click();
-  await page.waitForTimeout(500);
-  check((await view.locator(".flow-chart .flow-threads .on").count()) === 1, "Show on a chart reply opens the thread on a card not drawn yet");
+  for (const up of [0, 120]) {
+    await again();
+    if (up) {
+      await page.evaluate((by) => {
+        const f = document.querySelector(".chat-view .chat-feed:not(.chat-feed-ghost)");
+        f.dispatchEvent(new WheelEvent("wheel", { deltaY: -by, bubbles: true }));
+        f.scrollTop -= by;
+      }, up);
+      await page.waitForTimeout(400);
+    }
+    await view.locator('[data-k="ch-reply-show"]').click();
+    await page.waitForTimeout(700);
+    const row = await page.evaluate(() => {
+      const f = document.querySelector(".chat-view .chat-feed:not(.chat-feed-ghost)").getBoundingClientRect();
+      const r = document.querySelector(".chat-view .flow-chart .flow-threads .on")?.getBoundingClientRect();
+      return r ? [Math.round(r.top - f.top), Math.round(r.bottom - f.top), Math.round(f.height)] : null;
+    });
+    check(!!row && row[1] > 0 && row[0] < row[2], `Show on a chart reply goes to the thread on a card not drawn yet${up ? ", from a feed scrolled up" : ""}`, row);
+  }
 
   // ---- while it fills ----
   await again();
@@ -235,6 +253,7 @@ try {
   s = await state();
   check(s.gap <= 1 && s.turns < TURNS, "a message that comes meanwhile is followed", s);
   await go();
+  await page.waitForTimeout(250);
   s = await state();
   check(s.turns === TURNS + 1 && s.gap <= 1, "and the rest still comes, at the chat's end", s);
   await again();

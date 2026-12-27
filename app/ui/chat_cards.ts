@@ -397,6 +397,8 @@ export type CardHost = {
   items?: () => Item[];
   /** Draw the turns a chat just shown has not drawn yet. */
   whole?: () => void;
+  /** Said after scrolling the feed to something in a card. */
+  jumped?: () => void;
 };
 
 /** chat_flow_app.rs's flow_review. */
@@ -1247,6 +1249,7 @@ class ChartCard implements Card {
     this.place();
     for (const x of this.rows.values()) x.el.classList.toggle("on", x === r);
     r.el.scrollIntoView({ block: "nearest" });
+    this.host.jumped?.();
   }
 
   draftToClaude(text: string): void {
@@ -1392,6 +1395,7 @@ class ChartReplyLine implements Card {
       const card = [...chartCards].reverse().find((c) => c.el.isConnected && c.el.closest(".chat-feed") === feed && c.id === m.id && !c.el.classList.contains("old"));
       if (card) {
         card.el.scrollIntoView({ block: "nearest" });
+        this.host.jumped?.();
         card.focusThread(m.thread);
       }
     });
