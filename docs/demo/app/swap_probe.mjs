@@ -146,6 +146,24 @@ try {
   }), [["chat_send", 1, "hello B", 0]], "Enter mid-swap goes once the chat shows, to that chat");
   check((await box.inputValue()) === "", "and leaves the box");
 
+  same(await swap(A, async () => {
+    await box.fill("not a command");
+    await page.keyboard.press("Enter");
+    await view.locator(".chat-cmdbtn").click();
+  }), [], "Enter mid-swap is dropped when command mode changes before the chat shows");
+  await view.locator(".chat-cmdbtn").click();
+  await box.fill("");
+  // A relay slower than the page's own limit: the chat shows before it is heard.
+  await set({ delay: 900 });
+  await calls();
+  await pick(B);
+  await box.fill("hello again");
+  await page.keyboard.press("Enter");
+  await shown();
+  same(await calls(), [], "nor is one sent to a chat that shows with its relay unheard");
+  await page.waitForTimeout(900);
+  same(await calls(), [["chat_send", 1, "hello again", 0]], "it goes once the relay is heard");
+
   // ---- a send on its way when its chat is left ----
   await set({ delay: 0, sendMs: 900 });
   await box.fill("sent from B");

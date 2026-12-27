@@ -725,9 +725,9 @@ export class ChatView {
   private get sending(): boolean {
     return this.sendingIn.has(this.surface);
   }
-  /** Enter pressed while its chat was still loading, and the box as it was:
-   *  sent at the reveal, unless the text or the chat has changed since. */
-  private sendLater: { surface: string; text: string } | null = null;
+  /** Enter pressed before its chat was known, and the box as it was: sent
+   *  once it is (sendHeld), unless the box or the chat has changed since. */
+  private sendLater: { surface: string; text: string; cmd: boolean } | null = null;
   /** The feed follows its end: true until the person scrolls up, and
    *  again once they scroll back down, press Latest or send. */
   private pinned = true;
@@ -1448,9 +1448,21 @@ export class ChatView {
     const g = this.ghost;
     this.ghost = null;
     if (g) this.fadeOut(g);
-    const later = this.sendLater;
+    this.sendHeld();
+  }
+
+  /** Whether what a send does cannot be told yet (is a turn running, does a
+   *  card wait): the chat is still hidden, or shows with its relay unheard. */
+  private unknown(): boolean {
+    return this.holdTo !== null || (this.c.protocol === 0 && !this.c.gone);
+  }
+
+  /** Send what Enter was pressed on while the chat was unknown. */
+  private sendHeld(): void {
+    const l = this.sendLater;
+    if (!l || this.unknown()) return;
     this.sendLater = null;
-    if (later && later.surface === this.surface && later.text === this.box.value) void this.send();
+    if (l.surface === this.surface && l.text === this.box.value && l.cmd === this.cmdMode) void this.send();
   }
 
   /** Attach to the pane's relay: its kept events, then live ones. A relay
@@ -1538,6 +1550,7 @@ export class ChatView {
       return;
     }
     if ((this.dirty.size || this.dirtyState) && !this.frame) this.frame = requestAnimationFrame(() => this.flush());
+    if (l.op === "hello" || l.op === "relay_gone") this.sendHeld();
   }
 
   /** Whether an entry stays outside a turn's folded activity row. */
@@ -3947,9 +3960,10 @@ export class ChatView {
   }
 
   /** `text` went from chat `at`'s box: it leaves the box, or the draft kept
-   *  for it when another chat shows by now. What was typed since stays. */
-  private tookFrom(at: string, text: string): void {
-    const rest = (v: string) => (v.trim() === text.trim() ? "" : v.startsWith(text) ? v.slice(text.length).replace(/^\s+/, "") : v);
+   *  for it when another chat shows by now. One edited since stays; of a
+   *  `message` with more typed after it, the rest does. */
+  private tookFrom(at: string, text: string, message = false): void {
+    const rest = (v: string) => (v.trim() === text.trim() ? "" : message && v.startsWith(text) ? v.slice(text.length).replace(/^\s+/, "") : v);
     if (at === this.surface) {
       this.box.value = rest(this.box.value);
       this.grow();
@@ -4026,10 +4040,8 @@ export class ChatView {
   }
 
   private async send(): Promise<void> {
-    // Still loading: what a command does here depends on the chat (is a turn
-    // running, does a card wait), so it goes once the chat shows.
-    if (this.holdTo !== null) {
-      this.sendLater = { surface: this.surface, text: this.box.value };
+    if (this.unknown()) {
+      this.sendLater = { surface: this.surface, text: this.box.value, cmd: this.cmdMode };
       return;
     }
     const at = this.surface;
@@ -4111,7 +4123,7 @@ export class ChatView {
         void invoke("chat_color", { cwd, name: route.args.split(/\s+/)[0] }).catch((e) => this.onNote(`The workspace kept its color: ${String(e)}`));
       }
       // Cleared only once the relay took it: a refusal keeps the text.
-      this.tookFrom(at, text);
+      this.tookFrom(at, text, true);
       this.promptEng.clearHistory(at);
     } catch (e) {
       this.onNote(String(e));
