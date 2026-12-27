@@ -703,6 +703,7 @@ export function chatTurns(host: ChatHost): ChatExt {
     imgs = imgsOf.get(surface) ?? [];
     closeStash();
     at.close();
+    at.forget();
     showSugg();
     cards.clear();
     opened.clear();
@@ -1511,6 +1512,7 @@ export function chatTurns(host: ChatHost): ChatExt {
     },
     compose(text) {
       here();
+      at.forget();
       goingOf.set(surface, { imgs: [...imgs], chips: [...chips] });
       if (!chips.length) return text;
       sentWith = withChips(chips, text);

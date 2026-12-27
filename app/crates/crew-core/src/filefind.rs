@@ -31,6 +31,10 @@ const KEEP_FOR: Duration = Duration::from_secs(600);
 /// old; a slower one, or another repo's, is answered as it is and read again
 /// behind it.
 const QUICK: Duration = Duration::from_millis(250);
+/// The oldest list a search is answered from while it is read again: the
+/// chat's own, and another repo's. An older one is waited for.
+const OWN_STALE: Duration = Duration::from_secs(15);
+const REPO_STALE: Duration = Duration::from_secs(300);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -550,7 +554,7 @@ fn kept() -> &'static Mutex<Lists> {
 }
 
 /// The list of the chat's own checkout (or folder) `root`, at most about
-/// `fresh` old. Searches that arrive while it is first read wait for that one
+/// `fresh` old, or OWN_STALE when it is slow to read. Searches that arrive while it is first read wait for that one
 /// read.
 pub fn index(root: &Path, fresh: Duration) -> Arc<Index> {
     list_of(root, true, fresh)
@@ -569,7 +573,8 @@ fn list_of(root: &Path, own: bool, fresh: Duration) -> Arc<Index> {
         if list.built.elapsed() < fresh {
             return list;
         }
-        if !own || list.took > QUICK {
+        let stale = if own { OWN_STALE } else { REPO_STALE };
+        if (!own || list.took > QUICK) && list.built.elapsed() < stale {
             if !s.refreshing {
                 s.refreshing = true;
                 let (slot, root) = (slot.clone(), root.to_path_buf());
@@ -671,8 +676,8 @@ pub fn browse(q: &str, cwd: &Path, home: &Path, limit: usize) -> Result<(PathBuf
 // ---- the whole Mac ----
 
 /// Spotlight's query for a name holding `word`: quotes, stars and
-/// backslashes in it are the letters they are.
-fn spotlight_query(word: &str) -> String {
+/// backslashes in it are the letters they are. With `dirs`, only folders.
+fn spotlight_query(word: &str, dirs: bool) -> String {
     let mut w = String::new();
     for c in word.chars() {
         if matches!(c, '"' | '\\' | '*' | '\'') {
@@ -680,7 +685,8 @@ fn spotlight_query(word: &str) -> String {
         }
         w.push(c);
     }
-    format!("kMDItemFSName == \"*{w}*\"cd")
+    let only = if dirs { " && kMDItemContentTypeTree == \"public.folder\"" } else { "" };
+    format!("kMDItemFSName == \"*{w}*\"cd{only}")
 }
 
 /// Whether a Spotlight answer (relative to home) is one to offer: not the
@@ -693,13 +699,15 @@ fn worth(rel: &str) -> bool {
 /// Spotlight, as one list to search. The second answer is whether Spotlight
 /// had more than was read.
 pub fn spotlight(q: &str, home: &Path) -> Result<(Index, bool), String> {
+    // `invoices/` asks for a folder of that name, as in `search`.
+    let dirs = q.ends_with('/');
     let word = q.trim_end_matches('/').rsplit('/').next().unwrap_or("");
     let t = Instant::now();
     let mut child = Command::new("/usr/bin/mdfind")
         .arg("-0")
         .arg("-onlyin")
         .arg(home)
-        .arg(spotlight_query(word))
+        .arg(spotlight_query(word, dirs))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -738,7 +746,8 @@ pub fn spotlight(q: &str, home: &Path) -> Result<(Index, bool), String> {
     }
     let _ = child.kill();
     let _ = child.wait();
-    let entries = paths.into_iter().map(|p| Entry { path: p.into(), kind: Kind::File, ignored: false, status: None }).collect();
+    let kind = if dirs { Kind::Dir } else { Kind::File };
+    let entries = paths.into_iter().map(|p| Entry { path: p.into(), kind, ignored: false, status: None }).collect();
     Ok((Index { root: home.to_path_buf(), entries, built: Instant::now(), took: t.elapsed() }, cut))
 }
 
@@ -996,6 +1005,15 @@ mod tests {
         assert!(!index(&a, Duration::from_secs(60)).entries.iter().any(|e| &*e.path == "later.rs"));
         let l = index(&a, Duration::ZERO);
         assert!(l.took > QUICK || l.entries.iter().any(|e| &*e.path == "later.rs"));
+        // A slow list is answered as it is only while it is fairly new.
+        let aged = |by: Duration| {
+            let old = Index { root: a.clone(), entries: Vec::new(), built: Instant::now().checked_sub(by).unwrap(), took: QUICK * 2 };
+            let slot = Arc::new(Mutex::new(Slot { list: Some(Arc::new(old)), refreshing: true }));
+            kept().lock().unwrap().insert((a.clone(), true), Kept { slot, used: Instant::now() });
+            index(&a, Duration::from_secs(2)).entries.len()
+        };
+        assert_eq!(aged(OWN_STALE / 2), 0);
+        assert!(aged(OWN_STALE * 2) > 0, "an old one is waited for");
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -1051,7 +1069,8 @@ mod tests {
 
     #[test]
     fn spotlight_is_asked_for_the_letters_typed_and_its_noise_left_out() {
-        assert_eq!(spotlight_query("a*b\"c"), "kMDItemFSName == \"*a\\*b\\\"c*\"cd");
+        assert_eq!(spotlight_query("a*b\"c", false), "kMDItemFSName == \"*a\\*b\\\"c*\"cd");
+        assert_eq!(spotlight_query("bills", true), "kMDItemFSName == \"*bills*\"cd && kMDItemContentTypeTree == \"public.folder\"");
         assert!(worth("Documents/plan.pdf"));
         assert!(!worth("Library/Caches/x") && !worth("code/x/node_modules/y.js") && !worth("code/.git/config"));
     }

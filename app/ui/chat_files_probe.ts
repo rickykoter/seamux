@@ -5,6 +5,7 @@ import {
   addPicked, claudeFiles, countText, fileIcon, intoDir, isPath, mention, putAt, readPicked, runs, sections, wider, wordOf, FILES_ALONE, FILES_WITH, PICKED_DIRS, PICKED_EACH,
   type FileHit,
 } from "./chat_files_model.ts";
+import { pathSplit } from "./chat_paths.ts";
 import type { Ref } from "./chat_turns_model.ts";
 
 let pass = 0;
@@ -37,7 +38,13 @@ eq("mention: lines", mention("a.ts", { from: 4, to: 9 }), "@a.ts#L4-9");
 eq("mention: one line", mention("a.ts", { from: 4, to: 4 }), "@a.ts#L4");
 eq("mention: a space is quoted, lines inside", mention("my notes/a.md", { from: 2, to: 3 }), '@"my notes/a.md#L2-3"');
 eq("mention: brackets are quoted", mention("app/[id]/page.tsx", null), '@"app/[id]/page.tsx"');
-eq("mention: letters of any script are not", mention("docs/café.md", null), "@docs/café.md");
+eq("mention: letters past ASCII are quoted", mention("docs/café.md", null), '@"docs/café.md"');
+eq("mention: a first mark is quoted", ["+page.svelte", "@types/", "-x"].map((p) => mention(p, null)), ['@"+page.svelte"', '@"@types/"', '@"-x"']);
+eq("mention: rooted ones are not", ["~/a/b.ts", "/etc/hosts", ".env", ".", "web/", "a/+page.ts"].map((p) => mention(p, null)), ["@~/a/b.ts", "@/etc/hosts", "@.env", "@.", "@web/", "@a/+page.ts"]);
+for (const p of ["docs/café.md", "+page.svelte", "my notes/a.md", "a/@types/x.d.ts", "~/x/y.rs", "app/[id]/p.tsx"]) {
+  const said = mention(p, { from: 2, to: 5 });
+  eq(`mention: the sent message reads ${p} back whole`, pathSplit(`see ${said}, then`), ["see ", { raw: said, label: said }, ", then"]);
+}
 const put = (v: string, m = "@x.ts", more = false) => {
   const caret = v.indexOf("|");
   const s = v.replace("|", "");

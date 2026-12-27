@@ -46,10 +46,11 @@ export function isPath(q: string): boolean {
 }
 
 /** A pick as the message carries it, which Claude Code reads as the file:
- *  quoted when the path has a space or another mark that would end it. */
+ *  quoted when the path has a space, or anything else but the plain letters
+ *  and marks that both Claude Code and chat_paths.ts read bare. */
 export function mention(insert: string, lines: Lines | null): string {
   const at = lines ? `#L${lines.from}${lines.to > lines.from ? `-${lines.to}` : ""}` : "";
-  return /^[\p{L}\p{N}_./~+@-]+$/u.test(insert) ? `@${insert}${at}` : `@"${insert}${at}"`;
+  return /^(?:~?\/|\.{1,2}\/)?[\w.](?:[\w@.+/-]*[\w/])?$/.test(insert) ? `@${insert}${at}` : `@"${insert}${at}"`;
 }
 
 /** The box after a pick: the @ word replaced by `put` and one space, the

@@ -5,6 +5,7 @@
 //!
 //! A shared chat's guest searches the chat's own checkout, and nothing git
 //! ignores there (a `.env`): the wider scopes and typed paths are the host's.
+//! Outside git nothing says what is private, so a guest searches nothing.
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -31,6 +32,7 @@ pub enum Who {
 }
 
 pub const GUEST_WIDE: &str = "Only the host can search outside this chat's worktree.";
+pub const GUEST_NO_GIT: &str = "This chat's folder is not a git checkout, so only the host can search its files.";
 
 fn canon(p: &Path) -> PathBuf {
     std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())
@@ -42,6 +44,8 @@ struct Place {
     cwd: PathBuf,
     top: PathBuf,
     home: PathBuf,
+    /// Whether `top` is a git checkout.
+    git: bool,
 }
 
 fn place(cwd: &str) -> Result<Place, String> {
@@ -50,8 +54,10 @@ fn place(cwd: &str) -> Result<Place, String> {
         return Err(format!("not a folder: {cwd:?}"));
     }
     let cwd = canon(p);
-    let top = crew_core::githead::toplevel(&cwd).unwrap_or_else(|| cwd.clone());
-    Ok(Place { cwd, top, home: canon(&crew_core::py::home()) })
+    let checkout = crew_core::githead::toplevel(&cwd);
+    let git = checkout.is_some();
+    let top = checkout.unwrap_or_else(|| cwd.clone());
+    Ok(Place { cwd, top, home: canon(&crew_core::py::home()), git })
 }
 
 /// `abs` as a message names it: from the chat's folder when it is in there,
@@ -167,6 +173,9 @@ pub fn files(a: Ask, who: Who) -> Result<Value, String> {
     if who == Who::Guest && (a.scope != "worktree" || ff::is_path(q)) {
         return Err(GUEST_WIDE.into());
     }
+    if who == Who::Guest && !at.git {
+        return Err(GUEST_NO_GIT.into());
+    }
     if ff::is_path(q) {
         let (dir, hits, total) = ff::browse(q, &at.cwd, &at.home, ROWS_MAX)?;
         let rows: Vec<Value> = hits.iter().map(|h| row(h, &at, None)).collect();
@@ -179,9 +188,11 @@ pub fn files(a: Ask, who: Who) -> Result<Value, String> {
                 list = list.shown();
             }
             let files = list.files();
+            // A folder is named from the chat's folder, as a pick writes it.
+            let from_cwd = at.cwd.strip_prefix(&at.top).ok().and_then(Path::to_str).filter(|d| !d.is_empty()).map(|d| format!("{d}/{q}"));
             let (hits, total) = if q.is_empty() {
                 (ff::start(&list, &near, ROWS_MAX), files)
-            } else if let Some(dir) = ff::named_dir(&list, q) {
+            } else if let Some(dir) = from_cwd.as_deref().and_then(|d| ff::named_dir(&list, d)).or_else(|| ff::named_dir(&list, q)) {
                 let mut all = ff::children(&list, dir);
                 let n = all.len();
                 all.truncate(ROWS_MAX);
@@ -246,6 +257,9 @@ pub fn peek(cwd: &str, path: &str, line: Option<usize>, who: Who) -> Result<Valu
     let p = Path::new(path);
     if !p.is_absolute() {
         return Err(format!("not a whole path: {path:?}"));
+    }
+    if who == Who::Guest && !at.git {
+        return Err(GUEST_NO_GIT.into());
     }
     if who == Who::Guest {
         // In the list a guest searches, and not a link that leaves it.
@@ -332,17 +346,20 @@ mod tests {
         assert_eq!(inserts(&v), ["ui/chat.ts"]);
         let v = files(ask(&d.join("app"), "notes", "worktree"), Who::Person).unwrap();
         assert_eq!(inserts(&v), [d.join("notes.md").to_str().unwrap()]);
-        let at = Place { cwd: "/h/me/code/a".into(), top: "/h/me/code/a".into(), home: "/h/me".into() };
+        let at = Place { cwd: "/h/me/code/a".into(), top: "/h/me/code/a".into(), home: "/h/me".into(), git: true };
         assert_eq!(named(Path::new("/h/me/code/b/x.rs"), &at), "~/code/b/x.rs");
         // A folder lists what is in it, and ends in a slash.
         assert_eq!(inserts(&files(ask(&d, "app/", "worktree"), Who::Person).unwrap()), ["app/ui/"]);
         assert_eq!(inserts(&files(ask(&d, "./app/", "worktree"), Who::Person).unwrap()), ["app/ui/"]);
+        // Named from the chat's folder first, then from the checkout's top.
+        assert_eq!(inserts(&files(ask(&d.join("app"), "ui/", "worktree"), Who::Person).unwrap()), ["ui/chat.ts"]);
+        assert_eq!(inserts(&files(ask(&d.join("app"), "app/", "worktree"), Who::Person).unwrap()), ["ui/"]);
         let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
     fn recent_paths_are_read_from_wherever_the_page_has_them() {
-        let at = Place { cwd: "/real/a/app".into(), top: "/real/a".into(), home: "/h".into() };
+        let at = Place { cwd: "/real/a/app".into(), top: "/real/a".into(), home: "/h".into(), git: true };
         let v = from_top(vec!["ui/x.ts".into(), "/real/a/b.md".into(), "/link/app/c.ts".into(), "/etc/hosts".into(), "/real/a".into()], "/link/app", &at);
         assert_eq!(v, ["app/ui/x.ts", "b.md", "app/c.ts"]);
     }
@@ -366,6 +383,18 @@ mod tests {
         }
         assert_eq!(peek(cwd, &d.join(".env").to_string_lossy(), None, Who::Person).unwrap()["lines"], json!(["KEY=1"]));
         assert_eq!(peek(cwd, &d.join("dot.png").to_string_lossy(), None, Who::Person).unwrap()["data"], "data:image/png;base64,eA==");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_guest_searches_nothing_outside_git() {
+        let d = std::env::temp_dir().join(format!("chat-files-plain-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("shop")).unwrap();
+        std::fs::write(d.join("shop/.env"), "KEY=1").unwrap();
+        let env = canon(&d).join("shop/.env");
+        assert_eq!(files(ask(&d, "env", "worktree"), Who::Guest).unwrap_err(), GUEST_NO_GIT);
+        assert_eq!(peek(d.to_str().unwrap(), env.to_str().unwrap(), None, Who::Guest).unwrap_err(), GUEST_NO_GIT);
+        assert_eq!(inserts(&files(ask(&d, "env", "worktree"), Who::Person).unwrap()), ["shop/.env"]);
         let _ = std::fs::remove_dir_all(&d);
     }
 

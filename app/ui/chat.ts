@@ -42,6 +42,8 @@ export type ChatHost = {
   chat(): Chat;
   surface(): string;
   box: HTMLTextAreaElement;
+  /** The box holds a shell command, not a message (command mode). */
+  cmd(): boolean;
   redraw(key: string): void;
   dock(): void;
   note(m: string): void;
@@ -841,6 +843,7 @@ export class ChatView {
       draft: (text) => this.draft(text),
       chartCard: (id, key) => this.chartCard(id, key),
       takeDrop: (x, y, paths) => this.takeDrop(x, y, paths),
+      cmd: () => this.cmdMode,
     });
     this.shell = new ShellPart(
       {

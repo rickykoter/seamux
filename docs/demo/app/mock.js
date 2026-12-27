@@ -2418,7 +2418,7 @@ const FILES = {
   status: { "web/checkout/CouponField.js": "M", "web/checkout/route.js": "M", "web/checkout/CouponField.test.js": "A" },
   ignored: [".env.local"],
   repos: { "shop-admin": ["README.md", "src/coupons/CouponTable.tsx", "src/reports/refund-export.ts"], "design-tokens": ["README.md", "tokens/color.json", "tokens/space.json"] },
-  mac: ["Documents/Coupon launch brief.pdf", "Desktop/coupon-sketch.png", "Documents/refund-policy.docx"],
+  mac: ["Documents/Coupon launch brief.pdf", "Desktop/coupon-sketch.png", "Documents/refund-policy.docx", "Documents/refund.pdf"],
 };
 const fileText = {
   "web/checkout/CouponField.js": `import { lookup } from "./route.js";

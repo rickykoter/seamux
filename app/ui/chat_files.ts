@@ -49,6 +49,8 @@ type Menu = {
   rows: Row[]; at: number;
   /** A search for what is typed now is still out. */
   busy: boolean; error: string;
+  /** The rows are for what is typed now, with more to come (the Mac's). */
+  part: boolean;
 };
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = "", text?: string): HTMLElementTagNameMap[K] {
@@ -82,7 +84,9 @@ export type AtMenu = {
   /** A key while the menu is open: true when the menu took it. */
   key(e: KeyboardEvent): boolean;
   close(): void;
-  open(): boolean;
+  /** The message went or another chat shows: an @ closed with Escape is no
+   *  longer the one being typed. */
+  forget(): void;
 };
 
 export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string) => void): AtMenu {
@@ -156,13 +160,14 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
   const input = () => {
     const w = word();
     if (!w || w.from !== dropped) dropped = -1;
-    if (!w || !host.chat().cwd || dropped === w.from) return close();
+    // A shell command's @ is the command's.
+    if (!w || !host.chat().cwd || host.cmd() || dropped === w.from) return close();
     const { q, lines } = wordOf(w.q);
     const same = m && m.from === w.from ? m : null;
     m = {
       from: w.from, q, lines, scope: same?.scope ?? "worktree",
       files: same?.files ?? null, refs: same?.refs ?? [], widened: same?.widened ?? false,
-      rows: same?.rows ?? [], at: same?.at ?? 0, busy: false, error: "",
+      rows: same?.rows ?? [], at: same?.at ?? 0, busy: false, error: "", part: false,
     };
     // Only the lines moved: the same files, another place in them.
     if (same && same.q === q && !same.busy) {
@@ -180,6 +185,7 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
     const mine = ++turn;
     const { q, scope } = now;
     now.busy = true;
+    now.part = false;
     now.error = "";
     list.setAttribute("aria-busy", "true");
     window.clearTimeout(slow);
@@ -194,6 +200,7 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
       m.refs = refs;
       m.widened = widened;
       m.busy = busy;
+      m.part = busy;
       list.setAttribute("aria-busy", String(busy));
       m.error = error;
       m.rows = sections(q, scope, files, refMatches(refs, q), widened).flatMap((s) => s.rows);
@@ -211,6 +218,8 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
         // Spotlight takes a second: the repos answer first.
         const some = await ask("repos");
         if (!show(some, [], false, true)) return;
+        // Enter pressed before these means the first of them.
+        if (after && m?.rows.length) return settle();
       }
       const [files, r] = await Promise.all([ask(scope), refs]);
       if (mine !== turn) return;
@@ -230,6 +239,11 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
       const refs = scope === "worktree" ? await refsFor(cwd) : [];
       if (!show(null, refs, false, false, String(e instanceof Error ? e.message : e))) return;
     }
+    settle();
+  };
+
+  /** What Enter or Tab asked for before the answer, done now. */
+  const settle = () => {
     const next = after;
     after = "";
     if (!next || !m) return;
@@ -358,7 +372,7 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
     const file = r?.k === "file" ? r.f : null;
     const keys: [string, string][] = [];
     if (r) keys.push(m.at < 0 ? ["⇥", "take the first"] : ["↵", m.lines && file?.kind === "file" ? `add lines ${m.lines.from}${m.lines.to > m.lines.from ? `–${m.lines.to}` : ""}` : "add"]);
-    if (file?.kind === "dir" && m.at >= 0) keys.push(["⇥", "open folder"]);
+    if (r && opens(r) && m.at >= 0) keys.push(["⇥", "open folder"]);
     if (file && m.at >= 0) keys.push(["⌘↵", "add and pick another"]);
     if (file && m.at >= 0 && app()) keys.push(["⌥↵", file.kind === "dir" ? "show in Finder" : "open"]);
     if (app() && !isPath(m.q)) keys.push(["⇧⇥", m.scope === "mac" ? "this worktree" : "search wider"]);
@@ -513,13 +527,16 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
     }
   };
 
+  /** Whether Tab opens `r`: a folder, unless it is one a guest cannot name. */
+  const opens = (r: Row): r is Row & { k: "file" } => r.k === "file" && r.f.kind === "dir" && (app() || !isPath(r.f.insert));
+
   /** Tab: into a folder, or take what is picked. */
   const tab = () => {
     if (!m) return;
     const i = Math.max(0, m.at);
     const r = m.rows[i];
     if (!r) return;
-    if (r.k === "file" && r.f.kind === "dir") {
+    if (opens(r)) {
       const box = host.box;
       const to = intoDir(box.value, m.from, box.selectionStart ?? box.value.length, isPath(m.q) && !/^[.~/]/.test(r.f.insert) ? `./${r.f.insert}` : r.f.insert);
       if (to) return setBox(to);
@@ -546,7 +563,13 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
   };
 
   const key = (e: KeyboardEvent): boolean => {
-    if (!m || e.isComposing) return false;
+    if (e.isComposing) return false;
+    if (m && host.cmd()) close();
+    if (!m) {
+      // Enter sends, so the next @ is a new one.
+      if (e.key === "Enter" && !e.shiftKey) dropped = -1;
+      return false;
+    }
     const n = m.rows.length;
     const mod = e.metaKey || e.ctrlKey;
     const enter = e.key === "Enter" && !e.shiftKey;
@@ -557,7 +580,7 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
     else if ((e.key === "ArrowDown" || e.key === "ArrowUp") && !mod && !e.altKey && !e.shiftKey) {
       if (n) go(e.key === "ArrowDown" ? (m.at + 1) % n : (Math.max(m.at, 0) + n - 1) % n);
     } else if ((e.key === "PageDown" || e.key === "PageUp") && n) go(Math.max(0, Math.min(n - 1, m.at + (e.key === "PageDown" ? 8 : -8))));
-    else if ((enter || (e.key === "Tab" && !e.shiftKey)) && m.busy && !(m.scope === "mac" && moved)) {
+    else if ((enter || (e.key === "Tab" && !e.shiftKey)) && m.busy && !(m.part && n)) {
       // Typed faster than the search: what it finds is what is meant.
       after = e.key === "Tab" ? "tab" : mod ? "more" : "take";
     } else if (enter && e.altKey && !mod && n && m.at >= 0) openHit(m.at);
@@ -572,5 +595,5 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
   root.addEventListener("mousedown", (e) => e.preventDefault());
   new ResizeObserver(() => m && !root.hidden && paintLook()).observe(root);
 
-  return { el: root, input, key, close, open: () => !!m };
+  return { el: root, input, key, close, forget: () => void (dropped = -1) };
 }

@@ -125,6 +125,24 @@ try {
   await still();
   check(!(await names()).includes("CouponTable.tsx") && (await box.evaluate((b) => b === document.activeElement)), "a click on a scope searches there and keeps the box", await names());
 
+  // Enter takes the row that is lit, not one the Mac's answer would put there.
+  await type("@refund");
+  await box.press("Shift+Tab");
+  await still();
+  await box.press("Shift+Tab");
+  await still();
+  const top = await on();
+  await box.fill("");
+  await type("@refund");
+  await box.press("Shift+Tab");
+  await still();
+  await box.press("Shift+Tab");
+  await page.waitForTimeout(150);
+  const lit = await on();
+  await box.press("Enter");
+  await page.waitForTimeout(700);
+  check(top === "refund.pdf" && lit === "refund-export.ts" && (await v()) === "@~/code/shop-admin/src/reports/refund-export.ts ", "Enter while the Mac is searched takes the row that is lit", [top, lit, await v()]);
+
   await type("@~/code/sh");
   check((await names()).join() === "shop/,shop-admin/", "a typed path lists its folder", await names());
   await box.press("Tab");
@@ -158,6 +176,23 @@ try {
   const chip = view.locator(".chat-msg-u .chat-ref.r-file").last();
   await chip.waitFor({ timeout: 5000 });
   check((await chip.innerText()) === "web/checkout/CouponField.js:10-16", "a sent @path is a chip that opens the file", await chip.innerText());
+
+  // Sent with the menu closed by Escape: the next message's @ opens it.
+  await type("@coupon");
+  await box.press("Escape");
+  await box.press("Enter");
+  await page.waitForFunction(() => [...document.querySelectorAll(".chat-input")].every((b) => !b.value), null, { timeout: 5000 });
+  await box.pressSequentially("@c");
+  await still();
+  check(await menu.isVisible(), "after a send, an @ in the same place opens it");
+
+  // A shell command's @ is its own.
+  await box.fill("");
+  await view.locator(".chat-cmdbtn").click();
+  await type("npm ls @web/styles");
+  check((await menu.isHidden()) && (await v()) === "npm ls @web/styles", "no menu in command mode", await v());
+  await box.fill("");
+  await view.locator(".chat-cmdbtn").click();
 
   // The plan page folded away: the look is beside the list.
   await page.setViewportSize({ width: 1900, height: 900 });

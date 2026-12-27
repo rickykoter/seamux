@@ -14,7 +14,7 @@ A pick can reach Claude in two ways: as a chip above the message, as plans and P
 
 ## Decision
 
-A file goes into the sentence as `@path`, quoted when the path has a space or another mark that would end it, with `#L4-9` for lines. "Compare @a with @b" then says which file is which. The text also survives the queue, steering, the stash and ↑ with no code of its own. Plans, reviews, charts, PRs and sessions stay chips, because Claude Code has no `@` form for them.
+A file goes into the sentence as `@path`, quoted when the path has a space or anything past plain ASCII letters and marks, with `#L4-9` for lines. "Compare @a with @b" then says which file is which. The text also survives the queue, steering, the stash and ↑ with no code of its own. Plans, reviews, charts, PRs and sessions stay chips, because Claude Code has no `@` form for them.
 
 The app does the search (crew-core's `filefind`), in three scopes:
 
@@ -24,7 +24,7 @@ The app does the search (crew-core's `filefind`), in three scopes:
 
 Every new `@` starts in the worktree. When nothing there matches, the other repos are searched too, with no row picked, so Enter still sends the message as typed.
 
-A guest in a shared chat searches only that chat's worktree, without the files git ignores. The app refuses the wider scopes, typed paths and a look at any file outside that list.
+A guest in a shared chat searches only that chat's worktree, without the files git ignores. The app refuses the wider scopes, typed paths and a look at any file outside that list. When the chat's folder is outside git, nothing says which files are private, so a guest there searches none.
 
 ## Consequences
 
