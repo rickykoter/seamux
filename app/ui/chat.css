@@ -30,8 +30,6 @@
    overflow: hidden would otherwise squash to its border once the feed
    overflows, and an opened fold would be clipped). */
 .chat-feed > * { flex-shrink: 0; }
-/* chat.ts keeps the feed still itself as older turns draw above. */
-.filling > .chat-feed { overflow-anchor: none; }
 
 /* Swapping chats (chat.ts show): the new feed is held hidden while its relay
    replays, so no half-drawn history or scroll jump shows, then fades in over

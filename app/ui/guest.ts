@@ -503,6 +503,7 @@ async function mountChat(): Promise<void> {
     openWeb: (url) => void window.open(url, "_blank", "noopener,noreferrer"),
     cwd: () => "",
     items: () => v.items(),
+    whole: () => v.whole(),
   });
   v.decorate = (it, node) => cards.decorate(it, node);
   v.hasOutCard = (it) => cards.hasCard(it);

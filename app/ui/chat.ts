@@ -531,6 +531,9 @@ const FILL_MIN = 8;
  *  after it, though never longer than FILL_WAIT_MS. */
 const FILL_QUIET_MS = 150;
 const FILL_WAIT_MS = 1500;
+/** How long after the last of them the feed still holds its place as what
+ *  they hold (a chart's card) loads and grows. */
+const FILL_STILL_MS = 5000;
 /** A swap that takes longer than this trades the outgoing chat's ghost for
  *  the loader (a boat on the sea). A quicker one only crossfades, so the
  *  loader never flashes. */
@@ -667,6 +670,10 @@ export class ChatView {
   private fillTimer = 0;
   private fillSize = FILL_MIN;
   private slip = 0;
+  /** The turn at the top of the view and where it sits in the feed, while
+   *  older ones draw and load above it (WebKit does not keep it there). */
+  private still: { e: Element; at: number } | null = null;
+  private stillTimer = 0;
   /** Drawing older units: nothing in them is new to the person. */
   private filling = false;
   /** When the person last typed or scrolled here, and since when a fill waits on it. */
@@ -768,6 +775,7 @@ export class ChatView {
    *  list, the composer growing, a fold, a visual frame): stay at the end. */
   private sizes = new ResizeObserver(() => {
     if (this.pinned && this.holdTo === null) this.stickToEnd();
+    else this.holdStill();
   });
   /** The feed's end keeps room for what floats over it, all but Latest
    *  (which shows only away from the end). */
@@ -1042,6 +1050,7 @@ export class ChatView {
       // Not a scroll of ours, which says where it went.
       if (Math.abs(f.scrollTop - this.lastScrollTop) > 1) this.handsAt = performance.now();
       this.lastScrollTop = f.scrollTop;
+      if (this.still) this.markStill(this.pinned);
       if (next !== this.pinned || (next && this.unseen)) {
         this.pinned = next;
         if (this.pinned) this.unseen = 0;
@@ -1081,7 +1090,14 @@ export class ChatView {
     for (const t of ["keydown", "wheel", "touchmove"]) this.el.addEventListener(t, () => (this.handsAt = performance.now()), { capture: true, passive: true });
     this.feed.addEventListener("keydown", (e) => {
       // To the chat's start, not to the first turn drawn so far.
-      if (e.key === "Home" || (e.key === "ArrowUp" && e.metaKey)) this.whole();
+      const up = e.key === "Home" || (e.key === "ArrowUp" && e.metaKey);
+      if (up && this.from && !e.defaultPrevented && !(e.target as Element).matches("input, textarea, select") && !innerHandlesScroll(e.target, this.feed, -1)) {
+        e.preventDefault();
+        this.whole();
+        this.unpin();
+        this.feed.scrollTop = 0;
+        return;
+      }
       if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || !this.pinned) return;
       const t = e.target;
       if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement) return;
@@ -1102,6 +1118,7 @@ export class ChatView {
   private unpin(): void {
     if (!this.pinned) return;
     this.pinned = false;
+    if (this.still) this.markStill(true);
     this.drawLatest();
   }
 
@@ -1237,6 +1254,7 @@ export class ChatView {
     clearTimeout(this.later);
     this.later = 0;
     this.filled();
+    this.letMove();
     this.drawnAt.clear();
     this.c = fresh();
     this.nodes.clear();
@@ -1509,6 +1527,7 @@ export class ChatView {
     // What sits by the feed's full height (the waypoints, the find ticks)
     // and what reads it out wait for all of it.
     this.feedRow.classList.add("filling");
+    if (!this.still) this.markStill();
     this.feed.setAttribute("aria-busy", "true");
     this.fillTimer = window.setTimeout(() => {
       this.fillTimer = 0;
@@ -1532,11 +1551,16 @@ export class ChatView {
   /** Draw `n` more units above the ones drawn, with what is on screen kept
    *  where it is. */
   private drawOlder(n: number): void {
+    // What came meanwhile draws first, as new; this step's turns are not.
+    if (this.frame) {
+      cancelAnimationFrame(this.frame);
+      this.flush();
+    }
+    this.holdStill();
     const f = this.feed;
     const first = f.firstElementChild;
     // Its foot: its head may gain a divider from the turn now above it.
     const was = this.pinned ? 0 : first?.getBoundingClientRect().bottom ?? 0;
-    cancelAnimationFrame(this.frame);
     this.filling = true;
     this.flush(false, n);
     this.filling = false;
@@ -1548,11 +1572,55 @@ export class ChatView {
       this.slip = Math.abs(to - f.scrollTop) < 1 ? to - f.scrollTop : 0;
       this.lastScrollTop = f.scrollTop;
     }
+    this.markStill(true);
     if (this.from) return;
     this.filled();
+    this.stillTimer = window.setTimeout(() => this.letMove(), FILL_STILL_MS);
     // Every entry has its place now.
     this.find.drawn(false);
     this.wp.drawn(true);
+  }
+
+  /** Where `e` sits in the feed, whatever the scroll. */
+  private placeOf(e: Element): number {
+    return e.getBoundingClientRect().top + this.feed.scrollTop;
+  }
+
+  /** Remember the turn at the top of the view, to hold it there. What grew
+   *  since the last mark is made up for first, unless the mark is `stale`
+   *  (the feed followed its end, or drew more, since). */
+  private markStill(stale = false): void {
+    if (!stale) this.holdStill();
+    const f = this.feed;
+    // Chromium's own hold would add to this one.
+    f.style.setProperty("overflow-anchor", "none");
+    const top = f.getBoundingClientRect().top;
+    const kids = f.children;
+    let lo = 0;
+    for (let hi = kids.length - 1; lo < hi; ) {
+      const mid = (lo + hi) >> 1;
+      if (kids[mid].getBoundingClientRect().bottom <= top) lo = mid + 1;
+      else hi = mid;
+    }
+    this.still = kids[lo] ? { e: kids[lo], at: this.placeOf(kids[lo]) } : null;
+  }
+
+  /** Something above the marked turn grew: go down by as much. */
+  private holdStill(): void {
+    const s = this.still;
+    if (!s?.e.isConnected || this.pinned || this.holdTo !== null) return;
+    const at = this.placeOf(s.e);
+    if (Math.abs(at - s.at) < 1) return;
+    this.feed.scrollTop += at - s.at;
+    this.lastScrollTop = this.feed.scrollTop;
+    s.at = at;
+  }
+
+  private letMove(): void {
+    clearTimeout(this.stillTimer);
+    this.stillTimer = 0;
+    this.still = null;
+    this.feed.style.removeProperty("overflow-anchor");
   }
 
   /** No unit is left to draw (or the chat is let go). */

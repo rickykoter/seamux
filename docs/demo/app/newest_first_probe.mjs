@@ -59,6 +59,12 @@ try {
       p({ kind: "message_start", message_id: `m${i}`, at: Date.now() - (turns - i) * 60000 });
       p({ kind: "tool_call", id: `m${i}t`, name: "Bash", input: { command: `echo step${i}` }, message_id: `m${i}` });
       p({ kind: "tool_result", tool_use_id: `m${i}t`, content: `step${i}\nfoldedstep${i}x`, is_error: false });
+      const chart = i === 10 ? ["chartroom add coupon-lookup v2/flow.html v2/sequence.html", "coupon-lookup v2: 2 panes"]
+        : i === turns - 1 ? ["chartroom reply coupon-lookup t2 -- In front of the gateway", "coupon-lookup t2: replied"] : null;
+      if (chart) {
+        p({ kind: "tool_call", id: `m${i}c`, name: "Bash", input: { command: chart[0] }, message_id: `m${i}` });
+        p({ kind: "tool_result", tool_use_id: `m${i}c`, content: chart[1], is_error: false });
+      }
       p({ kind: "text", message_id: `m${i}`, index: 1, text: `Answer ${i} with word${i}x in it.\n\n${"A line of the reply. ".repeat(12)}\n\n- one\n- two` });
       p({ kind: "turn_end", status: "completed", reason: "completed", result: "", duration_ms: 1000, num_turns: 1 });
     }
@@ -204,7 +210,25 @@ try {
   at = await inView("number 0,");
   check(at === true, "Home goes to the chat's first turn", at);
 
+  await again();
+  await view.locator('[data-k="ch-reply-show"]').click();
+  await page.waitForTimeout(500);
+  check((await view.locator(".flow-chart .flow-threads .on").count()) === 1, "Show on a chart reply opens the thread on a card not drawn yet");
+
   // ---- while it fills ----
+  await again();
+  await page.evaluate(() => {
+    const f = document.querySelector(".chat-view .chat-feed:not(.chat-feed-ghost)");
+    f.dispatchEvent(new WheelEvent("wheel", { deltaY: -900, bubbles: true }));
+    f.scrollTop -= 900;
+  });
+  await page.waitForTimeout(400);
+  await page.evaluate(() => {
+    window.__long.more();
+    window.__long.step();
+  });
+  await page.waitForTimeout(200);
+  check(/^↓ 1 new$/.test(await view.locator(".chat-latest").textContent()), "scrolled up, a message that comes as older turns draw counts as new", await view.locator(".chat-latest").textContent());
   await again();
   await page.evaluate(() => window.__long.more());
   await page.waitForTimeout(300);
@@ -219,7 +243,10 @@ try {
   await page.evaluate(() => window.__long.go());
   await page.waitForTimeout(300);
   check(!/Prompt number/.test(await view.locator(".chat-feed:not(.chat-feed-ghost)").textContent()), "left while it fills, it draws nothing into the next chat");
-  check(errors.length === 0, "no page errors", errors);
+  // A chart read into a chat on screen says this in WebKit: its frame is
+  // fitted a frame later, and nothing is lost.
+  const real = errors.filter((e) => !/ResizeObserver loop completed/.test(e));
+  check(real.length === 0, "no page errors", real);
 } catch (e) {
   check(false, `the probe ran to its end: ${e.message.split("\n")[0]}`);
 } finally {

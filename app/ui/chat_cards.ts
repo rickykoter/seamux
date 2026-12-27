@@ -847,6 +847,8 @@ class ChartCard implements Card {
    *  focused tab keeps its focus through a read. */
   private tabsSig = "";
   private focusN = 0;
+  /** A thread to open once the chart is read. */
+  private focusNext = "";
   id = "";
   /** The feed entry it draws under, for newestCharts. */
   key = "";
@@ -981,6 +983,7 @@ class ChartCard implements Card {
       this.el.hidden = false;
       this.c = c;
       this.draw(c);
+      if (this.focusNext) this.focusThread(this.focusNext);
       if (!c.row && this.tries < ROW_TRIES) {
         this.tries++;
         window.setTimeout(() => this.el.isConnected && !this.c?.row && void this.load(true), ROW_AGAIN_MS);
@@ -1231,6 +1234,7 @@ class ChartCard implements Card {
 
   /** Open thread `id`'s row, show its pane and light its pin. */
   focusThread(id: string): void {
+    this.focusNext = this.c ? "" : id;
     const r = this.rows.get(id);
     const t = this.c?.threadList.find((x) => x.id === id);
     if (!r || !t) return;
