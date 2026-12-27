@@ -18,6 +18,7 @@
 
 pub mod apply;
 pub mod facts;
+mod ghask;
 pub mod prs;
 
 use std::collections::{HashMap, HashSet};
@@ -106,19 +107,21 @@ fn probe_all(p: &Paths, targets: &[(String, String, bool)], ttl: i64) -> HashMap
     if n == 0 {
         return out;
     }
+    let due: Vec<&str> = targets.iter().filter(|(_, cwd, repo)| *repo && facts::gh_due(p, cwd, ttl)).map(|(_, cwd, _)| cwd.as_str()).collect();
+    let asked = ghask::ask(&due);
     let next = AtomicUsize::new(0);
     std::thread::scope(|s| {
         let (tx, rx) = mpsc::channel::<(usize, Option<(Vec<String>, Map<String, Value>)>)>();
         for _ in 0..8.min(n) {
             let tx = tx.clone();
-            let next = &next;
+            let (next, asked) = (&next, &asked);
             s.spawn(move || loop {
                 let i = next.fetch_add(1, Ordering::SeqCst);
                 if i >= n {
                     break;
                 }
                 let (_, cwd, is_repo) = &targets[i];
-                let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| facts::signals(p, cwd, *is_repo, ttl))).ok();
+                let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| facts::signals(p, cwd, *is_repo, ttl, asked.get(cwd)))).ok();
                 let _ = tx.send((i, r));
             });
         }

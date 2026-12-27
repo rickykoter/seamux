@@ -580,22 +580,37 @@ fn pr_facts(d: &Value) -> Option<Map<String, Value>> {
     Some(out)
 }
 
+/// The PR state kept for a worktree, while it is younger than `ttl` seconds.
+fn gh_kept(p: &Paths, cwd: &str, ttl: i64) -> Option<Map<String, Value>> {
+    let path = gh_cache_path(p, cwd);
+    if !Path::new(&path).exists() {
+        return None;
+    }
+    let Some(Value::Object(c)) = read_json(&path) else { return None };
+    num(c.get("at")).is_some_and(|at| py::now() - at < ttl as f64).then_some(c)
+}
+
+/// Whether gh_state would ask GitHub about this worktree.
+pub fn gh_due(p: &Paths, cwd: &str, ttl: i64) -> bool {
+    gh_kept(p, cwd, ttl).is_none()
+}
+
 /// Cached PR state for a worktree; `{}`-like when there is no PR. A probe
 /// that could not tell carries the previous answer and never earns a fresh `at`.
-pub fn gh_state(p: &Paths, cwd: &str, ttl: i64) -> Map<String, Value> {
+/// `asked` is what ghask already read for it: the PR, or Null for none.
+pub fn gh_state(p: &Paths, cwd: &str, ttl: i64, asked: Option<&Value>) -> Map<String, Value> {
+    if let Some(c) = gh_kept(p, cwd, ttl) {
+        return c;
+    }
     let path = gh_cache_path(p, cwd);
     let now = py::now();
-    if Path::new(&path).exists() {
-        if let Some(Value::Object(c)) = read_json(&path) {
-            if num(c.get("at")).is_some_and(|at| now - at < ttl as f64) {
-                return c;
-            }
-        }
-    }
     let mut out = Map::new();
     let mut answered = false;
     let run = |fields: &str| proc::run(&["gh", "pr", "view", "--json", fields], Some(cwd), &[], secs(30));
-    if let Some(mut r) = run(GH_FIELDS) {
+    if let Some(pr) = asked {
+        answered = true;
+        out = pr_facts(pr).unwrap_or_default();
+    } else if let Some(mut r) = run(GH_FIELDS) {
         let mut ok = true;
         if r.code != 0 && r.stderr.contains("closingIssuesReferences") {
             match run(GH_FIELDS_OLD) {
@@ -799,9 +814,9 @@ pub fn sandbox_phase(p: &Paths, name: &str) -> String {
 // --- signals ----------------------------------------------------------------------
 
 /// The board's compact tokens for one worktree, and the gh facts behind them.
-pub fn signals(p: &Paths, cwd: &str, is_repo: bool, ttl: i64) -> (Vec<String>, Map<String, Value>) {
+pub fn signals(p: &Paths, cwd: &str, is_repo: bool, ttl: i64, asked: Option<&Value>) -> (Vec<String>, Map<String, Value>) {
     let mut tok: Vec<String> = Vec::new();
-    let gh = if is_repo { gh_state(p, cwd, ttl) } else { Map::new() };
+    let gh = if is_repo { gh_state(p, cwd, ttl, asked) } else { Map::new() };
     let g = |k: &str| gh.get(k);
     if truthy(g("ciFail")) {
         tok.push("ci:fail".into());

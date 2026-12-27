@@ -468,6 +468,59 @@ check("…and with no task list left, the todo is dropped and said",
       f"{reg_ws('ws-y')}\n       {r.stdout[-400:]}")
 M.drop("ws-y")
 
+# Two worktrees of one GitHub repo: gh is asked once for both, and a third
+# whose branch pushes elsewhere is asked for on its own, as gh pr view.
+ASKREPO, ASKLOG = os.path.join(T, "askrepo"), os.path.join(T, "gh-asked")
+subprocess.run(["git", "clone", "-q", MAIN, ASKREPO], check=True)
+git(ASKREPO, "remote", "set-url", "origin", "https://github.com/o/r.git")
+ASKWT = {b: os.path.join(T, "ask-" + b) for b in ("one", "two", "odd")}
+for b, d in ASKWT.items():
+    git(ASKREPO, "worktree", "add", "-q", "-b", "dev/" + b, d)
+    M.workspace("ws-" + b, "ask-" + b, d)
+git(ASKREPO, "config", "branch.dev/odd.pushRemote", "elsewhere")
+ASKBIN = os.path.join(T, "askbin")
+os.makedirs(ASKBIN)
+with open(os.path.join(ASKBIN, "gh"), "w") as fh:
+    fh.write("""#!/usr/bin/env python3
+import json, os, re, sys
+a = sys.argv[1:]
+open(os.environ["ASKLOG"], "a").write(" ".join(a[:2]) + " " + os.path.basename(os.getcwd()) + "\\n")
+pr = lambda n, c: {"number": n, "state": "OPEN", "isDraft": False, "reviewDecision": None, "mergeable": "MERGEABLE",
+                   "mergeStateStatus": "CLEAN", "baseRefName": "main", "url": f"https://github.com/o/r/pull/{n}",
+                   "isCrossRepository": False, "closingIssuesReferences": {"nodes": []},
+                   "commits": {"nodes": [{"commit": {"statusCheckRollup": {"contexts": {"pageInfo": {"hasNextPage": False},
+                               "nodes": [{"name": "unit", "conclusion": c}]}}}}]}}
+if a[:2] == ["api", "graphql"]:
+    if os.environ.get("ASKFAIL"):
+        sys.exit(1)
+    q = " ".join(a)
+    by = {"dev/one": [pr(21, "FAILURE")], "dev/two": []}
+    d = {f"b{i}": {"totalCount": len(by.get(b, [])), "nodes": by.get(b, [])} for i, b in re.findall(r'b(\\d+): pullRequests\\(headRefName: "([^"]*)"', q)}
+    print(json.dumps({"data": {"repository": {"defaultBranchRef": {"name": "main"}, **d}}}))
+else:
+    sys.stderr.write("no pull requests found for branch")
+    sys.exit(1)
+""".replace("\\\\", "\\"))
+os.chmod(os.path.join(ASKBIN, "gh"), 0o755)
+def asked(**extra):
+    open(ASKLOG, "w").close()
+    env = dict(TENV, CREW_GH_INTERVAL="0", CREW_SYNC_FORCE="1", ASKLOG=ASKLOG, **extra)
+    env["PATH"] = ASKBIN + os.pathsep + env.get("PATH", os.environ["PATH"])
+    r = run("crew-sync", env=env, timeout=120)
+    lines = [l.split() for l in open(ASKLOG).read().splitlines()]
+    return r, sum(l[0] == "api" for l in lines), sorted(l[2] for l in lines if l[:2] == ["pr", "view"] and l[2].startswith("ask-"))
+r, together, alone = asked()
+check("crew-sync asks GitHub once for two worktrees of a repo, and alone for one that pushes elsewhere",
+      r.returncode == 0 and together == 1 and alone == ["ask-odd"], f"{together} together, alone {alone}\n       {r.stderr[-300:]}")
+check("…each worktree gets its own answer: the red PR, and none",
+      "ci:fail" in (reg_ws("ws-one").get("description") or "") and (reg_ws("ws-one").get("pr") or {}).get("n") == 21
+      and "ci:" not in (reg_ws("ws-two").get("description") or ""), f"{reg_ws('ws-one')}\n       {reg_ws('ws-two')}")
+r, together, alone = asked(ASKFAIL="1")
+check("…and when that question fails, each is asked for on its own",
+      together == 1 and alone == ["ask-odd", "ask-one", "ask-two"], f"{together} together, alone {alone}")
+for b in ASKWT:
+    M.drop("ws-" + b)
+
 COLOR_ENV = TENV
 r = run("crew-color", "peek", MAIN, env=COLOR_ENV)
 check("crew-color peek allocates nothing", r.returncode == 0 and r.stdout == "")
