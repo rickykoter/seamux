@@ -50,7 +50,7 @@ pub fn peek_in(dir: &Path, root: &str) -> Option<String> {
         .filter_map(|l| l.split_once('='))
         .filter(|(k, _)| k.trim() == "COLOR")
         .map(|(_, v)| v.trim().to_string())
-        .last()
+        .next_back()
         .filter(|v| !v.is_empty())
 }
 

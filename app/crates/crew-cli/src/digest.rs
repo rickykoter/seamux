@@ -444,7 +444,7 @@ fn run(args: &[String]) -> i32 {
     // Ten at a time, results in worktree order, as the Python's pool.map.
     let check = |p: &String| -> Option<String> {
         let anc = proc::run(&["git", "-C", p, "merge-base", "--is-ancestor", "HEAD", "origin/master"], None, &[], None);
-        if !anc.is_some_and(|r| r.code == 0) {
+        if anc.is_none_or(|r| r.code != 0) {
             return None;
         }
         let st = sh(&["git", "-C", p, "status", "--porcelain", "--untracked-files=no"], None, 30);

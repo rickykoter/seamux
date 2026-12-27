@@ -173,15 +173,23 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - uses: dtolnay/rust-toolchain@stable
+      # Pinned: a new Rust brings new clippy lints, which would fail PRs that
+      # did nothing wrong. Raise it on its own, with the fixes it asks for.
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.96.0"
+          components: clippy
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: app
 
-      # Before cargo: the Tauri crate's build script reads app/dist.
+      # Before cargo: compiling the Tauri crate reads app/dist.
       - name: app pages (tsc and vite build)
         working-directory: app
         run: npm ci && npm run build
+
+      - name: clippy, every crate, no warnings
+        run: cargo clippy --manifest-path app/Cargo.toml --workspace --all-targets --locked -- -D warnings
 
       # The tmux backend's tests run a real tmux; here a missing one fails
       # them instead of skipping.

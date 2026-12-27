@@ -238,7 +238,7 @@ pub fn stuck_for(w: &Value, jmap: &Map<String, Value>, threshold: Option<f64>) -
     let t = threshold.unwrap_or_else(stuck_threshold);
     match e.get("stuck") {
         None => 0.0 >= t,
-        Some(v) => py_float(v).map_or(false, |s| s >= t),
+        Some(v) => py_float(v).is_some_and(|s| s >= t),
     }
 }
 

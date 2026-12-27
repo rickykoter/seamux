@@ -235,9 +235,7 @@ pub fn clear(dir: &Path, key: &str, at: u64) -> bool {
         return fs::remove_file(&taken).is_ok();
     }
     // Not the one seen: put it back, unless bash-guard wrote a newer one.
-    if p.exists() {
-        let _ = fs::remove_file(&taken);
-    } else if fs::rename(&taken, &p).is_err() {
+    if p.exists() || fs::rename(&taken, &p).is_err() {
         let _ = fs::remove_file(&taken);
     }
     false

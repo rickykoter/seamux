@@ -312,8 +312,8 @@ fn the_frame_carries_the_history_window() {
     let f = Fixture::new("history");
     let h = f.p("history");
     let e = |at, state: &str| Entry { at, ws: WS_A.into(), surface: SURF_A.into(), state: state.into(), source: "hook".into(), detail: "x".into() };
-    history::append(&h, &e(NOW - 3 * 3600_000, "working")).unwrap();
-    history::append(&h, &e(NOW - 3600_000, "needs_input")).unwrap();
+    history::append(&h, &e(NOW - 3 * 3_600_000, "working")).unwrap();
+    history::append(&h, &e(NOW - 3_600_000, "needs_input")).unwrap();
     history::append(&h, &e(NOW - 60_000, "working")).unwrap();
     let frame = primed(inputs(&f, json!([]), vec![])).build(&[], NOW);
     assert_eq!(frame.history.iter().map(|c| c.state.as_str()).collect::<Vec<_>>(), vec!["needs_input", "working"]);

@@ -8,7 +8,7 @@ use crew_core::chat::relay::{Opts, Relay};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
@@ -21,9 +21,9 @@ fn sock() -> PathBuf {
     p
 }
 
-fn start(socket: &PathBuf) -> Relay {
+fn start(socket: &Path) -> Relay {
     let fake = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/chat/fake-claude.py");
-    Relay::start(Opts { socket: socket.clone(), argv: vec!["python3".into(), fake.to_string_lossy().into()], cwd: None, log_to_stderr: true, quiet: true, stdio: false, crew: None }).unwrap()
+    Relay::start(Opts { socket: socket.to_path_buf(), argv: vec!["python3".into(), fake.to_string_lossy().into()], cwd: None, log_to_stderr: true, quiet: true, stdio: false, crew: None }).unwrap()
 }
 
 struct Client {
@@ -33,7 +33,7 @@ struct Client {
 }
 
 impl Client {
-    fn hello(socket: &PathBuf, extra: Value) -> (Client, Value) {
+    fn hello(socket: &Path, extra: Value) -> (Client, Value) {
         let w = UnixStream::connect(socket).unwrap();
         w.set_read_timeout(Some(Duration::from_millis(100))).unwrap();
         let r = BufReader::new(w.try_clone().unwrap());
@@ -414,7 +414,7 @@ fn a_stopped_turn_s_partial_reply_moves_into_the_log_and_replays_once() {
 }
 
 /// A relay whose crew hook is a script that appends each payload to a file.
-fn start_with_crew(socket: &PathBuf, dir: &std::path::Path) -> Relay {
+fn start_with_crew(socket: &Path, dir: &Path) -> Relay {
     let fake = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/chat/fake-claude.py");
     let log = dir.join("told.jsonl");
     let crew = crew_core::chat::relay::Crew {
@@ -426,10 +426,10 @@ fn start_with_crew(socket: &PathBuf, dir: &std::path::Path) -> Relay {
         pane: "P1".into(),
         panes: dir.join("panes"),
     };
-    Relay::start(Opts { socket: socket.clone(), argv: vec!["python3".into(), fake.to_string_lossy().into()], cwd: None, log_to_stderr: true, quiet: true, stdio: false, crew: Some(crew) }).unwrap()
+    Relay::start(Opts { socket: socket.to_path_buf(), argv: vec!["python3".into(), fake.to_string_lossy().into()], cwd: None, log_to_stderr: true, quiet: true, stdio: false, crew: Some(crew) }).unwrap()
 }
 
-fn told(dir: &std::path::Path, n: usize) -> Vec<Value> {
+fn told(dir: &Path, n: usize) -> Vec<Value> {
     let end = Instant::now() + Duration::from_secs(5);
     loop {
         let v: Vec<Value> = std::fs::read_to_string(dir.join("told.jsonl")).unwrap_or_default().lines()
@@ -677,10 +677,10 @@ fn a_bosun_aside_lands_in_the_feed_and_replays_without_reaching_claude() {
     assert_eq!(c.reply("aside")["op"], "error");
 }
 
-fn start_band(socket: &PathBuf) -> Relay {
+fn start_band(socket: &Path) -> Relay {
     let fake = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/chat/fake-claude.py");
     let argv = vec!["env".into(), "FAKE_BAND=1".into(), "python3".into(), fake.to_string_lossy().into()];
-    Relay::start(Opts { socket: socket.clone(), argv, cwd: None, log_to_stderr: true, quiet: true, stdio: false, crew: None }).unwrap()
+    Relay::start(Opts { socket: socket.to_path_buf(), argv, cwd: None, log_to_stderr: true, quiet: true, stdio: false, crew: None }).unwrap()
 }
 
 #[test]

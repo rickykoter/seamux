@@ -130,8 +130,8 @@ pub fn short_model(m: &str) -> String {
 /// A run's card row: coarse fields only.
 pub fn entry(run: &Run, surface: &str, session: &str) -> Value {
     let workflow = run.agents.len() != 1 || run.kind == "workflow";
-    let phase = run.agents.iter().filter(|a| a.state == "running").filter_map(|a| a.phase.clone()).last()
-        .or_else(|| run.agents.iter().filter_map(|a| a.phase.clone()).last());
+    let phase = run.agents.iter().filter(|a| a.state == "running").filter_map(|a| a.phase.clone()).next_back()
+        .or_else(|| run.agents.iter().filter_map(|a| a.phase.clone()).next_back());
     let one = run.agents.first().filter(|_| !workflow);
     let model = one.and_then(|a| a.model.as_deref()).map(short_model);
     let badge = one.and_then(|a| a.result.as_ref()).and_then(|r| r.badge.clone());

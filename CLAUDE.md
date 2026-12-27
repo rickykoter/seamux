@@ -23,7 +23,8 @@ guessing, preview with `./install.sh --dry-run`, verify with
   `node crew/board/board_probe.mjs`, `python3 crew/tools/family_sync_probe.py`,
   `claude plugin test seamux-mods`, `python3 tools/skill_lint_probe.py`,
   `python3 tools/skill_evals_probe.py`, and for `app/`
-  `cargo test --manifest-path app/Cargo.toml --workspace` and
+  `cargo test --manifest-path app/Cargo.toml --workspace`,
+  `cargo clippy --manifest-path app/Cargo.toml --workspace --all-targets -- -D warnings` and
   `cd app && npm ci && npm run build`. `.seamux/verify.json` holds each as a
   recipe matched to the files it tests, so `deep-plan check run` picks them.
 - `python3 tools/probes.py` runs the quick probes side by side (about 4

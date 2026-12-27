@@ -6,7 +6,7 @@
 use crew_core::chat::relay::{Opts, Relay};
 use crew_core::deliver::{self, Conn, Message};
 use serde_json::{json, Value};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
@@ -21,7 +21,7 @@ fn start() -> (Relay, PathBuf) {
 }
 
 /// Events from the start, until one matches or `secs` pass.
-fn wait_event(s: &PathBuf, f: impl Fn(&Value) -> bool, secs: u64) -> Option<Value> {
+fn wait_event(s: &Path, f: impl Fn(&Value) -> bool, secs: u64) -> Option<Value> {
     let end = Instant::now() + Duration::from_secs(secs);
     while Instant::now() < end {
         let mut c = Conn::open_after(s, "test", None, false).unwrap();
@@ -38,7 +38,7 @@ fn wait_event(s: &PathBuf, f: impl Fn(&Value) -> bool, secs: u64) -> Option<Valu
     None
 }
 
-fn text_of(s: &PathBuf, want: &str) -> bool {
+fn text_of(s: &Path, want: &str) -> bool {
     wait_event(s, |e| e["kind"] == "text" && e["text"].as_str().is_some_and(|t| t.contains(want)), 5).is_some()
 }
 

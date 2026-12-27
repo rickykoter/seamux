@@ -1076,8 +1076,8 @@ mod tests {
     fn a_finished_turn_waits_to_settle_and_says_whether_there_is_review() {
         let mut n = primed(&[pane("P1", "working")]);
         let done = PaneView { review: true, ..pane("P1", "idle") };
-        assert!(n.tick(1_000, &[done.clone()], None).is_empty(), "held");
-        assert!(n.tick(3_000, &[done.clone()], None).is_empty(), "still settling");
+        assert!(n.tick(1_000, std::slice::from_ref(&done), None).is_empty(), "held");
+        assert!(n.tick(3_000, std::slice::from_ref(&done), None).is_empty(), "still settling");
         let out = n.tick(4_000, &[done], None);
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].title, "🟢 shop-P1 · done");
@@ -1091,7 +1091,7 @@ mod tests {
         let mut n = primed(&[pane("P1", "working")]);
         assert!(n.tick(1_000, &[pane("P1", "idle")], None).is_empty());
         let asked = PaneView { asked: Some("Merge now?".into()), ..pane("P1", "needs_input") };
-        let out = n.tick(2_500, &[asked.clone()], None);
+        let out = n.tick(2_500, std::slice::from_ref(&asked), None);
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].kind, NoteKind::Waiting);
         assert!(n.tick(10_000, &[asked], None).is_empty(), "the finished turn is never posted");
@@ -1179,9 +1179,9 @@ mod tests {
     fn a_long_wait_is_reminded_once() {
         let mut n = primed(&[pane("P1", "working")]);
         let w = ask(pane("P1", "needs_input"), one_question());
-        assert_eq!(n.tick(1_000, &[w.clone()], None).len(), 1);
-        assert!(n.tick(1_000 + REMIND_MS - 1, &[w.clone()], None).is_empty());
-        let out = n.tick(1_000 + REMIND_MS, &[w.clone()], None);
+        assert_eq!(n.tick(1_000, std::slice::from_ref(&w), None).len(), 1);
+        assert!(n.tick(1_000 + REMIND_MS - 1, std::slice::from_ref(&w), None).is_empty());
+        let out = n.tick(1_000 + REMIND_MS, std::slice::from_ref(&w), None);
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].kind, NoteKind::Reminder);
         assert_eq!(out[0].title, "🟢 shop-P1 · still waiting");
@@ -1195,10 +1195,10 @@ mod tests {
     fn a_reminder_waits_while_you_look_and_a_pane_waiting_at_launch_gets_none() {
         let mut n = primed(&[pane("P1", "working")]);
         let w = pane("P1", "needs_input");
-        assert_eq!(n.tick(0, &[w.clone()], None).len(), 1);
-        assert!(n.tick(REMIND_MS, &[w.clone()], Some("P1")).is_empty(), "on screen");
-        assert_eq!(n.tick(REMIND_MS + 1_000, &[w.clone()], None).len(), 1, "after you look away");
-        let mut n = primed(&[w.clone()]);
+        assert_eq!(n.tick(0, std::slice::from_ref(&w), None).len(), 1);
+        assert!(n.tick(REMIND_MS, std::slice::from_ref(&w), Some("P1")).is_empty(), "on screen");
+        assert_eq!(n.tick(REMIND_MS + 1_000, std::slice::from_ref(&w), None).len(), 1, "after you look away");
+        let mut n = primed(std::slice::from_ref(&w));
         assert!(n.tick(REMIND_MS * 2, &[w], None).is_empty());
     }
 

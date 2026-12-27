@@ -12,7 +12,7 @@
 
 use std::collections::HashMap;
 use std::io::Read;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -147,7 +147,7 @@ pub fn notes() -> Value {
     Value::Array(v.iter().map(n::Entry::to_json).collect())
 }
 
-fn save_json(path: &PathBuf, v: &Value) {
+fn save_json(path: &Path, v: &Value) {
     let _ = std::fs::create_dir_all(state_dir());
     let _ = py::write_atomic(path, pyjson::dumps(v).as_bytes());
 }
@@ -470,7 +470,8 @@ pub fn mark_panes(rows: &mut [Value], plans: &Map<String, Value>, wss: &[Value],
             }
             if let Some(pin) = &pin {
                 let c = real(&p.cwd);
-                if !p.cwd.is_empty() && !(c == *pin || c.starts_with(&format!("{pin}/"))) {
+                let inside = c == *pin || c.starts_with(&format!("{pin}/"));
+                if !p.cwd.is_empty() && !inside {
                     m["outside"] = json!(true);
                 }
             }
@@ -576,7 +577,8 @@ pub fn mark_limits(rows: Vec<Value>, quiet: Vec<Value>, files: &[crew_core::stat
                                           "next_try": l.next_try, "tries": l.tries, "usage": usage,
                                           "gave_up": l.gave_up, "api": api, "retry": retry, "detail": l.detail}));
         o.insert("armed".into(), json!(on));
-        if !on && !(retry && l.gave_up.is_none()) && o.get("kind").and_then(Value::as_str) != Some("attend") {
+        let retrying = retry && l.gave_up.is_none();
+        if !on && !retrying && o.get("kind").and_then(Value::as_str) != Some("attend") {
             o.insert("kind".into(), json!("attend"));
             let mut chips: Vec<Value> = o.get("chips").and_then(Value::as_array).cloned().unwrap_or_default();
             chips.retain(|c| c.as_str() != Some("jump"));

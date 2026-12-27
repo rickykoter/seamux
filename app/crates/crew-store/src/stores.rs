@@ -587,7 +587,7 @@ mod tests {
         // Bad bytes in the heading's chunk raise; far past it they are never read.
         assert_eq!(heading(&tmp("c", b"# T\n\xff")), Err(()));
         let mut far = b"# Far\n".to_vec();
-        far.extend(std::iter::repeat(b'x').take(20000));
+        far.extend(std::iter::repeat_n(b'x', 20000));
         far.push(0xff);
         assert_eq!(heading(&tmp("d", &far)), Ok("Far".into()));
         assert_eq!(heading(&tmp("e", b"\xff\n# T\n")), Err(()));

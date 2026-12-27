@@ -543,7 +543,7 @@ pub fn quiet<'a>(panes: &'a [Pane], now_ms: u64, threshold_ms: u64, activity: &d
             }
         }
     }
-    out.sort_by(|a, b| b.2.cmp(&a.2));
+    out.sort_by_key(|x| std::cmp::Reverse(x.2));
     out.into_iter().map(|(p, q, _)| (p, q)).collect()
 }
 
@@ -939,7 +939,7 @@ mod tests {
     #[test]
     fn review_pins_only_when_nobody_works_or_waits() {
         let rev = Pane { review: true, ..pane("a", "idle", 1) };
-        assert_eq!(rollup_of(&[rev.clone()]).lane, Lane::Review);
+        assert_eq!(rollup_of(std::slice::from_ref(&rev)).lane, Lane::Review);
         assert_eq!(rollup_of(&[rev.clone(), pane("b", "working", 2)]).lane, Lane::Auto);
         assert_eq!(rollup_of(&[rev, pane("b", "needs_input", 2)]).lane, Lane::Attention);
     }

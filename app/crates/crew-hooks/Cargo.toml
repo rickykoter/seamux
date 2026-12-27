@@ -12,3 +12,6 @@ crew-core.workspace = true
 crew-cli = { path = "../crew-cli" }
 serde_json.workspace = true
 libc = "0.2"
+
+[lints]
+workspace = true

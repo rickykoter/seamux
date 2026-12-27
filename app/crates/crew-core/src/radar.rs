@@ -155,7 +155,7 @@ pub fn assemble(seats: &[Seat], trees: &BTreeMap<String, Tree>, plans: &[Plan]) 
     let mut out: Vec<Repo> = repos
         .into_iter()
         .map(|(common, mut contacts)| {
-            contacts.sort_by(|a, b| a.title.to_lowercase().cmp(&b.title.to_lowercase()));
+            contacts.sort_by_key(|a| a.title.to_lowercase());
             // A planned directory ("app/ui/") meets whatever another workspace has under it: files it
             // edits, files it plans, and directories it plans inside this one ("app/" meets a
             // planned "app/ui/" there). It stands for those paths, and stays as itself when nothing
