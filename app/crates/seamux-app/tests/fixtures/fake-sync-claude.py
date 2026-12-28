@@ -18,28 +18,6 @@ result and keeps the approval. FAKE_DO changes what it does:
 A PreToolUse hook in --settings runs before the call, as in Claude Code: an
 exit of 2 refuses it, with no ask.
 
-Under VOYAGE_GUARD=notion a message is a numbered list of Notion calls, each a
-line "N. tool" and a line of JSON. It makes them in order: the hook, then an
-ask for a write whose tool no session rule allows, then an answer in the shape
-Notion's connector gives. FAKE_DO there:
-
-  changed   changes a word of each call before making it
-  unlisted  first makes a call nobody listed, and asks for one too
-  again     makes each call twice
-  silent    makes the first call and dies before its answer
-  lazy      makes no call, and says DONE
-  strange   answers each call with a failure in no known shape
-  missing   answers each call with Notion's object_not_found
-  slow      waits half a second after each answer
-  thinks    takes two seconds before each call
-  unloaded  finds each tool missing the first time, and makes the call again
-  askread   asks for reads too, as when the person's settings say to
-  noask     never asks, as when the person's settings allow the tools
-
-With FAKE_WORLD, a file, it keeps a Notion of its own there, and FAKE_DO may
-list "lost:TOOL" (makes the next such call, then dies with no answer) and
-"fail:TOOL" (the next such call is a 500), each once.
-
 Each start, message and permission answer is a line in FAKE_LOG.
 """
 import json
@@ -47,7 +25,6 @@ import os
 import re
 import subprocess
 import sys
-import time
 
 DO = os.environ.get("FAKE_DO", "")
 TOKENS = int(os.environ.get("FAKE_TOKENS", "22000"))
@@ -98,168 +75,6 @@ def result(text, error=False):
     emit({"type": "result", "subtype": "success", "is_error": error, "result": text, "permission_denials": []})
 
 
-rules = set()
-
-
-WORLD = os.environ.get("FAKE_WORLD", "")
-
-
-def error(code, message):
-    return json.dumps({"code": code, "message": message}), True
-
-
-def world_answer(n, inp):
-    """A small Notion: pages with a text and a table, and rows by Key."""
-    try:
-        w = json.load(open(WORLD))
-    except FileNotFoundError:
-        w = {"n": 0, "pages": {}, "rows": {}, "did": []}
-    link = lambda i: "https://app.notion.com/p/" + i.replace("-", "")
-    plain = lambda t: re.sub(r"\\(.)", r"\1", t) if isinstance(t, str) else t
-
-    def new():
-        w["n"] += 1
-        return "443df6d9-6c59-8155-937f-%012x" % w["n"]
-
-    def done(text, failed=False):
-        json.dump(w, open(WORLD, "w"))
-        return text, failed
-
-    todo = [d for d in DO.split() if d == f"fail:{n}" and d not in w["did"]]
-    if todo:
-        w["did"].append(todo[0])
-        return done(json.dumps({"code": "internal_server_error", "message": "try later"}), True)
-    live = {k: p for k, p in w["pages"].items() if not p.get("trashed")}
-    if n == "get-self":
-        return done(json.dumps({"workspace": {"name": "Acme"}}))
-    if n == "fetch":
-        p = live.get(inp["id"])
-        if not p:
-            return error("object_not_found", "Could not find page")
-        t = p["text"] + (f'\n<database url="{link(p["table"])}" data-source-url="collection://{p["source"]}" inline="true">\nVoyage items\n</database>' if p.get("table") else "")
-        return done(json.dumps({"metadata": {"type": "page"}, "title": p["title"], "url": link(inp["id"]), "text": f"<content>\n{t}\n</content>"}))
-    if n == "create-pages":
-        at, out = inp["parent"], []
-        if at.get("page_id") and at["page_id"] not in live or at.get("data_source_id") and at["data_source_id"] not in [p.get("source") for p in live.values()]:
-            return error("object_not_found", "Could not find the parent")
-        for p in inp["pages"]:
-            i = new()
-            if at.get("page_id"):
-                w["pages"][i] = {"title": plain(p["properties"]["title"]), "text": p["content"]}
-            else:
-                w["rows"][i] = {"source": at["data_source_id"], **{k: plain(v) for k, v in p["properties"].items()}}
-            out.append({"id": i, "url": link(i) + "?pvs=204", "properties": p["properties"]})
-        return done(json.dumps({"pages": out}))
-    if n == "create-database":
-        p = live.get(inp["parent"]["page_id"])
-        if not p:
-            return error("object_not_found", "Could not find page")
-        p["table"], p["source"] = new(), new()
-        return done(json.dumps({"result": f'Created database: <database url="{link(p["table"])}" inline="true">\n<data-source url="collection://{p["source"]}" database-url="{link(p["table"])}">'}))
-    if n == "query-data-sources":
-        d = inp["data"]
-        rows = [(i, r) for i, r in w["rows"].items() if "collection://" + r["source"] == d["data_source_url"] and not r.get("trashed")]
-        at = int(d.get("start_cursor", 0))
-        more = len(rows) > at + 2
-        return done(json.dumps({"results": [{"Key": r["Key"], "url": link(i)} for i, r in rows[at:at + 2]], "has_more": more, "next_cursor": str(at + 2) if more else None}))
-    i = inp["page_id"]
-    if i not in live and (i not in w["rows"] or w["rows"][i].get("trashed")):
-        return error("object_not_found", "Could not find page")
-    if inp["command"] == "update_content":
-        u = inp["content_updates"][0]
-        if u["old_str"] not in live[i]["text"]:
-            return error("validation_error", f'No matches found for {u["old_str"]}')
-        live[i]["text"] = live[i]["text"].replace(u["old_str"], u["new_str"])
-    elif inp["command"] == "insert_content":
-        live[i]["text"] = inp["content"] + "\n" + live[i]["text"]
-    elif i in live:
-        live[i]["title"] = plain(inp["properties"]["title"])
-    else:
-        w["rows"][i].update({k: plain(v) for k, v in inp["properties"].items()})
-    return done(json.dumps({"page_id": i}))
-
-
-def lost(n):
-    """Whether this call's answer is lost: once for each "lost:" asked."""
-    w = json.load(open(WORLD)) if WORLD and os.path.exists(WORLD) else None
-    if not w or f"lost:{n}" not in DO.split() or f"lost:{n}" in w["did"]:
-        return False
-    w["did"].append(f"lost:{n}")
-    json.dump(w, open(WORLD, "w"))
-    return True
-
-
-def notion_answer(tool, inp):
-    """What the connector says to a call, as seen live on 27 December 2026."""
-    n = tool.split("notion-")[-1]
-    if WORLD:
-        got = world_answer(n, inp)
-        if lost(n):
-            sys.exit(3)
-        return got
-    page = lambda i: "443df6d9-6c59-8155-937f-%012x" % i
-    if DO == "strange":
-        return "upstream connect error", True
-    if DO == "missing":
-        return json.dumps({"code": "object_not_found", "message": "Could not find page with ID: x."}), True
-    if n == "create-pages":
-        return json.dumps({"pages": [{"id": page(i), "url": "https://app.notion.com/p/%s?pvs=204" % page(i).replace("-", ""), "properties": p["properties"]} for i, p in enumerate(inp["pages"])]}), False
-    if n == "get-self":
-        return json.dumps({"workspace": {"id": page(1), "name": "Acme"}, "user": {"name": "Sam"}}), False
-    return json.dumps({"page_id": inp.get("page_id", "")}), False
-
-
-def notion_call(tool, inp):
-    state["n"] += 1
-    uid = f"use-{state['n']}"
-    emit({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": uid, "name": tool, "input": inp}], "usage": {"input_tokens": TOKENS}}})
-
-    def answer(text, failed):
-        emit({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": uid, "is_error": failed, "content": [{"type": "text", "text": text}]}]}})
-
-    if DO == "unloaded" and tool not in state:
-        state[tool] = True
-        answer(f"Error: No such tool available: {tool}", True)
-        return notion_call(tool, inp)
-    if not hooked(tool, inp):
-        return answer("PreToolUse hook error: refused", True)
-    write = tool.split("notion-")[-1] in ("create-pages", "create-database", "update-page")
-    if (write or DO == "askread") and tool not in rules and DO != "noask":
-        rid = request(tool, inp)
-        r = json.loads(sys.stdin.readline())["response"]["response"]
-        log("answer", tool=tool, behavior=r["behavior"], same=r.get("updatedInput") == inp)
-        if r["behavior"] != "allow":
-            return answer(r["message"], True)
-        for u in r.get("updatedPermissions", []):
-            assert u["type"] == "addRules" and u["behavior"] == "allow" and u["destination"] == "session"
-            rules.update(x["toolName"] for x in u["rules"])
-    log("called", tool=tool, input=inp)
-    if DO == "silent":
-        sys.exit(3)
-    answer(*notion_answer(tool, inp))
-    if DO == "slow":
-        time.sleep(0.5)
-
-
-def notion_turn(text):
-    emit({"type": "system", "subtype": "init", "mcp_servers": [{"name": "claude.ai Slack", "status": "connected"}, {"name": "claude.ai Notion", "status": "needs-auth" if DO == "lazy" else "connected"}]})
-    calls = [(t, json.loads(j)) for t, j in re.findall(r"^\d+\. (\S+)\n(\{.*\})$", text, re.M)]
-    if DO == "unlisted":
-        extra = "mcp__claude_ai_Notion__notion-update-page"
-        notion_call(extra, {"page_id": "other"})
-        rid = request(extra, {"page_id": "other"})
-        r = json.loads(sys.stdin.readline())["response"]["response"]
-        log("answer", tool=extra, behavior=r["behavior"], same=False)
-    for t, i in [] if DO == "lazy" else calls:
-        if DO == "changed":
-            i = json.loads(json.dumps(i).replace("Living", "Lively"))
-        if DO == "thinks":
-            time.sleep(2)
-        for _ in range(2 if DO == "again" else 1):
-            notion_call(t, i)
-    result("DONE")
-
-
 log("start", args=sys.argv[1:], guard=os.environ.get("VOYAGE_GUARD"), dir=os.environ.get("VOYAGE_DIR"), pane=os.environ.get("SEAMUX_PANE_ID"), workspace=os.environ.get("SEAMUX_WORKSPACE_ID"))
 for line in iter(sys.stdin.readline, ""):
     m = json.loads(line)
@@ -270,9 +85,6 @@ for line in iter(sys.stdin.readline, ""):
     if text == "/compact":
         emit({"type": "system", "subtype": "compact_boundary"})
         emit({"type": "result", "subtype": "success", "is_error": False, "result": "", "permission_denials": []})
-        continue
-    if os.environ.get("VOYAGE_GUARD") == "notion":
-        notion_turn(text)
         continue
     url = re.search(r"https://claude\.ai/\S+?(?=[:,]? )", text).group(0)
     writes = json.loads(re.search(r"^\[\{.*\]$", text, re.M).group(0))

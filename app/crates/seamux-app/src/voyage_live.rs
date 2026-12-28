@@ -178,19 +178,11 @@ fn proof_links(title: &str, landed: Option<&Value>, prs: &[Value]) -> Vec<Value>
 
 fn pr_brief(pr: &Value) -> Value {
     json!({
-        "number": crew_core::prs::number(pr),
+        "number": pr["number"].as_u64().unwrap_or(0),
         "title": s(pr, "title"),
         "state": s(pr, "state").to_lowercase(),
         "url": https(s(pr, "url")),
     })
-}
-
-/// Every pull request of the voyage's plans, for a place with room for all of
-/// them: the page's own plan rows carry five each.
-pub fn all_prs(input: &Input) -> Vec<Value> {
-    let mut slugs: Vec<&String> = input.prs.keys().collect();
-    slugs.sort();
-    slugs.into_iter().flat_map(|k| input.prs[k].iter().map(pr_brief)).collect()
 }
 
 /// Every document of the page, meta/page first, then rows in page order.
@@ -298,7 +290,7 @@ pub fn docs(input: &Input) -> Vec<Doc> {
         let scenarios = p["scenarios"]["items"].as_array().map(|a| json!({"pass": a.iter().filter(|x| x["pass"] == Value::Bool(true)).count(), "total": a.len()}));
         let prs = input.prs.get(&slug).cloned().unwrap_or_default();
         for pr in &prs {
-            let n = crew_core::prs::number(pr);
+            let n = pr["number"].as_u64().unwrap_or(0);
             match s(pr, "state").to_lowercase().as_str() {
                 "merged" => prs_merged.push(n),
                 "open" | "draft" => prs_open.push(n),
@@ -421,12 +413,9 @@ pub fn compare(had: &BTreeMap<String, Value>, hashes: &HashMap<String, String>, 
                         } else if b["phase"] != d.data["phase"] {
                             c.lines.push(format!("{}: {}", title(&d.data), s(&d.data, "phase")));
                         }
-                        // Told apart by link: pages synced before the number
-                        // was read right hold every one as 0.
-                        let merged = |x: &Value| x["prs"].as_array().into_iter().flatten().filter(|p| p["state"] == "merged").cloned().collect::<Vec<_>>();
-                        let was = merged(b);
-                        for p in merged(&d.data).iter().filter(|p| !was.iter().any(|w| w["url"] == p["url"])) {
-                            c.lines.push(format!("#{} merged", p["number"]));
+                        let merged = |x: &Value| x["prs"].as_array().into_iter().flatten().filter(|p| p["state"] == "merged").map(|p| p["number"].as_u64().unwrap_or(0)).collect::<Vec<_>>();
+                        for n in merged(&d.data).into_iter().filter(|n| !merged(b).contains(n)) {
+                            c.lines.push(format!("#{n} merged"));
                         }
                     }
                     "settled" if s(b, "kind") == "decision" || b["picked"] != d.data["picked"] => {
@@ -826,8 +815,8 @@ mod tests {
             "github": {"pr": 421, "state": "OPEN", "url": "https://github.com/o/r/pull/421"}}));
         i.plans.insert("chat-search".into(), json!({"slug": "chat-search", "title": "Add chat search", "phase": "implementing",
             "progress": {"done": 2, "total": 4, "next": 3}, "increments": [{"n": 3, "title": "Waypoints"}]}));
-        i.prs.insert("chat-search".into(), vec![json!({"n": 421, "state": "open", "title": "Chat search", "url": "https://github.com/o/r/pull/421"}),
-            json!({"n": 400, "state": "merged", "url": "https://github.com/o/r/pull/400"})]);
+        i.prs.insert("chat-search".into(), vec![json!({"number": 421, "state": "open", "title": "Chat search", "url": "https://github.com/o/r/pull/421"}),
+            json!({"number": 400, "state": "merged", "url": "https://github.com/o/r/pull/400"})]);
         i.quizzes.insert("chat-search".into(), "Alignment check — Add chat search\nplan: chat-search\n\nQ1. [q1] Where does the bar dock?\n   a) top\n   b) bottom\n\nQ2. [q2] What does Esc do?\n   a) closes\n   b) nothing\n\nAnswer every question, then run:\n\n  deep-plan grade chat-search q1=<letter>\n".into());
         i
     }
@@ -938,17 +927,6 @@ mod tests {
         assert!(c.now && c.meaningful);
         assert_eq!(c.lines, vec!["Search layout picked: Overlay"]);
         assert_eq!(c.delete, vec!["rows/decision-chart-room-layout"]);
-
-        // A page from when every number was read as 0: only what merged
-        // since is news.
-        let mut old = had.clone();
-        for d in old.values_mut() {
-            for p in d["prs"].as_array_mut().into_iter().flatten() {
-                p["number"] = json!(0);
-            }
-        }
-        let c = compare(&old, &HashMap::new(), &docs(&input()));
-        assert!(!c.lines.iter().any(|l| l.contains("merged")), "{:?}", c.lines);
 
         // A merge shows; a removed item is deleted and said.
         let mut i = input();

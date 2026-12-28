@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { say } from "./tuck";
 import {
   ago, addSaid, recent, addsLine, descLine, failingLine, fedCounts, feedLabel, itemMeta, KIND_WORD, mediaLine, pick, pills,
-  sections, verdictLine, findVoyage, publishAsk, livingLine, keepLine, syncedSaid, approveCard, sessionLine, SESSION_OFF, notionAt, notionLine, notionTrouble, notionSession, notionAsk, type NotionPreview, type NotionVoyage, type Place, type SyncSession, feedLine, blockedNote, pullLine, wantsPull, pulledSaid, replyBlocked, threadTags, type PublishPreview, type Thread, type Item, type Listed, type SectionId, type Shown,
+  sections, verdictLine, findVoyage, publishAsk, livingLine, keepLine, syncedSaid, approveCard, sessionLine, SESSION_OFF, type SyncSession, feedLine, blockedNote, pullLine, wantsPull, pulledSaid, replyBlocked, threadTags, type PublishPreview, type Thread, type Item, type Listed, type SectionId, type Shown,
 } from "./voyages_model";
 
 // The Voyages tab (⌘2): named groups of what sessions made, across sessions
@@ -11,15 +11,6 @@ import {
 // (Charts and artifacts, Plans and reviews, Scenarios with each plan's
 // verdicts), and a side rail with its feeds and adds and its export.
 // An item opens the way its Wake row does (wake_open), in the Dock.
-
-const PLACES: Place[] = ["claude", "notion"];
-/** Each place's commands for its session. */
-const SESSION: Record<Place, { state: string; answer: string }> = {
-  claude: { state: "voyage_session_state", answer: "voyage_session_answer" },
-  notion: { state: "notion_session_state", answer: "notion_session_answer" },
-};
-/** What comes before a control's key (data-fk) in each place's card. */
-const CARD: Record<Place, string> = { claude: "k", notion: "nk" };
 
 const SVG = "http://www.w3.org/2000/svg";
 /** How long a new Approve card keeps Approve off: it can open under a pointer
@@ -291,19 +282,12 @@ export class VoyagesView {
   private previewing = false;
   /** The slug a Sync now runs for, "" when none. */
   private syncing = "";
-  /** Each place's sync session, as last told (setSession). */
-  private sessions: Record<Place, SyncSession> = { claude: SESSION_OFF, notion: SESSION_OFF };
-  private get session(): SyncSession { return this.sessions.claude; }
-  /** The next draw with this place's Approve card on it gives the card focus. */
-  private meet: Place | null = null;
-  /** The ask last drawn on each card, and when that card came into view. */
-  private drawn: Record<Place, { id: string; at: number }> = { claude: { id: "", at: 0 }, notion: { id: "", at: 0 } };
-  /** The open voyage in Notion, null when that can't be read. */
-  private notion: NotionVoyage | null = null;
-  /** The slug a send or sync to Notion runs for, "" when none. */
-  private toNotion = "";
-  /** What a first send to Notion would make, while its preview is open. */
-  private notionAsked: { slug: string; p: NotionPreview } | null = null;
+  /** The sync session, as last told (setSession). */
+  private session: SyncSession = SESSION_OFF;
+  /** The next draw with the Approve card on it gives the card focus. */
+  private meet = false;
+  /** The ask last drawn on a card, and when that card came into view. */
+  private drawn = { id: "", at: 0 };
   /** An answer to the card is on its way. */
   private answering = false;
   /** The last pull's failure, kept in Came back until the next pull. */
@@ -327,8 +311,6 @@ export class VoyagesView {
   onOpenPage: (p: { path: string; title: string; dir: string }) => void = () => {};
   /** main.ts: open a local web page (a chart's studio) in the Dock. */
   onOpenWeb: (url: string, dir: string) => void = () => {};
-  /** main.ts: open Connections at Notion. */
-  onNotionSetup: () => void = () => {};
 
   constructor(private root: HTMLElement) {
     this.rail.setAttribute("aria-label", "Voyages");
@@ -353,21 +335,21 @@ export class VoyagesView {
     if (!this.list.length && !this.failed) this.drawLoading();
     // The first read may still have to pick the voyage, so meetCard looks for
     // the card once it is drawn, whichever voyage that turns out to be.
-    this.meet = PLACES.find((p) => this.sessions[p].state === "waiting" && (!this.slug || this.sessions[p].slug === this.slug)) ?? null;
-    for (const p of PLACES) this.drawn[p].id = "";
+    this.meet = this.session.state === "waiting";
+    this.drawn.id = "";
     void this.read();
     this.timer = window.setInterval(() => void this.read(true), EVERY);
   }
 
-  /** main.ts: a place's sync session moved. A new ask on the voyage in view opens
+  /** main.ts: the sync session moved. A new ask on the voyage in view opens
    *  its card, with focus on Not now unless someone is typing. */
-  setSession(s: SyncSession, place: Place = "claude"): void {
-    const was = this.sessions[place];
-    this.sessions[place] = s;
+  setSession(s: SyncSession): void {
+    const was = this.session;
+    this.session = s;
     if (s.state === was.state && s.id === was.id && s.slug === was.slug) return;
-    if (s.state !== "waiting" && this.meet === place) this.meet = null;
+    if (s.state !== "waiting") this.meet = false;
     if (!this.shown) return;
-    if (s.state === "waiting" && s.slug === this.slug && !this.editing()) this.meet = place;
+    if (s.state === "waiting" && s.slug === this.slug && !this.editing()) this.meet = true;
     // Someone typing keeps the page as it is: a card left up meanwhile still
     // answers only its own ask (answer), and the New voyage form has no card.
     if (this.shownV && !this.editing()) {
@@ -382,53 +364,43 @@ export class VoyagesView {
   }
 
   /** main.ts: open the voyage whose page waits, at its card (its banner). */
-  openAsk(slug: string, place: Place | undefined = this.asks(slug)): void {
-    this.meet = place ?? "claude";
+  openAsk(slug: string): void {
+    this.meet = true;
     if (slug !== this.slug) this.open(slug);
     else void this.read();
-  }
-
-  /** The place whose sync of voyage `slug` waits for the person. */
-  private asks(slug: string): Place | undefined {
-    return PLACES.find((p) => this.sessions[p].state === "waiting" && this.sessions[p].slug === slug);
   }
 
   /** Focus the card's Not now, once for each time it opens. */
   private meetCard(): void {
     if (!this.meet) return;
-    const no = this.side.querySelector<HTMLElement>(`[data-fk="${CARD[this.meet]}:no"]`);
+    const no = this.side.querySelector<HTMLElement>('[data-fk="k:no"]');
     if (!no) return;
-    const box = this.meet === "claude" ? ".vy-export" : ".vy-notion";
-    this.meet = null;
+    this.meet = false;
     no.focus({ preventScroll: true });
-    this.side.querySelector(box)?.scrollIntoView({ block: "nearest" });
+    this.side.querySelector(".vy-export")?.scrollIntoView({ block: "nearest" });
   }
 
   /** The person's answer to the ask `id`, the one their card showed. */
-  private async answer(id: string, allow: boolean, place: Place): Promise<void> {
+  private async answer(id: string, allow: boolean): Promise<void> {
     if (this.answering) return;
     // The card outlived its ask: say so, and draw what is true now.
-    const now = () => this.sessions[place];
-    if (now().state !== "waiting" || now().id !== id) {
+    if (this.session.state !== "waiting" || this.session.id !== id) {
       say("That ask is over", undefined, true);
       if (this.shownV) this.drawSide(this.shownV);
       return;
     }
     this.answering = true;
     try {
-      const s = await invoke<SyncSession>(SESSION[place].answer, { id, allow });
-      say(allow ? "Approved: syncing" : place === "claude" ? "Not now: pages wait until you press Sync now" : "Not now: Notion waits until you ask again");
-      this.setSession(s, place);
+      const s = await invoke<SyncSession>("voyage_session_answer", { id, allow });
+      say(allow ? "Approved: syncing" : "Not now: pages wait until you press Sync now");
+      this.setSession(s);
     } catch (e) {
       say(sentence(String(e)), undefined, true);
-      this.setSession(await invoke<SyncSession>(SESSION[place].state).catch(now), place);
+      this.setSession(await invoke<SyncSession>("voyage_session_state").catch(() => this.session));
     } finally {
       this.answering = false;
       // The card is gone: on to what the person can do next.
-      if (this.shown && now().state !== "waiting") {
-        if (place === "claude") this.refocus(allow ? "x:open" : "x:sync");
-        else this.refocusNotion(allow ? "n:open" : "n:sync", "n:send");
-      }
+      if (this.shown && this.session.state !== "waiting") this.refocus(allow ? "x:open" : "x:sync");
     }
   }
 
@@ -450,12 +422,10 @@ export class VoyagesView {
       this.slug = pick(this.list, this.slug);
       const want = this.slug;
       const v = want ? await invoke<Shown>("voyage_show", { slug: want }) : null;
-      const n = v ? await invoke<NotionVoyage>("notion_voyage", { slug: v.slug }).catch(() => null) : null;
       const ts = v?.hub_url ? await invoke<Thread[]>("voyage_threads", { slug: v.slug }) : [];
       // Picked another while this one was read: drop it; the next read has it.
       if (want === this.slug) {
         this.shownV = v;
-        this.notion = n;
         this.threads = ts;
       } else this.again = true;
       this.failed = "";
@@ -496,7 +466,7 @@ export class VoyagesView {
     try { localStorage.setItem("voyages.open", slug); } catch { /* private mode */ }
     this.shownV = null;
     // Its page waits for an OK: the card takes focus, as it does on the tab.
-    this.meet = this.asks(slug) ?? null;
+    if (this.session.state === "waiting" && this.session.slug === slug) this.meet = true;
     void this.read();
   }
 
@@ -559,7 +529,7 @@ export class VoyagesView {
       const n = h("small", "vy-v-n", String(v.items));
       n.title = `${v.items} item${v.items === 1 ? "" : "s"}${v.feeds ? `, ${v.feeds} feed${v.feeds === 1 ? "" : "s"}` : ""}`;
       b.append(icon("voyage"), name, n);
-      if (this.asks(v.slug)) {
+      if (this.session.state === "waiting" && this.session.slug === v.slug) {
         b.classList.add("asks");
         b.append(h("span", "vy-sr", ", waits for your OK"));
       }
@@ -1021,16 +991,14 @@ export class VoyagesView {
   private livingBox(v: Shown): HTMLElement {
     const ex = h("section", "vy-box vy-export");
     ex.setAttribute("aria-label", "Living page");
-    const card = this.approveBox(v.slug, "claude");
+    const card = this.approveBox(v.slug);
     const said = v.hub_url || this.session.state === "waiting" ? sessionLine(this.session, v.slug) : "";
     const busy = this.sending === v.slug ? "Publishing: Claude sends the page." : said || (this.syncing === v.slug ? "Syncing: Claude writes what changed." : "");
     ex.append(h("h3", "", "Living page"));
-    // Two places share the box: each says which it is.
-    if (this.notion?.set_up) ex.append(h("h4", "vy-place", "claude.ai"));
     if (card) ex.append(card);
     ex.append(h("p", "vy-quiet", card ? livingLine(v, Date.now()) : busy || livingLine(v, Date.now())));
     if (!card && this.session.state === "waiting") {
-      const go = btn("vy-btn", `See ${this.session.title}`, () => this.openAsk(this.session.slug, "claude"), "open the voyage whose page waits for your OK");
+      const go = btn("vy-btn", `See ${this.session.title}`, () => this.openAsk(this.session.slug), "open the voyage whose page waits for your OK");
       go.dataset.fk = "k:go";
       ex.append(go);
     }
@@ -1066,7 +1034,6 @@ export class VoyagesView {
       b.dataset.fk = "x:ask";
       b.disabled = !!this.sending || this.previewing || !!this.syncing || asking;
       ex.append(b);
-      this.addNotion(ex, v);
       return ex;
     }
     const a = publishAsk(ask);
@@ -1088,186 +1055,22 @@ export class VoyagesView {
       this.cancelPublish();
     });
     ex.append(box);
-    this.addNotion(ex, v);
     return ex;
-  }
-
-  /** The box's second part, once Notion is set up: where the voyage stands
-   *  there and what the person can do. Before a first send it says where the
-   *  page would go. Only a send, a sync or Keep in sync writes anything. */
-  private addNotion(ex: HTMLElement, v: Shown): void {
-    const n = this.notion;
-    if (!n?.set_up) return;
-    const s = this.sessions.notion;
-    const at = notionAt(n);
-    const box = h("div", "vy-notion");
-    box.setAttribute("role", "group");
-    box.setAttribute("aria-label", "Notion");
-    box.tabIndex = -1;
-    box.dataset.fk = "n:box";
-    box.append(h("h4", "vy-place", "Notion"));
-    ex.append(box);
-    const card = this.approveBox(v.slug, "notion");
-    if (card) box.append(card);
-    const busy = this.toNotion === v.slug || (s.state === "running" && s.slug === v.slug);
-    const said = card ? "" : notionSession(s, v.slug, at) || (busy ? (at === "there" ? "Syncing: Claude writes what changed." : "Sending: Claude makes the page.") : "");
-    const held = busy || !!card || !!this.toNotion;
-    const ask = this.notionAsked?.slug === v.slug && at === "new" && !held ? this.notionAsked.p : null;
-    // A card or a preview already says where a first page would go.
-    if (at === "there" || !(card || ask)) box.append(h("p", "vy-quiet", said || notionLine(n, Date.now())));
-    if (!card && s.state === "waiting") {
-      const go = btn("vy-btn", `See ${s.title}`, () => this.openAsk(s.slug, "notion"), "open the voyage whose page waits for your OK");
-      go.dataset.fk = "nk:go";
-      box.append(go);
-    }
-    const bad = busy || card ? "" : notionTrouble(n);
-    if (bad) box.append(h("p", "vy-bad", sentence(bad)));
-    const act = (key: string, text: string, fn: () => void, title: string, cls = "") => {
-      const b = btn(`vy-btn${cls}`, text, fn, title);
-      b.dataset.fk = `n:${key}`;
-      return b;
-    };
-    const row = h("div", "vy-form-bar");
-    if (at === "there") {
-      const sync = act("sync", busy ? "Syncing…" : "Sync now", () => void this.sendNotion(v.slug), "write what changed to the page in Notion now");
-      sync.disabled = held;
-      row.append(act("open", "Open in Notion", () => this.openUrl(n.page.url), n.page.url), sync);
-    } else if (at === "new" && !ask) {
-      const look = act("look", "Preview", () => void this.previewNotion(v.slug), "see what would be sent, sending nothing");
-      const send = act("send", busy ? "Sending…" : "Send to Notion", () => void this.sendNotion(v.slug), `make its page under ${n.parent}`, " vy-pri");
-      look.disabled = send.disabled = held;
-      row.append(look, send);
-    } else if (at !== "new") {
-      const again = act("again", busy ? "Sending…" : "Make a new page", () => void this.sendNotion(v.slug, true), `make another page under ${n.parent}; the old one is left alone`);
-      again.disabled = held;
-      row.append(again);
-    }
-    if (ask) box.append(this.notionPreview(v.slug, ask));
-    else if (at === "there" || !card) box.append(row);
-    if (at === "there") {
-      const keep = h("label", "vy-keep");
-      const sw = document.createElement("input");
-      sw.type = "checkbox";
-      sw.setAttribute("role", "switch");
-      sw.setAttribute("aria-label", "Keep the Notion page in sync");
-      sw.checked = n.page.keep_sync;
-      sw.dataset.fk = "n:keep";
-      sw.addEventListener("change", () => void this.keepNotion(v.slug, sw.checked));
-      keep.append(sw, h("span", "", "Keep in sync"));
-      box.append(keep);
-      // Said once in the box: claude.ai's switch says it when it has one.
-      if (!v.hub_url && !card) box.append(h("p", "vy-quiet vy-keep-note", keepLine(n.page.keep_sync)));
-    }
-    const setup = btn("vy-more", "Notion setup", () => this.onNotionSetup(), "open Connections at Notion");
-    setup.dataset.fk = "n:setup";
-    box.append(setup);
-  }
-
-  /** What a first send would make. */
-  private notionPreview(slug: string, p: NotionPreview): HTMLElement {
-    const a = notionAsk(p);
-    const box = h("div", "vy-ask vy-look");
-    box.setAttribute("role", "group");
-    box.setAttribute("aria-label", "What would go to Notion");
-    box.append(h("p", "", a.lead));
-    if (p.line) box.append(h("blockquote", "vy-look-line", p.line));
-    box.append(h("p", "", a.going), h("p", "vy-quiet", a.stays));
-    const close = () => {
-      this.notionAsked = null;
-      if (this.shownV) this.drawSide(this.shownV);
-      this.refocusNotion("n:look");
-    };
-    const send = btn("vy-btn vy-pri", "Send to Notion", () => void this.sendNotion(slug));
-    send.dataset.fk = "n:send";
-    const cancel = btn("vy-btn", "Cancel", close);
-    cancel.dataset.fk = "n:cancel";
-    const bar = h("div", "vy-form-bar");
-    bar.append(send, cancel);
-    box.append(bar);
-    box.addEventListener("keydown", (e) => {
-      if (e.key !== "Escape") return;
-      e.preventDefault();
-      e.stopPropagation();
-      close();
-    });
-    return box;
-  }
-
-  /** Focus the first of these that is there and on, else Notion's part of the
-   *  box: a button that went leaves the keys where Tab goes on from. */
-  private refocusNotion(...keys: string[]): void {
-    for (const k of [...keys, "n:box"]) {
-      const b = this.side.querySelector<HTMLElement>(`[data-fk="${k}"]:not(:disabled)`);
-      if (b) return b.focus({ preventScroll: true });
-    }
-  }
-
-  private openUrl(url: string): void {
-    void invoke("open_url", { url }).catch((e) => say(String(e), undefined, true));
-  }
-
-  private async previewNotion(slug: string): Promise<void> {
-    try {
-      const p = await invoke<NotionPreview>("notion_preview", { slug });
-      if (this.slug !== slug || !this.shownV) return;
-      this.notionAsked = { slug, p };
-      this.drawSide(this.shownV);
-      this.refocusNotion("n:cancel");
-      this.side.querySelector(".vy-notion")?.scrollIntoView({ block: "nearest" });
-    } catch (e) {
-      say(`Can't build the page: ${sentence(String(e))}`, undefined, true);
-    }
-  }
-
-  /** Send to Notion, Sync now and, with `anew`, Make a new page. */
-  private async sendNotion(slug: string, anew = false): Promise<void> {
-    if (this.toNotion) return;
-    const first = anew || !this.notion || notionAt(this.notion) !== "there";
-    this.toNotion = slug;
-    this.notionAsked = null;
-    if (this.shownV) this.drawSide(this.shownV);
-    this.refocusNotion();
-    try {
-      const r = await invoke<Parameters<typeof syncedSaid>[0]>(anew ? "notion_new_page" : "notion_sync", { slug });
-      say(first && r.written !== undefined ? "Sent to Notion" : syncedSaid(r), undefined, !!r.error);
-    } catch (e) {
-      say(`${first ? "Not sent" : "Not synced"}: ${sentence(String(e))}`, undefined, true);
-    } finally {
-      this.toNotion = "";
-      // Only someone still where the press left them is moved on.
-      const here = this.slug === slug && this.focusKey() === "n:box";
-      await this.read(true);
-      if (here && !this.asks(slug)) this.refocusNotion(...(first ? ["n:open", "n:send", "n:again"] : ["n:sync", "n:again"]));
-    }
-  }
-
-  private async keepNotion(slug: string, on: boolean): Promise<void> {
-    try {
-      await invoke("notion_keep", { slug, on });
-      say(on ? "Keeping the Notion page in sync" : "Keep in sync is off for Notion");
-    } catch (e) {
-      say(sentence(String(e)), undefined, true);
-    } finally {
-      await this.read();
-      if (this.slug === slug) this.refocusNotion("n:keep");
-    }
   }
 
   /** The card a sync's ask opens at the top of the box, null when this
    *  voyage has none. Only its Approve lets the write go: Not now has the
    *  focus, and Escape is Not now. */
-  private approveBox(slug: string, place: Place): HTMLElement | null {
-    const s = this.sessions[place];
-    const k = CARD[place];
-    const c = approveCard(s, slug, place);
+  private approveBox(slug: string): HTMLElement | null {
+    const c = approveCard(this.session, slug);
     if (!c) return null;
     const box = h("div", "vy-ask vy-ok");
     box.setAttribute("role", "group");
     box.setAttribute("aria-label", c.head);
     // A click on the card's words keeps Escape working.
     box.tabIndex = -1;
-    box.dataset.fk = `${k}:card`;
-    const { id } = s;
+    box.dataset.fk = "k:card";
+    const { id } = this.session;
     const words = h("figure", "vy-words");
     const quote = h("blockquote", "", c.quote);
     quote.id = "vy-ok-words";
@@ -1290,26 +1093,25 @@ export class VoyagesView {
       words.append(more);
     }
     const lead = h("p", "", c.lead);
-    lead.id = `vy-ok-lead-${place}`;
+    lead.id = "vy-ok-lead";
     const page = h("p", "vy-quiet vy-ok-page", c.page);
-    page.title = s.url;
-    box.append(h("h4", "", c.head), lead);
-    if (c.page) box.append(page);
+    page.title = this.session.url;
+    box.append(h("h4", "", c.head), lead, page);
     if (c.quote) box.append(words);
     box.append(h("p", "vy-quiet", c.after));
     const bar = h("div", "vy-form-bar");
-    const yes = btn("vy-btn vy-pri", "Approve", () => void this.answer(id, true, place));
-    yes.dataset.fk = `${k}:yes`;
+    const yes = btn("vy-btn vy-pri", "Approve", () => void this.answer(id, true));
+    yes.dataset.fk = "k:yes";
     box.dataset.ask = id;
     // A redraw of a card already up keeps its time; one that comes back into
     // view (another voyage, the form, another tab) starts again.
-    const up = [...this.side.querySelectorAll<HTMLElement>(".vy-ok")].some((x) => x.dataset.ask === id && x.dataset.fk === `${k}:card`);
-    if (!up || this.drawn[place].id !== id) this.drawn[place] = { id, at: performance.now() };
-    const wait = this.drawn[place].at + SETTLE - performance.now();
+    const up = this.side.querySelector<HTMLElement>(".vy-ok")?.dataset.ask === id;
+    if (!up || this.drawn.id !== id) this.drawn = { id, at: performance.now() };
+    const wait = this.drawn.at + SETTLE - performance.now();
     yes.disabled = wait > 0;
     if (wait > 0) window.setTimeout(() => (yes.disabled = false), wait);
-    const no = btn("vy-btn", "Not now", () => void this.answer(id, false, place), place === "claude" ? "hold syncs until you press Sync now" : "send nothing to Notion until you ask again");
-    no.dataset.fk = `${k}:no`;
+    const no = btn("vy-btn", "Not now", () => void this.answer(id, false), "hold syncs until you press Sync now");
+    no.dataset.fk = "k:no";
     no.setAttribute("aria-describedby", lead.id);
     bar.append(yes, no);
     box.append(bar);
@@ -1317,7 +1119,7 @@ export class VoyagesView {
       if (e.key !== "Escape") return;
       e.preventDefault();
       e.stopPropagation();
-      void this.answer(id, false, place);
+      void this.answer(id, false);
     });
     return box;
   }

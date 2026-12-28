@@ -649,8 +649,7 @@ The first tab is the **Dock**: the crew board on the left, the chosen
 workspace's Claude in the middle, and its Wake and open pages (its plan,
 reviews and questions) on the right. The middle is a real terminal: click
 into it and type. The other tabs are [Voyages](#voyages), Lookout, Radar and
-the Bosun; Doctor, Usage, the Board and [Connections](#connections) sit behind
-the More menu.
+the Bosun; Doctor, Usage and the Board sit behind the More menu.
 
 The **Wake** is what a workspace's sessions left behind, on shelves: Needs
 you, Reviews (each lookout review's stage and open findings, and past
@@ -822,39 +821,6 @@ sync after the app starts waits for you:
   in sync stays on.
 
 ![the Voyages tab: a voyage's charts, plans and scenarios, and in its Living page box a card asking whether to let Claude write to the page, with Approve and Not now](docs/demo/media/app-voyages-approve.png)
-
-A voyage can go to **Notion** too, beside its claude.ai page or without one.
-Set Notion up once in [Connections](#connections); after that, each voyage's
-Living page box has a Notion part:
-
-- **Preview** shows what would go, and **Send to Notion** makes the page: one
-  line on where the work stands, and a table of its plans, decisions, pull
-  requests and reviews. Quiz questions, screenshots, recordings and scenario
-  text stay on your machine.
-- The first write after the app starts waits for your **Approve**, separately
-  from claude.ai's. **Not now** holds every Notion sync until you ask again.
-- After that the page has its own Keep in sync and Sync now. A sync writes only
-  what changed.
-- Notes your teammates add to the page stay. Their edits to a row last until
-  that row next changes, and a row they delete stays deleted.
-- If someone deletes the page, syncing stops and the box offers **Make a new
-  page**. If the old page has been put back by then, regatta carries on with
-  that one.
-
-#### Connections
-
-Connections, under More, is where you choose what regatta connects to. Pick
-one on the left to see it in full on the right.
-
-- **Notion** goes through Claude's own Notion connector, so there is no token
-  to paste. If Claude isn't signed in to Notion yet, **Sign in** opens the
-  right page on claude.ai. Then find the page that new ones go under and tick
-  which kinds of rows go. The pages regatta has made are listed there.
-- **Ticket links** (Jira, Shortcut, GitHub Issues and Beads) are the crew
-  plugin's options, the same ones `/plugin` shows. Turn one on here and its
-  tickets become chips on the board.
-
-![the Connections page: claude.ai, Notion and four ticket trackers listed on the left, and on the right Notion set up under Engineering / Voyages with the two pages regatta made](docs/demo/media/app-connections.png)
 
 ## Other vendors' agents
 
@@ -1079,9 +1045,9 @@ All of these are optional.
 | Datadog, Splunk or Grafana | deep-plan reads your monitors, dashboards and runbooks before drafting a plan. What exists gets cited; what's missing becomes plan work, like new instrumentation, a monitor definition you import, or a runbook section. It only reads: changes come as files you review and apply, never as API writes. | crew plugin option `observability_stack`, or a per-repo `.seamux/observability.json` |
 | TypeSafe | Three judgment calls plain code can't make (below), and lookout's file ranking. | a key in `$TYPESAFE_API_KEY` or the first line of `~/.config/typesafe/api-key`, plus the `seamux` CLI that `./install.sh --app` builds, which makes every call |
 
-Set the crew plugin's options in the app under More, [Connections](#connections),
-with `/plugin` inside Claude Code, or with `claude plugin configure
-crew@seamux`. If you skip them, nothing nags you and no chips sit empty.
+Set the crew plugin's options with `/plugin` inside Claude Code, or `claude
+plugin configure crew@seamux`. If you skip them, nothing nags you and no
+chips sit empty.
 
 **TypeSafe** isn't asked about at setup. A key on the machine turns it on and
 removing the key turns it off. It answers three questions:

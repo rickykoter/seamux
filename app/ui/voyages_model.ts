@@ -343,15 +343,10 @@ export type SyncSession = {
 };
 export const SESSION_OFF: SyncSession = { state: "off", slug: "", title: "", url: "", rows: 0, text: "", id: "" };
 
-/** Where a voyage's page can live, each with a session and an OK of its own. */
-export type Place = "claude" | "notion";
-
 /** The Approve card for voyage `slug`: null unless its own sync asks. The box
- *  is narrow, so each part is one short line. On claude.ai the quote is
- *  Claude Code's; Notion's words are the app's (voyage_notion_app.rs). */
-export function approveCard(s: SyncSession, slug: string, place: Place = "claude"): { head: string; lead: string; page: string; quote: string; after: string } | null {
+ *  is narrow, so each part is one short line; the quote is Claude Code's. */
+export function approveCard(s: SyncSession, slug: string): { head: string; lead: string; page: string; quote: string; after: string } | null {
   if (s.state !== "waiting" || s.slug !== slug) return null;
-  if (place === "notion") return { head: "Let Claude write to Notion?", lead: s.text, page: "", quote: "", after: "Covers later syncs until regatta restarts." };
   return {
     head: "Let Claude update this page?",
     lead: `${s.rows} ${s.rows === 1 ? "change" : "changes"} to ${s.title}`,
@@ -371,60 +366,8 @@ export function sessionLine(s: SyncSession, slug: string): string {
 }
 
 /** The Voyages tab's dot, in words; "" for none. */
-export function tabNote(...all: SyncSession[]): string {
-  return all.some((s) => s.state === "waiting") ? "a page waits for your OK" : "";
-}
-
-/** A voyage's Notion line, as notion_voyage answers it. `error` is the
- *  setup's: "signed-out", "missing" (the page new ones go under) or words. */
-export type NotionVoyage = {
-  set_up: boolean; parent: string; error: string;
-  page: { page_id: string; url: string; keep_sync: boolean; synced_at: string | null; sync_error: string; gone: boolean; making: "page" | "table" | "rows" | null };
-};
-
-/** Where a voyage stands in Notion: not sent; sent with no word on whether
- *  the page was made; its page gone; or there. */
-export function notionAt(n: NotionVoyage): "new" | "lost" | "gone" | "there" {
-  return n.page.gone ? "gone" : n.page.page_id ? "there" : n.page.making === "page" ? "lost" : "new";
-}
-
-export function notionLine(n: NotionVoyage, now: number): string {
-  const under = n.parent || "the page you picked";
-  switch (notionAt(n)) {
-    case "new": return `Not sent yet. Goes under ${under}.`;
-    case "lost": return `Notion never said whether it made the page. Look under ${under} before you make another.`;
-    case "gone": return "Its page is gone from Notion, or closed to you, so syncing stopped.";
-    case "there": return n.page.synced_at ? `In Notion, synced ${ago(n.page.synced_at, now)}.` : "In Notion, not synced yet.";
-  }
-}
-
-/** What keeps this voyage from going to Notion, or its last sync's failure;
- *  "" for neither. A page already there needs no parent page. */
-export function notionTrouble(n: NotionVoyage): string {
-  const at = notionAt(n);
-  if (n.error === "signed-out") return "Claude isn't signed in to Notion.";
-  if (n.error === "missing" && at !== "there") return `Notion can't open ${n.parent || "the page you picked"}.`;
-  if (n.page.sync_error && (at === "new" || at === "there")) return `Last sync failed: ${n.page.sync_error}`;
-  return "";
-}
-
-/** What the session means for the voyage's Notion line; "" for nothing. */
-export function notionSession(s: SyncSession, slug: string, at: ReturnType<typeof notionAt>): string {
-  if (s.state === "resting" && at !== "there") return at === "new" ? "Not sent: you said Not now. Send to Notion asks again." : "";
-  if (s.state === "running" && s.slug === slug && at !== "there") return "Sending: Claude makes the page.";
-  return sessionLine(s, slug);
-}
-
-/** What notion_preview answers: a first send's page and rows by kind. */
-export type NotionPreview = { title: string; parent: string; line: string; rows: Record<string, number> };
-
-export function notionAsk(p: NotionPreview): { lead: string; going: string; stays: string } {
-  const parts = Object.entries(p.rows).map(([k, n]) => `${n} ${k.toLowerCase()}${n === 1 ? "" : "s"}`);
-  return {
-    lead: `A new page, ${p.title}, under ${p.parent || "the page you picked"}.`,
-    going: parts.length ? `Going: ${parts.join(", ")}.` : "Going: its title only. It has no rows yet.",
-    stays: "Staying here: quizzes, screenshots, recordings and scenario text.",
-  };
+export function tabNote(s: SyncSession): string {
+  return s.state === "waiting" ? "a page waits for your OK" : "";
 }
 
 /** What a sync says when it is done, or why it isn't yet (voyage_sync_now's answer). */

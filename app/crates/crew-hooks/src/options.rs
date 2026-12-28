@@ -2,14 +2,12 @@
 //! options into integrations.json.
 //!
 //! ```text
-//! seamux options [--from-settings [SETTINGS]] [--out PATH] [--get KEY] [--adopt]
+//! seamux options [--from-settings [SETTINGS]] [--out PATH] [--get KEY]
 //! ```
 //!
 //! Same sources (CLAUDE_PLUGIN_OPTION_<KEY>, or settings.json's
 //! pluginConfigs["crew@..."].options), same rendering, same bytes, and the
 //! same rule: write only when the text changes, through `<out>.tmp-<pid>`.
-//! --adopt (the app's Connections page) takes over a file the old installer
-//! wrote even when every option is off; without it such a file is left alone.
 //! Exit 0 always except on usage (2) and on input Python would crash on (1).
 
 use std::path::{Path, PathBuf};
@@ -22,7 +20,7 @@ use crate::pyval::{self, str_of, str_or, strip, truthy};
 const KEYS: &[&str] = &["jira_site", "shortcut_workspace", "github_issues", "beads", "observability_stack", "main_repo", "sweep_dormant_days"];
 const STACKS: &[&str] = &["datadog", "splunk", "grafana"];
 pub const MARK: &str = "crew plugin options (crew/hooks/options.py)";
-const USAGE: &str = "    options.py [--from-settings [SETTINGS]] [--out PATH] [--get KEY] [--adopt]";
+const USAGE: &str = "    options.py [--from-settings [SETTINGS]] [--out PATH] [--get KEY]";
 
 type Opts = Map<String, Value>;
 
@@ -192,7 +190,6 @@ pub fn main(argv: &[String]) -> i32 {
     let mut out = live.join("integrations.json");
     let mut settings: Option<PathBuf> = None;
     let mut get: Option<String> = None;
-    let mut adopt = false;
     let mut i = 0;
     while i < argv.len() {
         let a = argv[i].as_str();
@@ -205,10 +202,6 @@ pub fn main(argv: &[String]) -> i32 {
                     get = Some(v.clone());
                 }
                 i += 2;
-            }
-            "--adopt" => {
-                adopt = true;
-                i += 1;
             }
             "--from-settings" => {
                 let nxt = argv.get(i + 1).filter(|n| !n.starts_with("--"));
@@ -243,10 +236,7 @@ pub fn main(argv: &[String]) -> i32 {
         }
         return 0;
     }
-    // Claude keeps no blank it was never told otherwise about, so with every
-    // option off there may be none to read. Only settings that parse say so.
-    let readable = || settings.as_ref().and_then(|p| std::fs::read_to_string(p).ok()).is_some_and(|t| serde_json::from_str::<Map<String, Value>>(&t).is_ok());
-    if opts.is_empty() && !(adopt && readable()) {
+    if opts.is_empty() {
         return 0;
     }
 
@@ -280,7 +270,7 @@ pub fn main(argv: &[String]) -> i32 {
         }
     };
 
-    if !adopt && is_default(&opts) && current.get("managedBy").and_then(Value::as_str) != Some(MARK) {
+    if is_default(&opts) && current.get("managedBy").and_then(Value::as_str) != Some(MARK) {
         return 0; // nothing chosen yet; the old installer's answers stand
     }
 
@@ -346,32 +336,6 @@ mod tests {
         let sc = render(&Map::new(), &o(json!({"shortcut_workspace": " acme "})));
         assert_eq!(sc["shortcut"], json!({"enabled": true, "workspace": "acme"}));
         assert!(!render(&sc, &o(json!({"shortcut_workspace": ""}))).contains_key("shortcut"), "blank drops the block");
-    }
-
-    #[test]
-    fn adopt_takes_over_a_file_the_old_installer_wrote() {
-        let d = std::env::temp_dir().join(format!("options-adopt-{}", std::process::id()));
-        std::fs::create_dir_all(&d).unwrap();
-        let (out, set) = (d.join("integrations.json"), d.join("settings.json"));
-        std::fs::write(&out, r#"{"jira":{"enabled":true,"site":"old.atlassian.net"},"typesafe":{"enabled":true}}"#).unwrap();
-        std::fs::write(&set, r#"{"pluginConfigs":{"crew@seamux":{"options":{"jira_site":"","beads":false}}}}"#).unwrap();
-        let run = |more: &[&str]| {
-            let mut a: Vec<String> = ["--from-settings", &set.to_string_lossy(), "--out", &out.to_string_lossy()].iter().map(|s| s.to_string()).collect();
-            a.extend(more.iter().map(|s| s.to_string()));
-            assert_eq!(main(&a), 0);
-            serde_json::from_str::<Value>(&std::fs::read_to_string(&out).unwrap()).unwrap()
-        };
-        assert_eq!(run(&[])["jira"]["site"], "old.atlassian.net", "nothing chosen: the old answers stand");
-        let got = run(&["--adopt"]);
-        assert!(got["jira"].is_null(), "off is off");
-        assert_eq!(got["typesafe"], json!({"enabled": true}), "other keys stay");
-        assert_eq!(got["managedBy"], MARK);
-        std::fs::write(&set, "{ half").unwrap();
-        std::fs::write(&out, r#"{"jira":{"enabled":true,"site":"old.atlassian.net"}}"#).unwrap();
-        assert_eq!(run(&["--adopt"])["jira"]["site"], "old.atlassian.net", "settings that don't parse say nothing");
-        std::fs::write(&set, r#"{"enabledPlugins":{"crew@seamux":true}}"#).unwrap();
-        assert!(run(&["--adopt"])["jira"].is_null(), "no options kept is every option off");
-        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]
