@@ -22,7 +22,7 @@ Notion and Google Drive are places in the menu, below a line. Their icon joins C
 
 **A pick is a chip with a link.** The chip's name opens the page in the browser, as ⌥↵ does from the results. Claude gets the link and which connector tool reads it, not the page's text. ⌘↵ keeps the results open, since they were paid for. They are kept for 10 minutes, so the same words do not cost twice.
 
-Whether Claude is signed in comes from `claude mcp list`, which uses no model. It runs when an online place is opened.
+Whether Claude is signed in comes from `claude mcp list`, which uses no model. It runs when an online place is opened, and when the Connections page is, which lists Google Drive with its sign-in. There is no switch there, since nothing is sent without a press.
 
 A guest in a shared chat gets none of this: the search would spend the host's usage and read what the host can.
 

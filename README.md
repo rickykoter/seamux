@@ -858,11 +858,14 @@ one on the left to see it in full on the right.
   to paste. If Claude isn't signed in to Notion yet, **Sign in** opens the
   right page on claude.ai. Then find the page that new ones go under and tick
   which kinds of rows go. The pages regatta has made are listed there.
+- **Google Drive** is only searched, from a chat's `@` menu. The page says
+  whether Claude is signed in to it, and **Sign in** opens the right page on
+  claude.ai. `@` searches Notion too, with none of the setup above.
 - **Ticket links** (Jira, Shortcut, GitHub Issues and Beads) are the crew
   plugin's options, the same ones `/plugin` shows. Turn one on here and its
   tickets become chips on the board.
 
-![the Connections page: claude.ai, Notion and four ticket trackers listed on the left, and on the right Notion set up under Engineering / Voyages with the two pages regatta made](docs/demo/media/app-connections.png)
+![the Connections page: claude.ai, Notion, Google Drive and four ticket trackers listed on the left, and on the right Notion set up under Engineering / Voyages with the two pages regatta made](docs/demo/media/app-connections.png)
 
 ## Other vendors' agents
 

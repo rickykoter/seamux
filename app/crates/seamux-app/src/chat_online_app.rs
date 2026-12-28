@@ -86,13 +86,14 @@ fn signed_out(rows: &[crew_core::bosun::sources::Server]) -> Vec<Place> {
 
 /// {signin: [place], warm}: the places Claude is not signed in to, and
 /// whether a claude is up already. It asks `claude mcp list`, which uses no
-/// model and sends nothing of the person's.
+/// model and sends nothing of the person's. With `again` it asks even when it
+/// did a moment ago.
 #[tauri::command]
-pub async fn chat_online_state() -> Result<Value, String> {
-    tauri::async_runtime::spawn_blocking(|| {
+pub async fn chat_online_state(again: Option<bool>) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
         // Held while it looks, so two menus ask once.
         let mut kept = held(&SIGNED);
-        let fresh = kept.as_ref().filter(|(at, out)| out.is_empty() && at.elapsed() < SIGNED_IN_FRESH).map(|(_, out)| out.clone());
+        let fresh = kept.as_ref().filter(|(at, out)| again != Some(true) && out.is_empty() && at.elapsed() < SIGNED_IN_FRESH).map(|(_, out)| out.clone());
         let out = match fresh {
             Some(out) => out,
             None => {
