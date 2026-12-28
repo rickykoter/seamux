@@ -64,9 +64,9 @@ try {
     await page.screenshot({ path: join(shots, `${name}.png`), clip: { x: b.x, y, width: b.width, height: b.y + b.height - y } });
   };
 
-  /** ⇧⇥ from the first place, over Google Drive and Notion. */
+  /** ⇧⇥ from the first place, over Artifacts, Google Drive and Notion. */
   const sessions = async () => {
-    for (let i = 0; i < 3; i++) await press("Shift+Tab");
+    for (let i = 0; i < 4; i++) await press("Shift+Tab");
   };
 
   /** The end of the chat and the composer, with no menu open. */
@@ -368,6 +368,64 @@ try {
   await told.getByText("Is this still right?").waitFor({ timeout: 5000 });
   check((await told.locator('a[href^="https://app.notion.com/p/"]').count()) === 1, "a sent page is a link in the message", await told.innerHTML());
   await shoot2("online-sent");
+
+  // Artifacts: this Mac's are free and come first; the search is its own row.
+  while (await view.locator(".turn-chip-x").count()) await view.locator(".turn-chip-x").first().click();
+  const before = (await asked()).length;
+  const heads2 = () => menu.locator(".at-h").allInnerTexts();
+  await type("see @");
+  await online("Artifacts", { ms: 400 });
+  await still();
+  check((await names()).length === 3 && (await ask.isHidden()), "Artifacts lists what this Mac published, before anything is typed", await names());
+  await box.pressSequentially("coupon");
+  await page.waitForTimeout(60);
+  check((await names()).join() === "Coupon launch dashboard,Coupon field, three layouts,Search claude.ai for “coupon”" && (await on()) === "Coupon launch dashboard", "a match here is lit, and the search is the last row", await names());
+  check((await n("Artifacts")) === "2" && /under 1¢/.test(await menu.locator(".at-row").last().innerText()), "the row says what it costs", await menu.locator(".at-row").last().innerText());
+  await shoot("artifacts-ready");
+  await box.press("Enter");
+  check((await chips.count()) === 1 && (await v()) === "see " && (await asked()).length === before, "Enter takes the match and sends nothing", await asked());
+  check((await chips.first().locator(".turn-chip-l").getAttribute("title")) === "Open in claude.ai", "its chip opens it in claude.ai");
+  await type("see @");
+  await online("Artifacts", { ms: 400 });
+  await box.pressSequentially("coupon");
+  await page.waitForTimeout(60);
+  await box.press("ArrowUp");
+  check(/Nothing has been sent yet/.test(await menu.locator(".at-look").innerText()), "↑ goes to the search, and the look says what it sends", await menu.locator(".at-look").innerText());
+  await box.press("Meta+Enter");
+  check((await asked()).length === before, "⌘↵ on it sends nothing");
+  await box.press("Enter");
+  await page.waitForTimeout(150);
+  check((await asked()).at(-1) === "artifact: coupon" && (await ask.isVisible()) && (await names()).length === 2, "Enter on it searches, and what was found here stays", await names());
+  await shoot("artifacts-searching");
+  await box.press("Escape");
+  check((await menu.isVisible()) && (await names()).length === 3, "Escape stops it", await names());
+  await page.evaluate(() => { window.__online = { ms: 30, fail: "It broke" }; });
+  await menu.locator(".at-row").last().click();
+  await page.waitForTimeout(250);
+  check((await names()).at(-1) === "Try again" && (await heads2()).includes("It broke") && /not try again by itself/.test(await menu.locator(".at-list").innerText()), "one that failed says so and waits", await names());
+  await page.evaluate(() => { window.__online = { ms: 200, says: 2600 }; });
+  await menu.locator(".at-row").last().click();
+  await box.press("ArrowDown");
+  const kept = await on();
+  await page.waitForTimeout(700);
+  check((await names()).length === 4 && /^4 results from claude\.ai · 2\.6 s/.test((await heads2())[0]), "what it finds comes first, each once", [await names(), await heads2()]);
+  check((await on()) === kept, "and the row moved to stays lit", [await on(), kept]);
+  await shoot("artifacts-found");
+  await box.press("Alt+Enter");
+  check(/^https:\/\/claude\.ai\/artifact\//.test((await opened()).at(-1)), "⌥↵ opens it", (await opened()).at(-1));
+  await box.press("Escape");
+  await type("@errors");
+  await online("Artifacts", { ms: 30 });
+  await box.press("ArrowUp");
+  await box.press("Enter");
+  await page.waitForTimeout(250);
+  await box.fill("");
+  await type("@zebra");
+  await online("Artifacts", { ms: 30 });
+  check(/Search claude\.ai for “zebra”\?/.test(await ask.innerText()), "with none here, the pane asks as the others do", await ask.innerText());
+  await box.press("Escape");
+  await box.fill("");
+  while (await view.locator(".turn-chip-x").count()) await view.locator(".turn-chip-x").first().click();
 
   // Escape stays closed for that word.
   await type("use @coupon");

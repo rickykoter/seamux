@@ -82,12 +82,18 @@ fn each_place_is_searched_once_with_the_persons_words() {
     let h = f.hits.unwrap();
     assert_eq!((h[0].title.as_str(), h[0].detail.as_str(), h[0].snippet.as_str()), ("Coupon launch brief", "Doc", "Launch on March 3."));
     assert!(about(f.cost, 0.004), "the second turn's own cost, not both: {:?}", f.cost);
+    let f = r.search(Place::Artifact, " coupon ");
+    let h = f.hits.unwrap();
+    assert_eq!(h.iter().map(|h| (h.id.as_str(), h.detail.as_str(), h.edited.as_str())).collect::<Vec<_>>(), [("Dc5yVQJCnVDZXMNBWaSEEZ", "Page \u{b7} yours", "2026-12-21T03:12:52Z"), ("PrW9XzBva8GFD3ZhN79MxR", "Doc \u{b7} shared with you", "")], "with a notice around the list");
+    assert!(h[0].text.ends_with("read it with read_artifact from Claude's artifact tools (claude-artifacts).") && h[1].text.contains("Docs connector"));
     let called = r.log("called");
-    assert_eq!(called.iter().map(|c| c["input"]["query"].as_str().unwrap()).collect::<Vec<_>>(), ["coupon launch", "fullText contains 'coupon'"]);
+    assert_eq!(called.iter().map(|c| c["input"]["query"].as_str().unwrap()).collect::<Vec<_>>(), ["coupon launch", "fullText contains 'coupon'", "coupon"]);
     let start = r.log("start");
-    assert_eq!((start.len(), &start[0]["guard"]), (1, &json!("search")), "one claude for both");
+    assert_eq!((start.len(), &start[0]["guard"]), (1, &json!("search")), "one claude for all");
     let args: Vec<&str> = start[0]["args"].as_array().unwrap().iter().map(|a| a.as_str().unwrap()).collect();
-    assert!(args.windows(2).any(|w| w == ["--model", "haiku"]) && args.windows(2).any(|w| w == ["--tools", "ToolSearch"]), "{args:?}");
+    assert!(args.windows(2).any(|w| w == ["--model", "haiku"]) && args.windows(2).any(|w| w == ["--tools", "ToolSearch"]) && args.contains(&"Artifact"), "{args:?}");
+    let allowed = &args[args.iter().position(|a| *a == "--allowedTools").unwrap() + 1..];
+    assert!(allowed.len() == 4 && allowed.iter().all(|a| ["ToolSearch", "notion-search", "search_files", "list_artifacts"].iter().any(|t| a.ends_with(t))), "{allowed:?}");
     assert!(!r.dir.join("notion.json").exists(), "nothing is listed between searches");
 }
 
@@ -121,11 +127,29 @@ fn a_connector_still_loading_is_tried_once_more() {
 #[test]
 fn signed_out_says_so_and_the_next_search_starts_a_new_claude() {
     let r = rig("signedout");
-    for p in online::PLACES {
+    for p in online::PLACES.into_iter().filter(|p| p.connector()) {
         let f = r.search(p, "coupon");
         assert!(f.hits == Err(Why::SignedOut) && !f.sent && !r.s.live(), "{p:?}");
     }
     assert_eq!((r.log("start").len(), r.log("called").len()), (2, 0));
+    let f = r.search(Place::Artifact, "coupon");
+    assert!(matches!(f.hits, Err(Why::Said(w)) if w.contains("no artifact search")) && !r.s.live(), "there is nothing to sign in to");
+}
+
+#[test]
+fn what_this_mac_published_is_listed_once_with_its_own_links() {
+    let row = |title: &str, url: &str, at: &str| crew_store::read::Row { title: title.into(), url: url.into(), created_at: at.into(), ..Default::default() };
+    let h = online::published(&[
+        row("Launch [v2]", "https://claude.ai/artifact/AbC1?x=1", "2026-12-21T00:00:00Z"),
+        row("Launch", "https://claude.ai/artifact/AbC1", "2026-12-20T00:00:00Z"),
+        row("", "https://claude.ai/code/artifact/6613c2dc-cd42-4d1d-b48d-81d8221858fe", ""),
+        row("a", "", ""),
+        row("b", "https://claude.ai/settings", ""),
+        row("c", "https://claude.ai.evil.com/artifact/AbC2", ""),
+        row("d", "https://claude.ai/artifact/../settings", ""),
+    ]);
+    assert_eq!(h.iter().map(|h| (h.id.as_str(), h.title.as_str(), h.url.as_str())).collect::<Vec<_>>(), [("AbC1", "Launch [v2]", "https://claude.ai/artifact/AbC1"), ("6613c2dc-cd42-4d1d-b48d-81d8221858fe", "Untitled", "https://claude.ai/code/artifact/6613c2dc-cd42-4d1d-b48d-81d8221858fe")]);
+    assert!(h[0].text.starts_with("The claude.ai artifact [Launch (v2)](https://claude.ai/artifact/AbC1): read it"));
 }
 
 #[test]

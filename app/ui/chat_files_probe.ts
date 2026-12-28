@@ -2,7 +2,7 @@
 // (chat_files_model.ts): where it searches, what an @ word asks for, how a
 // pick is written, and what the menu lists.
 import {
-  addPicked, centsText, claudeFiles, countText, failText, fileIcon, intoDir, isOnline, isPath, mention, ONLINE_Q_MAX, pageSays, paidText, PLACES, putAt, readPicked, runs, sections, sessionSays, sessionSections, sessionWord, step, whenText, wordOf, wordRuns, FILES_ALONE, FILES_WITH, PICKED_DIRS, PICKED_EACH,
+  addPicked, artifactSections, centsText, claudeFiles, countText, failText, fileIcon, intoDir, isOnline, isPath, localMatches, mention, ONLINE_Q_MAX, pageSays, paidText, PLACES, putAt, readPicked, runs, sections, sessionSays, sessionSections, sessionWord, step, whenText, wordOf, wordRuns, FILES_ALONE, FILES_WITH, PICKED_DIRS, PICKED_EACH,
   type FileHit, type PageRef, type SessRef,
 } from "./chat_files_model.ts";
 import { pathSplit } from "./chat_paths.ts";
@@ -79,9 +79,9 @@ eq("sections: a bare @ has both, and no count of more", said(sections("", "workt
 eq("sections: looked wider", sections("zed", "worktree", { hits: [hit("zed")], total: 1 }, [], true)[0].title, "Not in this worktree. In your other repos");
 eq("sections: a folder by its name", sections("~/c", "worktree", { hits: [hit("code", { kind: "dir" })], total: 1, dir: "~" }, [], false)[0].title, "~");
 eq("sections: no files, the rest still lists", said(sections("", "worktree", null, [pr], false)), ["Plans, reviews, charts, PRs, sessions: 1+0"]);
-eq("place: on, round", (["worktree", "repos", "mac", "sessions", "notion", "drive"] as const).map((p) => step(p, 1)), ["repos", "mac", "sessions", "notion", "drive", "worktree"]);
-eq("place: back, round", (["worktree", "sessions"] as const).map((p) => step(p, -1)), ["drive", "mac"]);
-eq("place: only the online ones cost", PLACES.filter((p) => isOnline(p.id)).map((p) => p.id), ["notion", "drive"]);
+eq("place: on, round", (["worktree", "repos", "mac", "sessions", "notion", "drive", "artifact"] as const).map((p) => step(p, 1)), ["repos", "mac", "sessions", "notion", "drive", "artifact", "worktree"]);
+eq("place: back, round", (["worktree", "sessions"] as const).map((p) => step(p, -1)), ["artifact", "mac"]);
+eq("place: only the online ones cost", PLACES.filter((p) => isOnline(p.id)).map((p) => p.id), ["notion", "drive", "artifact"]);
 
 // ---- online ----
 eq("cost: cents", [0.0072, 0.0016, 0.0001, 0, 0.123, null].map(centsText), ["0.7¢", "0.2¢", "under 0.1¢", "nothing", "12¢", ""]);
@@ -90,6 +90,20 @@ eq("paid: not known is left out", paidText("drive", { hits: [], ms: 900, cost: n
 eq("fail: slow", failText("drive", { why: "slow", said: "", ms: 20012, cost: null, sent: true }), { head: "Google Drive did not answer in 20 seconds", rest: "The search stopped. What it used is not known, likely under 1¢. It will not try again by itself." });
 eq("fail: in its words", failText("notion", { why: "said", said: "Notion said: no", ms: 900, cost: 0.004, sent: true }).rest, "The search stopped. It used 0.4¢. It will not try again by itself.");
 eq("page: its row", [pageSays(page(), Date.parse("2026-12-28T10:10:00Z")), pageSays({ ...page(), edited: "?" }, 0)], ["Product / Launches · 10 min", "Product / Launches"]);
+
+// ---- artifacts: this Mac's, then the search ----
+const art = (id: string, title: string): PageRef => ({ kind: "artifact", id, title, detail: "Page · yours", text: "", url: `https://claude.ai/artifact/${id}`, edited: "", snippet: "" });
+const mine = [art("a", "Coupon launch"), art("b", "Launch notes"), art("c", "Errors")];
+const found = (hits: PageRef[]) => ({ hits, ms: 2100, cost: 0.004, sent: true });
+const arts = (...a: Parameters<typeof artifactSections>) => artifactSections(...a).map((s) => `${s.title}: ${s.rows.map((r) => (r.k === "page" ? r.r.id : r.k === "ask" ? `[${r.title}]` : "?")).join()}${s.note ? ` / ${s.note}` : ""}`);
+eq("artifacts: a match here is first, the search last", arts("launch", mine, null, "ready"), ["Published from this Mac: a,b", "The rest of your artifacts: [Search claude.ai for “launch”]"]);
+eq("artifacts: every word, any order", localMatches(mine, "LAUNCH coup").map((r) => r.id), ["a"]);
+eq("artifacts: none here leaves it to the pane", arts("zq", mine, null, "ready"), []);
+eq("artifacts: nothing typed lists them, with no search", arts("", mine, null, "short"), ["Published from this Mac: a,b,c"]);
+eq("artifacts: found online first, each once", arts("launch", mine, found([art("z", "Launch Q&A"), art("a", "Coupon launch")]), "ready"), ["2 results from claude.ai · 2.1 s · used 0.4¢: z,a", "Published from this Mac: b"]);
+eq("artifacts: none online says so", arts("launch", mine, found([]), "ready"), ["Published from this Mac: a,b / claude.ai has none for “launch” · 2.1 s · used 0.4¢"]);
+eq("artifacts: a failure waits for a press", arts("coupon", mine, { why: "said", said: "It broke", ms: 9, cost: 0.004, sent: true }, "ready"), ["Published from this Mac: a", "It broke: [Try again] / The search stopped. It used 0.4¢. It will not try again by itself."]);
+eq("artifacts: while one is out, none to press", [arts("coupon", mine, null, "out"), arts("coupon", mine, null, "ready", "Notion")], [["Published from this Mac: a"], ["Published from this Mac: a / Notion is still being searched. One search runs at a time."]]);
 
 // ---- the sessions ----
 eq("session word: spaces stay", sessionWord("ask @stack coupons", 4, 18), "stack coupons");

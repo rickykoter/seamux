@@ -90,7 +90,7 @@ macro_rules! handlers {
             crate::chat_prompt_app::chat_prompt_engineer,
             crate::chat_lanes_app::chat_run,
             crate::chat_files_app::chat_files, crate::chat_files_app::chat_file_peek, crate::chat_sessions_app::chat_sessions,
-            crate::chat_online_app::chat_online, crate::chat_online_app::chat_online_state, crate::chat_online_app::chat_online_stop,
+            crate::chat_online_app::chat_online, crate::chat_online_app::chat_artifacts, crate::chat_online_app::chat_online_state, crate::chat_online_app::chat_online_stop,
             crate::pty_app::pty_native,
             crate::pty_app::pty_attach,
             crate::pty_app::pty_write,

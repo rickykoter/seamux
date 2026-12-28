@@ -11,10 +11,10 @@ export const FILE_SCOPES: { id: Scope; name: string; title: string }[] = [
   { id: "mac", name: "This Mac", title: "All repos, and files anywhere in your home folder" },
 ];
 
-/** A place that is off this machine: Claude searches it through a connector,
- *  which costs usage, so only a press sends anything there. */
-export type Online = "notion" | "drive";
-export const ONLINE: Record<Online, string> = { notion: "Notion", drive: "Google Drive" };
+/** A place that is off this machine: Claude searches it, which costs usage,
+ *  so only a press sends anything there. By the name of what answers. */
+export type Online = "notion" | "drive" | "artifact";
+export const ONLINE: Record<Online, string> = { notion: "Notion", drive: "Google Drive", artifact: "claude.ai" };
 export const isOnline = (p: Place): p is Online => p in ONLINE;
 
 /** Every place the menu lists down its side: the files', the sessions, then
@@ -25,6 +25,7 @@ export const PLACES: { id: Place; name: string; title: string }[] = [
   { id: "sessions", name: "Sessions", title: "Sessions open in other workspaces, and past ones by their titles and prompts" },
   { id: "notion", name: ONLINE.notion, title: "Searches online through Claude" },
   { id: "drive", name: ONLINE.drive, title: "Searches online through Claude" },
+  { id: "artifact", name: "Artifacts", title: "Artifacts published from this Mac, and the rest of yours on claude.ai, searched through Claude" },
 ];
 /** Whether a search in `p` reads the words after the @, spaces and all. */
 export const wordy = (p: Place): boolean => p === "sessions" || isOnline(p);
@@ -118,8 +119,10 @@ export type PageRef = Ref & { url: string; edited: string; snippet: string };
  *  dollars, null when nobody can say; `sent`, whether the words may have left. */
 export type OnlineAnswer = { hits?: PageRef[]; why?: "signin" | "slow" | "stopped" | "said"; said?: string; ms: number; cost: number | null; sent: boolean };
 
-export type Row = { k: "file"; f: FileHit } | { k: "ref"; r: Ref } | { k: "session"; r: SessRef } | { k: "page"; r: PageRef };
-export type Section = { title: string; rows: Row[]; more: number };
+/** `ask` is the row that sends an online search, below what was found here. */
+export type Row = { k: "file"; f: FileHit } | { k: "ref"; r: Ref } | { k: "session"; r: SessRef } | { k: "page"; r: PageRef } | { k: "ask"; title: string };
+/** `paid` is what an online search found, `note` a line under the rows. */
+export type Section = { title: string; rows: Row[]; more: number; paid?: boolean; note?: string };
 
 /** The most rows: files alone, files with refs below them (fewer for a bare
  *  @, so the plans and PRs show without scrolling far), and refs. */
@@ -175,6 +178,41 @@ export const secsText = (ms: number): string => `${(ms / 1000).toFixed(1)} s`;
  *  has to start first. In whole seconds, and words for the cost. */
 export function estimate(warm: boolean): { secs: number; cost: string } {
   return warm ? { secs: 3, cost: "under 1¢" } : { secs: 5, cost: "about 1¢" };
+}
+
+/** The most artifacts listed from this Mac: a few when nothing is typed. */
+export const LOCAL_BARE = 8;
+export const LOCAL_MAX = 20;
+
+/** The artifacts of `all` whose titles have every word of `q`. */
+export function localMatches(all: PageRef[], q: string): PageRef[] {
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  return all.filter((r) => words.every((w) => r.title.toLowerCase().includes(w)));
+}
+
+/** The Artifacts place's sections: what a search on claude.ai found, then
+ *  those published from this Mac that it left out, which cost nothing to
+ *  list, then the row that searches claude.ai. That row is never the first,
+ *  so an Enter meant for a match sends nothing. With no match here, `ready`
+ *  and the rest are the pane's to say, so there are no sections.
+ *  `state` is how the search of these words stands; `busy` names another
+ *  place still being searched. */
+export function artifactSections(q: string, all: PageRef[], a: OnlineAnswer | null, state: "short" | "ready" | "out", busy = ""): Section[] {
+  const paid = a?.hits ?? [];
+  const here = localMatches(all, q).filter((r) => !paid.some((h) => h.id === r.id));
+  const rows = (l: PageRef[]): Row[] => l.map((r) => ({ k: "page", r }));
+  const shown = here.slice(0, q.trim() ? LOCAL_MAX : LOCAL_BARE);
+  const out: Section[] = [];
+  if (paid.length) out.push({ title: paidText("artifact", a!), rows: rows(paid), more: 0, paid: true });
+  if (shown.length) out.push({ title: "Published from this Mac", rows: rows(shown), more: q.trim() ? here.length - shown.length : 0 });
+  if (!out.length || paid.length || state !== "ready") return out;
+  if (a?.hits) out[0].note = `claude.ai has none for “${q.trim()}” · ${paidText("artifact", a).split(" · ").slice(1).join(" · ")}`;
+  else if (busy) out[0].note = `${busy} is still being searched. One search runs at a time.`;
+  else {
+    const f = a && failText("artifact", a);
+    out.push({ title: f ? f.head : "The rest of your artifacts", rows: [{ k: "ask", title: f ? "Try again" : `Search claude.ai for “${q.trim()}”` }], more: 0, ...(f ? { note: f.rest } : {}) });
+  }
+  return out;
 }
 
 /** What an online search came to, for the line over its results. */

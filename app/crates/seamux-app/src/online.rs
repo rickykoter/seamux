@@ -1,5 +1,5 @@
-//! A search in Notion or Google Drive from the chat's @ menu, made by a held
-//! claude through the person's own connectors. Each search is one the person
+//! A search in Notion, Google Drive or the person's claude.ai artifacts from
+//! the chat's @ menu, made by a held claude through their own connectors. Each search is one the person
 //! pressed: it sends their words and nothing else. The app writes the
 //! call out in full and the guard (crew_store::places::guard_search) refuses
 //! any other. What was found is read from the tool's own answer, never from
@@ -8,7 +8,7 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use crew_store::places::{SEARCH_DRIVE, SEARCH_NOTION};
+use crew_store::places::{SEARCH_ARTIFACTS, SEARCH_DRIVE, SEARCH_NOTION};
 use serde_json::{json, Value};
 
 use crate::voyage_notion::{Call, Got};
@@ -27,9 +27,10 @@ pub const SHED_AT: u64 = 60_000;
 pub enum Place {
     Notion,
     Drive,
+    Artifact,
 }
 
-pub const PLACES: [Place; 2] = [Place::Notion, Place::Drive];
+pub const PLACES: [Place; 3] = [Place::Notion, Place::Drive, Place::Artifact];
 
 impl Place {
     pub fn of(id: &str) -> Option<Place> {
@@ -39,19 +40,27 @@ impl Place {
         match self {
             Place::Notion => "notion",
             Place::Drive => "drive",
+            Place::Artifact => "artifact",
         }
     }
     pub fn name(self) -> &'static str {
         match self {
             Place::Notion => "Notion",
             Place::Drive => "Google Drive",
+            Place::Artifact => "claude.ai",
         }
     }
-    /// The connector, as Claude Code lists it.
+    /// Whether it is a connector the person signs in to, which `claude mcp
+    /// list` names. Artifacts come with Claude Code itself.
+    pub fn connector(self) -> bool {
+        self != Place::Artifact
+    }
+    /// Its MCP server, as Claude Code names it.
     pub fn server(self) -> &'static str {
         match self {
             Place::Notion => crate::voyage_notion::SERVER,
             Place::Drive => "claude.ai Google Drive",
+            Place::Artifact => "claude-artifacts",
         }
     }
 }
@@ -75,16 +84,18 @@ pub fn call(place: Place, q: &str) -> Call {
             let q = q.replace('\\', "\\\\").replace('\'', "\\'");
             Call { tool: SEARCH_DRIVE.into(), input: json!({"query": format!("fullText contains '{q}'"), "pageSize": HITS_MAX, "snippetVerbosity": "BRIEF"}) }
         }
+        Place::Artifact => Call { tool: SEARCH_ARTIFACTS.into(), input: json!({"query": q, "limit": HITS_MAX}) },
     }
 }
 
 /// How the search's claude starts: the smallest model, since it only copies a
-/// call out, with the two tools that search and no other. Connectors load
-/// only without --strict-mcp-config.
+/// call out, with the three tools that search and no other allowed. Connectors
+/// load only without --strict-mcp-config, and the artifacts' server only when
+/// the Artifact tool is among --tools.
 pub fn args(settings: &str) -> Vec<String> {
     [
         "-p", "--model", "haiku", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-        "--permission-prompt-tool", "stdio", "--no-session-persistence", "--settings", settings, "--tools", "ToolSearch", "--allowedTools", "ToolSearch", SEARCH_NOTION, SEARCH_DRIVE,
+        "--permission-prompt-tool", "stdio", "--no-session-persistence", "--settings", settings, "--tools", "ToolSearch", "Artifact", "--allowedTools", "ToolSearch", SEARCH_NOTION, SEARCH_DRIVE, SEARCH_ARTIFACTS,
     ]
     .iter()
     .map(|s| s.to_string())
@@ -125,8 +136,53 @@ fn link(place: Place, url: &str) -> Option<String> {
     match place {
         Place::Notion if ["notion.so", "notion.com", "notion.site"].iter().any(|d| on(d)) => Some(url.split('?').next()?.to_string()),
         Place::Drive if on("google.com") => Some(url.to_string()),
+        Place::Artifact if host == "claude.ai" => Some(url.split(['?', '#']).next()?.to_string()).filter(|u| artifact_id(u).is_some()),
         _ => None,
     }
+}
+
+/// The id at the end of an artifact's link.
+fn artifact_id(url: &str) -> Option<String> {
+    let path = url.strip_prefix("https://claude.ai/")?;
+    let id = path.strip_prefix("artifact/").or_else(|| path.strip_prefix("code/artifact/"))?.trim_end_matches('/');
+    (!id.is_empty() && id.len() <= 100 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')).then(|| id.to_string())
+}
+
+/// A title as the words of a Markdown link.
+fn words(title: &str) -> String {
+    title.replace('[', "(").replace(']', ")").replace(['`', '\\'], "")
+}
+
+/// An artifact at `url`: `what` is its type's name, empty for a plain page.
+fn artifact(title: String, url: String, what: &str, whose: &str, edited: String, snippet: String) -> Option<Hit> {
+    let id = artifact_id(&url)?;
+    let kind = match what {
+        "" => "Page".to_string(),
+        "Docs" => "Doc".into(),
+        w => line(w, 40),
+    };
+    let read = match what {
+        "" => "read_artifact from Claude's artifact tools (claude-artifacts)",
+        "Docs" => "Claude's Docs connector (read)",
+        _ => "list_files and read_file from Claude's artifact tools (claude-artifacts)",
+    };
+    let text = format!("The claude.ai artifact [{}]({url}): read it with {read}.", words(&title));
+    Some(Hit { kind: "artifact", id, title, url, detail: format!("{kind} \u{b7} {whose}"), edited, snippet, text })
+}
+
+/// The artifacts regatta's own index saw sessions publish from this Mac, with
+/// nothing sent: the newest first, each once. `rows` is newest first.
+pub fn published(rows: &[crew_store::read::Row]) -> Vec<Hit> {
+    let mut out: Vec<Hit> = Vec::new();
+    for r in rows {
+        let Some(url) = link(Place::Artifact, &r.url) else { continue };
+        let title = Some(line(&r.title, TITLE_MAX)).filter(|t| !t.is_empty()).unwrap_or_else(|| "Untitled".into());
+        let edited = if r.updated_at.is_empty() { &r.created_at } else { &r.updated_at };
+        if let Some(h) = artifact(title, url, "", "yours", edited.clone(), String::new()).filter(|h| out.iter().all(|o| o.id != h.id)) {
+            out.push(h);
+        }
+    }
+    out
 }
 
 fn drive_kind(mime: &str) -> &'static str {
@@ -150,14 +206,19 @@ pub fn hits(place: Place, v: &Value) -> Option<Vec<Hit>> {
         // Drive leaves the list out when it is empty.
         Place::Drive if v["files"].is_null() && v.as_object()?.keys().all(|k| k == "nextPageToken") => return Some(vec![]),
         Place::Drive => &v["files"],
+        Place::Artifact => &v["artifacts"],
     };
     let one = |r: &Value| {
         let title = Some(line(&s(r, "title"), TITLE_MAX)).filter(|t| !t.is_empty()).unwrap_or_else(|| "Untitled".into());
-        // As the words of a Markdown link.
-        let said = title.replace('[', "(").replace(']', ")").replace(['`', '\\'], "");
-        let id = Some(s(r, "id")).filter(|i| !i.is_empty() && i.len() <= 200 && i.chars().all(|c| c.is_ascii_alphanumeric() || "-_".contains(c)))?;
-        Some(match place {
+        let said = words(&title);
+        let id = || Some(s(r, "id")).filter(|i| !i.is_empty() && i.len() <= 200 && i.chars().all(|c| c.is_ascii_alphanumeric() || "-_".contains(c)));
+        match place {
+            Place::Artifact => {
+                let whose = if s(r, "rel") == "mine" { "yours" } else { "shared with you" };
+                artifact(title, link(place, &s(r, "url"))?, &s(r, "type_title"), whose, s(r, "updated_at"), line(&s(r, "description"), SNIPPET_MAX))
+            }
             Place::Notion => {
+                let id = id()?;
                 let url = link(place, &s(r, "url"))?;
                 let what = if s(r, "type").contains("data") { "database" } else { "page" };
                 let path = match &r["path"] {
@@ -166,16 +227,17 @@ pub fn hits(place: Place, v: &Value) -> Option<Vec<Hit>> {
                 };
                 let detail = Some(line(&path, TITLE_MAX)).filter(|p| !p.is_empty()).unwrap_or_else(|| if what == "page" { "Page".into() } else { "Database".into() });
                 let text = format!("The Notion {what} [{said}]({url}): read it with Claude's Notion connector (notion-fetch).");
-                Hit { kind: "notion", id, title, url, detail, edited: s(r, "timestamp"), snippet: line(&s(r, "highlight").replace("**", ""), SNIPPET_MAX), text }
+                Some(Hit { kind: "notion", id, title, url, detail, edited: s(r, "timestamp"), snippet: line(&s(r, "highlight").replace("**", ""), SNIPPET_MAX), text })
             }
             Place::Drive => {
+                let id = id()?;
                 let url = link(place, &s(r, "viewUrl"))?;
                 let what = drive_kind(&s(r, "mimeType"));
                 let read = if what == "Folder" { format!("folder id {id}: list it with Claude's Google Drive connector (search_files)") } else { format!("file id {id}: read it with Claude's Google Drive connector (read_file_content)") };
                 let text = format!("In Google Drive, [{said}]({url}), {read}.");
-                Hit { kind: "drive", id, title, url, detail: what.into(), edited: s(r, "modifiedTime"), snippet: line(&s(r, "contentSnippet"), SNIPPET_MAX), text }
+                Some(Hit { kind: "drive", id, title, url, detail: what.into(), edited: s(r, "modifiedTime"), snippet: line(&s(r, "contentSnippet"), SNIPPET_MAX), text })
             }
-        })
+        }
     };
     Some(list.as_array()?.iter().filter_map(one).take(HITS_MAX).collect())
 }
@@ -209,7 +271,9 @@ fn read(place: Place, got: &Got) -> Result<Vec<Hit>, Why> {
         Got::NoAnswer => return Err(Why::Said(format!("{name} gave no answer"))),
         Got::Said { text, failed } => (text, *failed),
     };
-    let v: Value = serde_json::from_str(text.trim()).unwrap_or_default();
+    // A notice about who wrote what may come before the list.
+    let list = if place == Place::Artifact { text.find("{\"").map_or(text.as_str(), |i| &text[i..]) } else { text };
+    let v: Value = serde_json::Deserializer::from_str(list.trim()).into_iter().next().and_then(Result::ok).unwrap_or_default();
     let said = v["message"].as_str().or(v["error"].as_str()).or(v["error"]["message"].as_str());
     if failed || said.is_some() {
         return Err(Why::Said(format!("{name} said: {}", line(said.unwrap_or(text), 200))));
@@ -244,6 +308,11 @@ pub fn search(session: &Session, dir: &Path, place: Place, q: &str, limit: Durat
             return done(read(place, &got.got[0]));
         }
         match session.server(place.server()).as_deref() {
+            // Nothing to sign in to: this Claude Code doesn't have them.
+            Some("") if !place.connector() => {
+                session.stop();
+                return done(Err(Why::Said("This Claude Code has no artifact search. Updating it may add one".into())));
+            }
             Some("needs-auth" | "") => {
                 // A sign-in is seen only by a claude that starts after it.
                 session.stop();

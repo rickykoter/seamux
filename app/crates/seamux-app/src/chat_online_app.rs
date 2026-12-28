@@ -1,4 +1,4 @@
-//! The online places of a chat's @ menu, Notion and Google Drive
+//! The online places of a chat's @ menu, Notion, Google Drive and artifacts
 //! (seamux_app::online): whether Claude is signed in to each, one search the
 //! person pressed, and its stop. The person's app only: a shared chat's guest
 //! has no route here, since a search spends the person's usage and reads
@@ -84,8 +84,9 @@ static SIGNED: Mutex<Option<(Instant, Look)>> = Mutex::new(None);
 /// in to. One that failed to connect may answer a search yet.
 fn look(rows: &[crew_core::bosun::sources::Server]) -> Look {
     let row = |p: &Place| rows.iter().find(|r| r.name == p.server());
-    let out: Vec<Place> = PLACES.into_iter().filter(|p| row(p).is_none_or(|r| r.status.to_lowercase().contains("auth"))).collect();
-    let down = PLACES.into_iter().filter(|p| !out.contains(p) && row(p).is_some_and(|r| !r.up())).collect();
+    let asked = || PLACES.into_iter().filter(|p| p.connector());
+    let out: Vec<Place> = asked().filter(|p| row(p).is_none_or(|r| r.status.to_lowercase().contains("auth"))).collect();
+    let down = asked().filter(|p| !out.contains(p) && row(p).is_some_and(|r| !r.up())).collect();
     (out, down)
 }
 
@@ -176,6 +177,13 @@ pub async fn chat_online(app: tauri::AppHandle, id: String, place: String, q: St
     })
     .await
     .map_err(|e| format!("the search did not finish: {e}"))?
+}
+
+/// The artifacts sessions on this Mac published, from regatta's own index:
+/// nothing is sent and no Claude runs.
+#[tauri::command]
+pub async fn chat_artifacts() -> Result<Vec<online::Hit>, String> {
+    tauri::async_runtime::spawn_blocking(|| crew_store::read::search("", None, Some("artifact"), 1000).map(|r| online::published(&r)).map_err(|e| e.to_string())).await.map_err(|e| e.to_string())?
 }
 
 /// Stop search `id`: nothing more is sent for it.

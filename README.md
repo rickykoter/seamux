@@ -751,6 +751,13 @@ a profile keeps its own model.
   once you pick it. Claude gets the link and reads the page itself ([ADR 0157](docs/adr/0157-an-online-place-in-the-at-menu-is-searched-by-claude-only-when-pressed.md)).
 
   ![the @ menu's Notion place: four results for "coupon launch" with the time and cost of the search, and the picked page's text with an Open in Notion button](docs/demo/media/app-chat-online.png)
+- **`@` finds your artifacts.** **Artifacts** lists the ones sessions
+  published from this Mac as you type, for free. The last row searches
+  claude.ai for the rest, by title and description: yours, and those shared
+  with you. That row works as the Notion search does and costs about the
+  same. Enter on a match never sends anything ([ADR 0158](docs/adr/0158-the-artifacts-place-lists-this-mac-s-for-free-and-searches-claude-ai-from-a-row.md)).
+
+  ![the @ menu's Artifacts place: two artifacts published from this Mac that match "coupon", then a row that searches claude.ai, with its cost](docs/demo/media/app-chat-artifacts.png)
 - **↑ brings back what you sent.** In an empty composer, ↑ and ↓ walk your
   earlier prompts. A queued message has an **Edit** button that takes it back
   into the composer.
