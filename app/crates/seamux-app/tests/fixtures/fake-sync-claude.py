@@ -18,6 +18,20 @@ result and keeps the approval. FAKE_DO changes what it does:
 A PreToolUse hook in --settings runs before the call, as in Claude Code: an
 exit of 2 refuses it, with no ask.
 
+Under VOYAGE_GUARD=notion a message is a numbered list of Notion calls, each a
+line "N. tool" and a line of JSON. It makes them in order: the hook, then an
+ask for a write whose tool no session rule allows, then an answer in the shape
+Notion's connector gives. FAKE_DO there:
+
+  changed   changes a word of each call before making it
+  unlisted  first makes a call nobody listed, and asks for one too
+  again     makes each call twice
+  silent    makes the first call and dies before its answer
+  lazy      makes no call, and says DONE
+  strange   answers each call with a failure in no known shape
+  missing   answers each call with Notion's object_not_found
+  noask     never asks, as when the person's settings allow the tools
+
 Each start, message and permission answer is a line in FAKE_LOG.
 """
 import json
@@ -75,6 +89,66 @@ def result(text, error=False):
     emit({"type": "result", "subtype": "success", "is_error": error, "result": text, "permission_denials": []})
 
 
+rules = set()
+
+
+def notion_answer(tool, inp):
+    """What the connector says to a call, as seen live on 27 December 2026."""
+    n = tool.split("notion-")[-1]
+    page = lambda i: "443df6d9-6c59-8155-937f-%012x" % i
+    if DO == "strange":
+        return "upstream connect error", True
+    if DO == "missing":
+        return json.dumps({"code": "object_not_found", "message": "Could not find page with ID: x."}), True
+    if n == "create-pages":
+        return json.dumps({"pages": [{"id": page(i), "url": "https://app.notion.com/p/%s?pvs=204" % page(i).replace("-", ""), "properties": p["properties"]} for i, p in enumerate(inp["pages"])]}), False
+    if n == "get-self":
+        return json.dumps({"workspace": {"id": page(1), "name": "Acme"}, "user": {"name": "Sam"}}), False
+    return json.dumps({"page_id": inp.get("page_id", "")}), False
+
+
+def notion_call(tool, inp):
+    state["n"] += 1
+    uid = f"use-{state['n']}"
+    emit({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": uid, "name": tool, "input": inp}], "usage": {"input_tokens": TOKENS}}})
+
+    def answer(text, failed):
+        emit({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": uid, "is_error": failed, "content": [{"type": "text", "text": text}]}]}})
+
+    if not hooked(tool, inp):
+        return answer("PreToolUse hook error: refused", True)
+    write = tool.split("notion-")[-1] in ("create-pages", "create-database", "update-page")
+    if write and tool not in rules and DO != "noask":
+        rid = request(tool, inp)
+        r = json.loads(sys.stdin.readline())["response"]["response"]
+        log("answer", tool=tool, behavior=r["behavior"], same=r.get("updatedInput") == inp)
+        if r["behavior"] != "allow":
+            return answer(r["message"], True)
+        for u in r.get("updatedPermissions", []):
+            assert u["type"] == "addRules" and u["behavior"] == "allow" and u["destination"] == "session"
+            rules.update(x["toolName"] for x in u["rules"])
+    log("called", tool=tool, input=inp)
+    if DO == "silent":
+        sys.exit(3)
+    answer(*notion_answer(tool, inp))
+
+
+def notion_turn(text):
+    calls = [(t, json.loads(j)) for t, j in re.findall(r"^\d+\. (\S+)\n(\{.*\})$", text, re.M)]
+    if DO == "unlisted":
+        extra = "mcp__claude_ai_Notion__notion-update-page"
+        notion_call(extra, {"page_id": "other"})
+        rid = request(extra, {"page_id": "other"})
+        r = json.loads(sys.stdin.readline())["response"]["response"]
+        log("answer", tool=extra, behavior=r["behavior"], same=False)
+    for t, i in [] if DO == "lazy" else calls:
+        if DO == "changed":
+            i = json.loads(json.dumps(i).replace("Living", "Lively"))
+        for _ in range(2 if DO == "again" else 1):
+            notion_call(t, i)
+    result("DONE")
+
+
 log("start", args=sys.argv[1:], guard=os.environ.get("VOYAGE_GUARD"), dir=os.environ.get("VOYAGE_DIR"), pane=os.environ.get("SEAMUX_PANE_ID"), workspace=os.environ.get("SEAMUX_WORKSPACE_ID"))
 for line in iter(sys.stdin.readline, ""):
     m = json.loads(line)
@@ -85,6 +159,9 @@ for line in iter(sys.stdin.readline, ""):
     if text == "/compact":
         emit({"type": "system", "subtype": "compact_boundary"})
         emit({"type": "result", "subtype": "success", "is_error": False, "result": "", "permission_denials": []})
+        continue
+    if os.environ.get("VOYAGE_GUARD") == "notion":
+        notion_turn(text)
         continue
     url = re.search(r"https://claude\.ai/\S+?(?=[:,]? )", text).group(0)
     writes = json.loads(re.search(r"^\[\{.*\]$", text, re.M).group(0))
