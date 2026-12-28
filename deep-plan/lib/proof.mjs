@@ -209,10 +209,20 @@ export const ATTACH_MAX = 50;
 // Attach every file, in as many commands as that takes. Each later command
 // starts from the body the one before left on the PR (read, then write),
 // where gh has already turned the sent files' names into their uploaded
-// links. Stops at the first failure; sent is how many files went up by then.
-export function attachAll(files, { edit, read, write }) {
+// links. It stops at the first failure and puts back `before`, the body from
+// before the post, so a PR never keeps a half-sent proof: gh updates the PR
+// even when only some of a command's files went up. restored is false when
+// the half-sent section could not be taken off.
+export function attachAll(files, { before, edit, read, write }) {
   let sent = 0;
-  const stop = err => ({ ok: false, out: "", sent, err: sent ? `${sent} of ${files.length} file(s) went up, then: ${err.trim().split("\n").pop()}` : err });
+  const stop = err => {
+    const now = read();
+    let restored = now.ok && (now.out === before || !now.out.includes(OPEN));
+    if (now.ok && !restored) { write(before); restored = edit([]).ok; }
+    const last = err.trim().split("\n").pop();
+    return { ok: false, out: "", restored, err: (sent ? `${sent} of ${files.length} file(s) went up, then: ${last}` : last) +
+      (restored ? "" : " (the PR's description may hold a half-sent proof: post it again)") };
+  };
   for (let i = 0; i === 0 || i < files.length; i += ATTACH_MAX) {
     if (i) {
       const now = read();
@@ -225,5 +235,5 @@ export function attachAll(files, { edit, read, write }) {
     if (!r.ok) return stop(r.err || r.out);
     sent += part.length;
   }
-  return { ok: true, out: "", err: "", sent };
+  return { ok: true, out: "", err: "", restored: false };
 }
