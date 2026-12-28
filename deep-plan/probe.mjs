@@ -13030,7 +13030,8 @@ case "$*" in
   "gist create "*) [ -n "$FAKE_GIST_FAIL" ] && { echo "HTTP 403: Resource not accessible by personal access token" >&2; exit 1; }
     n=$(( $(cat ${JSON.stringify(GN)}) + 1 )); echo $n > ${JSON.stringify(GN)}; echo "- Creating gist" >&2; echo "https://gist.github.com/me/g$n"; exit 0;;
   "gist delete "*) exit 0;;
-  "pr edit 7 -F "*) case "$*" in *.log*|*-log-*) echo "unsupported file type" >&2; exit 1;; esac; cp "$5" ${JSON.stringify(BODY)}; exit 0;;
+  "pr edit 7 -F "*) case "$*" in *.log*|*-log-*) echo "unsupported file type" >&2; exit 1;; esac; cp "$5" ${JSON.stringify(BODY)}
+    case "$*" in *--attach*) [ -n "$FAKE_EDIT_FAIL" ] && { echo "HTTP 502" >&2; exit 1; };; esac; exit 0;;
 esac
 exit 1
 `, { mode: 0o755 });
@@ -13054,6 +13055,13 @@ exit 1
     ok("proof: the next post's gist replaces the last one, which is deleted",
       again.status === 0 && body.includes("](https://gist.github.com/me/g2#file-scenario-s1-log-01-log)") && !body.includes("/g1#") &&
       calls.includes("gist delete https://gist.github.com/me/g1 --yes") && landPr().gist === "https://gist.github.com/me/g2", again.stdout + again.stderr + calls.join("\n"));
+    fs.writeFileSync(GL, "");
+    const half = post({ FAKE_EDIT_FAIL: "1" });
+    calls = lines();
+    ok("proof: a re-post whose upload fails leaves the PR, its gist and its record as the last post left them, and deletes only its own gist",
+      half.status !== 0 && fs.readFileSync(BODY, "utf8").trim() === body.trim() && calls.includes("gist delete https://gist.github.com/me/g3 --yes") &&
+      !calls.some(l => l.startsWith("gist delete") && l.includes("/g2")) && landPr().ok && landPr().gist === "https://gist.github.com/me/g2" && /HTTP 502/.test(landPr().lastError || ""),
+      half.stdout + half.stderr + calls.join("\n") + JSON.stringify(landPr()));
     fs.writeFileSync(GL, "");
     const nog = post({ FAKE_GIST_FAIL: "1" });
     body = fs.readFileSync(BODY, "utf8"); calls = lines();
@@ -13081,6 +13089,44 @@ exit 1
       landPr().gistPr === "8", other.stdout + other.stderr + calls.join("\n"));
     fs.rmSync(path.join(R, ".seamux", "policy.json"));
     execSync(`git add -A && ${G} commit -q -m no-policy-2`, { cwd: R });
+  }
+  // gh refuses more than 50 --attach files a command (PR #490 had 62): they
+  // go in several, each later one starting from the body the last one left.
+  {
+    const { attachAll } = await import(path.join(HERE, "lib", "proof.mjs"));
+    const files = Array.from({ length: 120 }, (_, i) => `f${i}.png`);
+    const wrap = t => `<!-- deep-plan proof -->\n${t}\n<!-- /deep-plan proof -->`;
+    const before = "What it does.\n\n" + wrap("the last proof");
+    const run = ({ failAt = 0, lose = false, stuck = false, before: was = before, typed = "" } = {}) => {
+      let live = was, file = "What it does.\n\n" + wrap(files.map(f => `![x](./${f})`).join("\n")), n = 0;
+      const sizes = [];
+      const r = attachAll(files, { before: was,
+        edit: part => {
+          if (!part.length) { if (stuck) return { ok: false, out: "", err: "HTTP 502" }; live = file; return { ok: true, out: "", err: "" }; }
+          sizes.push(part.length);
+          // As gh does it: a command that fails still puts the body on the PR.
+          const fails = ++n === failAt;
+          live = file; for (const f of fails ? part.slice(1) : part) live = live.replace(`(./${f})`, `(https://up/${f})`);
+          if (lose) live = "a person's own words";
+          if (typed) live = live.replace("What it does.", typed);
+          return fails ? { ok: false, out: "", err: "HTTP 502" } : { ok: true, out: "", err: "" };
+        },
+        read: () => ({ ok: true, out: live, err: "" }), write: b => { file = b; } });
+      return { r, live, sizes: sizes.join(",") };
+    };
+    const all = run(), first = run({ failAt: 1 }), second = run({ failAt: 2 }), stuck = run({ failAt: 2, stuck: true }), lost = run({ lose: true });
+    ok("proof: more than 50 files go up in several commands, and every one ends as an uploaded link",
+      all.r.ok && all.sizes === "50,50,20" && !all.live.includes("](./") && (all.live.match(/https:\/\/up\//g) || []).length === 120, JSON.stringify(all.r) + all.sizes);
+    ok("proof: an upload that fails, at once or part way, puts the PR's last description back and says how many went up",
+      !first.r.ok && first.r.restored && first.live === before && first.r.err === "HTTP 502" &&
+      !second.r.ok && second.r.restored && second.live === before && second.sizes === "50,50" && second.r.err === "50 of 120 file(s) went up, then: HTTP 502", JSON.stringify([first.r, second.r]));
+    const typed = run({ failAt: 1, typed: "What it does now." }), none = run({ failAt: 2, before: "What it does." });
+    ok("proof: a failed upload takes back only the proof section: a person's edit made meanwhile stays, and a PR that had no proof has none",
+      typed.r.restored && typed.live === before.replace("does.", "does now.") && none.r.restored && none.live.trim() === "What it does.", JSON.stringify([typed.live, none.live]));
+    ok("proof: when the last description can't be put back, the error says the PR may hold a half-sent proof",
+      !stuck.r.ok && !stuck.r.restored && /may hold a half-sent proof/.test(stuck.r.err), JSON.stringify(stuck.r));
+    ok("proof: a proof section removed between uploads stops them, and the person's edit stays",
+      !lost.r.ok && lost.sizes === "50" && lost.live === "a person's own words" && /went away between uploads/.test(lost.r.err), JSON.stringify(lost.r));
   }
   // An edit since the pass: the new wording has not passed, so it is sealed again.
   spawnSync("node", ["--input-type=module", "-e", `import * as S from ${JSON.stringify(SC)};

@@ -243,7 +243,7 @@ or ask a person which variant to use.
 passed browser check in the plan: one captioned key frame per step of each
 run, and `proof.md`. Nothing is committed. `--attach [<pr>]` posts it to
 the repo's proof destinations: the PR description by default, through `gh
-pr edit --attach` (gh 2.99 or newer), which uploads the files; running it
+pr edit --attach` (gh 2.99 or newer), which uploads the files, 50 a command; running it
 again replaces its own section. It sends files off the machine, so it runs
 only with `--yes`, which you pass only on a person's ok, unless the repo's
 policy sets `proof.attach` to `on-pr` (policy.md). Then ship

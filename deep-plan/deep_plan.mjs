@@ -29,7 +29,7 @@ import { SURFACE_CSS, SURFACE_JS, HU_CSS, surfaceOpen, surfaceClose, fileTreeHtm
 import { resolveFiles, resolver, matchesGlob } from "./lib/verify.mjs";
 import { runExec, acquireSteps, alive, sleep, tail } from "./lib/runner.mjs";
 import { releaseClaims } from "./lib/claims.mjs";
-import { buildProof, withProof, ghCanAttach, gh, PROOF_VIDEO_MAX } from "./lib/proof.mjs";
+import { buildProof, withProof, ghCanAttach, gh, attachAll, PROOF_VIDEO_MAX } from "./lib/proof.mjs";
 import * as DEST from "./lib/destinations.mjs";
 import { scrub } from "./lib/scrub.mjs";
 import { readEvidence, evidenceSummary, newEvidenceDir, pruneEvidence, browserDriver } from "./lib/browser.mjs";
@@ -8541,13 +8541,15 @@ function proof(slug, n, id, { attach = false, pr = "", yes = false, json = false
       say(gist ? `   ${logs.length} log(s) in a secret gist: ${gist}` : `   the logs stayed here (${built.dir}): gh could not make the gist: ${why}`);
     }
     fs.writeFileSync(next, withProof(body.out, md));
-    const r = edit(media);
+    const r = attachAll(media, { before: body.out, edit, read: () => gh(["pr", "view", num, "--json", "body", "-q", ".body"], { cwd }), write: b => fs.writeFileSync(next, b + "\n") });
     // One gist per proof: the new one replaces the last post's, and a post
     // that failed takes its own gist back with it.
     // The last gist is this PR's only: a post to another PR leaves it.
     const drop = id => { const d = gh(["gist", "delete", id, "--yes"], { cwd }); if (!d.ok) say(`   could not delete the gist ${id}: ${(d.err || d.out).split("\n").pop()}`); };
     if (r.ok && wasPr.gist && wasPr.gist !== gist && String(wasPr.gistPr || "") === String(num)) drop(wasPr.gist);
-    if (!r.ok && gist) { drop(gist); gist = ""; }
+    // A half-sent proof that could not be taken off the PR still links its gist.
+    if (!r.ok && gist && r.restored) { drop(gist); gist = ""; }
+    else if (!r.ok && gist) say(`   the logs' gist stays, since the PR may still link it: ${gist}`);
     results.push({ kind: "pr", ok: r.ok, url: r.ok && /^https:\/\//.test(prUrl) ? prUrl + anchor : "", ...(gist ? { gist, gistPr: String(num) } : {}), ...(r.ok ? {} : { error: (r.err || r.out).trim().split("\n").slice(-1)[0] }), at: new Date().toISOString() });
     if (r.ok) {
       log1(st, `proof: attached ${media.length} file(s) to PR ${num}${gist ? `, ${logs.length} log(s) in ${gist}` : ""}`);

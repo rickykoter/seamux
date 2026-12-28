@@ -202,3 +202,45 @@ export function gh(args, { cwd } = {}) {
   const r = spawnSync("gh", args, { cwd, encoding: "utf8", timeout: 180000 });
   return { ok: r.status === 0, out: (r.stdout || "").trim(), err: (r.stderr || "").trim() };
 }
+
+// gh takes at most this many --attach files a command (PR #490 had 62).
+export const ATTACH_MAX = 50;
+
+// The proof section a PR body holds, markers included; "" when it has none.
+function proofSection(body) {
+  const i = body.indexOf(OPEN), j = body.indexOf(CLOSE);
+  return i >= 0 && j > i ? body.slice(i, j + CLOSE.length) : "";
+}
+
+// Attach every file, in as many commands as that takes. Each later command
+// starts from the body the one before left on the PR (read, then write),
+// where gh has already turned the sent files' names into their uploaded
+// links. It stops at the first failure and puts back the proof section of
+// `before`, the body from before the post, so a PR never keeps a half-sent
+// proof: gh updates the PR even when only some of a command's files went up.
+// The rest of the body stays as it is now, a person's edit included. restored is false when
+// the half-sent section could not be taken off.
+export function attachAll(files, { before, edit, read, write }) {
+  let sent = 0;
+  const stop = err => {
+    const now = read();
+    let restored = now.ok && (now.out === before || !now.out.includes(OPEN));
+    if (now.ok && !restored) { write(withProof(now.out, proofSection(before))); restored = edit([]).ok; }
+    const last = err.trim().split("\n").pop();
+    return { ok: false, out: "", restored, err: (sent ? `${sent} of ${files.length} file(s) went up, then: ${last}` : last) +
+      (restored ? "" : " (the PR's description may hold a half-sent proof: post it again)") };
+  };
+  for (let i = 0; i === 0 || i < files.length; i += ATTACH_MAX) {
+    if (i) {
+      const now = read();
+      if (!now.ok) return stop(now.err || "gh could not read the PR");
+      if (!now.out.includes(OPEN)) return stop("the PR's proof section went away between uploads");
+      write(now.out);
+    }
+    const part = files.slice(i, i + ATTACH_MAX);
+    const r = edit(part);
+    if (!r.ok) return stop(r.err || r.out);
+    sent += part.length;
+  }
+  return { ok: true, out: "", err: "", restored: false };
+}
