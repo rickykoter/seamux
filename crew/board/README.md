@@ -4,7 +4,8 @@ One ordered list: the agents blocked on a human decision first, then the broken 
 then the working ones. Everything calm collapses to a count.
 
 The board is the page the intent server serves at `http://127.0.0.1:7345/board`, fed
-live over server-sent events. Open it as the regatta app's Board tab, or with:
+live over server-sent events. The regatta app's Dock tab draws the same board in its
+own page (`app/ui/board.ts`). Open the served one with:
 
 ```
 crew-board open              open /board in your browser (starts the server if needed)

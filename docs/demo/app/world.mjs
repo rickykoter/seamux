@@ -1,8 +1,8 @@
 // The demo world the app runs against: repo "shop", five workspaces,
 // Sam Rivera at the keyboard. Nothing here reads a real session, plan or path.
 //
-// Shared by mock.js (in the page: every Tauri command's answer) and board.mjs
-// (in Node: the Dock's board, built from crew/board with this cast).
+// Read by mock.js (in the page: every Tauri command's answer) and
+// vite.config.mjs (in Node: the chat's subagent page).
 
 export const HOME = "/home/demo";
 export const REPO = `${HOME}/code/shop`;

@@ -6,10 +6,9 @@
 // Nothing under app/ changes. This config serves app/ui as is and puts
 // mock.js in front of main.ts: Tauri's mockIPC answers every invoke with the
 // demo world (world.mjs), and its event mock carries the wall and views
-// frames. It also runs a stand-in intent server on a second port, which
-// serves the Dock's board (board.mjs) and, when the page is opened with
-// ?intent=http://127.0.0.1:PORT, proxies every other page (plans, reviews,
-// asks, usage) to that server.
+// frames. It also runs a stand-in intent server on a second port, which,
+// when the page is opened with ?intent=http://127.0.0.1:PORT, proxies every
+// page (plans, reviews, asks, usage) to that server.
 //
 // DEMO_SHIM=bridge serves the same pages against the real backend instead:
 // bridge.js replaces mock.js, and /__bridge is proxied to the seamux bridge
@@ -18,7 +17,6 @@ import fs from "node:fs";
 import http from "node:http";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { boardPage } from "./board.mjs";
 import { CHAT_AGENT } from "./world.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -149,11 +147,6 @@ function chartPage(key) {
 function startIntent() {
   const srv = http.createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://x");
-    if (url.pathname === "/board" || url.pathname === "/board/") {
-      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
-      res.end(boardPage());
-      return;
-    }
     if (intent.target) {
       const to = new URL(req.url ?? "/", intent.target);
       const up = http.request(to, { method: req.method, headers: { ...req.headers, host: to.host } }, (r) => {
@@ -193,7 +186,6 @@ function startIntent() {
 
 /** What a page path answers on the stand-in (for intent_page). */
 function status(path) {
-  if (path === "/board") return Promise.resolve(200);
   if (!intent.target) return Promise.resolve(404);
   return new Promise((ok) => {
     const r = http.get(new URL(path, intent.target), (res) => {

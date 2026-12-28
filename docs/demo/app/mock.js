@@ -14,9 +14,7 @@
 //
 // Query parameters (on the app's URL):
 //   ?intent=http://127.0.0.1:PORT  frame plans, reviews and asks from that
-//                                  server (proxied by the stand-in, which
-//                                  keeps serving the demo board)
-//   &board=intent                  take /board from that server too
+//                                  server (proxied by the stand-in)
 //   ?intent=none                   no intent server at all: the down states
 //   &plain=checkout,api            those workspaces' panes are not native: the
 //                                  Dock says it cannot draw them
@@ -55,7 +53,6 @@ const iso = (ms) => new Date(ms).toISOString();
 
 const params = new URLSearchParams(location.search);
 const intentArg = params.get("intent") ?? "";
-const boardFromIntent = params.get("board") === "intent";
 const backend = "tmux";
 /** ?chat=plan: the chat workspace has no plan yet, and its first message
  *  starts one (chat_rail.ts's Plan step and the Plan draft tab). */
@@ -106,18 +103,16 @@ const chatMode = ["spike", "quick", "ship"].includes(params.get("chat") ?? "") ?
 const plainPanes = new Set((params.get("plain") ?? "").split(",").filter(Boolean).map((k) => byKey[k]?.surface).filter(Boolean));
 const demoCfg = window.__SEAMUX_DEMO__ ?? { intentPort: 0 };
 const STUB = demoCfg.intentPort ? `http://127.0.0.1:${demoCfg.intentPort}` : "";
-/** Pages beyond the board exist only when a real intent server is given. */
+/** Framed pages exist only when a real intent server is given. */
 const PAGES = !!intentArg && intentArg !== "none";
 const INTENT =
   intentArg === "none"
     ? { origin: null, up: false, reason: "not running in this demo" }
-    : PAGES && boardFromIntent
-      ? { origin: intentArg.replace(/\/+$/, ""), up: true, reason: null }
-      : STUB
-        ? { origin: STUB, up: true, reason: null }
-        : { origin: null, up: false, reason: "the demo's stand-in server did not start" };
-// The stand-in proxies everything but /board to the given server.
-void fetch(`/__demo/intent?target=${encodeURIComponent(PAGES && !boardFromIntent ? intentArg : "")}`).catch(() => {});
+    : STUB
+      ? { origin: STUB, up: true, reason: null }
+      : { origin: null, up: false, reason: "the demo's stand-in server did not start" };
+// The stand-in proxies every page to the given server.
+void fetch(`/__demo/intent?target=${encodeURIComponent(PAGES ? intentArg : "")}`).catch(() => {});
 
 // ---------------------------------------------------------------- terminal text
 
@@ -3280,7 +3275,6 @@ const handlers = {
   scenarios_key: ({ slug }) => { throw `${slug} has no sealed scenarios yet: deep-plan scenarios write ${slug}`; },
   intent_page: async ({ path }) => {
     if (!INTENT.up) throw "the intent server is down";
-    if (PAGES && boardFromIntent) return 200;
     const r = await fetch(`/__demo/page?path=${encodeURIComponent(path)}`).then((x) => x.json()).catch(() => ({ code: 0 }));
     return r.code;
   },

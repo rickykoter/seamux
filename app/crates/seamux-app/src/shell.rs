@@ -324,7 +324,7 @@ pub async fn intent_server() -> IntentServer {
 }
 
 /// Whether the intent server serves `path` (a tab asks before it frames a page
-/// that may not exist yet, such as /board before port-board lands it).
+/// an older server may not have, such as /usage).
 #[tauri::command]
 pub async fn intent_page(path: String) -> Result<u16, String> {
     if !path.starts_with('/') || path.contains(char::is_whitespace) {

@@ -9,8 +9,6 @@ export type Tab = {
   label: string;
   /** A path on crew-board-intent's origin; absent for the app's own views. */
   path?: string;
-  /** Said when the server is up but the page isn't served yet. */
-  missing?: string;
 };
 
 /** The views, in the strip, Command-1 to Command-5. The Wake is no view
@@ -25,18 +23,13 @@ export const TABS: Tab[] = [
   { id: "bosun", label: "Bosun" },
 ];
 
-/** The pages behind the ⋯ menu: the app's own views (no path), and pages
- *  framed from the intent server. */
+/** The pages behind the More menu: the app's own views (no path), and pages
+ *  framed from the intent server. The board is not one: the Dock draws it
+ *  (board.ts), and /board is the same board in a browser. */
 export const MENU: Tab[] = [
   { id: "connections", label: "Connections" },
   { id: "doctor", label: "Doctor" },
   { id: "usage", label: "Usage", path: "/usage" },
-  {
-    id: "board",
-    label: "Board",
-    path: "/board",
-    missing: "The intent server doesn't serve the board yet; it arrives with the port-board plan.",
-  },
 ];
 
 export const DEFAULT_TAB = "dock";
@@ -202,7 +195,7 @@ export class Tabs {
     } catch (e) {
       return this.down(tab, `Couldn't ask the intent server: ${String(e)}.`);
     }
-    if (code === 404) return this.down(tab, tab.missing ?? `The intent server has no ${tab.path}.`);
+    if (code === 404) return this.down(tab, `The intent server has no ${tab.path}.`);
     if (code !== 200) return this.down(tab, `The intent server answered ${code} for ${tab.path}.`);
     const frame = document.createElement("iframe");
     frame.src = server.origin + tab.path;

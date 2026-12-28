@@ -357,7 +357,7 @@ well, and `crew-digest` opens with them. They all read one log in
 #### Hide, settle and resume when the limit resets
 
 Ways a row gets out of your way until it needs you. They live in the app:
-the board's ⋯ menu offers them only when the app frames it. Hidden rows sit
+the board's ⋯ menu offers them only in the app's Dock. Hidden rows sit
 in one collapsed "hidden" shelf at the foot of the rail, each saying why.
 
 - **Hide** a row until it needs you, for 1 hour, for 3 hours, until
@@ -649,8 +649,8 @@ The first tab is the **Dock**: the crew board on the left, the chosen
 workspace's Claude in the middle, and its Wake and open pages (its plan,
 reviews and questions) on the right. The middle is a real terminal: click
 into it and type. The other tabs are [Voyages](#voyages), Lookout, Radar and
-the Bosun; Doctor, Usage, the Board and [Connections](#connections) sit behind
-the More menu.
+the Bosun; Doctor, Usage and [Connections](#connections) sit behind the More
+menu.
 
 The **Wake** is what a workspace's sessions left behind, on shelves: Needs
 you, Reviews (each lookout review's stage and open findings, and past
