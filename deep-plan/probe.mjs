@@ -13082,6 +13082,28 @@ exit 1
     fs.rmSync(path.join(R, ".seamux", "policy.json"));
     execSync(`git add -A && ${G} commit -q -m no-policy-2`, { cwd: R });
   }
+  // gh refuses more than 50 --attach files a command (PR #490 had 62): they
+  // go in several, each later one starting from the body the last one left.
+  {
+    const { attachAll } = await import(path.join(HERE, "lib", "proof.mjs"));
+    const files = Array.from({ length: 120 }, (_, i) => `f${i}.png`);
+    const run = (failAt, lose) => {
+      let live = "", file = "<!-- deep-plan proof -->\n" + files.map(f => `![x](./${f})`).join("\n"), n = 0;
+      const sizes = [];
+      const r = attachAll(files, {
+        edit: part => { sizes.push(part.length); if (++n === failAt) return { ok: false, out: "", err: "HTTP 502" };
+          live = file; for (const f of part) live = live.replace(`(./${f})`, `(https://up/${f})`); if (lose) live = "gone"; return { ok: true, out: "", err: "" }; },
+        read: () => ({ ok: true, out: live, err: "" }), write: b => { file = b; } });
+      return { r, live, sizes: sizes.join(",") };
+    };
+    const all = run(0), second = run(2), first = run(1), lost = run(0, true);
+    ok("proof: more than 50 files go up in several commands, and every one ends as an uploaded link",
+      all.r.ok && all.r.sent === 120 && all.sizes === "50,50,20" && !all.live.includes("](./") && (all.live.match(/https:\/\/up\//g) || []).length === 120, JSON.stringify(all.r) + all.sizes);
+    ok("proof: an upload that fails part way says how many went up; one that fails at once keeps gh's own words",
+      !second.r.ok && second.r.sent === 50 && second.r.err === "50 of 120 file(s) went up, then: HTTP 502" && !first.r.ok && first.r.sent === 0 && first.r.err === "HTTP 502", JSON.stringify([second.r, first.r]));
+    ok("proof: a proof section removed between uploads stops them rather than writing over the PR",
+      !lost.r.ok && lost.sizes === "50" && /went away between uploads/.test(lost.r.err), JSON.stringify(lost.r));
+  }
   // An edit since the pass: the new wording has not passed, so it is sealed again.
   spawnSync("node", ["--input-type=module", "-e", `import * as S from ${JSON.stringify(SC)};
     const d = S.readScenarios("pf"); d.scenarios[0].body = "SECRET-EDITED"; S.saveScenarios("pf", d, { by: "person" });`], { encoding: "utf8", env: PENV });

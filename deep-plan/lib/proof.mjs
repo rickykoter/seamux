@@ -202,3 +202,28 @@ export function gh(args, { cwd } = {}) {
   const r = spawnSync("gh", args, { cwd, encoding: "utf8", timeout: 180000 });
   return { ok: r.status === 0, out: (r.stdout || "").trim(), err: (r.stderr || "").trim() };
 }
+
+// gh takes at most this many --attach files a command (PR #490 had 62).
+export const ATTACH_MAX = 50;
+
+// Attach every file, in as many commands as that takes. Each later command
+// starts from the body the one before left on the PR (read, then write),
+// where gh has already turned the sent files' names into their uploaded
+// links. Stops at the first failure; sent is how many files went up by then.
+export function attachAll(files, { edit, read, write }) {
+  let sent = 0;
+  const stop = err => ({ ok: false, out: "", sent, err: sent ? `${sent} of ${files.length} file(s) went up, then: ${err.trim().split("\n").pop()}` : err });
+  for (let i = 0; i === 0 || i < files.length; i += ATTACH_MAX) {
+    if (i) {
+      const now = read();
+      if (!now.ok) return stop(now.err || "gh could not read the PR");
+      if (!now.out.includes(OPEN)) return stop("the PR's proof section went away between uploads");
+      write(now.out);
+    }
+    const part = files.slice(i, i + ATTACH_MAX);
+    const r = edit(part);
+    if (!r.ok) return stop(r.err || r.out);
+    sent += part.length;
+  }
+  return { ok: true, out: "", err: "", sent };
+}
