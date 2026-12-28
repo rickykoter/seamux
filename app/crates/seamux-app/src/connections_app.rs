@@ -20,7 +20,7 @@ pub async fn connections_state() -> Result<Value, String> {
 #[tauri::command]
 pub async fn connections_set(id: String, value: String) -> Result<Value, String> {
     blocking(move || {
-        let now = connections::set(&Env::live(), &id, &value)?;
+        let now = connections::set(&Env { path: crate::shell::login_path(), ..Env::live() }, &id, &value)?;
         Ok(connections::state(&now, crew_core::beads::binary().is_some()))
     })
     .await

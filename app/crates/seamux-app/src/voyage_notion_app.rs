@@ -62,6 +62,12 @@ fn why(f: &Fault) -> String {
 }
 
 fn read(calls: &[Call]) -> Result<Vec<Result<Value, Fault>>, String> {
+    // As before a sync: hooks turned off since this claude started would
+    // leave it with no guard.
+    if let Err(why) = crate::voyage_app::hooks_on() {
+        session().stop();
+        return Err(why);
+    }
     nsync::read(session(), &dir(), calls)
 }
 
@@ -221,11 +227,7 @@ pub fn pending(slug: &str) -> Result<Option<(String, bool)>, String> {
     let n = now(slug, &setup()?)?;
     let had = places::placed(slug, NOTION).map_err(err)?;
     let c = nsync::change(&Want { slug, title: &n.title, rows: &n.rows, line: &n.line, anew: false }, &had, &places::rows(slug, NOTION).map_err(err)?);
-    // Something sent and not answered for is looked for too.
-    if c.is_empty() && had.making.is_none() && !had.table_id.is_empty() {
-        return Ok(None);
-    }
-    Ok(Some((format!("{} {:?}", c.print(), had.making), c.now())))
+    Ok(nsync::due(&c, &had).then(|| (format!("{} {:?}", c.print(), had.making), c.now())))
 }
 
 /// Bring a voyage's page in Notion up to date, making it when it has none.

@@ -58,6 +58,7 @@ fn rig(claude: &str, seamux: &str) -> Rig {
     std::fs::write(dir.join("settings.json"), r#"{"model":"opus","enabledPlugins":{"deep-plan@seamux":true,"crew@seamux":true}}"#).unwrap();
     let env = Env {
         claude: script(&dir.join("claude"), claude),
+        path: String::new(),
         seamux: script(&dir.join("seamux"), seamux),
         config: dir.clone(),
         integrations: dir.join("integrations.json"),
@@ -138,4 +139,14 @@ fn a_failure_says_why_and_changes_nothing() {
     let r = rig(CLAUDE, SEAMUX);
     std::fs::write(r.dir.join("settings.json"), r#"{"enabledPlugins":{"crew@seamux":false}}"#).unwrap();
     assert!(set(&r.env, "beads", "true").unwrap_err().contains("install.sh"));
+}
+
+#[test]
+fn claude_is_found_where_only_the_login_shell_looks() {
+    let mut r = rig(CLAUDE, SEAMUX);
+    script(&r.dir.join("claude-only-here"), CLAUDE);
+    r.env.claude = "claude-only-here".into();
+    assert!(set(&r.env, "beads", "true").unwrap_err().contains("could not run"));
+    r.env.path = format!("{}:{}", r.dir.display(), std::env::var("PATH").unwrap());
+    set(&r.env, "beads", "true").unwrap();
 }

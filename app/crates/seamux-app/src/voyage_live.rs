@@ -178,7 +178,7 @@ fn proof_links(title: &str, landed: Option<&Value>, prs: &[Value]) -> Vec<Value>
 
 fn pr_brief(pr: &Value) -> Value {
     json!({
-        "number": pr["number"].as_u64().unwrap_or(0),
+        "number": crew_core::prs::number(pr),
         "title": s(pr, "title"),
         "state": s(pr, "state").to_lowercase(),
         "url": https(s(pr, "url")),
@@ -298,7 +298,7 @@ pub fn docs(input: &Input) -> Vec<Doc> {
         let scenarios = p["scenarios"]["items"].as_array().map(|a| json!({"pass": a.iter().filter(|x| x["pass"] == Value::Bool(true)).count(), "total": a.len()}));
         let prs = input.prs.get(&slug).cloned().unwrap_or_default();
         for pr in &prs {
-            let n = pr["number"].as_u64().unwrap_or(0);
+            let n = crew_core::prs::number(pr);
             match s(pr, "state").to_lowercase().as_str() {
                 "merged" => prs_merged.push(n),
                 "open" | "draft" => prs_open.push(n),
@@ -823,8 +823,8 @@ mod tests {
             "github": {"pr": 421, "state": "OPEN", "url": "https://github.com/o/r/pull/421"}}));
         i.plans.insert("chat-search".into(), json!({"slug": "chat-search", "title": "Add chat search", "phase": "implementing",
             "progress": {"done": 2, "total": 4, "next": 3}, "increments": [{"n": 3, "title": "Waypoints"}]}));
-        i.prs.insert("chat-search".into(), vec![json!({"number": 421, "state": "open", "title": "Chat search", "url": "https://github.com/o/r/pull/421"}),
-            json!({"number": 400, "state": "merged", "url": "https://github.com/o/r/pull/400"})]);
+        i.prs.insert("chat-search".into(), vec![json!({"n": 421, "state": "open", "title": "Chat search", "url": "https://github.com/o/r/pull/421"}),
+            json!({"n": 400, "state": "merged", "url": "https://github.com/o/r/pull/400"})]);
         i.quizzes.insert("chat-search".into(), "Alignment check — Add chat search\nplan: chat-search\n\nQ1. [q1] Where does the bar dock?\n   a) top\n   b) bottom\n\nQ2. [q2] What does Esc do?\n   a) closes\n   b) nothing\n\nAnswer every question, then run:\n\n  deep-plan grade chat-search q1=<letter>\n".into());
         i
     }

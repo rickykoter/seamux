@@ -572,6 +572,9 @@ fn a_table_someone_deleted_is_not_a_page_gone() {
     let rows = [plan("a", "A", "Done, 3 of 3")];
     assert!(r.sync(&slug, "P", &rows).unwrap_err().contains("table is gone"));
     assert_eq!((r.writes(), places::placed(&slug, NOTION).unwrap().gone), (n, false));
+    // As the app keeps it: with nothing moved, the failure still asks for a look.
+    let kept = places::failed(&slug, NOTION, "no table").unwrap();
+    assert!(nsync::due(&Default::default(), &kept));
     r.edit(|w| {
         for (k, p) in w["pages"].as_object_mut().unwrap() {
             if k != PARENT {
@@ -580,6 +583,7 @@ fn a_table_someone_deleted_is_not_a_page_gone() {
         }
     });
     assert_eq!(r.sync(&slug, "P", &rows), Ok(End::Synced { rows: 1 }), "put back, it carries on");
+    assert!(!nsync::due(&Default::default(), &places::placed(&slug, NOTION).unwrap()), "and is settled");
 }
 
 #[test]
@@ -688,7 +692,8 @@ fn a_sync_that_works_clears_signed_out() {
 
 #[test]
 fn every_pull_request_of_a_plan_goes() {
-    let prs: Vec<Value> = (1..=8).map(|n| json!({"number": n, "title": "T", "state": "merged", "url": format!("https://github.com/a/b/pull/{n}")})).collect();
+    let prs: Vec<Value> = (1..=8).map(|n| json!({"n": n, "title": "T", "state": "merged", "url": format!("https://github.com/a/b/pull/{n}")})).collect();
     let input = seamux_app::voyage_live::Input { prs: [("p".to_string(), prs)].into(), ..Default::default() };
-    assert_eq!(nsync::rows(&[], &seamux_app::voyage_live::all_prs(&input), &["pull_requests".into()]).len(), 8);
+    let rows = nsync::rows(&[], &seamux_app::voyage_live::all_prs(&input), &["pull_requests".into()]);
+    assert_eq!(rows.iter().map(|r| r.item.as_str()).collect::<Vec<_>>(), (1..=8).map(|n| format!("#{n} T")).collect::<Vec<_>>());
 }

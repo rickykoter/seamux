@@ -29,6 +29,9 @@ const LIMIT: Duration = Duration::from_secs(30);
 #[derive(Clone, Debug)]
 pub struct Env {
     pub claude: String,
+    /// The PATH claude is looked for on: the login shell's, which knows an
+    /// install the app's own may lack. "" for the app's.
+    pub path: String,
     pub seamux: String,
     /// Claude's config folder, whose settings.json names the plugin.
     pub config: PathBuf,
@@ -39,6 +42,7 @@ impl Env {
     pub fn live() -> Env {
         Env {
             claude: "claude".into(),
+            path: String::new(),
             seamux: crew_core::bosun::launch::seamux_bin(),
             config: env_or("CLAUDE_CONFIG_DIR").map(PathBuf::from).unwrap_or_else(|| home().join(".claude")),
             integrations: crew_core::workspaces::integrations(),
@@ -155,7 +159,12 @@ pub fn set(env: &Env, id: &str, value: &str) -> Result<Value, String> {
     }
     let option = SETTINGS.iter().find(|(k, _)| *k == id).map(|(_, o)| *o).unwrap_or(id);
     send.insert(option.into(), json!(value));
-    run(Command::new(&env.claude).args(["plugin", "configure", &name, "--values-stdin"]).env("CLAUDE_CONFIG_DIR", &env.config), &Value::Object(send).to_string())
+    let mut claude = Command::new(&env.claude);
+    claude.args(["plugin", "configure", &name, "--values-stdin"]).env("CLAUDE_CONFIG_DIR", &env.config);
+    if !env.path.is_empty() {
+        claude.env("PATH", &env.path);
+    }
+    run(&mut claude, &Value::Object(send).to_string())
         .map_err(|why| format!("Claude didn't save it: {why}"))?;
     let (settings, out) = (settings.to_string_lossy().into_owned(), env.integrations.to_string_lossy().into_owned());
     run(Command::new(&env.seamux).args(["options", "--from-settings", &settings, "--out", &out, "--adopt"]), "")

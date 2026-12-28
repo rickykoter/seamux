@@ -214,6 +214,13 @@ pub fn change(want: &Want, had: &Placed, known: &[PlacedRow]) -> Change {
     c
 }
 
+/// Whether a page kept in sync has a sync to run: something moved, or was
+/// sent and not answered for, or the last sync failed. What failed it may be
+/// in Notion (a table that is gone), so only a look there says it is over.
+pub fn due(c: &Change, had: &Placed) -> bool {
+    !c.is_empty() || had.making.is_some() || had.table_id.is_empty() || !had.sync_error.is_empty()
+}
+
 /// How a sync ended, when nothing broke.
 #[derive(Debug, PartialEq)]
 pub enum End {
