@@ -738,7 +738,7 @@ a profile keeps its own model.
   first), lists the sessions open in other workspaces, with which are working
   or waiting for you, and your past ones. Type any words of a title or a
   prompt, spaces and all. A pick becomes a chip: Claude can message an open
-  session, and gets the path of a past one's transcript to read. ⌥↵ goes to an
+  session, and gets the path of a past or sleeping one's transcript to read. ⌥↵ goes to an
   open one ([ADR 0156](docs/adr/0156-the-at-menu-lists-places-and-a-session-goes-to-claude-as-a-pointer.md)).
 
   ![the @ menu's Sessions place: an open session waiting for you and three past ones that match "coupon", with what the picked one last said](docs/demo/media/app-chat-sessions.png)

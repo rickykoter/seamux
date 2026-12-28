@@ -40,12 +40,19 @@ pub struct Sess {
     pub words: String,
     /// The end of Claude's last reply.
     pub said: String,
-    /// working, waiting or idle for an open one, else past.
+    /// working, waiting, idle or asleep for an open one, else past.
     pub state: &'static str,
     /// When it last changed, in ms since the epoch: 0 when unknown.
     pub at: u64,
     /// The line a pick adds to the message.
     pub text: String,
+    /// Its transcript, for one that cannot be asked.
+    pub path: String,
+}
+
+/// How a message says to read the transcript at `path`.
+fn transcript(path: &str) -> String {
+    format!("its transcript is `{path}`, one JSON record a line. It can be long, so search it or read its end first.")
 }
 
 /// Every word of `q` is in it: 3 when the title starts with `q`, 2 when the
@@ -113,7 +120,8 @@ pub fn past(rows: &[Value]) -> Vec<Sess> {
             let place = clean(&repo_name(Path::new(cwd)));
             Some(Sess {
                 id: id.into(),
-                text: format!("The past session \"{title}\" in {place}: its transcript is `{path}`, one JSON record a line. It can be long, so search it or read its end first."),
+                text: format!("The past session \"{title}\" in {place}: {}", transcript(path)),
+                path: path.into(),
                 branch: st(r, "branch").into(),
                 words: format!("{} {last}", cut(&first, PROMPT_MAX)),
                 said: end_of(st(r, "said"), SAID_MAX),
@@ -137,18 +145,19 @@ pub struct Me {
 
 /// The workspaces with a session running, but for the asking one: `records`
 /// are their panes' (agent_sessions). A workspace waits when any pane of it
-/// does. One with none running has nobody to ask, so its last is a past one.
+/// does, and is asleep when all of them are. One with none running has nobody to ask, so its last is a past one.
 pub fn open(workspaces: &[Value], records: &[Value], me: &Me) -> Vec<Sess> {
-    let level = |s: &str| match s {
-        "needsInput" => 3,
-        "running" => 2,
+    let level = |r: &Value| match st(r, "agent_lifecycle") {
         "ended" => 0,
-        _ => 1,
+        _ if r["asleep"] == true => 1,
+        "needsInput" => 4,
+        "running" => 3,
+        _ => 2,
     };
     let mut state: HashMap<&str, u8> = HashMap::new();
     for r in records {
         let e = state.entry(st(r, "workspace_id")).or_default();
-        *e = (*e).max(level(st(r, "agent_lifecycle")));
+        *e = (*e).max(level(r));
     }
     workspaces
         .iter()
@@ -159,8 +168,9 @@ pub fn open(workspaces: &[Value], records: &[Value], me: &Me) -> Vec<Sess> {
         .filter_map(|w| {
             let state = match state.get(st(w, "id"))? {
                 0 => return None,
-                1 => "idle",
-                2 => "working",
+                1 => "asleep",
+                2 => "idle",
+                3 => "working",
                 _ => "waiting",
             };
             let title = Some(clean(st(w, "title"))).filter(|t| !t.is_empty()).unwrap_or_else(|| clean(st(w, "id")));
@@ -168,7 +178,10 @@ pub fn open(workspaces: &[Value], records: &[Value], me: &Me) -> Vec<Sess> {
             let place = clean(&repo_name(Path::new(st(w, "cwd"))));
             Some(Sess {
                 id: st(w, "id").into(),
-                text: format!("The session in workspace {title} ({cwd}): find it with ListAgents and ask it with SendMessage."),
+                text: match state {
+                    "asleep" => format!("The session in workspace {title} ({cwd}) is asleep, so it cannot be asked"),
+                    _ => format!("The session in workspace {title} ({cwd}): find it with ListAgents and ask it with SendMessage."),
+                },
                 // Most are named for their worktree: said once.
                 place: match place.split_once(" · ") {
                     Some((repo, tree)) if tree.eq_ignore_ascii_case(&title.replace(' ', "-")) => repo.into(),
@@ -197,8 +210,12 @@ pub fn joined(mut open: Vec<Sess>, records: &[Value], past: &[Sess], me: &Me) ->
         if p.at >= o.at {
             o.at = p.at;
             o.said = p.said.clone();
+            o.path = p.path.clone();
         }
         o.words = format!("{} {} {}", o.words, p.title, p.words);
+    }
+    for o in open.iter_mut().filter(|o| o.state == "asleep") {
+        o.text += &if o.path.is_empty() { ".".into() } else { format!(": {}", transcript(&o.path)) };
     }
     let rest = past.iter().filter(|p| !live.contains(p.id.as_str())).cloned().collect();
     (open, rest)
@@ -349,6 +366,20 @@ mod tests {
         let (o, rest) = joined(open(&ws, &recs, &me), &recs, &p, &me);
         assert_eq!(o.iter().map(|s| s.title.as_str()).collect::<Vec<_>>(), ["beside"]);
         assert_eq!(rest.iter().map(|s| s.title.as_str()).collect::<Vec<_>>(), ["The next pane"], "never this chat's own");
+    }
+
+    #[test]
+    fn a_chat_asleep_is_read_not_asked() {
+        let ws = [json!({"id": "W1", "title": "coupons", "cwd": "/c/shop"}), json!({"id": "W2", "title": "both", "cwd": "/c/shop"}), json!({"id": "W3", "title": "unread", "cwd": "/c/shop"})];
+        let rec = |w: &str, s: &str, asleep: bool| json!({"workspace_id": w, "session_id": s, "agent_lifecycle": "idle", "asleep": asleep});
+        let recs = [rec("W1", A, true), rec("W2", B, false), rec("W2", "", true), rec("W3", "", true)];
+        let p = past(&[row(A, "Stack coupons", "p", "/c/shop", 2.0), row(B, "x", "p", "/c/shop", 1.0)]);
+        let me = Me { ws: Some("W9".into()), ..Me::default() };
+        let (o, _) = joined(open(&ws, &recs, &me), &recs, &p, &me);
+        assert_eq!(o.iter().map(|s| s.state).collect::<Vec<_>>(), ["asleep", "idle", "asleep"], "one awake can be asked");
+        assert!(o[0].text.contains(&format!("cannot be asked: its transcript is `/h/.claude/projects/x/{A}.jsonl`")) && !o[0].text.contains("SendMessage"), "{}", o[0].text);
+        assert!(o[1].text.contains("SendMessage"), "{}", o[1].text);
+        assert!(o[2].text.ends_with("cannot be asked."), "{}", o[2].text);
     }
 
     #[test]

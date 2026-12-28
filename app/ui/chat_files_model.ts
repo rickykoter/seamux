@@ -95,7 +95,7 @@ export function intoDir(value: string, from: number, caret: number, insert: stri
 
 /** A session as chat_sessions gives it: a ref, with what it is doing, when it
  *  last changed (ms, 0 when unknown) and the end of Claude's last reply. */
-export type SessRef = Ref & { state: "working" | "waiting" | "idle" | "past"; at: number; said: string };
+export type SessRef = Ref & { state: "working" | "waiting" | "idle" | "asleep" | "past"; at: number; said: string };
 export type SessAnswer = { open: SessRef[]; past: SessRef[]; total: number };
 
 export type Row = { k: "file"; f: FileHit } | { k: "ref"; r: Ref } | { k: "session"; r: SessRef };
@@ -157,7 +157,7 @@ export function whenText(at: number, now: number): string {
 /** Where a session is and what it is doing, for its row. */
 export function sessionSays(r: SessRef, now: number): string {
   const when = whenText(r.at, now);
-  const does = { working: "working now", waiting: ["waiting for you", when].filter(Boolean).join(", "), idle: ["idle", when].filter(Boolean).join(", "), past: when }[r.state];
+  const does = { working: "working now", waiting: ["waiting for you", when].filter(Boolean).join(", "), idle: ["idle", when].filter(Boolean).join(", "), asleep: ["asleep", when].filter(Boolean).join(", "), past: when }[r.state];
   return [r.detail, does].filter(Boolean).join(" · ");
 }
 

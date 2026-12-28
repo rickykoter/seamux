@@ -89,7 +89,7 @@ const NOW = new Date(2026, 11, 27, 12, 0).getTime();
 const min = 60_000;
 eq("when: near and far", [NOW, NOW - 4 * min, NOW - 180 * min, NOW - 13 * 60 * min, NOW - 8 * 1440 * min, new Date(2025, 2, 4, 9).getTime(), 0].map((t) => whenText(t, NOW)), ["just now", "4 min", "3 h", "yesterday", "Dec 19", "Mar 4, 2025", ""]);
 const sess = (o: Partial<SessRef>): SessRef => ({ kind: "session", id: "s", title: "t", detail: "shop", text: "", state: "idle", at: NOW - 4 * min, said: "", ...o });
-eq("session: what it is doing", [sess({ state: "working" }), sess({ state: "waiting" }), sess({}), sess({ state: "past" }), sess({ at: 0 })].map((s) => sessionSays(s, NOW)), ["shop · working now", "shop · waiting for you, 4 min", "shop · idle, 4 min", "shop · 4 min", "shop · idle"]);
+eq("session: what it is doing", [sess({ state: "working" }), sess({ state: "waiting" }), sess({}), sess({ state: "past" }), sess({ at: 0 }), sess({ state: "asleep" })].map((s) => sessionSays(s, NOW)), ["shop · working now", "shop · waiting for you, 4 min", "shop · idle, 4 min", "shop · 4 min", "shop · idle", "shop · asleep, 4 min"]);
 eq("sessions: open, then past with how many more", said(sessionSections({ open: [sess({})], past: [sess({}), sess({})], total: 40 })), ["Open sessions: 1+0", "Past sessions: 2+37"]);
 eq("sessions: an empty kind has no heading", said(sessionSections({ open: [], past: [sess({})], total: 1 })), ["Past sessions: 1+0"]);
 eq("marks: every word, any case", wordRuns("Stack coupons", "COUP st").filter((r) => r.hit).map((r) => r.s), ["St", "coup"]);

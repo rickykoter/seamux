@@ -18,7 +18,7 @@ The menu has places down its side: This worktree, All repos, This Mac and Sessio
 
 **Sessions** has two parts:
 
-- **Open** are the other workspaces with a session running, each with whether it is working, waiting for the person or idle. A pick tells Claude to find it with `ListAgents` and ask it with `SendMessage`.
+- **Open** are the other workspaces with a session running, each with whether it is working, waiting for the person or idle. A pick tells Claude to find it with `ListAgents` and ask it with `SendMessage`. A chat that has gone to sleep ([ADR 0154](0154-a-quiet-chat-stops-its-claude-and-the-relay-stays-to-wake-it.md)) is listed as asleep, and since nobody would answer, a pick gives its transcript instead.
 - **Past** are the ones in the index of transcripts that the app already keeps for resuming, found by title, first and last prompt, repo and branch. A pick gives Claude the transcript's path and says to search it, since one can be far longer than a context window.
 
 Neither puts the other conversation into this one. The search does not read whole transcripts either, so words said only in the middle of a session do not find it. Sessions that ran in a temporary folder are left out: they are tests' and scripts'.

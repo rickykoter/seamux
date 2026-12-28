@@ -579,7 +579,8 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
       const s = r.r;
       const when = whenText(s.at, Date.now());
       if (when) h.append(el("span", "", when));
-      const gives = s.state === "past" ? "Claude gets where its transcript is, and reads what it needs from it." : "Claude can send this session a message.";
+      const reads = "Claude gets where its transcript is, and reads what it needs from it.";
+      const gives = { past: reads, asleep: `Asleep, so it can't be messaged. ${reads}` }[s.state as string] ?? "Claude can send this session a message.";
       look.replaceChildren(h, el("p", "at-look-gives", gives), ...(s.said ? [el("p", "at-look-by", "Last said"), el("p", "at-look-said", s.said)] : []));
       look.scrollTop = 0;
       return;
