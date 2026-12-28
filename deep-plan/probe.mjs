@@ -13095,11 +13095,12 @@ exit 1
   {
     const { attachAll } = await import(path.join(HERE, "lib", "proof.mjs"));
     const files = Array.from({ length: 120 }, (_, i) => `f${i}.png`);
-    const before = "What it does.\n\n<!-- deep-plan proof -->\nthe last proof";
-    const run = ({ failAt = 0, lose = false, stuck = false } = {}) => {
-      let live = before, file = "<!-- deep-plan proof -->\n" + files.map(f => `![x](./${f})`).join("\n"), n = 0;
+    const wrap = t => `<!-- deep-plan proof -->\n${t}\n<!-- /deep-plan proof -->`;
+    const before = "What it does.\n\n" + wrap("the last proof");
+    const run = ({ failAt = 0, lose = false, stuck = false, before: was = before, typed = "" } = {}) => {
+      let live = was, file = "What it does.\n\n" + wrap(files.map(f => `![x](./${f})`).join("\n")), n = 0;
       const sizes = [];
-      const r = attachAll(files, { before,
+      const r = attachAll(files, { before: was,
         edit: part => {
           if (!part.length) { if (stuck) return { ok: false, out: "", err: "HTTP 502" }; live = file; return { ok: true, out: "", err: "" }; }
           sizes.push(part.length);
@@ -13107,6 +13108,7 @@ exit 1
           const fails = ++n === failAt;
           live = file; for (const f of fails ? part.slice(1) : part) live = live.replace(`(./${f})`, `(https://up/${f})`);
           if (lose) live = "a person's own words";
+          if (typed) live = live.replace("What it does.", typed);
           return fails ? { ok: false, out: "", err: "HTTP 502" } : { ok: true, out: "", err: "" };
         },
         read: () => ({ ok: true, out: live, err: "" }), write: b => { file = b; } });
@@ -13118,6 +13120,9 @@ exit 1
     ok("proof: an upload that fails, at once or part way, puts the PR's last description back and says how many went up",
       !first.r.ok && first.r.restored && first.live === before && first.r.err === "HTTP 502" &&
       !second.r.ok && second.r.restored && second.live === before && second.sizes === "50,50" && second.r.err === "50 of 120 file(s) went up, then: HTTP 502", JSON.stringify([first.r, second.r]));
+    const typed = run({ failAt: 1, typed: "What it does now." }), none = run({ failAt: 2, before: "What it does." });
+    ok("proof: a failed upload takes back only the proof section: a person's edit made meanwhile stays, and a PR that had no proof has none",
+      typed.r.restored && typed.live === before.replace("does.", "does now.") && none.r.restored && none.live.trim() === "What it does.", JSON.stringify([typed.live, none.live]));
     ok("proof: when the last description can't be put back, the error says the PR may hold a half-sent proof",
       !stuck.r.ok && !stuck.r.restored && /may hold a half-sent proof/.test(stuck.r.err), JSON.stringify(stuck.r));
     ok("proof: a proof section removed between uploads stops them, and the person's edit stays",

@@ -206,19 +206,26 @@ export function gh(args, { cwd } = {}) {
 // gh takes at most this many --attach files a command (PR #490 had 62).
 export const ATTACH_MAX = 50;
 
+// The proof section a PR body holds, markers included; "" when it has none.
+function proofSection(body) {
+  const i = body.indexOf(OPEN), j = body.indexOf(CLOSE);
+  return i >= 0 && j > i ? body.slice(i, j + CLOSE.length) : "";
+}
+
 // Attach every file, in as many commands as that takes. Each later command
 // starts from the body the one before left on the PR (read, then write),
 // where gh has already turned the sent files' names into their uploaded
-// links. It stops at the first failure and puts back `before`, the body from
-// before the post, so a PR never keeps a half-sent proof: gh updates the PR
-// even when only some of a command's files went up. restored is false when
+// links. It stops at the first failure and puts back the proof section of
+// `before`, the body from before the post, so a PR never keeps a half-sent
+// proof: gh updates the PR even when only some of a command's files went up.
+// The rest of the body stays as it is now, a person's edit included. restored is false when
 // the half-sent section could not be taken off.
 export function attachAll(files, { before, edit, read, write }) {
   let sent = 0;
   const stop = err => {
     const now = read();
     let restored = now.ok && (now.out === before || !now.out.includes(OPEN));
-    if (now.ok && !restored) { write(before); restored = edit([]).ok; }
+    if (now.ok && !restored) { write(withProof(now.out, proofSection(before))); restored = edit([]).ok; }
     const last = err.trim().split("\n").pop();
     return { ok: false, out: "", restored, err: (sent ? `${sent} of ${files.length} file(s) went up, then: ${last}` : last) +
       (restored ? "" : " (the PR's description may hold a half-sent proof: post it again)") };
