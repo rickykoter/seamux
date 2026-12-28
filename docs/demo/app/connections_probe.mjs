@@ -251,6 +251,26 @@ const parts = [
     await c.browser.close();
   },
 
+  // The browser beside the app: only the focus comes back. And a return by
+  // way of another tab.
+  async () => {
+    for (const [how, back] of [
+      ["the window's focus", (page) => page.evaluate(() => window.dispatchEvent(new Event("focus")))],
+      ["another tab", async (page) => {
+        await page.locator("#strip .tab", { hasText: "Voyages" }).first().click();
+        await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+        await page.locator("#strip .tab.more").click();
+        await page.locator(".menu-item", { hasText: "Connections" }).click();
+      }],
+    ]) {
+      const c = await open({ query: "?notion=out" });
+      await c.btn("notion", "Sign in").click();
+      await back(c.page);
+      check(await c.says("notion", "^Ready"), `coming back by ${how} checks by itself`, await c.said("notion"));
+      await c.browser.close();
+    }
+  },
+
   // The page new ones go under is gone.
   async () => {
     const c = await open({ query: "?notion=gone", dark: false });

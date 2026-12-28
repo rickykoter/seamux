@@ -535,8 +535,10 @@ export class ConnectionsView {
     onShown(() => {
       if (this.root.hidden) return;
       this.shown();
-      this.notionSide.back();
     });
+    // The browser can open beside the app, which then never hides: coming
+    // back from signing in only gives it the keys again.
+    window.addEventListener("focus", () => !this.root.hidden && this.notionSide.back());
   }
 
   /** Show one connection's side. */
@@ -553,6 +555,7 @@ export class ConnectionsView {
 
   /** The page was selected, or the window shows again: read them afresh. */
   shown(): void {
+    this.notionSide.back();
     void this.load().then(
       () => {
         const held = this.trouble.contains(document.activeElement);
