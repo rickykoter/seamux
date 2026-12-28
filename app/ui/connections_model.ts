@@ -118,7 +118,7 @@ export type Drive = { is: "" | "in" | "out" | "down" | "error"; why?: string };
 export function driveWords(d: Drive): Words {
   if (d.is === "in") return { state: "Ready", tone: "good", rest: "Signed in through Claude" };
   if (d.is === "out") return { state: "Not signed in", tone: "quiet", rest: "To search it from chats, sign Claude in to Google Drive on claude.ai, then come back." };
-  if (d.is === "down") return { state: "Didn't connect", tone: "ask", rest: "Claude is signed in, but couldn't reach Google Drive just now. Check again in a moment." };
+  if (d.is === "down") return { state: "Didn't connect", tone: "ask", rest: "Claude couldn't reach Google Drive. Check again in a moment, or run /mcp in a Claude session to see why." };
   if (d.is === "error") return { state: "Couldn't check", tone: "ask", rest: d.why ?? "" };
   return { state: "Checking…", tone: "quiet", rest: "" };
 }
