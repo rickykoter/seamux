@@ -96,7 +96,7 @@ pub async fn chat_online_state() -> Result<Value, String> {
         let out = match fresh {
             Some(out) => out,
             None => {
-                let out = signed_out(&crew_core::bosun::sources::mcp_list(&crew_core::py::home(), LIST_LIMIT)?);
+                let out = signed_out(&crew_core::bosun::sources::mcp_list_on(&crew_core::py::home(), LIST_LIMIT, Some(&crate::shell::login_path()))?);
                 // Signed in since: only a claude that starts now sees it.
                 if kept.as_ref().is_some_and(|(_, was)| was.iter().any(|p| !out.contains(p))) {
                     session().stop();
@@ -149,7 +149,13 @@ pub async fn chat_online(app: tauri::AppHandle, id: String, place: String, q: St
             Ok(hits) => v["hits"] = json!(hits),
             Err(why) => {
                 if why == Why::SignedOut {
-                    *held(&SIGNED) = None;
+                    // Looked at again next time, and known then to have changed.
+                    let mut kept = held(&SIGNED);
+                    let mut out = kept.take().map_or(vec![], |(_, out)| out);
+                    if !out.contains(&place) {
+                        out.push(place);
+                    }
+                    *kept = Some((Instant::now(), out));
                 }
                 (v["why"], v["said"]) = match why {
                     Why::SignedOut => (json!("signin"), json!("")),
@@ -169,6 +175,11 @@ pub async fn chat_online(app: tauri::AppHandle, id: String, place: String, q: St
 #[tauri::command]
 pub async fn chat_online_stop(id: String) {
     unwant(&id);
+}
+
+/// The app is quitting: a search that was out leaves no words on disk.
+pub fn quit() {
+    let _ = std::fs::remove_dir_all(dir());
 }
 
 #[cfg(test)]

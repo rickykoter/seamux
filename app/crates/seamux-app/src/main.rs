@@ -462,6 +462,7 @@ fn main() {
             // A share's tunnel goes too: nothing stays exposed after quit.
             tauri::RunEvent::Exit => {
                 review_app::stop_all();
+                chat_online_app::quit();
                 seamux_app::share::tunnel::stop_all();
             }
             // seamux://focus links (crew-resume, the sweep, a board in a browser).

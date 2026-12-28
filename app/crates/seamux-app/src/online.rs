@@ -1,6 +1,6 @@
 //! A search in Notion or Google Drive from the chat's @ menu, made by a held
 //! claude through the person's own connectors. Each search is one the person
-//! pressed: it sends their words and nothing else, once. The app writes the
+//! pressed: it sends their words and nothing else. The app writes the
 //! call out in full and the guard (crew_store::places::guard_search) refuses
 //! any other. What was found is read from the tool's own answer, never from
 //! what Claude says.
@@ -250,9 +250,12 @@ pub fn search(session: &Session, dir: &Path, place: Place, q: &str, limit: Durat
                 return done(Err(Why::SignedOut));
             }
             Some("connected" | "pending") if got.error.is_none() && std::mem::take(&mut again) => {}
-            // A connector that failed to load may load in a new claude.
-            _ => {
-                session.stop();
+            up => {
+                // One that failed to load may load in a new claude; one still
+                // loading is nearer to it in this one.
+                if up != Some("pending") {
+                    session.stop();
+                }
                 return done(Err(Why::Said(got.error.map_or_else(|| format!("Claude didn't reach {}", place.name()), |e| format!("The search did not run: {}", line(&e, 200))))));
             }
         }

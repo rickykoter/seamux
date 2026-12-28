@@ -102,6 +102,14 @@ fn other_words_than_the_persons_never_leave() {
 }
 
 #[test]
+fn one_still_loading_after_both_tries_keeps_its_claude() {
+    let r = rig("lazy");
+    let f = r.search(Place::Drive, "coupon");
+    assert!(matches!(f.hits, Err(Why::Said(_))) && r.s.live());
+    assert_eq!(r.log("turn").len(), 2);
+}
+
+#[test]
 fn a_connector_still_loading_is_tried_once_more() {
     let r = rig("loading");
     let f = r.search(Place::Drive, "coupon");

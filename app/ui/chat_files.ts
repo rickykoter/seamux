@@ -448,6 +448,8 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
         if (a.why === "signin") {
           signin.add(mine.place);
           warm = false;
+          // The first search's results may still be shown.
+          if (answerOf(mine.place, mine.q)?.hits) say(`Claude is not signed in to ${ONLINE[mine.place]}. Sign in from its connector settings.`);
         } else if (a.why !== "stopped") {
           if (a.hits) signin.delete(mine.place);
           warm = !!a.hits;
