@@ -85,6 +85,8 @@ pub struct Placed {
 
 impl Placed {
     /// Whether a sync may run by itself: the page is known and still there.
+    /// It may still hold a table or rows whose making was never answered
+    /// (`making`): read the page for them before making any again.
     pub fn ready(&self) -> bool {
         !self.page_id.is_empty() && !self.gone && self.making != Some(Making::Page)
     }
@@ -219,7 +221,8 @@ pub fn keep_sync(slug: &str, place: &str, on: bool) -> Res<Placed> {
 }
 
 /// The voyages the app keeps in sync with a place that is set up: switched
-/// on, with a page that is known and not gone.
+/// on, with a page that is known and not gone. As with `ready`, look at
+/// `making` before making a table or rows.
 pub fn keeping(place: &str) -> Res<Vec<(String, Placed)>> {
     let db = connect()?;
     let mut st = db.prepare(&format!(

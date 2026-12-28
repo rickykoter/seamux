@@ -92,6 +92,8 @@ fn a_voyages_page_keeps_its_ids_and_its_own_switch() {
     assert_eq!(kept(), vec![slug.clone()]);
 
     places::sending(&slug, NOTION, Making::Table).unwrap();
+    let (_, p) = places::keeping(NOTION).unwrap().remove(0);
+    assert_eq!((p.table_id.as_str(), p.making), ("", Some(Making::Table)), "a table that may be there: whoever syncs is told");
     let p = places::made_table(&slug, NOTION, "tb", "collection://src").unwrap();
     assert_eq!((p.table_id.as_str(), p.source_id.as_str(), p.making), ("tb", "collection://src", None));
 
