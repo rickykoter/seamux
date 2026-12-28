@@ -112,7 +112,7 @@ enum Work<'a> {
     /// Nothing: a /compact.
     Quiet,
     Page(&'a Ask<'a>),
-    Calls(&'a Job<'a>, &'a mut Vec<Got>),
+    Calls(&'a Job<'a>, &'a mut Vec<Got>, &'a Listed),
 }
 
 impl Work<'_> {
@@ -120,7 +120,7 @@ impl Work<'_> {
         match self {
             Work::Quiet => true,
             Work::Page(a) => (a.still)(),
-            Work::Calls(j, _) => (j.still)(),
+            Work::Calls(j, ..) => (j.still)(),
         }
     }
 }
@@ -162,6 +162,8 @@ struct Shown {
     card: Option<Card>,
     /// The person approved this session's writes, until the app restarts.
     approved: bool,
+    /// Each MCP server's status, as claude said it when its last turn began.
+    servers: Option<std::collections::HashMap<String, String>>,
     slug: String,
     title: String,
     url: String,
@@ -246,6 +248,13 @@ impl Session {
     pub fn waiting(&self) -> bool {
         let s = held(&self.shown);
         s.asked.is_some() || s.card.is_some()
+    }
+
+    /// How the MCP server `name` stood when the last turn began: Claude
+    /// Code's own word (connected, pending, needs-auth, failed), or "" for
+    /// one it doesn't have. None before any turn.
+    pub fn server(&self, name: &str) -> Option<String> {
+        held(&self.shown).servers.as_ref().map(|s| s.get(name).cloned().unwrap_or_default())
     }
 
     /// Whether the person approved this session's writes (`permit`).
@@ -377,7 +386,7 @@ impl Session {
         };
         self.begin(job.who.clone());
         let mut got: Vec<Got> = job.calls.iter().map(|_| Got::NotSent("claude never made the call".into())).collect();
-        let ran = self.ready(&mut slot).and_then(|_| self.run(slot.as_mut().expect("a ready session"), &calls_prompt(job.calls), job.limit, &mut Work::Calls(job, &mut got), &mut false));
+        let ran = self.ready(&mut slot).and_then(|_| self.run(slot.as_mut().expect("a ready session"), &calls_prompt(job.calls), job.limit, &mut Work::Calls(job, &mut got, &listed), &mut false));
         self.end(&mut slot, ran.is_err());
         for (i, g) in got.iter_mut().enumerate() {
             // The guard's own mark is the last word on whether a write left:
@@ -537,18 +546,23 @@ impl Session {
                     }
                 }
                 Ok(Ev::Line(v)) => match v["type"].as_str().unwrap_or("") {
+                    "system" if v["subtype"] == "init" => {
+                        let all = v["mcp_servers"].as_array().into_iter().flatten().filter_map(|s| Some((s["name"].as_str()?.to_string(), s["status"].as_str()?.to_string())));
+                        held(&self.shown).servers = Some(all.collect());
+                    }
                     "assistant" => {
                         let u = &v["message"]["usage"];
                         let n: u64 = ["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"].iter().filter_map(|k| u[*k].as_u64()).sum();
                         if !matches!(work, Work::Quiet) && n > 0 {
                             p.tokens = n;
                         }
-                        if let Work::Calls(job, got) = work {
+                        if let Work::Calls(job, got, listed) = work {
                             for b in v["message"]["content"].as_array().into_iter().flatten().filter(|b| b["type"] == "tool_use") {
-                                // The first such call not made yet; a read may be made again.
+                                // The first such call not made yet. One that never left may be
+                                // made again (its tool was still loading, say), and so may a read.
                                 let same = |i: &usize| b["name"].as_str() == Some(&job.calls[*i].tool) && b["input"] == job.calls[*i].input;
                                 let all: Vec<usize> = (0..job.calls.len()).filter(same).collect();
-                                let i = all.iter().copied().find(|i| !uses.values().any(|u| u == i)).or(all.first().copied().filter(|i| !job.calls[*i].writes()));
+                                let i = all.iter().copied().find(|i| !uses.values().any(|u| u == i)).or(all.first().copied().filter(|i| !job.calls[*i].writes() || !listed.sent(*i)));
                                 if let (Some(i), Some(id)) = (i, b["id"].as_str()) {
                                     uses.insert(id.into(), i);
                                     got[i] = Got::NoAnswer;
@@ -557,13 +571,18 @@ impl Session {
                         }
                     }
                     "user" => {
-                        if let Work::Calls(_, got) = work {
+                        if let Work::Calls(job, got, listed) = work {
                             for b in v["message"]["content"].as_array().into_iter().flatten().filter(|b| b["type"] == "tool_result") {
                                 let Some(i) = b["tool_use_id"].as_str().and_then(|id| uses.get(id)) else { continue };
                                 // One already refused here stays refused.
                                 if got[*i] == Got::NoAnswer {
                                     got[*i] = Got::Said { text: said(&b["content"]), failed: b["is_error"] == Value::Bool(true) };
                                 }
+                            }
+                            // Claude Code asks once a tool, so later calls would go
+                            // unasked: with the list gone the guard stops them.
+                            if !(job.still)() {
+                                listed.close();
                             }
                         }
                     }
@@ -575,13 +594,17 @@ impl Session {
                             continue;
                         }
                         let input = &r["input"];
-                        if let Work::Calls(job, got) = work {
+                        if let Work::Calls(job, got, _) = work {
                             // The person answered on the app's own card. The
                             // rule saves the same ask for the tool's next
                             // call, which the guard holds to the list too.
-                            let i = (0..job.calls.len()).find(|i| job.calls[*i].writes() && r["tool_name"].as_str() == Some(&job.calls[*i].tool) && *input == job.calls[*i].input);
-                            let ok = i.is_some() && self.approved() && !self.resting() && (job.still)();
-                            let reply = if ok {
+                            let i = (0..job.calls.len()).find(|i| r["tool_name"].as_str() == Some(&job.calls[*i].tool) && *input == job.calls[*i].input);
+                            let writes = i.is_some_and(|i| job.calls[i].writes());
+                            let ok = i.is_some() && (job.still)() && (!writes || self.approved() && !self.resting());
+                            let reply = if ok && !writes {
+                                // The person's own settings ask for it; a read needs no more.
+                                json!({"behavior": "allow", "updatedInput": input})
+                            } else if ok {
                                 json!({"behavior": "allow", "updatedInput": input, "updatedPermissions": [{"type": "addRules", "rules": [{"toolName": r["tool_name"]}], "behavior": "allow", "destination": "session"}]})
                             } else {
                                 if let Some(i) = i {

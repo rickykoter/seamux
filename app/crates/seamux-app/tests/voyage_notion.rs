@@ -191,6 +191,18 @@ fn what_came_of_each_call_is_the_tools_own_word() {
     r.approve();
     let s = r.send(&[page()]);
     assert!(refused(&s.got[0]), "claude's DONE is not taken for a page: {:?}", s.got);
+    assert_eq!(r.s.server(notion::SERVER).as_deref(), Some("needs-auth"), "and the session knows why");
+    assert_eq!(r.s.server("claude.ai Jira").as_deref(), Some(""));
+
+    let r = rig("unloaded");
+    assert_eq!(r.s.server(notion::SERVER), None);
+    r.approve();
+    let s = r.send(&[page(), notion::self_call()]);
+    assert!(notion::made(&s.got[0].json().unwrap()).is_some(), "a call that never left may be made again: {:?}", s.got);
+    assert!(s.got[1].json().is_ok());
+
+    let r = rig("askread");
+    assert!(r.send(&[notion::self_call()]).got[0].json().is_ok(), "a listed read is allowed, asked for or not");
 }
 
 #[test]
@@ -215,6 +227,17 @@ fn not_now_rests_and_a_card_can_be_taken_back() {
     r.card();
     on.store(false, Ordering::Relaxed);
     assert!(!t.join().unwrap() && !r.s.waiting(), "a page that is gone takes its card with it");
+}
+
+#[test]
+fn a_turn_no_longer_wanted_sends_nothing_more() {
+    let r = rig("slow");
+    r.approve();
+    let calls = [notion::title_call("p1", "One"), notion::title_call("p1", "Two")];
+    let s = r.s.send(&Job { who: &who("a"), dir: &r.dir, calls: &calls, limit: Duration::from_secs(30), still: &|| r.log("called").is_empty() });
+    assert!(s.got[0].json().is_ok() && refused(&s.got[1]), "{:?}", s.got);
+    assert_eq!(r.log("called").len(), 1);
+    assert!(r.left().is_empty());
 }
 
 #[test]

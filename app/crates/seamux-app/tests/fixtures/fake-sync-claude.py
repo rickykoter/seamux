@@ -30,6 +30,9 @@ Notion's connector gives. FAKE_DO there:
   lazy      makes no call, and says DONE
   strange   answers each call with a failure in no known shape
   missing   answers each call with Notion's object_not_found
+  slow      waits half a second after each answer
+  unloaded  finds each tool missing the first time, and makes the call again
+  askread   asks for reads too, as when the person's settings say to
   noask     never asks, as when the person's settings allow the tools
 
 Each start, message and permission answer is a line in FAKE_LOG.
@@ -39,6 +42,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 
 DO = os.environ.get("FAKE_DO", "")
 TOKENS = int(os.environ.get("FAKE_TOKENS", "22000"))
@@ -115,10 +119,14 @@ def notion_call(tool, inp):
     def answer(text, failed):
         emit({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": uid, "is_error": failed, "content": [{"type": "text", "text": text}]}]}})
 
+    if DO == "unloaded" and tool not in state:
+        state[tool] = True
+        answer(f"Error: No such tool available: {tool}", True)
+        return notion_call(tool, inp)
     if not hooked(tool, inp):
         return answer("PreToolUse hook error: refused", True)
     write = tool.split("notion-")[-1] in ("create-pages", "create-database", "update-page")
-    if write and tool not in rules and DO != "noask":
+    if (write or DO == "askread") and tool not in rules and DO != "noask":
         rid = request(tool, inp)
         r = json.loads(sys.stdin.readline())["response"]["response"]
         log("answer", tool=tool, behavior=r["behavior"], same=r.get("updatedInput") == inp)
@@ -131,9 +139,12 @@ def notion_call(tool, inp):
     if DO == "silent":
         sys.exit(3)
     answer(*notion_answer(tool, inp))
+    if DO == "slow":
+        time.sleep(0.5)
 
 
 def notion_turn(text):
+    emit({"type": "system", "subtype": "init", "mcp_servers": [{"name": "claude.ai Slack", "status": "connected"}, {"name": "claude.ai Notion", "status": "needs-auth" if DO == "lazy" else "connected"}]})
     calls = [(t, json.loads(j)) for t, j in re.findall(r"^\d+\. (\S+)\n(\{.*\})$", text, re.M)]
     if DO == "unlisted":
         extra = "mcp__claude_ai_Notion__notion-update-page"

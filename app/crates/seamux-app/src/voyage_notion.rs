@@ -12,6 +12,8 @@ use std::path::{Path, PathBuf};
 use crew_store::places::{NOTION_CALLS, NOTION_READS, NOTION_TOOLS, NOTION_WRITES};
 use serde_json::{json, Map, Value};
 
+/// The connector's name, as Claude Code lists it.
+pub const SERVER: &str = "claude.ai Notion";
 /// The most rows one turn writes: few enough that Claude retypes them all.
 pub const ROWS_MAX: usize = 25;
 /// The most characters of a cell.
@@ -396,6 +398,11 @@ impl Listed {
         Ok(Listed { dir: dir.into(), turn })
     }
 
+    /// Let nothing more through this turn.
+    pub fn close(&self) {
+        let _ = std::fs::remove_file(self.dir.join(NOTION_CALLS));
+    }
+
     /// Whether the guard let write `i` through.
     pub fn sent(&self, i: usize) -> bool {
         self.dir.join(format!("notion-sent.{}.{i}", self.turn)).exists()
@@ -405,7 +412,7 @@ impl Listed {
 impl Drop for Listed {
     fn drop(&mut self) {
         // The list first: with it gone the guard refuses everything.
-        let _ = std::fs::remove_file(self.dir.join(NOTION_CALLS));
+        self.close();
         let mine = format!("notion-sent.{}.", self.turn);
         for e in std::fs::read_dir(&self.dir).into_iter().flatten().flatten() {
             if e.file_name().to_string_lossy().starts_with(&mine) {
