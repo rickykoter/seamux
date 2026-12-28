@@ -36,6 +36,10 @@ Notion's connector gives. FAKE_DO there:
   askread   asks for reads too, as when the person's settings say to
   noask     never asks, as when the person's settings allow the tools
 
+With FAKE_WORLD, a file, it keeps a Notion of its own there, and FAKE_DO may
+list "lost:TOOL" (makes the next such call, then dies with no answer) and
+"fail:TOOL" (the next such call is a 500), each once.
+
 Each start, message and permission answer is a line in FAKE_LOG.
 """
 import json
@@ -97,9 +101,102 @@ def result(text, error=False):
 rules = set()
 
 
+WORLD = os.environ.get("FAKE_WORLD", "")
+
+
+def error(code, message):
+    return json.dumps({"code": code, "message": message}), True
+
+
+def world_answer(n, inp):
+    """A small Notion: pages with a text and a table, and rows by Key."""
+    try:
+        w = json.load(open(WORLD))
+    except FileNotFoundError:
+        w = {"n": 0, "pages": {}, "rows": {}, "did": []}
+    link = lambda i: "https://app.notion.com/p/" + i.replace("-", "")
+    plain = lambda t: re.sub(r"\\(.)", r"\1", t) if isinstance(t, str) else t
+
+    def new():
+        w["n"] += 1
+        return "443df6d9-6c59-8155-937f-%012x" % w["n"]
+
+    def done(text, failed=False):
+        json.dump(w, open(WORLD, "w"))
+        return text, failed
+
+    todo = [d for d in DO.split() if d == f"fail:{n}" and d not in w["did"]]
+    if todo:
+        w["did"].append(todo[0])
+        return done(json.dumps({"code": "internal_server_error", "message": "try later"}), True)
+    live = {k: p for k, p in w["pages"].items() if not p.get("trashed")}
+    if n == "get-self":
+        return done(json.dumps({"workspace": {"name": "Acme"}}))
+    if n == "fetch":
+        p = live.get(inp["id"])
+        if not p:
+            return error("object_not_found", "Could not find page")
+        t = p["text"] + (f'\n<database url="{link(p["table"])}" data-source-url="collection://{p["source"]}" inline="true">\nVoyage items\n</database>' if p.get("table") else "")
+        return done(json.dumps({"metadata": {"type": "page"}, "title": p["title"], "url": link(inp["id"]), "text": f"<content>\n{t}\n</content>"}))
+    if n == "create-pages":
+        at, out = inp["parent"], []
+        if at.get("page_id") and at["page_id"] not in live or at.get("data_source_id") and at["data_source_id"] not in [p.get("source") for p in live.values()]:
+            return error("object_not_found", "Could not find the parent")
+        for p in inp["pages"]:
+            i = new()
+            if at.get("page_id"):
+                w["pages"][i] = {"title": plain(p["properties"]["title"]), "text": p["content"]}
+            else:
+                w["rows"][i] = {"source": at["data_source_id"], **{k: plain(v) for k, v in p["properties"].items()}}
+            out.append({"id": i, "url": link(i) + "?pvs=204", "properties": p["properties"]})
+        return done(json.dumps({"pages": out}))
+    if n == "create-database":
+        p = live.get(inp["parent"]["page_id"])
+        if not p:
+            return error("object_not_found", "Could not find page")
+        p["table"], p["source"] = new(), new()
+        return done(json.dumps({"result": f'Created database: <database url="{link(p["table"])}" inline="true">\n<data-source url="collection://{p["source"]}" database-url="{link(p["table"])}">'}))
+    if n == "query-data-sources":
+        d = inp["data"]
+        rows = [(i, r) for i, r in w["rows"].items() if "collection://" + r["source"] == d["data_source_url"] and not r.get("trashed")]
+        at = int(d.get("start_cursor", 0))
+        more = len(rows) > at + 2
+        return done(json.dumps({"results": [{"Key": r["Key"], "url": link(i)} for i, r in rows[at:at + 2]], "has_more": more, "next_cursor": str(at + 2) if more else None}))
+    i = inp["page_id"]
+    if i not in live and (i not in w["rows"] or w["rows"][i].get("trashed")):
+        return error("object_not_found", "Could not find page")
+    if inp["command"] == "update_content":
+        u = inp["content_updates"][0]
+        if u["old_str"] not in live[i]["text"]:
+            return error("validation_error", f'No matches found for {u["old_str"]}')
+        live[i]["text"] = live[i]["text"].replace(u["old_str"], u["new_str"])
+    elif inp["command"] == "insert_content":
+        live[i]["text"] = inp["content"] + "\n" + live[i]["text"]
+    elif i in live:
+        live[i]["title"] = plain(inp["properties"]["title"])
+    else:
+        w["rows"][i].update({k: plain(v) for k, v in inp["properties"].items()})
+    return done(json.dumps({"page_id": i}))
+
+
+def lost(n):
+    """Whether this call's answer is lost: once for each "lost:" asked."""
+    w = json.load(open(WORLD)) if WORLD and os.path.exists(WORLD) else None
+    if not w or f"lost:{n}" not in DO.split() or f"lost:{n}" in w["did"]:
+        return False
+    w["did"].append(f"lost:{n}")
+    json.dump(w, open(WORLD, "w"))
+    return True
+
+
 def notion_answer(tool, inp):
     """What the connector says to a call, as seen live on 27 December 2026."""
     n = tool.split("notion-")[-1]
+    if WORLD:
+        got = world_answer(n, inp)
+        if lost(n):
+            sys.exit(3)
+        return got
     page = lambda i: "443df6d9-6c59-8155-937f-%012x" % i
     if DO == "strange":
         return "upstream connect error", True

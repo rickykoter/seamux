@@ -11,9 +11,14 @@
 //! A sync may wait on the person (voyage_session): this thread waits with
 //! it, and the other voyages' syncs queue behind. Once they say Not now, no
 //! voyage is looked at until Sync now, which pokes. Neither is a failure.
+//!
+//! Each place a voyage goes to has a thread of its own (claude.ai, and
+//! Notion since plan voyage-connections), so one that waits on the person
+//! holds up no other.
 
 use std::collections::HashMap;
-use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -88,23 +93,81 @@ impl State {
     }
 }
 
-static POKE: OnceLock<Mutex<Sender<()>>> = OnceLock::new();
+/// What a voyage's sync would send, as `voyage_app::pending` answers it.
+type Pending = Result<Option<(String, bool)>, String>;
+
+/// A place the voyages are kept in sync with.
+struct Place {
+    /// Not now rests it.
+    resting: fn() -> bool,
+    /// The voyages it keeps, and whether each holds a failure.
+    keeping: fn() -> Vec<(String, bool)>,
+    pending: fn(&str) -> Pending,
+    sync: fn(&str) -> Result<serde_json::Value, String>,
+    failed: fn(&str, &str),
+    /// Up to date: a failure kept before no longer holds.
+    fine: fn(&str),
+    /// What made syncs fail was put right: the backoffs go.
+    fresh: AtomicBool,
+}
+
+static CLAUDE: Place = Place {
+    resting: crate::voyage_app::resting,
+    keeping: || crew_store::voyage::keeping().unwrap_or_default().into_iter().map(|v| (v.slug, !v.sync_error.is_empty())).collect(),
+    pending: crate::voyage_app::pending,
+    sync: |s| crate::voyage_app::sync(s, false, false),
+    failed: |s, why| {
+        let _ = crew_store::voyage::sync_failed(s, why);
+    },
+    fine: |s| {
+        let _ = crew_store::voyage::synced(s, &[], &[], false);
+    },
+    fresh: AtomicBool::new(false),
+};
+
+static NOTION: Place = Place {
+    resting: crate::voyage_notion_app::resting,
+    keeping: crate::voyage_notion_app::keeping,
+    pending: crate::voyage_notion_app::pending,
+    sync: |s| crate::voyage_notion_app::sync(s, false),
+    failed: |s, why| {
+        let _ = crew_store::places::failed(s, crew_store::places::NOTION, why);
+    },
+    fine: |s| {
+        let _ = crew_store::places::synced(s, crew_store::places::NOTION);
+    },
+    fresh: AtomicBool::new(false),
+};
+
+static POKE: OnceLock<Mutex<Vec<Sender<()>>>> = OnceLock::new();
 
 /// Something a page reads may have changed: look again soon.
 pub fn poke() {
     if let Some(tx) = POKE.get() {
-        if let Ok(tx) = tx.lock() {
+        for tx in tx.lock().unwrap_or_else(|e| e.into_inner()).iter() {
             let _ = tx.send(());
         }
     }
 }
 
-/// Start the thread, once.
+/// Notion works again (a check passed, or it was set up anew): every
+/// voyage's sync may go at once.
+pub fn notion_fresh() {
+    NOTION.fresh.store(true, Ordering::Relaxed);
+    poke();
+}
+
+/// Start the threads, once.
 pub fn start() {
-    let (tx, rx) = channel();
-    if POKE.set(Mutex::new(tx)).is_err() {
+    let ((a, claude), (b, notion)) = (channel(), channel());
+    if POKE.set(Mutex::new(vec![a, b])).is_err() {
         return;
     }
+    keep(&CLAUDE, claude);
+    keep(&NOTION, notion);
+}
+
+fn keep(place: &'static Place, rx: Receiver<()>) {
     std::thread::spawn(move || {
         let mut states: HashMap<String, State> = HashMap::new();
         let mut next: Option<Instant> = Some(Instant::now());
@@ -118,43 +181,44 @@ pub fn start() {
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return,
             }
-            next = pass(&mut states);
+            next = pass(place, &mut states);
         }
     });
 }
 
 /// One look at every voyage kept in sync; answers when the next is due.
-fn pass(states: &mut HashMap<String, State>) -> Option<Instant> {
-    if crate::voyage_app::resting() {
+fn pass(place: &Place, states: &mut HashMap<String, State>) -> Option<Instant> {
+    if (place.resting)() {
         return None;
     }
-    let keeping = crew_store::voyage::keeping().unwrap_or_default();
-    states.retain(|k, _| keeping.iter().any(|v| &v.slug == k));
+    if place.fresh.swap(false, Ordering::Relaxed) {
+        states.clear();
+    }
+    let keeping = (place.keeping)();
+    states.retain(|k, _| keeping.iter().any(|(slug, _)| slug == k));
     let mut next: Option<Instant> = None;
     let mut soonest = |t: Instant| next = Some(next.map_or(t, |n| n.min(t)));
-    for v in keeping {
-        let st = states.entry(v.slug.clone()).or_default();
+    for (slug, failing) in keeping {
+        let st = states.entry(slug.clone()).or_default();
         let now = Instant::now();
         if let Some(r) = st.held(now) {
             soonest(r);
             continue;
         }
-        let pending = match crate::voyage_app::pending(&v.slug) {
+        let pending = match (place.pending)(&slug) {
             Ok(p) => p,
             Err(why) => {
-                let _ = crew_store::voyage::sync_failed(&v.slug, &why);
+                (place.failed)(&slug, &why);
                 soonest(st.failed(now));
                 continue;
             }
         };
         match st.decide(pending, now) {
             // Up to date: a failure the last look kept no longer holds.
-            Act::Idle if !v.sync_error.is_empty() => {
-                let _ = crew_store::voyage::synced(&v.slug, &[], &[], false);
-            }
+            Act::Idle if failing => (place.fine)(&slug),
             Act::Idle => {}
             Act::Wait(t) => soonest(t),
-            Act::Sync => match crate::voyage_app::sync(&v.slug, false, false) {
+            Act::Sync => match (place.sync)(&slug) {
                 // Not now: the change keeps its place for the next poke.
                 Ok(r) if r["held"] == true => {}
                 // sync keeps the failure on the voyage itself, for the tab.
@@ -211,6 +275,24 @@ mod tests {
         assert_eq!(s.failed(t0), t0 + m(5), "a landed sync starts the count again");
         assert_eq!(s.decide(None, t0 + m(1)), Act::Idle, "up to date (Sync now landed): the backoff goes");
         assert_eq!(s.held(t0 + m(1)), None);
+    }
+
+    #[test]
+    fn a_place_put_right_drops_its_backoffs() {
+        fn place(pending: fn(&str) -> Pending) -> Place {
+            Place { resting: || false, keeping: || vec![("a".into(), false)], pending, sync: |_| Ok(serde_json::json!({})), failed: |_, _| {}, fine: |_| {}, fresh: AtomicBool::new(false) }
+        }
+        let mut states = HashMap::new();
+        let broken = place(|_| Err("no".into()));
+        let due = pass(&broken, &mut states).unwrap();
+        assert!(due > Instant::now() + BACKOFF[0] - Duration::from_secs(5));
+        let fixed = place(|_| Ok(Some(("p".into(), true))));
+        assert_eq!(pass(&fixed, &mut states), Some(due), "the backoff holds until something says otherwise");
+        fixed.fresh.store(true, Ordering::Relaxed);
+        assert_eq!(pass(&fixed, &mut states), None, "then it goes at once");
+        assert!(!fixed.fresh.load(Ordering::Relaxed));
+        let resting = Place { resting: || true, ..place(|_| panic!("looked at while it rests")) };
+        assert_eq!(pass(&resting, &mut states), None);
     }
 
     #[test]

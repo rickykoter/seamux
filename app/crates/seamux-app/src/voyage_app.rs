@@ -50,7 +50,7 @@ use seamux_app::voyage_live as live;
 use seamux_app::voyage_session::{self, Ask, Launch, Session};
 
 /// The voyage's page documents as a sync would build them now.
-fn built(slug: &str) -> Result<(Value, Vec<live::Doc>), String> {
+pub fn built(slug: &str) -> Result<(Value, Vec<live::Doc>), String> {
     // gather keeps only each scenario's pass flag (live::pass_flags_only).
     let v = shown(slug)?;
     let node = crew_board::act::node().unwrap_or_else(|| "node".into());
@@ -181,13 +181,18 @@ fn session() -> &'static Session {
                     if state["state"] == "waiting" {
                         TOLD.call_once(|| {
                             let s = |k: &str| state[k].as_str().unwrap_or("");
-                            crate::notify_app::post_note(app, &crate::notify_app::voyage_note(s("slug"), s("title")));
+                            crate::notify_app::post_note(app, &crate::notify_app::voyage_note(s("slug"), s("title"), "claude.ai"));
                         });
                     }
                 }
             }),
         )
     })
+}
+
+/// The app, once it runs.
+pub fn app() -> Option<&'static crate::rt::AppHandle> {
+    APP.get()
 }
 
 /// Give the session the app its state goes to.
@@ -426,46 +431,49 @@ static BY_HAND: std::sync::Mutex<std::collections::BTreeSet<String>> = std::sync
 /// date, or refused) before it says an ask is coming.
 const SOON: std::time::Duration = std::time::Duration::from_secs(3);
 
-/// Sync the voyage's page now, from the tab's Sync now. Answers as `sync`
-/// does, or {waiting: true} as soon as the person is needed: while a sync
-/// waits on the card (this one queues behind it), and after a rest, which
-/// this ends (the sync goes on by itself and asks again).
+/// Sync the voyage's page now, from the tab's Sync now (`by_hand`).
 #[tauri::command]
 pub async fn voyage_sync_now(slug: String) -> Result<Value, String> {
-    blocking(move || {
-        let queued = |s: &str, on: bool| {
-            let mut q = BY_HAND.lock().unwrap_or_else(|e| e.into_inner());
-            if on { q.insert(s.to_string()) } else { q.remove(s) }
-        };
-        let asked = session().state();
-        if asked["state"] == "waiting" && asked["slug"] == slug.as_str() {
-            return Ok(json!({"waiting": true}));
+    blocking(move || by_hand(slug, session(), &BY_HAND, |s| sync(s, false, true))).await
+}
+
+/// Run a sync the person asked for. Answers as `sync` does, or {waiting:
+/// true} as soon as the person is needed: while a sync waits on the card
+/// (this one queues behind it), and after a rest, which this ends (the sync
+/// goes on by itself and asks again). `queue` holds the voyages it is under
+/// way or queued for: a second press adds none.
+pub fn by_hand(slug: String, session: &'static Session, queue: &'static std::sync::Mutex<std::collections::BTreeSet<String>>, sync: fn(&str) -> Result<Value, String>) -> Result<Value, String> {
+    let queued = move |s: &str, on: bool| {
+        let mut q = queue.lock().unwrap_or_else(|e| e.into_inner());
+        if on { q.insert(s.to_string()) } else { q.remove(s) }
+    };
+    let asked = session.state();
+    if asked["state"] == "waiting" && asked["slug"] == slug.as_str() {
+        return Ok(json!({"waiting": true}));
+    }
+    // A press that ends a rest always syncs: the one queued before it may
+    // be the declined turn, still winding down.
+    let rested = session.wake();
+    if !queued(&slug, true) && !rested {
+        return Ok(json!({"waiting": session.waiting(), "queued": true}));
+    }
+    let from = std::time::Instant::now();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let r = sync(&slug);
+        queued(&slug, false);
+        let _ = tx.send(r);
+        // The scheduler learns the page is up to date, or tries again later.
+        crate::voyage_sync::poke();
+    });
+    loop {
+        match rx.recv_timeout(std::time::Duration::from_millis(200)) {
+            Ok(r) => return r,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) if session.waiting() || (rested && from.elapsed() > SOON) => return Ok(json!({"waiting": true})),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return Err("the sync broke; restart the app".into()),
         }
-        // A press that ends a rest always syncs: the one queued before it may
-        // be the declined turn, still winding down.
-        let rested = session().wake();
-        if !queued(&slug, true) && !rested {
-            return Ok(json!({"waiting": session().waiting(), "queued": true}));
-        }
-        let from = std::time::Instant::now();
-        let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let r = sync(&slug, false, true);
-            queued(&slug, false);
-            let _ = tx.send(r);
-            // The scheduler learns the page is up to date, or tries again later.
-            crate::voyage_sync::poke();
-        });
-        loop {
-            match rx.recv_timeout(std::time::Duration::from_millis(200)) {
-                Ok(r) => return r,
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) if session().waiting() || (rested && from.elapsed() > SOON) => return Ok(json!({"waiting": true})),
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
-                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return Err("the sync broke; restart the app".into()),
-            }
-        }
-    })
-    .await
+    }
 }
 
 /// Turn Keep in sync on or off for a voyage; answers the voyage.
@@ -483,7 +491,7 @@ pub async fn voyage_keep_sync(slug: String, on: bool) -> Result<Value, String> {
     .await
 }
 
-fn err(e: crew_store::voyage::Refused) -> String {
+pub fn err(e: crew_store::voyage::Refused) -> String {
     e.to_string()
 }
 

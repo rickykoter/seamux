@@ -169,11 +169,11 @@ impl Row {
         Value::Object(m)
     }
 
-    /// What the row holds, as one number: a row is sent again only when it
-    /// moves.
+    /// What the row holds, as one number, the day aside: a row is sent again
+    /// only when it moves.
     pub fn hash(&self) -> String {
         let mut h: u64 = 0xcbf29ce484222325;
-        for b in self.cells(true).to_string().bytes() {
+        for b in (Row { updated: None, ..self.clone() }).cells(true).to_string().bytes() {
             h = (h ^ b as u64).wrapping_mul(0x100000001b3);
         }
         format!("{h:016x}")
@@ -336,6 +336,11 @@ pub fn hits(v: &Value) -> Option<Vec<Hit>> {
 pub fn opened(v: &Value) -> Option<Hit> {
     let url = text(v, "url");
     Some(Hit { id: id_of(url)?, title: some(text(v, "title"), CELL_MAX), url: link_of(url), kind: text(&v["metadata"], "type").to_string(), edited: String::new() })
+}
+
+/// Whether a fetched page sits in Notion's trash.
+pub fn trashed(v: &Value) -> bool {
+    [v, &v["metadata"]].iter().any(|o| ["in_trash", "is_in_trash", "archived", "is_archived"].iter().any(|k| o[*k] == Value::Bool(true)))
 }
 
 /// The workspace the person is signed in to.

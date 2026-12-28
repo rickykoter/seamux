@@ -41,6 +41,11 @@ impl Drop for Rig {
 }
 
 fn rig(what: &str) -> Rig {
+    rig_in(what, false)
+}
+
+/// `world` gives the stand-in a Notion that remembers.
+fn rig_in(what: &str, world: bool) -> Rig {
     static N: AtomicU32 = AtomicU32::new(0);
     let dir = std::env::temp_dir().join(format!("vy-notion-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
     std::fs::create_dir_all(&dir).unwrap();
@@ -52,6 +57,9 @@ fn rig(what: &str) -> Rig {
         a.extend(notion::args(&settings));
         let mut env = notion::env(&cwd);
         env.extend([("FAKE_LOG".into(), log.to_string_lossy().into_owned()), ("FAKE_DO".into(), what.clone())]);
+        if world {
+            env.push(("FAKE_WORLD".into(), cwd.join("world.json").to_string_lossy().into_owned()));
+        }
         Ok(Launch { bin: "python3".into(), args: a, env, cwd: cwd.clone() })
     };
     let told: Arc<Mutex<Vec<String>>> = Default::default();
@@ -315,4 +323,297 @@ fn notions_answers_are_read_as_it_gives_them() {
     assert!(matches!(fault("validation_error", "Bad schema"), Fault::Refused(_)));
     assert!(matches!(fault("internal_server_error", "Try later"), Fault::Unknown(_)), "it may still have landed");
     assert_eq!(notion::made(&json!({"async_task": {"id": "t"}})), None, "a page still being made is not a page yet");
+}
+
+// ---- a voyage's page, kept up to date (voyage_notion_sync)
+
+use crew_store::places::{self, Making, Setup, NOTION};
+use seamux_app::voyage_live::Doc;
+use seamux_app::voyage_notion_sync::{self as nsync, End, Want, With};
+
+const PARENT: &str = "443df6d9-6c59-8125-b3a8-c85863aad0b1";
+
+/// One store for the whole binary: each test has a voyage of its own.
+fn voyage(title: &str) -> String {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let d = std::env::temp_dir().join(format!("vy-notion-store-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        std::env::set_var("CREW_DURABLE_DIR", &d);
+        places::save_setup(NOTION, &setup()).unwrap();
+    });
+    crew_store::voyage::create(title, None, "").unwrap().slug
+}
+
+fn setup() -> Setup {
+    Setup { parent_id: PARENT.into(), parent_title: "Eng".into(), parent_url: "https://app.notion.com/p/x".into(), contents: vec!["plans".into()], ..Default::default() }
+}
+
+impl Rig {
+    /// The stand-in's Notion, holding the parent page to start with.
+    fn world(&self) -> Value {
+        std::fs::read_to_string(self.dir.join("world.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(json!({"n": 0, "pages": {PARENT: {"title": "Eng", "text": ""}}, "rows": {}, "did": []}))
+    }
+    fn edit(&self, f: impl FnOnce(&mut Value)) {
+        let mut w = self.world();
+        f(&mut w);
+        std::fs::write(self.dir.join("world.json"), w.to_string()).unwrap();
+    }
+    fn sync(&self, slug: &str, title: &str, rows: &[Row]) -> Result<End, String> {
+        let line = nsync::line(rows);
+        let with = With { session: &self.s, dir: &self.dir, setup: &setup(), today: "2026-12-27", card: "Let the sync write to Notion?", still: &|| true };
+        nsync::sync(&with, &Want { slug, title, rows, line: &line })
+    }
+    /// Approved, with the parent page there.
+    fn ready(what: &str) -> Rig {
+        let r = rig_in(what, true);
+        r.edit(|_| {});
+        r.approve();
+        r
+    }
+    fn writes(&self) -> usize {
+        self.log("called").iter().filter(|c| ["create", "update"].iter().any(|w| c["tool"].as_str().unwrap().contains(w))).count()
+    }
+    /// The voyage's own page: the one that is not the parent.
+    fn page(&self) -> Value {
+        let w = self.world();
+        let mut all = w["pages"].as_object().unwrap().iter().filter(|(k, _)| *k != PARENT).map(|(_, p)| p.clone());
+        let p = all.next().unwrap_or(Value::Null);
+        assert!(all.next().is_none(), "one page a voyage: {w}");
+        p
+    }
+    /// Each row's Key, Item and Status.
+    fn table(&self) -> Vec<(String, String, String)> {
+        let s = |v: &Value, k: &str| v[k].as_str().unwrap_or("").to_string();
+        let mut t: Vec<_> = self.world()["rows"].as_object().unwrap().values().map(|r| (s(r, "Key"), s(r, "Item"), s(r, "Status"))).collect();
+        t.sort();
+        t
+    }
+}
+
+fn plan(key: &str, item: &str, status: &str) -> Row {
+    Row { key: format!("plan-{key}"), item: item.into(), kind: "Plan".into(), status: status.into(), ..Default::default() }
+}
+
+fn cells(k: &str, i: &str, s: &str) -> (String, String, String) {
+    (format!("plan-{k}"), i.into(), s.into())
+}
+
+#[test]
+fn a_voyages_page_is_made_once_and_then_only_what_moved_goes() {
+    let r = Rig::ready("");
+    let slug = voyage("Living page");
+    let mut rows = vec![plan("a", "Fix *stars* [x](https://e.com)", "Underway, 1 of 3"), plan("b", "B_b", "Done, 2 of 2")];
+    assert_eq!(r.sync(&slug, "Living *page*", &rows), Ok(End::Synced { rows: 2 }));
+    assert_eq!(r.page()["title"], "Living *page*");
+    assert!(r.page()["text"].as_str().unwrap().starts_with("Underway. 1 of 2 plans done.\n"), "{}", r.page());
+    assert_eq!(r.table(), vec![cells("a", "Fix *stars* [x](https://e.com)", "Underway, 1 of 3"), cells("b", "B_b", "Done, 2 of 2")]);
+    let p = places::placed(&slug, NOTION).unwrap();
+    assert!(p.ready() && p.making.is_none() && p.synced_at.is_some() && p.url.starts_with("https://app.notion.com/p/"));
+    assert_eq!(r.writes(), 3, "page, table, rows");
+
+    assert_eq!(r.sync(&slug, "Living *page*", &rows), Ok(End::Synced { rows: 0 }));
+    assert_eq!(r.writes(), 3, "nothing moved, nothing written");
+
+    // One row moves, one comes, one goes. A teammate wrote a note meanwhile.
+    r.edit(|w| {
+        for (k, p) in w["pages"].as_object_mut().unwrap() {
+            if k != PARENT {
+                p["text"] = json!(format!("{}\nA teammate's note", p["text"].as_str().unwrap()));
+            }
+        }
+    });
+    rows[0].status = "Done, 3 of 3".into();
+    rows[1] = plan("c", "C", "Planning, 0 of 1");
+    assert_eq!(r.sync(&slug, "Living", &rows), Ok(End::Synced { rows: 3 }));
+    assert_eq!(r.table(), vec![cells("a", "Fix *stars* [x](https://e.com)", "Done, 3 of 3"), cells("b", "B_b", notion::REMOVED), cells("c", "C", "Planning, 0 of 1")]);
+    assert_eq!(r.page()["title"], "Living");
+    assert!(r.page()["text"].as_str().unwrap().ends_with("A teammate's note") && r.page()["text"].as_str().unwrap().starts_with("Underway. 1 of 2 plans done.\n"));
+    let n = r.writes();
+    r.sync(&slug, "Living", &rows).unwrap();
+    assert_eq!(r.writes(), n, "a removed row is marked once");
+    // It comes back: the same row, not a second.
+    rows.push(plan("b", "B_b", "Done, 2 of 2"));
+    r.sync(&slug, "Living", &rows).unwrap();
+    assert_eq!(r.table().len(), 3);
+    assert_eq!(r.table()[1].2, "Done, 2 of 2");
+    assert_eq!(r.log("answer").len(), 3, "one ask a tool in all");
+}
+
+#[test]
+fn many_rows_go_in_turns_of_25() {
+    let r = Rig::ready("");
+    let slug = voyage("Many");
+    let rows: Vec<Row> = (0..60).map(|i| plan(&format!("{i:02}"), "x", "Planning, 0 of 1")).collect();
+    assert_eq!(r.sync(&slug, "Many", &rows), Ok(End::Synced { rows: 60 }));
+    assert_eq!((r.table().len(), r.writes()), (60, 5));
+}
+
+#[test]
+fn what_was_sent_and_not_answered_is_never_made_twice() {
+    let rows = [plan("a", "A", "Done, 1 of 1"), plan("b", "B", "Done, 1 of 1"), plan("c", "C", "Done, 1 of 1")];
+    // The page: only a person can tell.
+    let r = Rig::ready("lost:create-pages");
+    let slug = voyage("Lost page");
+    assert!(r.sync(&slug, "P", &rows).is_err());
+    assert_eq!(places::placed(&slug, NOTION).unwrap().making, Some(Making::Page));
+    let n = r.writes();
+    assert!(r.sync(&slug, "P", &rows).unwrap_err().contains("Look under Eng"));
+    assert_eq!(r.writes(), n);
+
+    // The table: found on the page, and used.
+    let r = Rig::ready("lost:create-database");
+    let slug = voyage("Lost table");
+    assert!(r.sync(&slug, "P", &rows).is_err());
+    assert_eq!(places::placed(&slug, NOTION).unwrap().making, Some(Making::Table));
+    assert_eq!(r.sync(&slug, "P", &rows), Ok(End::Synced { rows: 3 }));
+    assert_eq!(r.log("called").iter().filter(|c| c["tool"].as_str().unwrap().ends_with("create-database")).count(), 1);
+    assert_eq!(r.table().len(), 3);
+
+    // The rows: the page lands first, so only the second create is lost.
+    let r = Rig::ready("");
+    let slug = voyage("Lost rows");
+    assert_eq!(r.sync(&slug, "P", &rows[..1]), Ok(End::Synced { rows: 1 }));
+    r.edit(|w| {
+        // As if the answer to b and c had been lost.
+        let src = w["rows"].as_object().unwrap().values().next().unwrap()["source"].clone();
+        for (i, k) in ["b", "c"].iter().enumerate() {
+            w["rows"][format!("443df6d9-6c59-8155-937f-00000000ff0{i}")] = json!({"source": src, "Key": format!("plan-{k}"), "Item": "old", "Status": "old"});
+        }
+    });
+    places::sending(&slug, NOTION, Making::Rows).unwrap();
+    assert_eq!(r.sync(&slug, "P", &rows), Ok(End::Synced { rows: 2 }));
+    assert_eq!(r.table(), vec![cells("a", "A", "Done, 1 of 1"), cells("b", "B", "Done, 1 of 1"), cells("c", "C", "Done, 1 of 1")], "taken in and written over");
+
+    // An odd failure counts as maybe landed too.
+    let r = Rig::ready("fail:create-pages");
+    let slug = voyage("Odd");
+    assert!(r.sync(&slug, "P", &rows).is_err());
+    assert_eq!(places::placed(&slug, NOTION).unwrap().making, Some(Making::Page));
+}
+
+#[test]
+fn a_page_someone_deleted_stops_and_a_row_stays_deleted() {
+    let r = Rig::ready("");
+    let slug = voyage("Deleted");
+    let mut rows = vec![plan("a", "A", "Underway, 1 of 3"), plan("b", "B", "Underway, 1 of 3")];
+    r.sync(&slug, "P", &rows).unwrap();
+    let trash = |what: &str, on: bool| {
+        r.edit(|w| {
+            for (k, p) in w[what].as_object_mut().unwrap() {
+                if k != PARENT && p["Key"] != "plan-a" {
+                    p["trashed"] = json!(on);
+                }
+            }
+        })
+    };
+    trash("rows", true);
+    rows[0].status = "Underway, 2 of 3".into();
+    rows[1].status = "Underway, 2 of 3".into();
+    assert_eq!(r.sync(&slug, "P", &rows), Ok(End::Synced { rows: 2 }), "a deleted row is no failure");
+    let n = r.writes();
+    assert_eq!((r.sync(&slug, "P", &rows), r.writes()), (Ok(End::Synced { rows: 0 }), n), "nor is it made again");
+
+    trash("pages", true);
+    rows[0].status = "Done, 3 of 3".into();
+    assert!(r.sync(&slug, "P", &rows).unwrap_err().contains("gone from Notion"));
+    assert_eq!(r.writes(), n, "nothing is sent to it");
+    assert!(places::placed(&slug, NOTION).unwrap().gone);
+    trash("pages", false);
+    assert_eq!(r.sync(&slug, "P", &rows), Ok(End::Synced { rows: 1 }), "put back, it carries on");
+    trash("pages", true);
+    let _ = r.sync(&slug, "P", &rows);
+    places::start_over(&slug, NOTION).unwrap();
+    assert_eq!(r.sync(&slug, "P", &rows), Ok(End::Synced { rows: 2 }), "a new page, on the person's word");
+}
+
+#[test]
+fn a_line_someone_edited_is_theirs_and_regattas_goes_on_top() {
+    let r = Rig::ready("");
+    let slug = voyage("Edited");
+    r.sync(&slug, "P", &[plan("a", "A", "Underway, 1 of 3")]).unwrap();
+    r.edit(|w| {
+        for (k, p) in w["pages"].as_object_mut().unwrap() {
+            if k != PARENT {
+                p["text"] = json!("My own words");
+            }
+        }
+    });
+    r.sync(&slug, "P", &[plan("a", "A", "Done, 3 of 3")]).unwrap();
+    assert_eq!(r.page()["text"], "Done. 1 of 1 plan done.\nMy own words");
+}
+
+#[test]
+fn a_parent_that_is_gone_and_a_not_now_make_nothing() {
+    let r = rig_in("", true);
+    r.edit(|_| {});
+    let slug = voyage("No");
+    let rows = [plan("a", "A", "Done, 1 of 1")];
+    std::thread::scope(|t| {
+        let h = t.spawn(|| r.sync(&slug, "P", &rows));
+        let c = r.card();
+        assert_eq!((&c["slug"], &c["rows"], &c["text"]), (&json!(slug), &json!(1), &json!("Let the sync write to Notion?")));
+        r.s.answer(c["id"].as_str().unwrap(), false).unwrap();
+        assert_eq!(h.join().unwrap(), Ok(End::Held));
+    });
+    assert_eq!(r.writes(), 0);
+    assert_eq!(places::placed(&slug, NOTION).unwrap().making, None);
+
+    r.s.wake();
+    r.approve();
+    r.edit(|w| w["pages"] = json!({}));
+    assert!(r.sync(&slug, "P", &rows).unwrap_err().contains("Pick another page"));
+    assert_eq!(places::placed(&slug, NOTION).unwrap().making, None, "Notion said no page was made");
+}
+
+fn doc(id: &str, data: Value) -> Doc {
+    Doc { collection: "rows".into(), id: id.into(), data }
+}
+
+#[test]
+fn only_what_the_setup_allows_becomes_a_row() {
+    let pr = json!({"number": 461, "title": "Keep in sync", "state": "merged", "url": "https://github.com/Acme/App/pull/461"});
+    let docs = vec![
+        Doc { collection: "meta".into(), id: "page".into(), data: json!({"title": "V"}) },
+        doc("plan-a", json!({"kind": "plan", "title": "A", "phase": "implementing", "done": 1, "total": 3, "prs": [pr], "proof": [{"label": "PR", "url": "https://github.com/Acme/App/pull/461#proof"}], "scenarios": {"pass": 7, "total": 9}})),
+        doc("decision-chart-x", json!({"kind": "decision", "title": "Layout", "url": null})),
+        doc("settled-chart-y", json!({"kind": "settled", "title": "Name", "picked": "Regatta", "url": "https://claude.ai/x"})),
+        doc("review-r", json!({"kind": "review", "title": "Round 3", "open": 2, "pr": {"number": 461, "state": "merged", "url": "https://github.com/acme/app/pull/461"}})),
+        doc("quiz-a-q1", json!({"kind": "quiz", "prompt": "Secret?"})),
+        doc("page-p", json!({"kind": "page", "title": "Private page", "url": "https://claude.ai/p"})),
+    ];
+    let of = |c: &[&str]| nsync::rows(&docs, &c.iter().map(|x| x.to_string()).collect::<Vec<_>>());
+    let all = of(&["plans", "decisions", "pull_requests", "reviews"]);
+    let short: Vec<(&str, &str, &str, &str)> = all.iter().map(|r| (r.key.as_str(), r.item.as_str(), r.status.as_str(), r.link.as_deref().unwrap_or(""))).collect();
+    assert_eq!(short, vec![
+        ("plan-a", "A", "Underway, 1 of 3", "https://github.com/Acme/App/pull/461#proof"),
+        ("decision-chart-x", "Layout", "Open", ""),
+        ("decision-chart-y", "Name", "Picked: Regatta", "https://claude.ai/x"),
+        ("review-r", "Round 3", "2 findings open", "https://github.com/acme/app/pull/461"),
+        ("pr-acme-app-461", "#461 Keep in sync", "Merged", "https://github.com/Acme/App/pull/461"),
+    ], "no quiz, no page, and one row for a PR two things name");
+    assert_eq!(nsync::line(&all), "Underway. 0 of 1 plan done. 1 decision to make.");
+    let plans = of(&["plans"]);
+    assert_eq!((plans.len(), plans[0].link.as_deref()), (1, None), "a proof link goes with the reviews");
+    assert_eq!(of(&["pull_requests"]).len(), 1);
+    assert_eq!(nsync::line(&[]), "Nothing here yet.");
+    let l = nsync::line(&all);
+    assert_eq!(notion::escape(&l, 300), l, "the line has nothing to escape, so it is found again");
+}
+
+#[test]
+fn a_plan_or_a_pick_goes_now_and_the_rest_waits() {
+    let had = places::Placed { page_id: "p".into(), title: "T".into(), line: "L.".into(), ..Default::default() };
+    let of = |rows: &[Row], known: &[places::PlacedRow]| nsync::change(&Want { slug: "s", title: "T", rows, line: "L." }, &had, known);
+    let a = plan("a", "A", "Done, 1 of 1");
+    let kept = places::PlacedRow { key: a.key.clone(), row_id: "r".into(), hash: a.hash() };
+    assert!(of(std::slice::from_ref(&a), std::slice::from_ref(&kept)).is_empty());
+    let c = of(&[], std::slice::from_ref(&kept));
+    assert!(!c.is_empty() && !c.now() && c.rows() == 1);
+    assert!(of(std::slice::from_ref(&a), &[]).now());
+    let review = Row { kind: "Review".into(), key: "review-r".into(), status: "Nothing open".into(), ..a.clone() };
+    let c = of(&[a.clone(), review.clone()], std::slice::from_ref(&kept));
+    assert!(!c.now());
+    assert_ne!(c.print(), of(&[a.clone(), Row { status: "1 finding open".into(), ..review }], std::slice::from_ref(&kept)).print());
+    assert!(of(&[a.clone(), Row { kind: "Decision".into(), key: "decision-d".into(), status: "Picked: b".into(), ..a }], &[kept]).now());
 }

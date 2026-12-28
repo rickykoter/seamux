@@ -31,6 +31,8 @@ pub mod voyage_comments;
 pub mod voyage_live;
 // Notion's calls, written out in full, and its answers (plan voyage-connections).
 pub mod voyage_notion;
+// A voyage's Notion page: its rows, what moved, and the turns that send it (plan voyage-connections).
+pub mod voyage_notion_sync;
 // The one claude session that writes every living page (plan voyage-sync-session).
 pub mod voyage_session;
 pub mod wall;
