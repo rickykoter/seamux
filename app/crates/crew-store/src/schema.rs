@@ -8,7 +8,7 @@ use rusqlite::{Connection, OptionalExtension};
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::time::Duration;
 
-pub const VERSION: i64 = 7;
+pub const VERSION: i64 = 8;
 
 pub const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS artifacts(
@@ -82,6 +82,25 @@ CREATE TABLE IF NOT EXISTS voyage_docs(
   path TEXT NOT NULL, hash TEXT NOT NULL DEFAULT '',
   version INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY(voyage_id, path));
+CREATE TABLE IF NOT EXISTS places(
+  place TEXT PRIMARY KEY,
+  parent_id TEXT NOT NULL DEFAULT '', parent_title TEXT NOT NULL DEFAULT '', parent_url TEXT NOT NULL DEFAULT '',
+  contents TEXT NOT NULL DEFAULT '', account TEXT NOT NULL DEFAULT '',
+  checked_at TEXT, error TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS voyage_places(
+  voyage_id INTEGER NOT NULL REFERENCES voyages(id) ON DELETE CASCADE,
+  place TEXT NOT NULL,
+  page_id TEXT NOT NULL DEFAULT '', url TEXT NOT NULL DEFAULT '',
+  table_id TEXT NOT NULL DEFAULT '', source_id TEXT NOT NULL DEFAULT '',
+  title TEXT NOT NULL DEFAULT '', line TEXT NOT NULL DEFAULT '',
+  keep_sync INTEGER NOT NULL DEFAULT 0, synced_at TEXT, sync_error TEXT NOT NULL DEFAULT '',
+  gone INTEGER NOT NULL DEFAULT 0, making TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY(voyage_id, place));
+CREATE TABLE IF NOT EXISTS voyage_place_rows(
+  voyage_id INTEGER NOT NULL REFERENCES voyages(id) ON DELETE CASCADE,
+  place TEXT NOT NULL, key TEXT NOT NULL,
+  row_id TEXT NOT NULL, hash TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY(voyage_id, place, key));
 ";
 
 /// The row columns an upsert writes, in the Python's FIELDS order, then
@@ -200,6 +219,9 @@ fn version(db: &Connection) -> i64 {
 ///    or failed, when Claude last wrote its summary (four columns on
 ///    voyages), and voyage_docs, each page document's hash and version as
 ///    the last sync left it. Only added columns and a new table.
+/// 8  the places besides claude.ai a voyage goes to (places.rs): each
+///    place's setup, a voyage's page in it, and that page's rows. Only new
+///    tables, which SCHEMA creates.
 pub fn migrate(db: &Connection) -> Result<()> {
     if version(db) >= VERSION {
         return Ok(());

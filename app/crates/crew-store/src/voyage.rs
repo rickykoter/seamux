@@ -208,6 +208,8 @@ pub enum Refused {
     NoThread(String),
     /// A reply to a thread nobody sent to Claude: the tool would refuse it.
     NotActivated,
+    /// A place set up without a page or anything to send.
+    Setup,
     Store(crate::Error),
 }
 
@@ -224,6 +226,7 @@ impl std::fmt::Display for Refused {
             Refused::Grown(t) => write!(f, "{t} holds more than it was made with; remove those first"),
             Refused::NoThread(t) => write!(f, "no thread {t} on this voyage's page"),
             Refused::NotActivated => write!(f, "Claude can answer only a thread someone sent to Claude on claude.ai; reply there yourself, or ask them to send it"),
+            Refused::Setup => write!(f, "pick a page and at least one thing to send"),
             Refused::Store(e) => write!(f, "{e}"),
         }
     }
@@ -243,7 +246,7 @@ impl From<rusqlite::Error> for Refused {
 
 pub type Res<T> = std::result::Result<T, Refused>;
 
-fn now() -> String {
+pub(crate) fn now() -> String {
     crate::iso(crew_core::py::now())
 }
 
@@ -282,11 +285,11 @@ fn get_in(db: &Connection, slug: &str) -> Result<Option<Voyage>> {
         .optional()?)
 }
 
-fn need(db: &Connection, slug: &str) -> Res<Voyage> {
+pub(crate) fn need(db: &Connection, slug: &str) -> Res<Voyage> {
     get_in(db, slug)?.ok_or_else(|| Refused::NoVoyage(slug.to_string()))
 }
 
-fn tx<T>(db: &Connection, f: impl FnOnce() -> Res<T>) -> Res<T> {
+pub(crate) fn tx<T>(db: &Connection, f: impl FnOnce() -> Res<T>) -> Res<T> {
     db.execute_batch("BEGIN IMMEDIATE")?;
     match f() {
         Ok(v) => {
@@ -838,7 +841,7 @@ pub fn delete(slug: &str) -> Res<()> {
     let db = connect()?;
     tx(&db, || {
         let v = need(&db, slug)?;
-        for t in ["voyage_docs", "voyage_threads", "voyage_items", "voyage_feeds"] {
+        for t in ["voyage_place_rows", "voyage_places", "voyage_docs", "voyage_threads", "voyage_items", "voyage_feeds"] {
             db.execute(&format!("DELETE FROM {t} WHERE voyage_id = ?"), [v.id])?;
         }
         db.execute("DELETE FROM voyages WHERE id = ?", [v.id])?;
@@ -1096,7 +1099,8 @@ pub fn replied(slug: &str, tid: &str, text: &str) -> Res<()> {
 /// only ArtifactComments reply on `url`, to `thread`, with `text` exactly as
 /// the person wrote it. Mode "publish": the living page in `dir`, alone.
 /// Mode "sync": the writes `dir`/sync.json lists, to the page it names; the
-/// run's own `url` is not read, since one session syncs every voyage.
+/// run's own `url` is not read, since one session syncs every voyage. Mode
+/// "notion": the calls `dir`/notion.json lists (places::guard_notion).
 pub fn guard(call: &Value, mode: &str, url: &str, thread: &str, text: &str, dir: &str) -> std::result::Result<(), String> {
     let tool = call["tool_name"].as_str().unwrap_or("");
     let inp = &call["tool_input"];
@@ -1105,6 +1109,9 @@ pub fn guard(call: &Value, mode: &str, url: &str, thread: &str, text: &str, dir:
     }
     if mode == "sync" {
         return guard_sync(tool, inp, dir);
+    }
+    if mode == "notion" {
+        return crate::places::guard_notion(tool, inp, dir);
     }
     if tool == "ToolSearch" {
         return if inp["query"].as_str().map(str::trim) == Some("select:ArtifactComments") {
