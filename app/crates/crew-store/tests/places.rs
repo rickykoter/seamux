@@ -184,12 +184,21 @@ fn a_search_makes_only_the_search_the_person_pressed() {
     assert!(ask(drive, g.clone()).is_err(), "the other place");
     list(json!({"turn": "t2", "calls": [{"tool": drive, "input": g}]}));
     assert!(ask(drive, g.clone()).is_ok() && ask(&t("search"), n).is_err());
+    let (arts, a) = ("mcp__claude-artifacts__list_artifacts", json!({"query": "coupon", "limit": 10}));
+    list(json!({"turn": "t3", "calls": [{"tool": arts, "input": a}]}));
+    assert!(ask("ToolSearch", json!({"query": format!("select:{arts}")})).is_ok() && ask(arts, a.clone()).is_ok());
+    assert!(ask(arts, json!({"query": "coupon", "limit": 500})).is_err() && ask(arts, json!({})).is_err());
+    // The tools that come with it never run, listed or not.
+    for t in ["publish_version", "publish_files", "edit_version", "delete_artifact", "read_artifact", "db_write", "reply_comment"].map(|t| format!("mcp__claude-artifacts__{t}")) {
+        list(json!({"turn": "t4", "calls": [{"tool": arts, "input": a}, {"tool": t, "input": {}}]}));
+        assert!(ask(&t, json!({})).is_err() && ask("ToolSearch", json!({"query": format!("select:{t}")})).is_err(), "{t}");
+    }
     // Even a listed call of another tool is refused, and a Notion run may not search Drive.
     list(json!({"turn": "t3", "calls": [{"tool": t("fetch"), "input": {"id": "p1"}}, {"tool": t("create-pages"), "input": {}}, {"tool": "Bash", "input": {"command": "ls"}}, {"tool": drive, "input": g}]}));
     for (tool, input) in [(t("fetch"), json!({"id": "p1"})), (t("create-pages"), json!({})), ("Bash".into(), json!({"command": "ls"}))] {
         assert!(ask(&tool, input).is_err(), "{tool}");
     }
-    assert!(guard(&d, drive, g).is_err());
+    assert!(guard(&d, drive, g).is_err() && guard(&d, arts, a).is_err());
 }
 
 #[test]

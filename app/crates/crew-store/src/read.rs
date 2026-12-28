@@ -8,7 +8,7 @@ use serde_json::{Map, Value};
 
 /// One row of the artifacts table, every column. `to_json` gives the
 /// Python's `dict(row)`: the store's column names, in table order.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Row {
     pub id: i64,
     pub ws: String,

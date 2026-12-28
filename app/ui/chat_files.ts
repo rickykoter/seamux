@@ -1,6 +1,6 @@
 // The composer's @ menu: places to search down its side (this chat's
-// worktree, every repo, the whole Mac, the sessions, then Notion and Google
-// Drive), what the one shown found, and a look at the picked row. A file goes
+// worktree, every repo, the whole Mac, the sessions, then Notion, Google Drive
+// and claude.ai's artifacts), what the one shown found, and a look at the picked row. A file goes
 // into the sentence as @path (Claude Code reads it, lines and all); a plan, a
 // PR, a session or an online page becomes a chip. What to list is
 // chat_files_model.ts's; the searches are chat_files_app.rs's,
@@ -10,8 +10,8 @@ import { follow, invoke, listen, transport } from "./chat_transport";
 import type { ChatHost } from "./chat";
 import { atQuery, dropAt, refMatches, REF_KINDS, sizeText, type Ref } from "./chat_turns_model";
 import {
-  addPicked, centsText, claudeFiles, countText, estimate, failText, fileIcon, intoDir, isOnline, isPath, mention, ONLINE, ONLINE_MIN, ONLINE_Q_MAX, pageSays, paidText, PICKED_KEY, PLACES, putAt, readPicked, runs, secsText,
-  sections, sessionSays, sessionSections, sessionWord, STATUS, step, whenText, wordOf, wordRuns, wordy,
+  addPicked, artifactSections, centsText, claudeFiles, countText, estimate, failText, fileIcon, intoDir, isOnline, isPath, localMatches, mention, MORE, ONLINE, ONLINE_MIN, ONLINE_Q_MAX, pageSays, paidText, PICKED_KEY, PLACES, putAt, readPicked, runs, secsText,
+  sections, sessionSays, sessionSections, sessionWord, STATUS, step, unfound, whenText, wordOf, wordRuns, wordy,
   type FileAnswer, type FileHit, type Lines, type Online, type OnlineAnswer, type PageRef, type Place, type Row, type Run, type Scope, type Section, type SessAnswer, type SessRef,
 } from "./chat_files_model";
 import "./chat_files.css";
@@ -45,6 +45,9 @@ const SIGN_IN = "https://claude.ai/settings/connectors";
 const ONLINE_FOR_MS = 600_000;
 const ONLINE_KEPT = 30;
 const SIGNED_FOR_MS = 60_000;
+/** How long the artifacts published from this Mac are kept before they are
+ *  read again. */
+const LOCAL_FOR_MS = 30_000;
 /** How long typing must rest before the other places are counted. */
 const COUNT_MS = 300;
 /** How long the list of plans and PRs is kept before it is asked for again. */
@@ -81,6 +84,8 @@ type Menu = {
   busy: boolean; error: string;
   /** The rows are for what is typed now, with more to come (the Mac's). */
   part: boolean;
+  /** What is listed was found online, and paid for. */
+  paid: boolean;
   /** The online pages this @ word added, by id: it goes when the menu does. */
   added: Set<string>;
 };
@@ -187,6 +192,8 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
    *  and whether a claude is up to search with. */
   let signin = new Set<string>();
   let lookedAt = 0;
+  /** The artifacts published from this Mac, and when they were read. */
+  let local: { at: number; all: PageRef[] } = { at: 0, all: [] };
   let warm = false;
 
   const app = () => transport().kind === "app";
@@ -270,7 +277,7 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
       from: w.from, q, lines, place, secs: same?.secs ?? [], counts: same?.q === q ? same.counts : q ? { worktree, sessions } : {},
       files: same?.files ?? null, refs: same?.refs ?? [], widened: same?.widened ?? false,
       rows: same?.rows ?? [], at: same?.at ?? 0, busy: false, error: "", part: false,
-      added: same?.added ?? new Set(),
+      paid: same?.paid ?? false, added: same?.added ?? new Set(),
     };
     // Only the lines moved: the same files, another place in them.
     if (same && same.q === q && !same.busy) {
@@ -290,6 +297,7 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
     now.busy = true;
     now.part = false;
     now.error = "";
+    now.paid = false;
     list.setAttribute("aria-busy", "true");
     window.clearTimeout(slow);
     slow = window.setTimeout(() => m?.busy && paint(), SLOW_MS);
@@ -297,6 +305,9 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
     moved = false;
     if (place === "sessions") return searchSessions(cwd, q, mine);
     if (isOnline(place)) {
+      // Enter before what is here is listed sends nothing: it is for a match.
+      if (place === "artifact") await readLocal();
+      if (mine !== turn || !m) return;
       showOnline(place);
       countOthers(cwd, mine);
       return;
@@ -397,13 +408,27 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
     return k && Date.now() - k.at < ONLINE_FOR_MS ? k.a : null;
   };
 
+  /** Read the artifacts published from this Mac: nothing is sent. */
+  const readLocal = async () => {
+    if (Date.now() - local.at < LOCAL_FOR_MS) return;
+    const all = await invoke<PageRef[]>("chat_artifacts").catch((e) => {
+      say(`Artifacts from this Mac: ${e}`);
+      return [] as PageRef[];
+    });
+    local = { at: Date.now(), all };
+  };
+
   /** The place as it stands for what is typed: nothing is sent. */
   const showOnline = (p: Online) => {
     if (!m) return;
-    const hits = out?.place === p ? [] : answerOf(p, m.q)?.hits ?? [];
-    Object.assign(m, { files: null, refs: [], widened: false, busy: false, part: false, error: "", at: 0 });
-    m.secs = hits.length ? [{ title: paidText(p, answerOf(p, m.q)!), rows: hits.map((r) => ({ k: "page", r })), more: 0 }] : [];
+    // A row the person moved to stays the picked one as others come in.
+    const keep = moved ? m.rows[m.at] : undefined;
+    const got = out?.place === p ? null : answerOf(p, m.q);
+    Object.assign(m, { files: null, refs: [], widened: false, busy: false, part: false, error: "", paid: !!got?.hits?.length });
+    m.secs = p === "artifact" ? artifactSections(m.q, local.all, got, out?.place === p ? "out" : m.q.trim().length < ONLINE_MIN ? "short" : "ready", out ? ONLINE[out.place] : "")
+      : got?.hits?.length ? [{ title: paidText(p, got), rows: got.hits.map((r) => ({ k: "page", r })), more: 0, paid: true }] : [];
     m.rows = m.secs.flatMap((s) => s.rows);
+    m.at = keep ? Math.max(0, m.rows.findIndex((r) => idOf(r) === idOf(keep))) : 0;
     after = "";
     list.setAttribute("aria-busy", "false");
     void lookSigned();
@@ -420,7 +445,7 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
     if (!s) return;
     signin = new Set(s.signin);
     if (!out) warm = s.warm;
-    if (m && isOnline(m.place) && !m.rows.length) paint();
+    if (m && isOnline(m.place) && (!m.rows.length || m.rows.at(-1)!.k === "ask")) paint();
     else paintRail();
   };
 
@@ -458,7 +483,8 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
           else answers.set(keyOf(mine.place, mine.q), { at: Date.now(), a });
           if (answers.size > ONLINE_KEPT) answers.delete(answers.keys().next().value!);
         }
-        if (m?.place === mine.place) showOnline(mine.place);
+        // Another online place was waiting for its turn.
+        if (m && isOnline(m.place)) showOnline(m.place);
         else paintRail();
       });
   };
@@ -483,8 +509,10 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
 
   type Ask = "short" | "ready" | "out" | "signin" | "failed" | "none";
   const askOf = (): Ask | null => {
-    if (!m || !isOnline(m.place) || m.rows.length) return null;
+    if (!m || !isOnline(m.place) || m.paid || m.busy) return null;
     if (out?.place === m.place) return "out";
+    // What was found on this Mac has its own row to search from.
+    if (m.rows.length) return null;
     if (signin.has(m.place)) return "signin";
     if (m.q.trim().length < ONLINE_MIN) return "short";
     const a = answerOf(m.place, m.q);
@@ -513,7 +541,8 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
   const paintAsk = () => {
     const a = askOf();
     pane.hidden = !a;
-    list.hidden = !!a;
+    list.hidden = !!a && !m?.rows.length;
+    root.classList.toggle("both", !!a && !list.hidden);
     ticks = null;
     pane.className = `at-ask ${a ?? ""}`;
     if (!a || !m || !isOnline(m.place)) return pane.replaceChildren();
@@ -528,9 +557,9 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
       return row;
     };
     const parts: Node[] = [];
-    if (a === "short") parts.push(el("b", "", `Search ${name}`), el("p", "", "Type what to look for. Nothing is sent until you press Enter."));
+    if (a === "short") parts.push(el("b", "", p === "artifact" ? "Search your artifacts" : `Search ${name}`), el("p", "", "Type what to look for. Nothing is sent until you press Enter."));
     if (a === "ready") {
-      parts.push(el("b", "", `Search ${name} for “${q}”?`), el("p", "", `Claude sends these words to ${name}. Nothing has been sent yet.`));
+      parts.push(el("b", "", `Search ${name} for “${q}”?`), el("p", "", `Claude sends these words to ${name}. Nothing has been sent yet.${p === "artifact" ? " It looks in the titles and descriptions of your artifacts and those shared with you." : ""}`));
       if (out) parts.push(el("p", "", `${ONLINE[out.place]} is still being searched. One search runs at a time.`));
       else parts.push(press(`Search ${name}`, searchOnline, cost));
     }
@@ -544,7 +573,7 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
     }
     if (a === "none") {
       const got = answerOf(p, q)!;
-      parts.push(el("b", "", `${name} has nothing for “${q}”`), el("p", "", [`Searched in ${secsText(got.ms)}`, got.cost === null ? "" : `used ${centsText(got.cost)}`].filter(Boolean).join(" · ")), el("p", "", "Change the words to search again."));
+      parts.push(el("b", "", got.more ? `Found nothing for “${q}”` : `${name} has nothing for “${q}”`), el("p", "", [`Searched in ${secsText(got.ms)}`, got.cost === null ? "" : `used ${centsText(got.cost)}`].filter(Boolean).join(" · ")), el("p", "", got.more ? MORE : "Change the words to search again."));
     }
     if (a === "out" && out) {
       const one = el("div", "at-step");
@@ -605,6 +634,7 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
       // A bare @ asks too: the first answer reads every transcript's ends, so
       // it is ready before the place is opened.
       if (now.place !== "sessions") void invoke<SessAnswer>("chat_sessions", { cwd, pane: host.surface(), q }).then((a) => put("sessions", a), () => null);
+      if (now.place !== "artifact" && q) void readLocal().then(() => m === now && mine === turn && paintRail());
       if (now.place !== "worktree" && q) void invoke<FileAnswer>("chat_files", { cwd, q: wordOf(q).q, scope: "worktree", picked: [], claude: [] }).then((a) => put("worktree", a), () => null);
     }, COUNT_MS);
   };
@@ -624,7 +654,7 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
     else take(m.at, next === "more");
   };
 
-  const idOf = (r: Row): string => (r.k === "file" ? r.f.abs : `${r.r.kind}:${r.r.id}`);
+  const idOf = (r: Row): string => (r.k === "file" ? r.f.abs : r.k === "ask" ? "ask" : `${r.r.kind}:${r.r.id}`);
   /** The person moved off the first row since the last search. */
   let moved = false;
 
@@ -671,7 +701,8 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
       if (isOnline(p.id)) {
         const hits = answerOf(p.id, m.q)?.hits;
         p.b.classList.toggle("out", out?.place === p.id);
-        p.n.textContent = out?.place === p.id ? "" : signin.has(p.id) ? "sign in" : hits ? String(hits.length) : "";
+        const here = p.id === "artifact" && m.q.trim() ? unfound(localMatches(local.all, m.q), hits ?? []).length : 0;
+        p.n.textContent = out?.place === p.id ? "" : signin.has(p.id) ? "sign in" : hits || here ? String((hits?.length ?? 0) + here) : "";
       }
     }
   };
@@ -717,6 +748,11 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
     ...(m?.added.has(r.id) ? [el("span", "at-tag", "added")] : []),
   ];
 
+  const askRow = (title: string): Node[] => {
+    const est = estimate(warm);
+    return [outIcon(), el("span", "at-name", title), el("span", "at-dir", `${est.cost} · ${est.secs} s`)];
+  };
+
   /** What a screen reader hears of an online place: not its clock. */
   const saysAsk = (): string => {
     if (!m || !isOnline(m.place)) return "";
@@ -738,7 +774,7 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
   const paintList = () => {
     if (!m) return;
     const secs = m.secs;
-    list.setAttribute("aria-label", m.place === "sessions" ? "Sessions" : isOnline(m.place) ? `Results from ${ONLINE[m.place]}` : "Files, plans, reviews, charts, PRs and sessions");
+    list.setAttribute("aria-label", m.place === "sessions" ? "Sessions" : m.place === "artifact" ? "Artifacts" : isOnline(m.place) ? `Results from ${ONLINE[m.place]}` : "Files, plans, reviews, charts, PRs and sessions");
     const parts: Node[] = [];
     let i = 0;
     for (const s of secs) {
@@ -747,7 +783,7 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
       g.setAttribute("aria-label", s.title);
       const h = el("div", "at-h", s.title);
       h.setAttribute("aria-hidden", "true");
-      if (isOnline(m.place)) {
+      if (s.paid) {
         const again = el("button", "at-again", "Search again");
         again.type = "button";
         again.tabIndex = -1;
@@ -764,14 +800,15 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
         row.id = `at-${n}`;
         row.setAttribute("role", "option");
         row.dataset.k = `at:${idOf(r)}`;
-        row.title = r.k === "file" ? r.f.abs : r.r.title;
-        row.append(...(r.k === "file" ? fileRow(r.f) : r.k === "session" ? sessionRow(r.r) : r.k === "page" ? pageRow(r.r) : refRow(r.r)));
+        row.title = r.k === "file" ? r.f.abs : r.k === "ask" ? r.title : r.r.title;
+        row.append(...(r.k === "file" ? fileRow(r.f) : r.k === "session" ? sessionRow(r.r) : r.k === "page" ? pageRow(r.r) : r.k === "ask" ? askRow(r.title) : refRow(r.r)));
         // Moved, not just under a resting pointer as the list scrolls.
         row.addEventListener("mousemove", () => m && m.at !== n && go(n, false));
         row.addEventListener("click", (e) => (e.altKey ? openHit(n) : take(n, e.metaKey || e.ctrlKey)));
         g.append(row);
       }
       if (s.more) g.append(el("div", "at-more", `${s.more.toLocaleString("en-US")} more: type on to narrow them`));
+      if (s.note) g.append(el("div", "at-more", s.note));
       parts.push(g);
     }
     if (!parts.length) parts.push(el("div", "at-none", none()));
@@ -779,7 +816,8 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
     list.replaceChildren(...parts);
     list.scrollTop = 0;
     if (isOnline(m.place) && !m.rows.length) return;
-    said.textContent = m.busy ? "" : m.rows.length ? `${m.rows.length} listed` : none();
+    const listed = m.rows.filter((r) => r.k !== "ask").length;
+    said.textContent = m.busy ? "" : listed ? [`${listed} listed`, ...m.secs.flatMap((s) => (s.note ? [s.rows[0].k === "ask" ? `${s.title}. ${s.note}` : s.note] : []))].join(". ") : none();
   };
 
   const paintFoot = () => {
@@ -792,8 +830,9 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
     if (pressOf()) keys.push(["↵", asks === "signin" ? "open the settings" : asks === "failed" ? "try again" : "search"]);
     const on = r && m.at >= 0;
     const inPlaces = app() && !typed();
-    if (r) keys.push(m.at < 0 ? ["↓", "pick the first"] : ["↵", m.lines && file?.kind === "file" ? `add lines ${m.lines.from}${m.lines.to > m.lines.from ? `–${m.lines.to}` : ""}` : "add"]);
-    if (on) keys.push(["⌘↵", "add and pick another"]);
+    if (r?.k === "ask") keys.push(["↵", "search"]);
+    else if (r) keys.push(m.at < 0 ? ["↓", "pick the first"] : ["↵", m.lines && file?.kind === "file" ? `add lines ${m.lines.from}${m.lines.to > m.lines.from ? `–${m.lines.to}` : ""}` : "add"]);
+    if (on && r.k !== "ask") keys.push(["⌘↵", "add and pick another"]);
     if (on && opens(r)) keys.push([inPlaces ? "→" : "⇥", "open folder"]);
     const i = m.at;
     if (on && file && app()) keys.push(["⌥↵", file.kind === "dir" ? "show in Finder" : "open", () => openHit(i)]);
@@ -868,6 +907,11 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
       window.clearTimeout(peekLater);
       peekFor = "";
       const h = el("div", "at-look-h");
+      if (r.k === "ask") {
+        h.append(el("b", "", r.title));
+        look.replaceChildren(h, el("p", "at-look-gives", "Claude sends these words to claude.ai. Nothing has been sent yet."), el("p", "at-look-say", `It looks in the titles and descriptions of all your artifacts, and those shared with you. It uses ${estimate(warm).cost} of Claude usage.`));
+        return;
+      }
       h.append(el("b", "", r.r.title));
       if (r.k === "ref") {
         look.replaceChildren(h, el("p", "at-look-say", r.r.detail), el("p", "at-look-say", r.r.text));
@@ -953,6 +997,7 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
     const now = m;
     const r = now?.rows[i];
     if (!now || !r) return;
+    if (r.k === "ask") return void (more || searchOnline());
     const box = host.box;
     const caret = caretAt();
     const { place } = now;
@@ -1040,7 +1085,7 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
     const w = host.box.value.slice(m.from + 1, caretAt());
     Object.assign(m, wordy(p) ? { q: w, lines: null } : wordOf(w));
     // The last place's rows are not this one's.
-    Object.assign(m, { files: null, refs: [], secs: [], rows: [], at: 0, widened: false, busy: true });
+    Object.assign(m, { files: null, refs: [], secs: [], rows: [], at: 0, widened: false, busy: true, paid: false });
     after = "";
     paintRail();
     void search();
@@ -1066,7 +1111,7 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
       const { from } = m;
       if (askOf() === "out") halt();
       else dropped = leave() ? -1 : from;
-    } else if (enter && !e.altKey && askOf()) {
+    } else if (enter && !e.altKey && !n && askOf()) {
       pressOf()?.();
     } else if (e.key === "Tab" && app() && !mod && !e.altKey && !(typed() && !e.shiftKey)) {
       if (!typed()) setPlace(step(m.place, e.shiftKey ? -1 : 1));

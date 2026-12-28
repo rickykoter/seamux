@@ -132,7 +132,8 @@ class ClaudeSide extends Side {
   constructor() {
     super("claude", "claude.ai");
     this.say({ state: "Ready", tone: "good", rest: "Built in" });
-    this.root.append(el("p", "cn-about", "A voyage's living page is published here, from the voyage itself. There is nothing to set up."));
+    this.root.append(el("p", "cn-about", "A voyage's living page is published here, from the voyage itself. There is nothing to set up."),
+      el("p", "cn-about", "Chats can find your artifacts too: type @ and pick Artifacts."));
   }
 }
 

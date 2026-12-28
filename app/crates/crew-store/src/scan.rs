@@ -727,9 +727,33 @@ impl Scan {
         }
     }
 
+    /// (url, title) when `d` answers a publish through Claude Code's own
+    /// artifact server. Read from the message: a subagent's has nothing in
+    /// toolUseResult.
+    fn mcp_publish(&self, d: &Value) -> Option<(String, String)> {
+        let answer = d.get("message")?.get("content")?.as_array()?.iter().find(|c| gs(c, "type") == Some("tool_result"))?;
+        let id = key(answer.get("tool_use_id"));
+        // A call an earlier pass read is not known here: only a publish
+        // answers with the versions before it.
+        let known = self.tools.get(&id).map(|(n, _)| n.as_str().is_some_and(|n| n.starts_with("mcp__claude-artifacts__publish_")));
+        if known == Some(false) {
+            return None;
+        }
+        answer.get("content")?.as_array()?.iter().filter(|b| gs(b, "text").is_some_and(|t| t.contains("https://claude.ai/"))).filter_map(|b| serde_json::from_str::<Value>(gs(b, "text")?).ok()).find_map(|v| {
+            let url = gs(&v, "url").filter(|u| u.starts_with("https://claude.ai/"))?;
+            let title = gs(&v, "title").filter(|t| !t.is_empty()).unwrap_or(url);
+            known.unwrap_or_else(|| v.get("history").is_some_and(Value::is_array)).then(|| (url.to_string(), title.to_string()))
+        })
+    }
+
     fn tool_result(&mut self, ctx: &mut Ctx, d: &Value) {
+        if let Some((url, title)) = self.mcp_publish(d) {
+            self.add(ctx, d, "artifact", &url, &title, "", &url, "");
+            return;
+        }
         let Some(r) = d.get("toolUseResult").filter(|r| r.is_object()) else { return };
-        if let Some(url) = r.get("url").and_then(Value::as_str).filter(|u| u.starts_with("https://claude.ai/")) {
+        // A page WebFetch read has its link here too, with the HTTP code.
+        if let Some(url) = r.get("url").and_then(Value::as_str).filter(|u| u.starts_with("https://claude.ai/") && r.get("code").is_none()) {
             let url = url.to_string();
             let path = r.get("path").and_then(Value::as_str).unwrap_or("").to_string();
             let title = gs(r, "title")
@@ -1083,6 +1107,40 @@ mod tests {
         let mut ctx = Ctx::new(p);
         let (sc, _) = scan_transcript(&mut ctx, &tr, 0).unwrap();
         assert_eq!(kinds_of(&sc).len(), 1);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn an_artifact_published_by_an_mcp_tool_is_a_row_and_a_fetched_one_is_not() {
+        let (root, ws, p) = media_fixture("mcp-publish");
+        let tr = format!("{root}/t.jsonl");
+        let pair = |id: &str, name: &str, answer: Value| {
+            let (mut u, mut r) = bash_pair(&ws, id, "", now() - 9.0, 1.0);
+            u["message"]["content"][0]["name"] = json!(name);
+            if answer.is_array() {
+                r["message"]["content"][0]["content"] = answer.clone();
+            }
+            r["toolUseResult"] = answer;
+            (u, r)
+        };
+        let said = |n: &str, more: Value| {
+            let mut v = json!({"slug": "s", "title": format!("Page {n}"), "url": format!("https://claude.ai/artifact/{n}")});
+            v.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            json!([{"type": "text", "text": "a notice"}, {"type": "text", "text": v.to_string()}])
+        };
+        let (u1, r1) = pair("m1", "mcp__claude-artifacts__publish_files", said("A1", json!({})));
+        let (u2, r2) = pair("m2", "mcp__claude-artifacts__get_artifact", said("A2", json!({"history": []})));
+        let (u3, r3) = pair("m3", "WebFetch", json!({"bytes": 9, "code": 200, "result": "", "url": "https://claude.ai/artifact/A3"}));
+        // Their calls were read by the pass before.
+        let (_, r4) = pair("m4", "", said("A4", json!({"history": ["1-a"]})));
+        let (_, r5) = pair("m5", "", said("A5", json!({})));
+        // A subagent's answer is only in its message.
+        let (u6, mut r6) = pair("m6", "mcp__claude-artifacts__publish_version", said("A6", json!({})));
+        r6.as_object_mut().unwrap().remove("toolUseResult");
+        std::fs::write(&tr, [u1, r1, u2, r2, u3, r3, r4, r5, u6, r6].iter().map(|v| format!("{v}\n")).collect::<String>()).unwrap();
+        let (sc, _) = scan_transcript(&mut Ctx::new(p), &tr, 0).unwrap();
+        let got: Vec<_> = sc.rows.iter().map(|d| (d.row["kind"].as_str().unwrap(), d.row["title"].as_str().unwrap(), d.row["url"].as_str().unwrap())).collect();
+        assert_eq!(got, [("artifact", "Page A1", "https://claude.ai/artifact/A1"), ("artifact", "Page A4", "https://claude.ai/artifact/A4"), ("artifact", "Page A6", "https://claude.ai/artifact/A6")]);
         let _ = std::fs::remove_dir_all(&root);
     }
 

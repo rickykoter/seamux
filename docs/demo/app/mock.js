@@ -2555,7 +2555,7 @@ async function chatSessions({ q }) {
   const [open, past] = [SESSIONS.open.filter(hit), SESSIONS.past.filter(hit)];
   return { open, past, total: open.length + past.length };
 }
-// Notion and Google Drive from the @ menu. A walk may set window.__online:
+// Notion, Google Drive and artifacts from the @ menu. A walk may set window.__online:
 // {signin: ["drive"], down: ["drive"], ms, fail: "slow" or words}.
 const ONLINE = (() => {
   const ago = (days) => new Date(Date.now() - days * 86_400_000).toISOString();
@@ -2567,7 +2567,20 @@ const ONLINE = (() => {
     const url = `https://docs.google.com/document/d/${id}/edit`;
     return { kind: "drive", id, title, url, detail, edited: ago(days), snippet, text: `In Google Drive, [${title}](${url}), file id ${id}: read it with Claude's Google Drive connector (read_file_content).` };
   };
+  const art = (id, title, detail, days, extra = {}) => {
+    const url = `https://claude.ai/artifact/${id}`;
+    const read = detail.startsWith("Doc") ? "Claude's Docs connector (read)" : "read_artifact from Claude's artifact tools (claude-artifacts)";
+    return { kind: "artifact", id, title, url, detail, edited: ago(days), snippet: "", text: `The claude.ai artifact [${title}](${url}): read it with ${read}.`, ...extra };
+  };
   return {
+    // The local ones are what sessions on this Mac published.
+    artifact: [
+      art("Dc5yVQJCnVDZXMNB", "Coupon launch dashboard", "Page · yours", 2, { local: true }),
+      art("SH9NdrLdTLFUt2u3", "Coupon field, three layouts", "Page · yours", 5, { local: true }),
+      art("UoQEY9CrbYyDTUhV", "Checkout error states", "Page · yours", 11, { local: true }),
+      art("PrW9XzBva8GFD3Zh", "Coupon launch brief", "Doc · yours", 4),
+      art("GnRzhUHZB5ZYgzQ9", "Coupon launch Q&A", "Page · shared with you", 1),
+    ],
     notion: [
       page(1, "Coupon launch plan", "Product / Launches", 1, "The coupon launch is on March 3. SPRING15 goes live at 9 am, and support has the refund script by then."),
       page(2, "Launch checklist: coupons", "Product / Launches", 3, "Check that a coupon stacks with a sale price, and that an expired one says so before launch."),
@@ -2601,6 +2614,7 @@ async function chatOnline({ id, place, q }) {
   const words = q.toLowerCase().split(/\s+/);
   return { hits: ONLINE[place].filter((h) => words.every((w) => `${h.title} ${h.snippet}`.toLowerCase().includes(w))), ms: set.says ?? Date.now() - from, cost, sent: true };
 }
+const chatArtifacts = () => ONLINE.artifact.filter((a) => a.local);
 const fileDirs = (list) => [...new Set(list.flatMap((p) => p.split("/").slice(0, -1).map((_, i, a) => a.slice(0, i + 1).join("/"))))];
 function fileMatch(q, path) {
   const [l, p, from] = [q.toLowerCase(), path.toLowerCase(), path.lastIndexOf("/") + 1];
@@ -2910,6 +2924,7 @@ const chatHandlers = {
   chat_files: chatFiles,
   chat_sessions: chatSessions,
   chat_online: chatOnline,
+  chat_artifacts: chatArtifacts,
   chat_online_state: async () => {
     await wait(80);
     return { signin: window.__online?.signin ?? [], down: window.__online?.down ?? [], warm: ONLINE.up };

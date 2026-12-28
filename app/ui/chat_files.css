@@ -39,6 +39,9 @@
 .at-ask p { margin: 4px 0 0; font-size: var(--fs-1); color: var(--ef-text-dim); }
 .at-ask-do { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 10px; font-size: var(--fs-1); color: var(--ef-text-dim); }
 .at-menu.beside .at-ask { flex: 1; align-self: flex-start; }
+/* A search running over what this Mac already has: its steps go on top. */
+.at-menu.beside.both .at-body { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 56fr) minmax(0, 44fr); }
+.at-menu.beside.both .at-ask { grid-column: 1 / -1; align-self: stretch; }
 .at-look-h .at-press { flex: none; min-height: 22px; padding: 1px 8px; font-size: var(--fs-1); }
 .at-press { display: inline-flex; align-items: center; gap: 8px; min-height: 26px; padding: 3px 11px; border: 1px solid var(--role-attend-t, #f2ba3a); border-radius: var(--r-ctl); background: color-mix(in srgb, var(--role-attend-t, #f2ba3a) 16%, transparent); color: var(--ef-text); font: inherit; font-weight: 600; cursor: pointer; }
 .at-press:hover { background: color-mix(in srgb, var(--role-attend-t, #f2ba3a) 28%, transparent); }
