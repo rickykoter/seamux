@@ -28,6 +28,7 @@ export const TABS: Tab[] = [
 /** The pages behind the ⋯ menu: the app's own views (no path), and pages
  *  framed from the intent server. */
 export const MENU: Tab[] = [
+  { id: "connections", label: "Connections" },
   { id: "doctor", label: "Doctor" },
   { id: "usage", label: "Usage", path: "/usage" },
   {

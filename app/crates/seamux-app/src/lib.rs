@@ -4,6 +4,8 @@
 pub mod actions;
 pub mod build_stamp;
 pub mod chat_shell;
+// The Connections page: today's ticket settings, read and changed (plan voyage-connections).
+pub mod connections;
 pub mod backend;
 // Radar's reading lives in crew-core, so the seamux CLI runs it too
 // (`seamux bosun context radar`); these paths stay for the app's callers.
@@ -27,6 +29,10 @@ pub mod views;
 pub mod voyage_comments;
 // The voyage's living page: its database documents and what moved (plan voyage-living-page).
 pub mod voyage_live;
+// Notion's calls, written out in full, and its answers (plan voyage-connections).
+pub mod voyage_notion;
+// A voyage's Notion page: its rows, what moved, and the turns that send it (plan voyage-connections).
+pub mod voyage_notion_sync;
 // The one claude session that writes every living page (plan voyage-sync-session).
 pub mod voyage_session;
 pub mod wall;

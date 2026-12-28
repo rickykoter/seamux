@@ -3,7 +3,7 @@
 // check, where each item came from, and the voyage's lines. Node runs this
 // file as TypeScript.
 import {
-  ADDABLE, addSaid, feedSaid, findVoyage, listNote, recent, slugify, publishAsk, livingLine, keepLine, syncedSaid, approveCard, sessionLine, tabNote, SESSION_OFF, type SyncSession, feedLine, blockedNote, pullLine, wantsPull, pulledSaid, replyBlocked, threadTags, type PublishPreview,
+  ADDABLE, addSaid, feedSaid, findVoyage, listNote, recent, slugify, publishAsk, livingLine, keepLine, syncedSaid, approveCard, sessionLine, tabNote, SESSION_OFF, notionAt, notionLine, notionTrouble, notionSession, notionAsk, type NotionVoyage, type SyncSession, feedLine, blockedNote, pullLine, wantsPull, pulledSaid, replyBlocked, threadTags, type PublishPreview,
   addsLine, ago, descLine, failingLine, fedCounts, feedLabel, itemMeta, mediaLine, pick, pills,
   scenarioCounts, sections, sourceLabel, verdictLine, type Feed, type Item, type Scenario, type Shown,
 } from "./voyages_model.ts";
@@ -161,6 +161,35 @@ ok("ago: steps", [ago("2026-12-18T11:59:30Z", NOW), ago("2026-12-18T11:55:00Z", 
   ok("session line: resting says what ends it, on every voyage", sessionLine(S("resting"), "b").endsWith("Sync now asks again."));
   ok("session line: running on its own voyage only", sessionLine(S("running"), "a").startsWith("Syncing") && sessionLine(S("running"), "b") === "" && sessionLine(S("ready"), "a") === "" && sessionLine(SESSION_OFF, "a") === "");
   ok("tab dot: only while waiting", tabNote(S("waiting")) === "a page waits for your OK" && tabNote(S("resting")) === "" && tabNote(S("running")) === "");
+}
+
+// ---- the voyage's Notion line ----------------------------------------------
+{
+  const now = Date.parse("2026-12-27T12:00:00Z");
+  const N = (page: Partial<NotionVoyage["page"]> = {}, more: Partial<NotionVoyage> = {}): NotionVoyage => ({
+    set_up: true, parent: "Team", error: "", ...more,
+    page: { page_id: "", url: "", keep_sync: false, synced_at: null, sync_error: "", gone: false, making: null, ...page },
+  });
+  const there = { page_id: "p", synced_at: "2026-12-27T11:56:00Z" };
+  const S = (state: SyncSession["state"], more: Partial<SyncSession> = {}): SyncSession => ({ ...SESSION_OFF, state, slug: "a", title: "Alpha", text: "It makes one page.", id: "r1", ...more });
+  ok("notion: not sent, and where it goes", notionLine(N(), now) === "Not sent yet. Goes under Team.");
+  ok("notion: a parent with no title", notionLine(N({}, { parent: "" }), now).endsWith("under the page you picked."));
+  ok("notion: when it last synced", notionLine(N(there), now) === "In Notion, synced 4m ago." && notionLine(N({ page_id: "p" }), now) === "In Notion, not synced yet.");
+  ok("notion: a page nobody answered for", notionAt(N({ making: "page" })) === "lost" && notionLine(N({ making: "page" }), now).includes("before you make another"));
+  ok("notion: rows nobody answered for leave the page there", notionAt(N({ ...there, making: "rows" })) === "there");
+  ok("notion: gone, whatever its page was", notionAt(N({ ...there, gone: true })) === "gone");
+  ok("notion: a failure once, never beside gone or lost", notionTrouble(N({ ...there, sync_error: "x" })) === "Last sync failed: x" && notionTrouble(N({ ...there, sync_error: "x", gone: true })) === "" && notionTrouble(N({ making: "page", sync_error: "x" })) === "");
+  ok("notion: signed out comes first", notionTrouble(N({ ...there, sync_error: "x" }, { error: "signed-out" })).includes("isn't signed in"));
+  ok("notion: a missing parent stops only new pages", notionTrouble(N({}, { error: "missing" })) === "Notion can't open Team." && notionTrouble(N(there, { error: "missing" })) === "");
+  const c = approveCard(S("waiting"), "a", "notion");
+  ok("notion card: the app's words, how long it lasts, no quote", c?.lead === "It makes one page." && c.quote === "" && c.after.includes("until regatta restarts"));
+  ok("notion session: a first send, and one held", notionSession(S("running"), "a", "new").startsWith("Sending") && notionSession(S("resting"), "b", "new").includes("Send to Notion asks again"));
+  ok("notion session: a page that is there reads as claude.ai's does", notionSession(S("running"), "a", "there").startsWith("Syncing") && notionSession(S("resting"), "a", "there").includes("Sync now asks again") && notionSession(S("running"), "b", "new") === "");
+  ok("notion session: another voyage's ask", notionSession(S("waiting"), "b", "new").startsWith("Syncs wait: Alpha"));
+  const a = notionAsk({ title: "Alpha", parent: "Team", line: "", rows: { Plan: 2, "Pull request": 1 } });
+  ok("notion ask: its page and rows", a.lead === "A new page, Alpha, under Team." && a.going === "Going: 2 plans, 1 pull request.", a.going);
+  ok("notion ask: no rows", notionAsk({ title: "A", parent: "", line: "", rows: {} }).going.includes("no rows yet"));
+  ok("tab dot: either session's", tabNote(SESSION_OFF, S("waiting")) !== "" && tabNote(S("waiting"), SESSION_OFF) !== "" && tabNote(SESSION_OFF, S("running")) === "");
 }
 
 // ---- came back: comments pulled from the page ------------------------------

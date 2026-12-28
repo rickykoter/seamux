@@ -17,9 +17,11 @@ import { RadarView } from "./radar";
 import "./radar.css";
 import { DoctorView } from "./doctor";
 import "./doctor.css";
+import { ConnectionsView } from "./connections";
+import "./connections.css";
 import { BosunView } from "./bosun";
 import { VoyagesView } from "./voyages";
-import { tabNote, type SyncSession } from "./voyages_model";
+import { SESSION_OFF, tabNote, type Place, type SyncSession } from "./voyages_model";
 import "./voyages.css";
 import "./bosun.css";
 import { Palette } from "./palette";
@@ -65,6 +67,8 @@ const radarEl = document.getElementById("radar")!;
 const radarView = new RadarView(radarEl);
 const doctorEl = document.getElementById("doctor")!;
 const doctorView = new DoctorView(doctorEl);
+const connectionsEl = document.getElementById("connections")!;
+const connectionsView = new ConnectionsView(connectionsEl);
 const voyagesEl = document.getElementById("voyages")!;
 const voyagesView = new VoyagesView(voyagesEl);
 // The Bosun: its ⌘5 tab, and the ⌘B drop-down it lays over the stage.
@@ -82,6 +86,7 @@ const tabs = new Tabs(
     ["voyages", voyagesEl],
     ["review", reviewEl],
     ["radar", radarEl],
+    ["connections", connectionsEl],
     ["doctor", doctorEl],
     ["bosun", bosunEl],
   ]),
@@ -91,6 +96,7 @@ tabs.onSelect = (id) => {
   voyagesView.setShown(id === "voyages");
   reviewView.setShown(id === "review");
   radarView.setShown(id === "radar");
+  if (id === "connections") connectionsView.shown();
   if (id === "doctor") doctorView.shown();
   bosunView.setShown(id === "bosun");
   if (id === "bosun") bosunView.focusMain();
@@ -100,7 +106,7 @@ tabs.onSelect = (id) => {
 };
 
 /** Each view's main area, which takes the keys when its tab is selected. */
-const mains: Record<string, { focusMain(): boolean }> = { dock: dockView, voyages: voyagesView, review: reviewView, radar: radarView, doctor: doctorView };
+const mains: Record<string, { focusMain(): boolean }> = { dock: dockView, voyages: voyagesView, review: reviewView, radar: radarView, connections: connectionsView, doctor: doctorView };
 let focusGen = 0;
 /** Keys to the selected tab's main area: now, or once the view has drawn it
  *  (Doctor and Lookout draw after a scan, the Dock's terminal after it
@@ -186,16 +192,26 @@ void listen<{ entry: string }>("notify:bosun", (e) => {
   else bosunView.showPrompt();
 });
 
-// The sync session (voyage_app.rs) moved: a sync that waits for the person
-// opens its card on its voyage and puts a dot on the tab. The event says
-// only that it moved; the state is read, so two events never cross.
-const syncSession = async () => {
-  const s = await invoke<SyncSession>("voyage_session_state").catch(() => null);
+// A sync session moved, claude.ai's (voyage_app.rs) or Notion's
+// (voyage_notion_app.rs): a sync that waits for the person opens its card on
+// its voyage and puts a dot on the tab. The event says only that it moved;
+// the state is read, so two events never cross.
+const syncs: Record<Place, SyncSession> = { claude: SESSION_OFF, notion: SESSION_OFF };
+const syncMoved = (place: Place, command: string) => async () => {
+  const s = await invoke<SyncSession>(command).catch(() => null);
   if (!s) return;
-  voyagesView.setSession(s);
-  tabs.mark("voyages", tabNote(s));
+  syncs[place] = s;
+  voyagesView.setSession(s, place);
+  tabs.mark("voyages", tabNote(syncs.claude, syncs.notion));
 };
-void listen("voyage:session", () => void syncSession()).then(syncSession);
+const claudeMoved = syncMoved("claude", "voyage_session_state");
+const notionMoved = syncMoved("notion", "notion_session_state");
+void listen("voyage:session", () => void claudeMoved()).then(claudeMoved);
+void listen("voyage:notion", () => void notionMoved()).then(notionMoved);
+voyagesView.onNotionSetup = () => {
+  connectionsView.choose("notion");
+  tabs.select("connections");
+};
 
 // A click on its banner lands on that voyage's card.
 void listen<{ slug: string }>("notify:voyage", (e) => {

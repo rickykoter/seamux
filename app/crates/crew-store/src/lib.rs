@@ -18,6 +18,7 @@ pub mod index;
 pub mod keep;
 pub mod lock;
 pub mod paths;
+pub mod places;
 pub mod read;
 pub mod scan;
 pub mod schema;

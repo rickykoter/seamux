@@ -136,6 +136,20 @@ macro_rules! handlers {
             crate::wake_app::wake_plans,
             crate::wake_app::wake_charts,
             crate::wake_app::wake_open,
+            crate::connections_app::connections_state,
+            crate::connections_app::connections_set,
+            crate::voyage_notion_app::notion_state,
+            crate::voyage_notion_app::notion_check,
+            crate::voyage_notion_app::notion_find,
+            crate::voyage_notion_app::notion_save,
+            crate::voyage_notion_app::notion_disconnect,
+            crate::voyage_notion_app::notion_voyage,
+            crate::voyage_notion_app::notion_preview,
+            crate::voyage_notion_app::notion_sync,
+            crate::voyage_notion_app::notion_new_page,
+            crate::voyage_notion_app::notion_keep,
+            crate::voyage_notion_app::notion_session_state,
+            crate::voyage_notion_app::notion_session_answer,
             crate::voyage_app::voyage_list,
             crate::voyage_app::voyage_show,
             crate::voyage_app::voyage_new,
@@ -215,6 +229,7 @@ mod bridge;
 mod rt;
 mod bosun_app;
 mod clip_app;
+mod connections_app;
 mod held_app;
 mod hub_app;
 mod land_watch;
@@ -246,6 +261,7 @@ mod sync_watch;
 mod tuck_app;
 mod views_app;
 mod voyage_app;
+mod voyage_notion_app;
 mod voyage_sync;
 mod wake_app;
 mod wall_app;

@@ -763,11 +763,11 @@ pub fn post_note(app: &AppHandle, n: &Note) {
     post(app, n);
 }
 
-/// The banner for a sync that waits for the person's OK: its click opens the
+/// The banner for a sync to `place` that waits for the person's OK: its click opens the
 /// voyage at the card.
-pub fn voyage_note(slug: &str, title: &str) -> Note {
+pub fn voyage_note(slug: &str, title: &str, place: &str) -> Note {
     Note { kind: NoteKind::Voyage, title: format!("{} · its page waits for your OK", clip(title, 60)),
-           body: "Claude asks before it writes to claude.ai. One OK lasts until the app restarts.".into(),
+           body: format!("Claude asks before it writes to {place}. One OK lasts until the app restarts."),
            pane: String::new(), ws: String::new(), options: Vec::new(), asked_at: None,
            review: String::new(), item: String::new(), entry: String::new(), voyage: slug.into() }
 }
@@ -1261,7 +1261,8 @@ mod tests {
 
     #[test]
     fn a_voyage_note_opens_its_voyage() {
-        let n = voyage_note("chat-search", "Chat search");
+        let n = voyage_note("chat-search", "Chat search", "Notion");
+        assert!(n.body.contains("writes to Notion"));
         assert_eq!((n.kind.key(), n.voyage.as_str(), n.pane.as_str()), ("voyage", "chat-search", ""));
         assert_eq!(n.title, "Chat search · its page waits for your OK");
         assert!(n.options.is_empty(), "a banner never approves: only the card does");

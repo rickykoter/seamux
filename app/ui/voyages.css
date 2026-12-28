@@ -160,6 +160,16 @@
 .vy-ask .vy-form-bar { flex-wrap: nowrap; }
 .vy-ask .vy-btn { white-space: nowrap; }
 
+/* Notion, the box's second place. */
+.vy-place { margin: 0; font-size: var(--fs-2); font-weight: 600; }
+.vy-notion { align-self: stretch; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; border-top: 1px solid var(--line); margin-top: 6px; padding-top: 10px; scroll-margin: 12px; }
+.vy-notion:focus { outline: none; } /* only while its button is away */
+.vy-notion > p { margin: 0; overflow-wrap: anywhere; }
+.vy-notion > .vy-form-bar { flex-wrap: wrap; }
+.vy-notion > .vy-keep-note { font-size: var(--fs-1); margin-top: -4px; }
+.vy-look { border-top: 0; padding: 0; margin-top: 0; }
+.vy-look-line { margin: 0 0 6px; padding-left: 8px; border-left: 2px solid var(--line2, var(--line)); color: var(--muted); }
+
 /* The Approve card: a sync that waits for the person, on top of the box. */
 .vy-ok { border: 1px solid color-mix(in srgb, var(--ask) 55%, var(--line)); border-radius: var(--r-ctl); padding: 10px 12px; margin: 0 0 4px; background: color-mix(in srgb, var(--ask) 7%, transparent); }
 .vy-ok:focus { outline: none; } /* focused only by a click on its words */
