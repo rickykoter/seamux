@@ -2413,7 +2413,7 @@ const FILES = {
   own: [
     "README.md", "package.json", "e2e/checkout.js", "scripts/serve.mjs", "web/checkout.html", "web/checkout/CouponField.js", "web/checkout/CouponField.test.js",
     "web/checkout/route.js", "web/checkout/total.js", "web/checkout/coupon-messages.json", "web/styles/checkout.css", "web/styles/coupon-field.css", "web/img/coupon-tag.png",
-    "web/cart/Cart.js", "web/cart/cart-total.js", "docs/coupons.md", "docs/launch notes.md",
+    "web/cart/Cart.js", "web/cart/cart-total.js", "docs/coupons.md", "docs/launch notes.md", "my designs/field.svg",
   ],
   status: { "web/checkout/CouponField.js": "M", "web/checkout/route.js": "M", "web/checkout/CouponField.test.js": "A" },
   ignored: [".env.local"],

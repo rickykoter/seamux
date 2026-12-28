@@ -150,6 +150,8 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
     const box = host.box;
     if (document.activeElement !== box) return null;
     const next = atQuery(box.value, caretAt());
+    // Its @ went, or every letter after it: an @ there now is a new one.
+    if (quiet && !/^@\S/.test(box.value.slice(quiet.from))) quiet = null;
     const was = m ? (m.place === "sessions" ? m : null) : quiet;
     if (!was || (next && next.from > was.from)) return next;
     const q = sessionWord(box.value, was.from, caretAt());
@@ -293,7 +295,7 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
     let found: SessAnswer = { open: [], past: [], total: 0 };
     let error = "";
     try {
-      found = await invoke<SessAnswer>("chat_sessions", { cwd, q });
+      found = await invoke<SessAnswer>("chat_sessions", { cwd, pane: host.surface(), q });
     } catch (e) {
       error = String(e instanceof Error ? e.message : e);
     }
@@ -342,7 +344,7 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
       };
       // A bare @ asks too: the first answer reads every transcript's ends, so
       // it is ready before the place is opened.
-      if (now.place !== "sessions") void invoke<SessAnswer>("chat_sessions", { cwd, q }).then((a) => put("sessions", a), () => null);
+      if (now.place !== "sessions") void invoke<SessAnswer>("chat_sessions", { cwd, pane: host.surface(), q }).then((a) => put("sessions", a), () => null);
       if (now.place !== "worktree" && q) void invoke<FileAnswer>("chat_files", { cwd, q: wordOf(q).q, scope: "worktree", picked: [], claude: [] }).then((a) => put("worktree", a), () => null);
     }, COUNT_MS);
   };
@@ -673,8 +675,9 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
     again();
   };
 
-  /** Whether `r` opens in place: a folder, unless it is one a guest cannot name. */
-  const opens = (r: Row): r is Row & { k: "file" } => r.k === "file" && r.f.kind === "dir" && (app() || !isPath(r.f.insert));
+  /** Whether `r` opens in place: a folder, unless it is one a guest cannot
+   *  name, or its path has a space and so cannot be typed on. */
+  const opens = (r: Row): r is Row & { k: "file" } => r.k === "file" && r.f.kind === "dir" && !/\s/.test(r.f.insert) && (app() || !isPath(r.f.insert));
 
   /** List folder row `i` in place; false when it is none, or has a space. */
   const intoFolder = (i: number): boolean => {

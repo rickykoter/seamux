@@ -126,10 +126,19 @@ pub fn past(rows: &[Value]) -> Vec<Sess> {
         .collect()
 }
 
-/// The workspaces with a session running, but for the one in `top`: `records`
+/// The chat that asks. Two workspaces can share a checkout, so its own is
+/// told by its pane, and by its folder only when the pane is not known.
+#[derive(Default)]
+pub struct Me {
+    pub ws: Option<String>,
+    pub session: String,
+    pub top: String,
+}
+
+/// The workspaces with a session running, but for the asking one: `records`
 /// are their panes' (agent_sessions). A workspace waits when any pane of it
 /// does. One with none running has nobody to ask, so its last is a past one.
-pub fn open(workspaces: &[Value], records: &[Value], top: &str) -> Vec<Sess> {
+pub fn open(workspaces: &[Value], records: &[Value], me: &Me) -> Vec<Sess> {
     let level = |s: &str| match s {
         "needsInput" => 3,
         "running" => 2,
@@ -143,7 +152,10 @@ pub fn open(workspaces: &[Value], records: &[Value], top: &str) -> Vec<Sess> {
     }
     workspaces
         .iter()
-        .filter(|w| canon(Path::new(st(w, "cwd"))) != Path::new(top))
+        .filter(|w| match &me.ws {
+            Some(own) => !own.eq_ignore_ascii_case(st(w, "id")),
+            None => canon(Path::new(st(w, "cwd"))) != Path::new(&me.top),
+        })
         .filter_map(|w| {
             let state = match state.get(st(w, "id"))? {
                 0 => return None,
@@ -171,14 +183,17 @@ pub fn open(workspaces: &[Value], records: &[Value], top: &str) -> Vec<Sess> {
 }
 
 /// The open ones with their panes' transcripts' last words and times, and
-/// the past ones without those panes' sessions: an open session is one row.
-pub fn joined(mut open: Vec<Sess>, records: &[Value], past: &[Sess]) -> (Vec<Sess>, Vec<Sess>) {
+/// the past ones without those panes' sessions and the asking chat's own: an
+/// open session is one row.
+pub fn joined(mut open: Vec<Sess>, records: &[Value], past: &[Sess], me: &Me) -> (Vec<Sess>, Vec<Sess>) {
     let by: HashMap<&str, &Sess> = past.iter().map(|p| (p.id.as_str(), p)).collect();
-    let mut live: HashSet<&str> = HashSet::new();
+    let mut live: HashSet<&str> = HashSet::from([me.session.as_str()]);
     for r in records.iter().filter(|r| st(r, "agent_lifecycle") != "ended") {
         let sid = st(r, "session_id");
+        // Another pane's beside this chat has no row above, so it stays below.
+        let Some(o) = open.iter_mut().find(|o| o.id == st(r, "workspace_id")) else { continue };
         live.insert(sid);
-        let (Some(p), Some(o)) = (by.get(sid), open.iter_mut().find(|o| o.id == st(r, "workspace_id"))) else { continue };
+        let Some(p) = by.get(sid) else { continue };
         if p.at >= o.at {
             o.at = p.at;
             o.said = p.said.clone();
@@ -236,11 +251,22 @@ fn open_now() -> Arc<Open> {
     v
 }
 
-/// The sessions `q` finds from the chat in `cwd`: {open, past, total}, each
+/// Who asks: the chat in pane `pane`, whose checkout is `top`.
+fn me(pane: &str, top: String) -> Me {
+    use crew_core::backend::Backend;
+    let rows = crew_core::workspaces::tmux().panes(None).unwrap_or_default();
+    Me {
+        ws: rows.into_iter().find(|p| p.id.eq_ignore_ascii_case(pane)).map(|p| p.workspace),
+        session: crew_core::status::read(&crew_core::status::pane_dir(), pane).map(|p| p.session).unwrap_or_default(),
+        top,
+    }
+}
+
+/// The sessions `q` finds from the chat in `cwd`, pane `pane`: {open, past, total}, each
 /// one an @ menu entry (chat_refs) with its state, when it last changed and
 /// the end of Claude's last reply.
 #[tauri::command]
-pub async fn chat_sessions(cwd: String, q: String) -> Result<Value, String> {
+pub async fn chat_sessions(cwd: String, pane: String, q: String) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let dir = canon(Path::new(&cwd));
         let top = crew_core::githead::toplevel(&dir).unwrap_or(dir);
@@ -249,7 +275,8 @@ pub async fn chat_sessions(cwd: String, q: String) -> Result<Value, String> {
             let before = past_now();
             (now.join().unwrap_or_default(), before)
         });
-        let (o, p) = joined(open(&now.0, &now.1, &top.to_string_lossy()), &now.1, &before);
+        let me = me(&pane, top.to_string_lossy().into_owned());
+        let (o, p) = joined(open(&now.0, &now.1, &me), &now.1, &before, &me);
         let q = cut(q.trim(), 200);
         let (o, n) = search(&o, &q, PAST_MAX);
         let (p, m) = search(&p, &q, PAST_MAX);
@@ -303,11 +330,25 @@ mod tests {
             json!({"workspace_id": "W3", "session_id": B, "agent_lifecycle": "ended"}),
         ];
         let p = past(&[row(A, "Stack coupons", "p", "/c/shop.worktrees/ui", 2.0), row(B, "Gone", "p", "/c/z", 1.0)]);
-        let (o, rest) = joined(open(&ws, &recs, "/c/me"), &recs, &p);
+        let me = Me { top: "/c/me".into(), ..Me::default() };
+        let (o, rest) = joined(open(&ws, &recs, &me), &recs, &p, &me);
         assert_eq!(o.iter().map(|s| (s.title.as_str(), s.state, s.at, s.said.as_str())).collect::<Vec<_>>(), [("coupons-ui", "waiting", 2000, "Done.")]);
         assert_eq!(o[0].place, "shop", "its worktree's name is its title");
         assert_eq!(rest.iter().map(|s| s.title.as_str()).collect::<Vec<_>>(), ["Gone"], "an ended one is past, and its workspace is not open");
         assert_eq!(search(&o, "stack", 9).1, 1, "found by what it was asked too");
+    }
+
+    #[test]
+    fn a_workspace_on_the_same_checkout_is_another_one() {
+        let ws = [json!({"id": "W1", "title": "mine", "cwd": "/c/shop"}), json!({"id": "W2", "title": "beside", "cwd": "/c/shop"})];
+        let rec = |w: &str, s: &str| json!({"workspace_id": w, "session_id": s, "agent_lifecycle": "idle"});
+        const C: &str = "6b936843-8466-48f6-8c65-df9297c8fec4";
+        let recs = [rec("W1", A), rec("W2", B), rec("W1", C)];
+        let p = past(&[row(A, "This chat", "p", "/c/shop", 3.0), row(B, "Theirs", "p", "/c/shop", 2.0), row(C, "The next pane", "p", "/c/shop", 1.0)]);
+        let me = Me { ws: Some("w1".into()), session: A.into(), top: "/c/shop".into() };
+        let (o, rest) = joined(open(&ws, &recs, &me), &recs, &p, &me);
+        assert_eq!(o.iter().map(|s| s.title.as_str()).collect::<Vec<_>>(), ["beside"]);
+        assert_eq!(rest.iter().map(|s| s.title.as_str()).collect::<Vec<_>>(), ["The next pane"], "never this chat's own");
     }
 
     #[test]

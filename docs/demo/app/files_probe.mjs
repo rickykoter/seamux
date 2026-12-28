@@ -100,6 +100,9 @@ try {
   await press("Tab");
   await press("ArrowRight");
   check((await names()).join() === "checkout.css,coupon-field.css" && (await place()) === "This worktree", "from All repos too, back in this worktree", [await names(), await place()]);
+  await type("@designs");
+  const foot = await menu.locator(".at-foot").innerText();
+  check((await on()) === "my designs/" && !/open folder/.test(foot), "a folder with a space in its path is added, not opened", [await on(), foot]);
   await type("@styles");
   await box.press("ArrowLeft");
   await press("ArrowRight");
@@ -209,6 +212,12 @@ try {
   await press("Backspace");
   await press("Backspace");
   check((await menu.isVisible()) && (await place()) === "Sessions", "taking them back goes on with the search");
+  await box.pressSequentially("zq");
+  await page.waitForTimeout(150);
+  await box.press("Meta+a");
+  await press("Backspace");
+  await type("ask @coupon");
+  check((await place()) === "This worktree", "an emptied box starts over in this worktree", await place());
   await box.press("Escape");
   await type("@coupon");
   await press("Shift+Tab");
