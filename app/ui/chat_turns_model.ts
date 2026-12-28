@@ -180,7 +180,7 @@ export type Chip =
 
 /** An @ menu entry, as chat_refs gives it: text is the line that tells
  *  Claude how to read it. */
-export type Ref = { kind: "plan" | "review" | "chart" | "pr" | "session"; id: string; title: string; detail: string; text: string };
+export type Ref = { kind: "plan" | "review" | "chart" | "pr" | "session" | "notion" | "drive"; id: string; title: string; detail: string; text: string; url?: string };
 
 /** Lines i..j of a file's diff (either order) as a comment's range, or
  *  null when they hold no code line (a hunk header alone). */
@@ -392,7 +392,7 @@ export function suggestKey(e: { key: string; metaKey: boolean; ctrlKey: boolean;
 }
 
 /** The kinds' names in the menu and on chips. */
-export const REF_KINDS: Record<string, string> = { plan: "plan", review: "review", chart: "chart", pr: "PR", session: "session" };
+export const REF_KINDS: Record<string, string> = { plan: "plan", review: "review", chart: "chart", pr: "PR", session: "session", notion: "Notion", drive: "Drive" };
 
 /** The @ word the caret is in: "@" at the start or after a space, then no
  *  space up to the caret. Its start and what follows the @, or null. */

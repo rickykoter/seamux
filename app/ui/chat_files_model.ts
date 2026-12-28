@@ -11,12 +11,23 @@ export const FILE_SCOPES: { id: Scope; name: string; title: string }[] = [
   { id: "mac", name: "This Mac", title: "All repos, and files anywhere in your home folder" },
 ];
 
-/** Every place the menu lists down its side: the files', then the sessions. */
-export type Place = Scope | "sessions";
+/** A place that is off this machine: Claude searches it through a connector,
+ *  which costs usage, so only a press sends anything there. */
+export type Online = "notion" | "drive";
+export const ONLINE: Record<Online, string> = { notion: "Notion", drive: "Google Drive" };
+export const isOnline = (p: Place): p is Online => p in ONLINE;
+
+/** Every place the menu lists down its side: the files', the sessions, then
+ *  the online ones. */
+export type Place = Scope | "sessions" | Online;
 export const PLACES: { id: Place; name: string; title: string }[] = [
   ...FILE_SCOPES,
   { id: "sessions", name: "Sessions", title: "Sessions open in other workspaces, and past ones by their titles and prompts" },
+  { id: "notion", name: ONLINE.notion, title: "Searches online through Claude" },
+  { id: "drive", name: ONLINE.drive, title: "Searches online through Claude" },
 ];
+/** Whether a search in `p` reads the words after the @, spaces and all. */
+export const wordy = (p: Place): boolean => p === "sessions" || isOnline(p);
 
 /** The place after `p`, or before it, around the ends. */
 export function step(p: Place, by: 1 | -1): Place {
@@ -24,11 +35,11 @@ export function step(p: Place, by: 1 | -1): Place {
   return PLACES[(i + by + PLACES.length) % PLACES.length].id;
 }
 
-/** The most a sessions search reads after its @. */
+/** The most a search with spaces in it reads after its @. */
 const SESSION_Q_MAX = 80;
 
-/** What a sessions search asks for: all from the @ at `from` to the caret,
- *  spaces too, since a session's name has them. Null once the caret is
+/** What a sessions or online search asks for: all from the @ at `from` to
+ *  the caret, spaces too, since a session's name has them. Null once the caret is
  *  elsewhere, or a space right after the @ or a new line ends it. */
 export function sessionWord(value: string, from: number, caret: number): string | null {
   if (value[from] !== "@" || caret <= from) return null;
@@ -98,7 +109,14 @@ export function intoDir(value: string, from: number, caret: number, insert: stri
 export type SessRef = Ref & { state: "working" | "waiting" | "idle" | "asleep" | "past"; at: number; said: string };
 export type SessAnswer = { open: SessRef[]; past: SessRef[]; total: number };
 
-export type Row = { k: "file"; f: FileHit } | { k: "ref"; r: Ref } | { k: "session"; r: SessRef };
+/** A page found online, as chat_online gives it: a ref with its link, when it
+ *  was last edited (as the place says it) and the words around the match. */
+export type PageRef = Ref & { url: string; edited: string; snippet: string };
+/** How an online search ended: what it found, or why not. `cost` is in US
+ *  dollars, null when nobody can say; `sent`, whether the words may have left. */
+export type OnlineAnswer = { hits?: PageRef[]; why?: "signin" | "slow" | "stopped" | "said"; said?: string; ms: number; cost: number | null; sent: boolean };
+
+export type Row = { k: "file"; f: FileHit } | { k: "ref"; r: Ref } | { k: "session"; r: SessRef } | { k: "page"; r: PageRef };
 export type Section = { title: string; rows: Row[]; more: number };
 
 /** The most rows: files alone, files with refs below them (fewer for a bare
@@ -138,6 +156,42 @@ export function sessionSections(a: SessAnswer): Section[] {
     { title: "Open sessions", rows: rows(a.open), more: 0 },
     { title: "Past sessions", rows: rows(a.past), more },
   ].filter((s) => s.rows.length);
+}
+
+/** The shortest search sent online. */
+export const ONLINE_MIN = 2;
+
+/** What a search used, in cents: "0.7¢". */
+export function centsText(usd: number | null): string {
+  if (usd === null) return "";
+  const c = usd * 100;
+  return c === 0 ? "nothing" : c < 0.05 ? "under 0.1¢" : c < 10 ? `${c.toFixed(1)}¢` : `${Math.round(c)}¢`;
+}
+export const secsText = (ms: number): string => `${(ms / 1000).toFixed(1)} s`;
+
+/** About what a search takes, said before it is pressed: more when Claude
+ *  has to start first. In whole seconds, and words for the cost. */
+export function estimate(warm: boolean): { secs: number; cost: string } {
+  return warm ? { secs: 3, cost: "under 1¢" } : { secs: 5, cost: "about 1¢" };
+}
+
+/** What an online search came to, for the line over its results. */
+export function paidText(p: Online, a: OnlineAnswer): string {
+  const n = a.hits?.length ?? 0;
+  const used = a.cost === null ? "" : `used ${centsText(a.cost)}`;
+  return [`${n} result${n === 1 ? "" : "s"} from ${ONLINE[p]}`, secsText(a.ms), used].filter(Boolean).join(" · ");
+}
+
+/** A failed online search in words: what happened, then what it means. */
+export function failText(p: Online, a: OnlineAnswer): { head: string; rest: string } {
+  const used = a.cost === null ? "What it used is not known, likely under 1¢." : a.cost ? `It used ${centsText(a.cost)}.` : "It used nothing.";
+  const head = a.why === "slow" ? `${ONLINE[p]} did not answer in ${Math.round(a.ms / 1000)} seconds` : a.said || "The search failed";
+  return { head, rest: `The search stopped. ${used} It will not try again by itself.` };
+}
+
+/** Where a page is and when it was last edited, for its row. */
+export function pageSays(r: PageRef, now: number): string {
+  return [r.detail, whenText(Date.parse(r.edited) || 0, now)].filter(Boolean).join(" · ");
 }
 
 /** When something last changed, in a word or two: "4 min", "3 h",

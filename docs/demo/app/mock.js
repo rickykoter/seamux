@@ -2555,6 +2555,52 @@ async function chatSessions({ q }) {
   const [open, past] = [SESSIONS.open.filter(hit), SESSIONS.past.filter(hit)];
   return { open, past, total: open.length + past.length };
 }
+// Notion and Google Drive from the @ menu. A walk may set window.__online:
+// {signin: ["drive"], ms, fail: "slow" or words}.
+const ONLINE = (() => {
+  const ago = (days) => new Date(Date.now() - days * 86_400_000).toISOString();
+  const page = (n, title, detail, days, snippet) => {
+    const url = `https://app.notion.com/p/443df6d96c598155937f00000000000${n}`;
+    return { kind: "notion", id: `443df6d9-6c59-8155-937f-00000000000${n}`, title, url, detail, edited: ago(days), snippet, text: `The Notion page [${title}](${url}): read it with Claude's Notion connector (notion-fetch).` };
+  };
+  const file = (id, title, detail, days, snippet) => {
+    const url = `https://docs.google.com/document/d/${id}/edit`;
+    return { kind: "drive", id, title, url, detail, edited: ago(days), snippet, text: `In Google Drive, [${title}](${url}), file id ${id}: read it with Claude's Google Drive connector (read_file_content).` };
+  };
+  return {
+    notion: [
+      page(1, "Coupon launch plan", "Product / Launches", 1, "The coupon launch is on March 3. SPRING15 goes live at 9 am, and support has the refund script by then."),
+      page(2, "Launch checklist: coupons", "Product / Launches", 3, "Check that a coupon stacks with a sale price, and that an expired one says so before launch."),
+      page(3, "Coupon rules", "Engineering / Checkout", 21, "One coupon per cart at launch. A coupon never takes the total below zero."),
+      page(4, "Weekly notes, coupon launch", "Product / Weekly", 9, "Decided: launch to 10% of carts first."),
+    ],
+    drive: [
+      file("1AbC", "Coupon launch brief", "Doc", 6, "Goals of the coupon launch, who it is for, and what we measure."),
+      file("2AbC", "Coupon launch budget", "Sheet", 12, "Launch discounts by week"),
+    ],
+    up: false, stopped: new Set(), asked: [],
+  };
+})();
+async function chatOnline({ id, place, q }) {
+  const set = window.__online ?? {};
+  const from = Date.now();
+  const ms = set.ms ?? 300;
+  const { up } = ONLINE;
+  ONLINE.asked.push({ place, q });
+  window.__onlineAsked = ONLINE.asked;
+  const gone = () => ONLINE.stopped.has(id) && { why: "stopped", said: "", ms: Date.now() - from, cost: null, sent: false };
+  await wait(ms);
+  if (gone()) return gone();
+  void emit("chat:online", { id, ms: Date.now() - from });
+  await wait(ms);
+  if (gone()) return gone();
+  const cost = up ? 0.0016 : 0.0072;
+  ONLINE.up = true;
+  if (set.signin?.includes(place)) return { why: "signin", said: "", ms: Date.now() - from, cost, sent: false };
+  if (set.fail) return { why: set.fail === "slow" ? "slow" : "said", said: set.fail, ms: set.fail === "slow" ? 20_000 : ms * 2, cost: set.fail === "slow" ? null : cost, sent: true };
+  const words = q.toLowerCase().split(/\s+/);
+  return { hits: ONLINE[place].filter((h) => words.every((w) => `${h.title} ${h.snippet}`.toLowerCase().includes(w))), ms: set.says ?? Date.now() - from, cost, sent: true };
+}
 const fileDirs = (list) => [...new Set(list.flatMap((p) => p.split("/").slice(0, -1).map((_, i, a) => a.slice(0, i + 1).join("/"))))];
 function fileMatch(q, path) {
   const [l, p, from] = [q.toLowerCase(), path.toLowerCase(), path.lastIndexOf("/") + 1];
@@ -2863,6 +2909,12 @@ const chatHandlers = {
   },
   chat_files: chatFiles,
   chat_sessions: chatSessions,
+  chat_online: chatOnline,
+  chat_online_state: async () => {
+    await wait(80);
+    return { signin: window.__online?.signin ?? [], warm: ONLINE.up };
+  },
+  chat_online_stop: ({ id }) => void ONLINE.stopped.add(id),
   chat_file_peek: chatFilePeek,
   // chat_refchip.ts: the chat's GitHub repo and the ticket sites (none here).
   chat_ticket_refs: ({ cwd }) => ({ repo: cwd ? GH : "", jira: "", shortcut: "" }),

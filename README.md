@@ -735,14 +735,22 @@ a profile keeps its own model.
   below the files ([ADR 0155](docs/adr/0155-an-at-file-pick-goes-into-the-message-as-text-and-the-app-does-the-search.md)).
 
   ![the @ menu over the composer: files matching "coupon" with their changes marked, and the picked file's code with lines 10 to 16 lit](docs/demo/media/app-chat-files.png)
-- **`@` finds sessions too.** The menu's last place, **Sessions** (⇧⇥ from the
-  first), lists the sessions open in other workspaces, with which are working
+- **`@` finds sessions too.** **Sessions**, the place after
+  This Mac, lists the sessions open in other workspaces, with which are working
   or waiting for you, and your past ones. Type any words of a title or a
   prompt, spaces and all. A pick becomes a chip: Claude can message an open
   session, and gets the path of a past or sleeping one's transcript to read. ⌥↵ goes to an
   open one ([ADR 0156](docs/adr/0156-the-at-menu-lists-places-and-a-session-goes-to-claude-as-a-pointer.md)).
 
   ![the @ menu's Sessions place: an open session waiting for you and three past ones that match "coupon", with what the picked one last said](docs/demo/media/app-chat-sessions.png)
+- **`@` searches Notion and Google Drive.** Claude does it, through the
+  connectors you signed in to on claude.ai, so it uses a little of your Claude
+  usage: about 1¢ for the first search, less after. Nothing is sent as you
+  type. The menu shows the words and the cost, and waits for Enter. Escape
+  stops a search. ⌥↵ opens a result in your browser, and so does its chip
+  once you pick it. Claude gets the link and reads the page itself ([ADR 0157](docs/adr/0157-an-online-place-in-the-at-menu-is-searched-by-claude-only-when-pressed.md)).
+
+  ![the @ menu's Notion place: four results for "coupon launch" with the time and cost of the search, and the picked page's text with an Open in Notion button](docs/demo/media/app-chat-online.png)
 - **↑ brings back what you sent.** In an empty composer, ↑ and ↓ walk your
   earlier prompts. A queued message has an **Edit** button that takes it back
   into the composer.

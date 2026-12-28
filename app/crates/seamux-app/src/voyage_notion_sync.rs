@@ -263,7 +263,7 @@ impl With<'_> {
     fn turn(&self, who: &Who, calls: &[Call]) -> Result<Vec<Result<Value, Fault>>, String> {
         let mut again = true;
         loop {
-            let sent = self.session.send(&Job { who, dir: self.dir, calls, limit: TURN + EACH * calls.len() as u32, still: self.still });
+            let sent = self.session.send(&Job { who, dir: self.dir, calls, limit: TURN + EACH * calls.len() as u32, still: self.still, quit: false, called: &|| {} });
             if sent.got.iter().any(|g| !matches!(g, Got::NotSent(_))) {
                 return Ok(sent.got.iter().map(Got::json).collect());
             }

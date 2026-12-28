@@ -169,6 +169,30 @@ fn guard(d: &Dir, tool: &str, input: Value) -> Result<(), String> {
 }
 
 #[test]
+fn a_search_makes_only_the_search_the_person_pressed() {
+    let d = Dir::new("search");
+    let drive = "mcp__claude_ai_Google_Drive__search_files";
+    let ask = |tool: &str, input: Value| voyage::guard(&json!({"tool_name": tool, "tool_input": input}), "search", "", "", "", &d.0.to_string_lossy());
+    let list = |v: Value| std::fs::write(d.0.join("notion.json"), v.to_string()).unwrap();
+    let (n, g) = (json!({"query": "coupon"}), json!({"query": "fullText contains 'coupon'"}));
+    assert!(ask(&t("search"), n.clone()).is_err(), "nothing listed, nothing sent");
+    list(json!({"turn": "t1", "calls": [{"tool": t("search"), "input": n}]}));
+    assert!(ask("ToolSearch", json!({"query": format!("select:{}", t("search"))})).is_ok());
+    assert!(ask("ToolSearch", json!({"query": format!("select:{drive}")})).is_err());
+    assert!(ask(&t("search"), n.clone()).is_ok());
+    assert!(ask(&t("search"), json!({"query": "coupon codes"})).is_err(), "other words");
+    assert!(ask(drive, g.clone()).is_err(), "the other place");
+    list(json!({"turn": "t2", "calls": [{"tool": drive, "input": g}]}));
+    assert!(ask(drive, g.clone()).is_ok() && ask(&t("search"), n).is_err());
+    // Even a listed call of another tool is refused, and a Notion run may not search Drive.
+    list(json!({"turn": "t3", "calls": [{"tool": t("fetch"), "input": {"id": "p1"}}, {"tool": t("create-pages"), "input": {}}, {"tool": "Bash", "input": {"command": "ls"}}, {"tool": drive, "input": g}]}));
+    for (tool, input) in [(t("fetch"), json!({"id": "p1"})), (t("create-pages"), json!({})), ("Bash".into(), json!({"command": "ls"}))] {
+        assert!(ask(&tool, input).is_err(), "{tool}");
+    }
+    assert!(guard(&d, drive, g).is_err());
+}
+
+#[test]
 fn a_notion_run_makes_only_the_calls_written_out_for_it() {
     let d = Dir::new("guard");
     let page = json!({"parent": {"type": "page_id", "page_id": "p1"}, "pages": [{"properties": {"title": "Living"}, "content": "Underway.\n\\*not bold\\*"}]});

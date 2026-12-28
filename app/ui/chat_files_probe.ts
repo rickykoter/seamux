@@ -2,11 +2,13 @@
 // (chat_files_model.ts): where it searches, what an @ word asks for, how a
 // pick is written, and what the menu lists.
 import {
-  addPicked, claudeFiles, countText, fileIcon, intoDir, isPath, mention, putAt, readPicked, runs, sections, sessionSays, sessionSections, sessionWord, step, whenText, wordOf, wordRuns, FILES_ALONE, FILES_WITH, PICKED_DIRS, PICKED_EACH,
-  type FileHit, type SessRef,
+  addPicked, centsText, claudeFiles, countText, failText, fileIcon, intoDir, isOnline, isPath, mention, pageSays, paidText, PLACES, putAt, readPicked, runs, sections, sessionSays, sessionSections, sessionWord, step, whenText, wordOf, wordRuns, FILES_ALONE, FILES_WITH, PICKED_DIRS, PICKED_EACH,
+  type FileHit, type PageRef, type SessRef,
 } from "./chat_files_model.ts";
 import { pathSplit } from "./chat_paths.ts";
 import type { Ref } from "./chat_turns_model.ts";
+
+const page = (): PageRef => ({ kind: "notion", id: "1", title: "Launch", detail: "Product / Launches", text: "", url: "https://notion.so/1", edited: "2026-12-28T10:00:00Z", snippet: "" });
 
 let pass = 0;
 let fail = 0;
@@ -77,8 +79,17 @@ eq("sections: a bare @ has both, and no count of more", said(sections("", "workt
 eq("sections: looked wider", sections("zed", "worktree", { hits: [hit("zed")], total: 1 }, [], true)[0].title, "Not in this worktree. In your other repos");
 eq("sections: a folder by its name", sections("~/c", "worktree", { hits: [hit("code", { kind: "dir" })], total: 1, dir: "~" }, [], false)[0].title, "~");
 eq("sections: no files, the rest still lists", said(sections("", "worktree", null, [pr], false)), ["Plans, reviews, charts, PRs, sessions: 1+0"]);
-eq("place: on, round", (["worktree", "repos", "mac", "sessions"] as const).map((p) => step(p, 1)), ["repos", "mac", "sessions", "worktree"]);
-eq("place: back, round", (["worktree", "sessions"] as const).map((p) => step(p, -1)), ["sessions", "mac"]);
+eq("place: on, round", (["worktree", "repos", "mac", "sessions", "notion", "drive"] as const).map((p) => step(p, 1)), ["repos", "mac", "sessions", "notion", "drive", "worktree"]);
+eq("place: back, round", (["worktree", "sessions"] as const).map((p) => step(p, -1)), ["drive", "mac"]);
+eq("place: only the online ones cost", PLACES.filter((p) => isOnline(p.id)).map((p) => p.id), ["notion", "drive"]);
+
+// ---- online ----
+eq("cost: cents", [0.0072, 0.0016, 0.0001, 0, 0.123, null].map(centsText), ["0.7¢", "0.2¢", "under 0.1¢", "nothing", "12¢", ""]);
+eq("paid: what it took", paidText("notion", { hits: [page()], ms: 5100, cost: 0.0072, sent: true }), "1 result from Notion · 5.1 s · used 0.7¢");
+eq("paid: not known is left out", paidText("drive", { hits: [], ms: 900, cost: null, sent: true }), "0 results from Google Drive · 0.9 s");
+eq("fail: slow", failText("drive", { why: "slow", said: "", ms: 20012, cost: null, sent: true }), { head: "Google Drive did not answer in 20 seconds", rest: "The search stopped. What it used is not known, likely under 1¢. It will not try again by itself." });
+eq("fail: in its words", failText("notion", { why: "said", said: "Notion said: no", ms: 900, cost: 0.004, sent: true }).rest, "The search stopped. It used 0.4¢. It will not try again by itself.");
+eq("page: its row", [pageSays(page(), Date.parse("2026-12-28T10:10:00Z")), pageSays({ ...page(), edited: "?" }, 0)], ["Product / Launches · 10 min", "Product / Launches"]);
 
 // ---- the sessions ----
 eq("session word: spaces stay", sessionWord("ask @stack coupons", 4, 18), "stack coupons");
