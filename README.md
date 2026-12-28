@@ -724,15 +724,24 @@ a profile keeps its own model.
   `ABC-123` in a reply open in the browser.
 - **`@` finds files.** It searches this worktree as you type, leading with
   files you picked, files Claude used and files that changed, and shows the
-  picked one beside the list. ⇧⇥ widens the search to every repo in your code
-  folder, then to your whole Mac; if this worktree has no match, the other
-  repos are searched for you. `@~/` and `@../` walk any folder.
+  picked one by the list. The places to search are down the side: ⇥ moves on
+  to every repo in your code folder, then to your whole Mac. If this worktree
+  has no match, the other repos are searched for you. → opens a folder, and
+  `@~/` and `@../` walk any folder.
   `@chat.ts:12-40` sends just those lines, ⌘↵ adds a file and picks another,
   and ⌥↵ opens it. The path goes into your sentence, so Claude knows which
   file each word is about. Plans, reviews, charts, PRs and other sessions are
   below the files ([ADR 0155](docs/adr/0155-an-at-file-pick-goes-into-the-message-as-text-and-the-app-does-the-search.md)).
 
   ![the @ menu over the composer: files matching "coupon" with their changes marked, and the picked file's code with lines 10 to 16 lit](docs/demo/media/app-chat-files.png)
+- **`@` finds sessions too.** The menu's last place, **Sessions** (⇧⇥ from the
+  first), lists the sessions open in other workspaces, with which are working
+  or waiting for you, and your past ones. Type any words of a title or a
+  prompt, spaces and all. A pick becomes a chip: Claude can message an open
+  session, and gets the path of a past one's transcript to read. ⌥↵ goes to an
+  open one ([ADR 0156](docs/adr/0156-the-at-menu-lists-places-and-a-session-goes-to-claude-as-a-pointer.md)).
+
+  ![the @ menu's Sessions place: an open session waiting for you and three past ones that match "coupon", with what the picked one last said](docs/demo/media/app-chat-sessions.png)
 - **↑ brings back what you sent.** In an empty composer, ↑ and ↓ walk your
   earlier prompts. A queued message has an **Edit** button that takes it back
   into the composer.

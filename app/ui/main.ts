@@ -215,6 +215,13 @@ window.addEventListener("seamux:show-dock", () => {
   if (bosunView.isDown()) bosunView.setDrop(false);
   if (tabs.current !== "dock") tabs.select("dock");
 });
+// A session picked to look at in a chat's @ menu: its workspace.
+window.addEventListener("seamux:go-workspace", (e) => {
+  const ws = (e as CustomEvent<{ ws?: string }>).detail?.ws;
+  if (!ws) return;
+  tabs.select("dock");
+  dockView.jump(ws, "");
+});
 // A review's two homes: from the Dock's side column to the Lookout tab.
 window.addEventListener("seamux:review-in-lookout", (e) => {
   const id = (e as CustomEvent<{ id?: string }>).detail?.id;

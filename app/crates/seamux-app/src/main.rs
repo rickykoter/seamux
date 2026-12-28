@@ -89,7 +89,7 @@ macro_rules! handlers {
             crate::chat_turns_app::chat_diff, crate::chat_turns_app::chat_review_turn, crate::chat_turns_app::chat_refs, crate::chat_turns_app::chat_usage, crate::chat_turns_app::chat_revert, crate::chat_turns_app::chat_visual_put,
             crate::chat_prompt_app::chat_prompt_engineer,
             crate::chat_lanes_app::chat_run,
-            crate::chat_files_app::chat_files, crate::chat_files_app::chat_file_peek,
+            crate::chat_files_app::chat_files, crate::chat_files_app::chat_file_peek, crate::chat_sessions_app::chat_sessions,
             crate::pty_app::pty_native,
             crate::pty_app::pty_attach,
             crate::pty_app::pty_write,
@@ -205,6 +205,7 @@ mod chat_btw_app;
 mod chat_flow_app;
 mod chat_turns_app;
 mod chat_files_app;
+mod chat_sessions_app;
 mod chat_prompt_app;
 mod chat_lanes_app;
 mod bg_app;

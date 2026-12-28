@@ -1,5 +1,5 @@
-// The chat's file finder as pure state: what an @ word asks for, how a pick
-// is written in the message, what the menu lists and in which order. No DOM,
+// The chat's @ menu as pure state: where it searches, what an @ word asks for,
+// how a pick is written in the message, what is listed and in which order. No DOM,
 // so chat_files_probe.ts checks it under node; the menu is chat_files.ts.
 import type { Ref } from "./chat_turns_model";
 
@@ -11,10 +11,29 @@ export const FILE_SCOPES: { id: Scope; name: string; title: string }[] = [
   { id: "mac", name: "This Mac", title: "All repos, and files anywhere in your home folder" },
 ];
 
-/** The next scope out, back to the worktree after the last. */
-export function wider(s: Scope): Scope {
-  const i = FILE_SCOPES.findIndex((x) => x.id === s);
-  return FILE_SCOPES[(i + 1) % FILE_SCOPES.length].id;
+/** Every place the menu lists down its side: the files', then the sessions. */
+export type Place = Scope | "sessions";
+export const PLACES: { id: Place; name: string; title: string }[] = [
+  ...FILE_SCOPES,
+  { id: "sessions", name: "Sessions", title: "Sessions open in other workspaces, and past ones by their titles and prompts" },
+];
+
+/** The place after `p`, or before it, around the ends. */
+export function step(p: Place, by: 1 | -1): Place {
+  const i = PLACES.findIndex((x) => x.id === p);
+  return PLACES[(i + by + PLACES.length) % PLACES.length].id;
+}
+
+/** The most a sessions search reads after its @. */
+const SESSION_Q_MAX = 80;
+
+/** What a sessions search asks for: all from the @ at `from` to the caret,
+ *  spaces too, since a session's name has them. Null once the caret is
+ *  elsewhere, or a space right after the @ or a new line ends it. */
+export function sessionWord(value: string, from: number, caret: number): string | null {
+  if (value[from] !== "@" || caret <= from) return null;
+  const q = value.slice(from + 1, caret);
+  return q.length > SESSION_Q_MAX || /^\s|[\n\r]/.test(q) ? null : q;
 }
 
 /** One file or folder, as chat_files answers it: `at` marks the matched
@@ -74,7 +93,12 @@ export function intoDir(value: string, from: number, caret: number, insert: stri
 
 // ---- what the menu lists ----
 
-export type Row = { k: "file"; f: FileHit } | { k: "ref"; r: Ref };
+/** A session as chat_sessions gives it: a ref, with what it is doing, when it
+ *  last changed (ms, 0 when unknown) and the end of Claude's last reply. */
+export type SessRef = Ref & { state: "working" | "waiting" | "idle" | "past"; at: number; said: string };
+export type SessAnswer = { open: SessRef[]; past: SessRef[]; total: number };
+
+export type Row = { k: "file"; f: FileHit } | { k: "ref"; r: Ref } | { k: "session"; r: SessRef };
 export type Section = { title: string; rows: Row[]; more: number };
 
 /** The most rows: files alone, files with refs below them (fewer for a bare
@@ -106,23 +130,68 @@ export function sections(q: string, scope: Scope, files: FileAnswer | null, matc
   return (first ? [r, f] : [f, r]).filter((s) => s.rows.length);
 }
 
+/** The menu's sections for the sessions found. */
+export function sessionSections(a: SessAnswer): Section[] {
+  const rows = (l: SessRef[]): Row[] => l.map((r) => ({ k: "session", r }));
+  const more = Math.max(0, a.total - a.open.length - a.past.length);
+  return [
+    { title: "Open sessions", rows: rows(a.open), more: 0 },
+    { title: "Past sessions", rows: rows(a.past), more },
+  ].filter((s) => s.rows.length);
+}
+
+/** When something last changed, in a word or two: "4 min", "3 h",
+ *  "yesterday", then its date. */
+export function whenText(at: number, now: number): string {
+  if (!at) return "";
+  const min = Math.floor((now - at) / 60_000);
+  if (min < 1) return "just now";
+  if (min < 60) return `${min} min`;
+  const [d, n] = [new Date(at), new Date(now)];
+  const days = Math.round((new Date(n.getFullYear(), n.getMonth(), n.getDate()).getTime() - new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()) / 86_400_000);
+  if (days < 1) return `${Math.floor(min / 60)} h`;
+  if (days === 1) return "yesterday";
+  return d.toLocaleDateString("en-US", { month: "short", day: "numeric", ...(d.getFullYear() !== n.getFullYear() ? { year: "numeric" } : {}) });
+}
+
+/** Where a session is and what it is doing, for its row. */
+export function sessionSays(r: SessRef, now: number): string {
+  const when = whenText(r.at, now);
+  const does = { working: "working now", waiting: ["waiting for you", when].filter(Boolean).join(", "), idle: ["idle", when].filter(Boolean).join(", "), past: when }[r.state];
+  return [r.detail, does].filter(Boolean).join(" · ");
+}
+
+/** `text` cut into runs, those that match a word of `q` marked. */
+export function wordRuns(text: string, q: string): Run[] {
+  const low = text.toLowerCase();
+  const at: number[] = [];
+  // A letter whose lower case is longer would shift every mark after it.
+  if (low.length === text.length) {
+    for (const w of q.toLowerCase().split(/\s+/).filter(Boolean)) {
+      for (let i = low.indexOf(w); i >= 0; i = low.indexOf(w, i + w.length)) for (let k = 0; k < w.length; k++) at.push(i + k);
+    }
+  }
+  return cutRuns(text, new Set(at), 0, text.length);
+}
+
 /** `path` as its name and its folder, each cut into runs that matched and
  *  runs that did not. */
 export type Run = { s: string; hit: boolean };
 export function runs(path: string, at: number[]): { name: Run[]; dir: Run[] } {
   const cut = path.lastIndexOf("/") + 1;
   const on = new Set(at);
-  const of = (from: number, to: number) => {
-    const out: Run[] = [];
-    for (let i = from; i < to; i++) {
-      const hit = on.has(i);
-      const last = out[out.length - 1];
-      if (last && last.hit === hit) last.s += path[i];
-      else out.push({ s: path[i], hit });
-    }
-    return out;
-  };
-  return { name: of(cut, path.length), dir: of(0, Math.max(0, cut - 1)) };
+  return { name: cutRuns(path, on, cut, path.length), dir: cutRuns(path, on, 0, Math.max(0, cut - 1)) };
+}
+
+function cutRuns(s: string, on: Set<number>, from: number, to: number): Run[] {
+  const out: Run[] = [];
+  for (let i = from; i < to; i++) {
+    const hit = on.has(i);
+    const last = out[out.length - 1];
+    if (last && last.hit === hit) last.s += s[i];
+    else out.push({ s: s[i], hit });
+  }
+  return out;
 }
 
 /** What kind of file a name is, for its icon. */

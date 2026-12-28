@@ -2451,6 +2451,34 @@ export function CouponField({ cart, onApply }) {
   );
 }`,
 };
+// The Sessions place, as chat_sessions answers for the demo.
+const SESSIONS = (() => {
+  const ago = (min) => Date.now() - min * 60_000;
+  const open = (id, title, detail, state, at, said) => ({ kind: "session", id, title, detail, state, at, said, text: `The session in workspace ${title} (~/code/shop.worktrees/${title}): find it with ListAgents and ask it with SendMessage.` });
+  const past = (n, title, detail, at, said, words = "") => {
+    const id = `4d1720f1-de6f-498e-b58e-cc8b66b0902${n}`;
+    return { kind: "session", id, title, detail, state: "past", at, said, words, text: `The past session "${title}" in ${detail}: its transcript is \`${HOME}/.claude/projects/-code-shop/${id}.jsonl\`, one JSON record a line. It can be long, so search it or read its end first.` };
+  };
+  return {
+    open: [
+      open("ws-2", "payments-retry", "shop", "working", ago(0), "Running the retry tests now. The queue drains in order, and a declined card is tried once more after 5 minutes."),
+      // The docs-copy workspace's id (world.mjs), so going to it lands somewhere.
+      open("E5A7C9DB-4F6B-4DA5-8E37-9ABCD5F7B805", "coupon-admin", "shop-admin", "waiting", ago(4), "The export needs a date range. Should it default to this month, or to the last 30 days?"),
+    ],
+    past: [
+      past(1, "Stack coupons with sale prices", "shop · coupons-ui", ago(60 * 26), "Coupons now stack with sale prices, and the total never goes below zero. The rule is in web/checkout/total.js."),
+      past(2, "Coupon rounding is off by a cent", "shop", ago(60 * 24 * 8), "Fixed: the discount was rounded per item, then again for the cart."),
+      past(3, "Why did SPRING15 fail?", "shop-admin", ago(60 * 24 * 16), "SPRING15 ended on March 31, so lookup answers `expired`.", "coupon"),
+    ],
+  };
+})();
+async function chatSessions({ q }) {
+  await wait(60);
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  const hit = (s) => words.every((w) => `${s.title} ${s.detail} ${s.words ?? ""}`.toLowerCase().includes(w));
+  const [open, past] = [SESSIONS.open.filter(hit), SESSIONS.past.filter(hit)];
+  return { open, past, total: open.length + past.length };
+}
 const fileDirs = (list) => [...new Set(list.flatMap((p) => p.split("/").slice(0, -1).map((_, i, a) => a.slice(0, i + 1).join("/"))))];
 function fileMatch(q, path) {
   const [l, p, from] = [q.toLowerCase(), path.toLowerCase(), path.lastIndexOf("/") + 1];
@@ -2758,6 +2786,7 @@ const chatHandlers = {
     return CHAT_REFS;
   },
   chat_files: chatFiles,
+  chat_sessions: chatSessions,
   chat_file_peek: chatFilePeek,
   // chat_refchip.ts: the chat's GitHub repo and the ticket sites (none here).
   chat_ticket_refs: ({ cwd }) => ({ repo: cwd ? GH : "", jira: "", shortcut: "" }),

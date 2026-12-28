@@ -339,7 +339,9 @@ export function chatTurns(host: ChatHost): ChatExt {
     host.box.addEventListener("blur", () => stashOpen && closeStash());
     // The @ menu follows the word the caret is in.
     host.box.addEventListener("input", () => at.input());
-    host.box.addEventListener("blur", () => at.close());
+    // Left for another app, or for the page a row opened, it is still here on
+    // the way back.
+    host.box.addEventListener("blur", () => document.hasFocus() && at.close());
   };
 
   // ---- the suggestion: claude's predicted next prompt, after a turn ----

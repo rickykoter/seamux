@@ -159,6 +159,7 @@ const tb = mdBlocks("Before.\n| PR | Age | Checks |\n| --- | :-: | --- |\n| [#8]
 ok("a table between paragraphs is its own block", tb.map((b) => b.t).join() === "p,table,p", tb.map((b) => b.t));
 const t0 = tb[1];
 ok("a table keeps its head and rows, short rows padded", t0.t === "table" && t0.head.length === 3 && t0.rows.length === 2 && t0.rows[1].length === 3 && t0.rows[1][2].length === 0, t0);
+ok("a quoted @ path keeps its marks, and the text around it still has them", JSON.stringify(mdInline('see @"a *b*/`c`.md" and *d*')) === JSON.stringify([{ t: "text", s: "see " }, { t: "text", s: '@"a *b*/`c`.md"' }, { t: "text", s: " and " }, { t: "i", s: "d" }]));
 ok("a table cell keeps its inline marks", t0.t === "table" && t0.rows[0][0][0].t === "link" && t0.rows[0][2][0].t === "code");
 ok("an escaped pipe stays in its cell", (() => { const b = mdBlocks("| a | b |\n| --- | --- |\n| x \\| y | z |")[0]; return b.t === "table" && b.rows[0][0].map((x) => x.s).join("") === "x | y"; })());
 ok("a line of text with a pipe right after a piped table stays text", mdBlocks("| a | b |\n| --- | --- |\n| 1 | 2 |\nsee a | b here").map((b) => b.t).join() === "table,p");

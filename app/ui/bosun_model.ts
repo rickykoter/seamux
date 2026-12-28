@@ -463,10 +463,11 @@ export type Block =
   | { t: "table"; head: Span[][]; rows: Span[][][]; align: Align[] };
 
 /** The inline marks the Bosun writes: code ticks, bold, italic, markdown
- *  links to http(s), and bare links. A link to anything else stays text. */
+ *  links to http(s), and bare links. A link to anything else stays text, and
+ *  so does a quoted @ mention, whose path may hold any of these marks. */
 export function mdInline(line: string): Span[] {
   const out: Span[] = [];
-  const re = /`([^`]+)`|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)|\*\*(.+?)\*\*|(?<![\w*])\*([^*\s][^*\n]*?)\*(?![\w*])|(https?:\/\/[^\s<>()\]]*[^\s<>()\].,;:!?'"])/g;
+  const re = /`([^`]+)`|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)|\*\*(.+?)\*\*|(?<![\w*])\*([^*\s][^*\n]*?)\*(?![\w*])|(https?:\/\/[^\s<>()\]]*[^\s<>()\].,;:!?'"])|(?<![\w./~@+-])(@"[^"\n]+")/g;
   let last = 0;
   for (const m of line.matchAll(re)) {
     if (m.index! > last) out.push({ t: "text", s: line.slice(last, m.index) });
@@ -474,6 +475,7 @@ export function mdInline(line: string): Span[] {
     else if (m[2] !== undefined) out.push({ t: "link", s: m[2], href: m[3] });
     else if (m[4] !== undefined) out.push({ t: "b", s: m[4] });
     else if (m[5] !== undefined) out.push({ t: "i", s: m[5] });
+    else if (m[7] !== undefined) out.push({ t: "text", s: m[7] });
     else out.push({ t: "url", s: m[6] });
     last = m.index! + m[0].length;
   }
