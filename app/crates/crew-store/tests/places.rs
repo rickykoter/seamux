@@ -87,6 +87,7 @@ fn a_voyages_page_keeps_its_ids_and_its_own_switch() {
     assert!(kept().is_empty(), "no page yet, nothing to keep");
     places::sending(&slug, NOTION, Making::Page).unwrap();
     assert!(!places::placed(&slug, NOTION).unwrap().ready());
+    assert!(places::pages(NOTION).unwrap().is_empty(), "a page that may be there is not listed yet");
     let p = places::made_page(&slug, NOTION, "pg", "https://app.notion.com/p/pg", "Living", "Underway.").unwrap();
     assert!(p.ready() && p.making.is_none() && p.line == "Underway.");
     assert_eq!(kept(), vec![slug.clone()]);
@@ -120,6 +121,8 @@ fn a_voyages_page_keeps_its_ids_and_its_own_switch() {
     places::disconnect(NOTION).unwrap();
     let p = places::placed(&slug, NOTION).unwrap();
     assert!(!p.keep_sync && p.page_id == "pg2", "disconnecting stops the sync and keeps the page's id");
+    assert_eq!(places::pages(NOTION).unwrap(), vec![(slug.clone(), "Living".to_string(), p)], "and it is still listed");
+    assert!(places::pages("docs").unwrap().is_empty());
     places::keep_sync(&slug, NOTION, true).unwrap();
     assert!(kept().is_empty(), "nothing syncs to a place that is not set up");
 

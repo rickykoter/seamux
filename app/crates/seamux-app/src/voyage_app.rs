@@ -612,7 +612,7 @@ fn run_guarded(prompt: &str, env: &[(&str, &str)]) -> Result<String, String> {
 }
 
 /// Refuses when the person's settings turn off the hook that guards a run.
-fn hooks_on() -> Result<(), String> {
+pub fn hooks_on() -> Result<(), String> {
     use seamux_app::voyage_comments as vc;
     let texts: Vec<String> = vc::settings_files(&crew_core::py::home()).iter().filter_map(|p| std::fs::read_to_string(p).ok()).collect();
     if vc::hooks_off(&texts) {

@@ -234,6 +234,18 @@ pub fn keeping(place: &str) -> Res<Vec<(String, Placed)>> {
     Ok(all.into_iter().filter(|(_, p)| p.ready()).collect())
 }
 
+/// Every voyage's page in a place, by the voyage's title: its slug, title
+/// and page.
+pub fn pages(place: &str) -> Res<Vec<(String, String, Placed)>> {
+    let db = connect()?;
+    let mut st = db.prepare(&format!(
+        "SELECT v.slug, v.title, {} FROM voyage_places p JOIN voyages v ON v.id = p.voyage_id WHERE p.place = ? AND p.page_id != '' ORDER BY v.title COLLATE NOCASE, v.slug",
+        PLACED_COLS.split(", ").map(|c| format!("p.{c}")).collect::<Vec<_>>().join(", ")
+    ))?;
+    let all = st.query_map([place], |r| Ok((r.get(0)?, r.get(1)?, placed_from(r, 2)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(all)
+}
+
 /// Something is about to be made: until its answer is recorded, it may or
 /// may not be there.
 pub fn sending(slug: &str, place: &str, what: Making) -> Res<Placed> {

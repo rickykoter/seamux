@@ -1114,6 +1114,33 @@ const connSet = { jira: "demo-shop.atlassian.net", shortcut: "", github_issues: 
 let connRead = 0;
 const connections = () =>
   Object.entries(connSet).map(([id, v]) => ({ id, on: !!v, value: v === "true" ? "" : v, missing: id === "beads" && v && params.get("bd") === "missing" ? "bd" : "" }));
+/** Notion's setup and pages, as voyage_notion_app.rs answers them.
+    ?notion=new is not set up; out, not signed in to Claude; gone, the page
+    new ones go under can't be opened. */
+const notionWas = params.get("notion") ?? "";
+const NOTION_PAGES = [
+  { id: "443df6d9-6c59-8125-b3a8-c85863aad0b1", title: "Engineering / Voyages", edited: iso(ago(60 * 5)) },
+  { id: "443df6d9-6c59-81f0-8248-e7966f0fecc9", title: "Voyages archive", edited: iso(ago(60 * 24 * 40)) },
+  { id: "443df6d9-6c59-8155-937f-d974bee68513", title: "Team notes", edited: iso(ago(60 * 24 * 3)) },
+].map((p) => ({ ...p, url: `https://app.notion.com/p/${p.id.replaceAll("-", "")}`, kind: "page" }));
+const notion = {
+  setup: notionWas === "new" ? null : {
+    parent_id: NOTION_PAGES[0].id, parent_title: NOTION_PAGES[0].title, parent_url: NOTION_PAGES[0].url,
+    contents: ["plans", "decisions", "pull_requests", "reviews"], account: "Acme Engineering", checked_at: iso(ago(2)),
+  },
+  error: { out: "signed-out", gone: "missing" }[notionWas] ?? "",
+  pages: notionWas === "new" ? [] : [
+    { slug: "checkout-speed", title: "Faster checkout", keep_sync: true, synced_at: iso(ago(4)) },
+    { slug: "search-relevance", title: "Search that finds it", keep_sync: false, synced_at: iso(ago(60 * 26)) },
+  ].map((p, i) => ({ ...p, url: `https://app.notion.com/p/${NOTION_PAGES[2].id.replaceAll("-", "").slice(0, -1)}${i}`, sync_error: "", gone: false, page_id: `pg${i}` })),
+};
+let notionOut = notionWas === "out";
+/** A turn of the Notion session, which takes a while. */
+const notionTurn = async () => {
+  await new Promise((r) => setTimeout(r, 350));
+  if (notionOut) throw "signed-out";
+};
+const notionNow = () => JSON.parse(JSON.stringify(notion));
 const doctorScan = () => ({ tmux: "ok", registry: "ok", findings: doctorFindings });
 const doctorRow = (o) => ({ state: "live", latest: "", branch: "", when: 0, exists: true, ws: "", sessions: [], transcript: "", ...o });
 let doctorRows = [
@@ -3412,6 +3439,39 @@ const handlers = {
       connSet.shortcut = slug;
     } else connSet[id] = v === "false" ? "" : v;
     return connections();
+  },
+
+  notion_state: notionNow,
+  notion_check: async () => {
+    // Someone who pressed Sign in did sign in.
+    if (opened.some((o) => o.url?.includes("connectors"))) notionOut = false;
+    notion.error = await notionTurn().then(() => (notionWas === "gone" && notion.setup?.parent_id === NOTION_PAGES[0].id ? "missing" : ""), (e) => e);
+    if (notion.setup) notion.setup.checked_at = new Date().toISOString();
+    return notionNow();
+  },
+  notion_find: async ({ text }) => {
+    await notionTurn();
+    const t = text.trim();
+    if (!t.includes("://")) return NOTION_PAGES.filter((p) => p.title.toLowerCase().includes(t.toLowerCase()));
+    if (!/^https:\/\/([\w-]+\.)*notion\.(com|so|site)\//.test(t)) throw "That isn't a Notion link. Copy it from the page's Share menu, or type the page's name.";
+    const hit = NOTION_PAGES.filter((p) => t.replaceAll("-", "").includes(p.id.replaceAll("-", "")));
+    if (!hit.length) throw "missing";
+    return hit;
+  },
+  notion_save: async ({ parent, contents }) => {
+    await notionTurn();
+    const p = NOTION_PAGES.find((x) => x.id === parent);
+    if (!p || (notionWas === "gone" && p === NOTION_PAGES[0])) throw "missing";
+    notion.setup = { parent_id: p.id, parent_title: p.title, parent_url: p.url, contents, account: "Acme Engineering", checked_at: new Date().toISOString() };
+    notion.error = "";
+    return notionNow();
+  },
+  notion_disconnect: async () => {
+    await new Promise((r) => setTimeout(r, 100));
+    notion.setup = null;
+    notion.error = "";
+    for (const p of notion.pages) p.keep_sync = false;
+    return notionNow();
   },
 
   doctor_scan: doctorScan,

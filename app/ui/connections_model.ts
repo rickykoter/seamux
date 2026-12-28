@@ -1,37 +1,37 @@
-// What each row of the Connections page says and offers (connections.ts),
-// from the app's connections_state. A pure module: connections_probe.ts runs
-// it in Node.
+// What the Connections page says and offers for each connection
+// (connections.ts), from the app's connections_state and notion_state. A pure
+// module: connections_probe.ts runs it in Node.
 
 /** One entry of `connections_state` (crates/seamux-app/src/connections.rs). */
 export type Conn = { id: string; on: boolean; value: string; missing: string };
 
-/** What a row's button does: open its field, or save this value at once. */
-export type Act = { label: string; does: "edit" } | { label: string; does: "check" } | { label: string; does: "set"; value: string };
-
-export type Tone = "good" | "ask" | "quiet";
+/** `good` works, `ask` needs something from the person, `bad` is broken. */
+export type Tone = "good" | "ask" | "bad" | "quiet";
+/** How a connection stands: its state, as the list says it, and the rest. */
 export type Words = { state: string; tone: Tone; rest: string };
 
-/** A row whose setting is typed: the field's label, its example and a hint. */
+/** A setting that is typed: the field's label, its example and a hint. */
 export type Field = { label: string; example: string; hint: string; blank: string };
 
-export type Kind = { id: string; name: string; field?: Field; on: (value: string) => string; off: string };
+export type Kind = { id: string; name: string; about: string; field?: Field; on: (value: string) => string };
 
 export const TICKETS: Kind[] = [
   {
     id: "jira",
     name: "Jira",
+    about: "Keys like WEB-123 link to their tickets on the board and in chats.",
     field: {
       label: "Jira address",
       example: "yourco.atlassian.net",
-      hint: "Paste any link from your Jira. Keys like WEB-123 then link to their tickets.",
+      hint: "Paste any link from your Jira.",
       blank: "Type your Jira address first.",
     },
     on: (v) => v,
-    off: "Add your address to link WEB-123.",
   },
   {
     id: "shortcut",
     name: "Shortcut",
+    about: "Ids like sc-1234 link to their stories on the board and in chats.",
     field: {
       label: "Shortcut workspace",
       example: "yourco",
@@ -39,37 +39,84 @@ export const TICKETS: Kind[] = [
       blank: "Type your Shortcut workspace first.",
     },
     on: (v) => v,
-    off: "Add your workspace to link sc-1234.",
   },
-  { id: "github_issues", name: "GitHub issues", on: () => "#123 links to the issue", off: "Turn it on to link #123 to its issue." },
-  { id: "beads", name: "Beads", on: () => "branches and new workspaces show their beads", off: "Turn it on to show a repo's beads." },
+  { id: "github_issues", name: "GitHub issues", about: "#123 links to the issue in its repo.", on: () => "" },
+  { id: "beads", name: "Beads", about: "Branches and new workspaces show their beads, in repos that use them.", on: () => "" },
 ];
 
 export function words(k: Kind, c: Conn): Words {
-  if (!c.on) return { state: "Off", tone: "quiet", rest: k.off };
-  if (c.missing === "bd") return { state: "Needs the bd command", tone: "ask", rest: "skipped until it is installed" };
+  if (!c.on) return { state: "Off", tone: "quiet", rest: "" };
+  if (c.missing === "bd") return { state: "Needs the bd command", tone: "ask", rest: "Beads is skipped until it is installed." };
   return { state: "On", tone: "good", rest: k.on(c.value) };
-}
-
-/** The row's own buttons, the likely one last. */
-export function acts(k: Kind, c: Conn): Act[] {
-  if (k.field) return [{ label: c.on ? "Edit" : "Set up", does: "edit" }];
-  if (!c.on) return [{ label: "Turn on", does: "set", value: "true" }];
-  const off: Act = { label: "Turn off", does: "set", value: "false" };
-  return c.missing ? [off, { label: "Check again", does: "check" }] : [off];
-}
-
-/** How many rows need a look, and the heading's words for it. */
-export function needs(all: Conn[]): number {
-  return all.filter((c) => c.on && c.missing).length;
-}
-
-export function headline(all: Conn[]): string {
-  const n = needs(all);
-  return n === 0 ? "" : n === 1 ? "1 needs a look" : `${n} need a look`;
 }
 
 /** Said to a screen reader once a change is saved. */
 export function saved(k: Kind, c: Conn): string {
   return `${k.name} is ${c.on ? "on" : "off"}.`;
+}
+
+/** Notion's setup, the pages regatta made there, and what the last check
+ *  found wrong: "", "signed-out", "missing" (the page new ones go under), or
+ *  words (voyage_notion_app.rs). */
+export type Notion = { setup: Setup | null; error: string; pages: Page[] };
+export type Setup = { parent_id: string; parent_title: string; parent_url: string; contents: string[]; account: string; checked_at: string | null };
+/** A voyage's page in Notion. */
+export type Page = { slug: string; title: string; url: string; keep_sync: boolean; synced_at: string | null; sync_error: string; gone: boolean };
+/** A page found in Notion. */
+export type Hit = { id: string; title: string; url: string; kind: string; edited: string };
+
+/** What of a voyage can go, in the app's order (crew_store::places::CONTENTS). */
+export const CONTENTS: [string, string][] = [
+  ["plans", "Plans and progress"],
+  ["decisions", "Decisions"],
+  ["pull_requests", "Pull requests"],
+  ["reviews", "Reviews and proof links"],
+];
+
+export const untitled = (t: string): string => t.trim() || "Untitled page";
+
+/** The voyages whose sync a problem holds up, in words, or "". */
+function wait(pages: Page[]): string {
+  const n = pages.filter((p) => p.keep_sync && !p.gone).length;
+  return n === 0 ? "" : ` ${n === 1 ? "1 voyage waits" : `${n} voyages wait`}. Nothing is lost.`;
+}
+
+/** `ago` says how long since a time, in words. */
+export function notionWords(n: Notion, ago: (iso: string) => string): Words {
+  if (n.error === "signed-out") return { state: "Not signed in", tone: "ask", rest: `Claude isn't signed in to Notion. Sign in on claude.ai, then come back.${wait(n.pages)}` };
+  if (n.error === "missing" && n.setup) return { state: "Page not found", tone: "bad", rest: `Notion can't open ${untitled(n.setup.parent_title)}. It was moved, deleted or closed to you.${wait(n.pages)}` };
+  if (n.error) return { state: "Couldn't check", tone: "ask", rest: n.error };
+  if (!n.setup) return { state: "Off", tone: "quiet", rest: "Voyages can each keep a page in Notion, for teammates who work there." };
+  const when = n.setup.checked_at ? ago(n.setup.checked_at) : "";
+  return { state: "Ready", tone: "good", rest: when ? `Checked ${when}` : "" };
+}
+
+/** What Notion's side shows: the setup, or the one fix for what is wrong. */
+export function notionShows(n: Notion): "setup" | "sign-in" | "pick" {
+  return n.error === "signed-out" ? "sign-in" : n.error === "missing" && n.setup ? "pick" : "setup";
+}
+
+/** A line on one of the pages regatta made. */
+export function pageWords(p: Page, ago: (iso: string) => string): { text: string; tone: Tone } {
+  if (p.gone) return { text: "Gone from Notion, so its sync stopped", tone: "bad" };
+  if (p.sync_error) return { text: `The last sync failed: ${p.sync_error}`, tone: "ask" };
+  if (!p.keep_sync) return { text: "Keep in sync is off", tone: "quiet" };
+  return { text: p.synced_at ? `Synced ${ago(p.synced_at)}` : "Not synced yet", tone: "quiet" };
+}
+
+/** A failed find or save, in words. */
+export function notionError(why: string): string {
+  if (why === "signed-out") return "Claude isn't signed in to Notion.";
+  if (why === "missing") return "Notion can't open that page. It was moved, deleted or closed to you.";
+  return why;
+}
+
+/** How many connections need a look, and the heading's words for it. */
+export function needs(all: Conn[], notion: Notion | null): number {
+  return all.filter((c) => c.on && c.missing).length + (notion?.setup && notion.error ? 1 : 0);
+}
+
+export function headline(all: Conn[], notion: Notion | null): string {
+  const n = needs(all, notion);
+  return n === 0 ? "" : n === 1 ? "1 needs a look" : `${n} need a look`;
 }
