@@ -1116,7 +1116,9 @@ const connections = () =>
   Object.entries(connSet).map(([id, v]) => ({ id, on: !!v, value: v === "true" ? "" : v, missing: id === "beads" && v && params.get("bd") === "missing" ? "bd" : "" }));
 /** Notion's setup and pages, as voyage_notion_app.rs answers them.
     ?notion=new is not set up; out, not signed in to Claude; gone, the page
-    new ones go under can't be opened. */
+    new ones go under can't be opened; unsent, set up with no page made yet;
+    lost, a first send nobody answered for; deleted, the voyages' pages are
+    gone; slow, a send takes a while. */
 const notionWas = params.get("notion") ?? "";
 const NOTION_PAGES = [
   { id: "443df6d9-6c59-8125-b3a8-c85863aad0b1", title: "Engineering / Voyages", edited: iso(ago(60 * 5)) },
@@ -1129,10 +1131,10 @@ const notion = {
     contents: ["plans", "decisions", "pull_requests", "reviews"], account: "Acme Engineering", checked_at: iso(ago(2)),
   },
   error: { out: "signed-out", gone: "missing" }[notionWas] ?? "",
-  pages: notionWas === "new" ? [] : [
-    { slug: "checkout-speed", title: "Faster checkout", keep_sync: true, synced_at: iso(ago(4)) },
-    { slug: "search-relevance", title: "Search that finds it", keep_sync: false, synced_at: iso(ago(60 * 26)) },
-  ].map((p, i) => ({ ...p, url: `https://app.notion.com/p/${NOTION_PAGES[2].id.replaceAll("-", "").slice(0, -1)}${i}`, sync_error: "", gone: false, page_id: `pg${i}` })),
+  pages: ["new", "unsent", "lost", "slow"].includes(notionWas) ? [] : [
+    { slug: "coupon-codes", title: "Coupon codes at checkout", keep_sync: true, synced_at: iso(ago(4)) },
+    { slug: "search-reindex", title: "Search reindex", keep_sync: false, synced_at: iso(ago(60 * 26)) },
+  ].map((p, i) => ({ ...p, url: `https://app.notion.com/p/${NOTION_PAGES[2].id.replaceAll("-", "").slice(0, -1)}${i}`, sync_error: "", gone: notionWas === "deleted", page_id: `pg${i}` })),
 };
 let notionOut = notionWas === "out";
 /** A turn of the Notion session, which takes a while. */
@@ -1141,6 +1143,53 @@ const notionTurn = async () => {
   if (notionOut) throw "signed-out";
 };
 const notionNow = () => JSON.parse(JSON.stringify(notion));
+// Notion's own sync session (voyage_notion_app.rs): it asks once a load,
+// before its first write, whatever claude.ai's was told.
+const nSession = { state: "off", slug: "", title: "", url: "", rows: 0, text: "", id: "" };
+const nLost = new Set(notionWas === "lost" ? ["coupon-codes"] : []);
+let nApproved = false;
+const nQueue = [];
+const nTell = (more) => {
+  Object.assign(nSession, more);
+  void emit("voyage:notion", { ...nSession });
+};
+const nPage = (slug) => notion.pages.find((p) => p.slug === slug);
+const nKinds = (v) => {
+  const rows = {};
+  for (const i of voyShow(v).items.filter((x) => !x.removed_at)) {
+    const k = { plan: "Plan", chart: "Decision", review: "Review" }[i.kind];
+    if (k) rows[k] = (rows[k] ?? 0) + 1;
+  }
+  return rows;
+};
+const nLine = (slug) => {
+  const p = nPage(slug);
+  const s = notion.setup;
+  return {
+    set_up: !!s, parent: s?.parent_title ?? "", error: s ? notion.error : "", session: { ...nSession },
+    page: { page_id: "", url: "", keep_sync: false, synced_at: null, sync_error: "", gone: false, making: nLost.has(slug) ? "page" : null, ...p },
+  };
+};
+async function nWrite(v) {
+  await new Promise((r) => setTimeout(r, notionWas === "slow" ? 2500 : 700));
+  let p = nPage(v.slug);
+  const rows = Object.values(nKinds(v)).reduce((a, b) => a + b, 0);
+  const first = !p;
+  if (!p) notion.pages.push((p = { slug: v.slug, title: v.title, keep_sync: true, url: `https://app.notion.com/p/demo-${v.slug}`, page_id: `demo-${v.slug}`, sync_error: "", gone: false }));
+  p.synced_at = iso(Date.now());
+  nTell({ state: "ready" });
+  const next = nQueue.shift();
+  if (next && voyages.get(next)) void nSync(voyages.get(next));
+  return { written: first ? rows : 0 };
+}
+async function nSync(v) {
+  if (nPage(v.slug)?.gone) throw "its page is gone from Notion, or closed to you";
+  nTell({ state: "running", slug: v.slug, title: v.title, url: notion.setup.parent_url, rows: 3, text: "", id: "" });
+  if (nApproved) return nWrite(v);
+  await new Promise((r) => setTimeout(r, 400));
+  nTell({ state: "waiting", id: `n-${Date.now()}`, text: `It makes one page for each voyage you send, under ${notion.setup.parent_title}, and writes only to those pages.` });
+  return { waiting: true };
+}
 const doctorScan = () => ({ tmux: "ok", registry: "ok", findings: doctorFindings });
 const doctorRow = (o) => ({ state: "live", latest: "", branch: "", when: 0, exists: true, ws: "", sessions: [], transcript: "", ...o });
 let doctorRows = [
@@ -3654,6 +3703,49 @@ const handlers = {
     return voyPageSync(v);
   },
   voyage_session_state: () => ({ ...voySession }),
+  // Notion in the Living page box (voyage_notion_app.rs).
+  notion_voyage: ({ slug }) => nLine(slug),
+  notion_preview: ({ slug }) => {
+    const v = voyNeed(slug);
+    const rows = nKinds(v);
+    return { title: v.title, parent: notion.setup.parent_title, line: rows.Plan ? `Underway. 0 of ${rows.Plan} plan${rows.Plan === 1 ? "" : "s"} done.` : "Nothing here yet.", rows };
+  },
+  notion_sync: async ({ slug }) => {
+    const v = voyNeed(slug);
+    if (notionOut) {
+      notion.error = "signed-out";
+      throw "Claude isn't signed in to Notion. Sign in from Connections.";
+    }
+    if (nSession.state === "waiting") {
+      if (nSession.slug !== slug && !nQueue.includes(slug)) nQueue.push(slug);
+      return { waiting: true };
+    }
+    if (nSession.state === "running") return { waiting: false, queued: true };
+    return nSync(v);
+  },
+  notion_new_page: ({ slug }) => {
+    nLost.delete(slug);
+    notion.pages = notion.pages.filter((p) => p.slug !== slug);
+    return handlers.notion_sync({ slug });
+  },
+  notion_keep: ({ slug, on }) => {
+    const p = nPage(slug);
+    if (p) p.keep_sync = !!on;
+    return nLine(slug);
+  },
+  notion_session_state: () => ({ ...nSession }),
+  notion_session_answer: ({ id, allow }) => {
+    if (nSession.state !== "waiting" || nSession.id !== id) throw "that ask is over; the page shows a new one if it still needs you";
+    if (!allow) {
+      nQueue.length = 0;
+      nTell({ state: "resting", text: "", id: "" });
+    } else {
+      nApproved = true;
+      nTell({ state: "running", text: "", id: "" });
+      void nWrite(voyNeed(nSession.slug));
+    }
+    return { ...nSession };
+  },
   voyage_session_answer: ({ id, allow }) => {
     if (voySession.state !== "waiting" || voySession.id !== id) throw "that ask is over; the page shows a new one if it still needs you";
     const v = voyNeed(voySession.slug);

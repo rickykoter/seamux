@@ -182,7 +182,7 @@
     "note": "the Connections page under More, in headless Chromium on the demo: each row opened, saved and turned off by mouse and by keyboard, in dark, light and Touch; installs app and reel node_modules when missing" },
   { "id": "app-notion-demo", "kind": "test",
     "run": "{ test -x app/node_modules/.bin/vite || (cd app && npm ci --silent --no-audit --no-fund); } && { test -d docs/demo/reel/node_modules/playwright-core || (cd docs/demo/reel && npm ci --silent --no-audit --no-fund --ignore-scripts); } && node docs/demo/app/notion_probe.mjs",
-    "match": ["docs/demo/app/notion_probe.mjs"], "default": true, "timeout": 240, "sideEffects": ["network", "writes-files"],
+    "match": ["app/ui/voyages.ts", "app/ui/voyages_model.ts", "app/ui/voyages.css", "docs/demo/app/notion_probe.mjs", "docs/demo/app/mock.js"], "default": true, "timeout": 240, "sideEffects": ["network", "writes-files"],
     "note": "Notion in a voyage's Living page box, in headless Chromium on the demo: preview, send, Approve and Not now, Keep in sync, and a page that is gone; installs app and reel node_modules when missing" },
   { "id": "app-voyage-page", "kind": "test",
     "run": "{ test -d docs/demo/reel/node_modules/playwright-core || (cd docs/demo/reel && npm ci --silent --no-audit --no-fund --ignore-scripts); } && node app/crates/seamux-app/tests/voyage_page_probe.mjs",
