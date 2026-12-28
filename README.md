@@ -838,7 +838,8 @@ Living page box has a Notion part:
 - Notes your teammates add to the page stay. Their edits to a row last until
   that row next changes, and a row they delete stays deleted.
 - If someone deletes the page, syncing stops and the box offers **Make a new
-  page**.
+  page**. If the old page has been put back by then, regatta carries on with
+  that one.
 
 #### Connections
 

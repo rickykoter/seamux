@@ -50,7 +50,12 @@ use seamux_app::voyage_live as live;
 use seamux_app::voyage_session::{self, Ask, Launch, Session};
 
 /// The voyage's page documents as a sync would build them now.
-pub fn built(slug: &str) -> Result<(Value, Vec<live::Doc>), String> {
+fn built(slug: &str) -> Result<(Value, Vec<live::Doc>), String> {
+    built_with_prs(slug).map(|(v, docs, _)| (v, docs))
+}
+
+/// The same, with every pull request of the voyage's plans (live::all_prs).
+pub fn built_with_prs(slug: &str) -> Result<(Value, Vec<live::Doc>, Vec<Value>), String> {
     // gather keeps only each scenario's pass flag (live::pass_flags_only).
     let v = shown(slug)?;
     let node = crew_board::act::node().unwrap_or_else(|| "node".into());
@@ -58,7 +63,7 @@ pub fn built(slug: &str) -> Result<(Value, Vec<live::Doc>), String> {
     // would send that as news: fail instead, and the page keeps what it had.
     let rows = crew_core::plan_rows::rows(&node).map_err(|e| format!("deep-plan's plans could not be read: {e}"))?;
     let input = live::gather(&v, &rows, &crew_store::voyage::clock());
-    Ok((v, live::docs(&input)))
+    Ok((v, live::docs(&input), live::all_prs(&input)))
 }
 
 /// What leaves with a publish, as a key the ask carries: the documents'

@@ -207,8 +207,8 @@ struct Now {
 }
 
 fn now(slug: &str, setup: &Setup) -> Result<Now, String> {
-    let (v, docs) = crate::voyage_app::built(slug)?;
-    let rows = nsync::rows(&docs, &setup.contents);
+    let (v, docs, prs) = crate::voyage_app::built_with_prs(slug)?;
+    let rows = nsync::rows(&docs, &prs, &setup.contents);
     Ok(Now { title: v["title"].as_str().unwrap_or("").into(), line: nsync::line(&rows), rows })
 }
 
@@ -220,7 +220,7 @@ fn setup() -> Result<Setup, String> {
 pub fn pending(slug: &str) -> Result<Option<(String, bool)>, String> {
     let n = now(slug, &setup()?)?;
     let had = places::placed(slug, NOTION).map_err(err)?;
-    let c = nsync::change(&Want { slug, title: &n.title, rows: &n.rows, line: &n.line }, &had, &places::rows(slug, NOTION).map_err(err)?);
+    let c = nsync::change(&Want { slug, title: &n.title, rows: &n.rows, line: &n.line, anew: false }, &had, &places::rows(slug, NOTION).map_err(err)?);
     // Something sent and not answered for is looked for too.
     if c.is_empty() && had.making.is_none() && !had.table_id.is_empty() {
         return Ok(None);
@@ -234,8 +234,13 @@ pub fn pending(slug: &str) -> Result<Option<(String, bool)>, String> {
 /// voyage. `by_hand` is a sync the person started; any other goes only while
 /// the page's own Keep in sync is on.
 pub fn sync(slug: &str, by_hand: bool) -> Result<Value, String> {
+    sync_with(slug, by_hand, false)
+}
+
+/// `anew`: a page that is gone or never answered for gets a new one.
+fn sync_with(slug: &str, by_hand: bool, anew: bool) -> Result<Value, String> {
     let _one = SYNCING.lock().unwrap_or_else(|e| e.into_inner());
-    let r = sync_run(slug, by_hand);
+    let r = sync_run(slug, by_hand, anew);
     if let Err(why) = &r {
         let _ = places::failed(slug, NOTION, why);
     }
@@ -246,7 +251,7 @@ pub fn sync(slug: &str, by_hand: bool) -> Result<Value, String> {
     r
 }
 
-fn sync_run(slug: &str, by_hand: bool) -> Result<Value, String> {
+fn sync_run(slug: &str, by_hand: bool, anew: bool) -> Result<Value, String> {
     let held = Ok(json!({"held": true}));
     let kept = |p: &Placed| by_hand || p.keep_sync;
     let had = places::placed(slug, NOTION).map_err(err)?;
@@ -266,7 +271,7 @@ fn sync_run(slug: &str, by_hand: bool) -> Result<Value, String> {
     let today: String = crew_store::cli::local(&crew_store::voyage::clock()).chars().take(10).collect();
     let end = nsync::sync(
         &With { session: session(), dir: &dir(), setup: &setup, today: &today, card: &card, still: &still },
-        &Want { slug, title: &n.title, rows: &n.rows, line: &n.line },
+        &Want { slug, title: &n.title, rows: &n.rows, line: &n.line, anew },
     );
     // A page made just now keeps itself in sync from then on, as one on
     // claude.ai does, even if its rows are still to come.
@@ -317,7 +322,8 @@ pub async fn notion_sync(slug: String) -> Result<Value, String> {
 }
 
 /// Make a new page for a voyage whose page is gone, or was never answered
-/// for. The old one, if there is one, is left alone.
+/// for. One that is back since (taken out of Notion's trash) is carried on
+/// with instead, so the voyage never has two.
 #[tauri::command]
 pub async fn notion_new_page(slug: String) -> Result<Value, String> {
     blocking(move || {
@@ -327,9 +333,8 @@ pub async fn notion_new_page(slug: String) -> Result<Value, String> {
             if p.ready() {
                 return Err("this voyage's page is still there".into());
             }
-            places::start_over(&slug, NOTION).map_err(err)?;
         }
-        crate::voyage_app::by_hand(slug, session(), &BY_HAND, |s| sync(s, true))
+        crate::voyage_app::by_hand(slug, session(), &BY_HAND, |s| sync_with(s, true, true))
     })
     .await
 }

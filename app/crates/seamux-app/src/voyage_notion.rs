@@ -307,6 +307,17 @@ pub fn table(v: &Value) -> Option<(String, String)> {
     })
 }
 
+/// Whether a fetched page still shows the table `id`, whatever it is called.
+pub fn shows_table(page: &Value, id: &str) -> bool {
+    let hex = id.replace('-', "");
+    text(page, "text").split("<database ").skip(1).any(|r| r.split('>').next().is_some_and(|tag| tag.replace('-', "").contains(&hex)))
+}
+
+/// Whether a fetched page has `line` as a line of its own.
+pub fn shows_line(page: &Value, line: &str) -> bool {
+    text(page, "text").lines().any(|l| l.trim() == line)
+}
+
 /// The rows a table holds, by key, and where the next hundred starts.
 pub fn keys(v: &Value) -> Option<(Vec<(String, String)>, Option<String>)> {
     let rows = v["results"].as_array()?.iter().filter_map(|r| Some((plain(text(r, "Key")), id_of(text(r, "url"))?))).filter(|(k, _)| !k.is_empty()).collect();

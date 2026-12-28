@@ -185,6 +185,14 @@ fn pr_brief(pr: &Value) -> Value {
     })
 }
 
+/// Every pull request of the voyage's plans, for a place with room for all of
+/// them: the page's own plan rows carry five each.
+pub fn all_prs(input: &Input) -> Vec<Value> {
+    let mut slugs: Vec<&String> = input.prs.keys().collect();
+    slugs.sort();
+    slugs.into_iter().flat_map(|k| input.prs[k].iter().map(pr_brief)).collect()
+}
+
 /// Every document of the page, meta/page first, then rows in page order.
 /// meta/activity is built apart (`activity_doc`), from what moved.
 pub fn docs(input: &Input) -> Vec<Doc> {

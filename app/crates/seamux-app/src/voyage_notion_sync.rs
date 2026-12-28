@@ -24,6 +24,9 @@ const REMOVED_HASH: &str = "removed";
 const TURN: Duration = Duration::from_secs(120);
 const EACH: Duration = Duration::from_secs(12);
 
+/// The page is there and its table is not.
+const NO_TABLE: &str = "Its table is gone from the page. Take it out of Notion's trash to carry on, or delete the page too and make a new one.";
+
 /// The codes a check of the setup keeps, as the Connections page reads them.
 pub const SIGNED_OUT: &str = "signed-out";
 pub const MISSING: &str = "missing";
@@ -63,8 +66,9 @@ fn pr_key(url: &str) -> Option<String> {
 
 /// The rows a voyage's documents (voyage_live::docs) come to, as the setup
 /// allows. Quiz questions and claude.ai pages never go, nor does the count
-/// of a plan's scenarios.
-pub fn rows(docs: &[Doc], contents: &[String]) -> Vec<Row> {
+/// of a plan's scenarios. `all_prs` is every pull request of its plans
+/// (voyage_live::all_prs).
+pub fn rows(docs: &[Doc], all_prs: &[Value], contents: &[String]) -> Vec<Row> {
     let goes = |c: &str| contents.iter().any(|x| x == c);
     let mut out: Vec<Row> = Vec::new();
     let mut prs: Vec<Row> = Vec::new();
@@ -86,6 +90,7 @@ pub fn rows(docs: &[Doc], contents: &[String]) -> Vec<Row> {
             None => prs.push(row),
         }
     };
+    all_prs.iter().for_each(&mut pr);
     for d in docs.iter().filter(|d| d.collection == "rows") {
         let v = &d.data;
         let row = |kind: &str, status: String, link: Option<&str>| Row {
@@ -98,12 +103,9 @@ pub fn rows(docs: &[Doc], contents: &[String]) -> Vec<Row> {
             updated: None,
         };
         match s(v, "kind") {
-            "plan" => {
-                v["prs"].as_array().into_iter().flatten().for_each(&mut pr);
-                if goes("plans") {
-                    let proof = v["proof"][0]["url"].as_str().filter(|_| goes("reviews"));
-                    out.push(row("Plan", plan_status(v), proof));
-                }
+            "plan" if goes("plans") => {
+                let proof = v["proof"][0]["url"].as_str().filter(|_| goes("reviews"));
+                out.push(row("Plan", plan_status(v), proof));
             }
             "decision" if goes("decisions") => out.push(row("Decision", "Open".into(), v["url"].as_str())),
             "settled" if goes("decisions") => out.push(row("Decision", format!("Picked: {}", s(v, "picked")), v["url"].as_str())),
@@ -192,6 +194,9 @@ pub struct Want<'a> {
     pub title: &'a str,
     pub rows: &'a [Row],
     pub line: &'a str,
+    /// The person asked for a new page should this one be gone, or never
+    /// have been answered for.
+    pub anew: bool,
 }
 
 pub fn change(want: &Want, had: &Placed, known: &[PlacedRow]) -> Change {
@@ -284,6 +289,11 @@ pub fn read(session: &Session, dir: &Path, calls: &[Call]) -> Result<Vec<Result<
 /// setup (gone, signed out) is recorded; the caller records the failure.
 pub fn sync(w: &With, want: &Want) -> Result<End, String> {
     let r = run(w, want);
+    // It worked, so a check that said Notion couldn't be used is out of date.
+    // Whether new pages have a place to go is another matter (run).
+    if matches!(r, Ok(End::Synced { .. })) && !matches!(w.setup.error.as_str(), "" | MISSING) {
+        places::checked(NOTION, "").map_err(store)?;
+    }
     if let Err(why) = &r {
         if why == SIGNED_OUT {
             places::checked(NOTION, SIGNED_OUT).map_err(store)?;
@@ -296,6 +306,9 @@ pub fn sync(w: &With, want: &Want) -> Result<End, String> {
 fn run(w: &With, want: &Want) -> Result<End, String> {
     let slug = want.slug;
     let mut had = places::placed(slug, NOTION).map_err(store)?;
+    if had.making == Some(Making::Page) && want.anew {
+        had = places::start_over(slug, NOTION).map_err(store)?;
+    }
     if had.making == Some(Making::Page) {
         return Err(format!("Notion never said whether the page was made. Look under {} first.", w.setup.parent_title));
     }
@@ -304,13 +317,20 @@ fn run(w: &With, want: &Want) -> Result<End, String> {
 
     // The page as it is, before anything is written: a deleted one stops
     // here, with no card.
-    if !had.page_id.is_empty() {
-        let page = match w.one(&who, notion::fetch_call(&had.page_id))? {
-            Ok(v) if notion::trashed(&v) => return gone(slug),
-            Ok(v) => v,
-            Err(Fault::Missing) => return gone(slug),
+    let page = match had.page_id.as_str() {
+        "" => None,
+        id => match w.one(&who, notion::fetch_call(id))? {
+            Ok(v) if !notion::trashed(&v) => Some(v),
+            Ok(_) | Err(Fault::Missing) if want.anew => {
+                had = places::start_over(slug, NOTION).map_err(store)?;
+                known.clear();
+                None
+            }
+            Ok(_) | Err(Fault::Missing) => return gone(slug),
             Err(f) => return Err(said(&f)),
-        };
+        },
+    };
+    if let Some(page) = page {
         if had.gone {
             had = places::set_gone(slug, NOTION, false).map_err(store)?;
         }
@@ -320,6 +340,15 @@ fn run(w: &With, want: &Want) -> Result<End, String> {
                 None => places::not_made(slug, NOTION),
             }
             .map_err(store)?;
+        }
+        if !had.table_id.is_empty() && !notion::shows_table(&page, &had.table_id) {
+            return Err(NO_TABLE.into());
+        }
+        // A line never answered for: whichever of the two is on the page.
+        if had.line.contains('\n') {
+            let both: Vec<&str> = had.line.lines().collect();
+            let line = both.iter().rev().find(|l| notion::shows_line(&page, l)).unwrap_or(&both[0]).to_string();
+            had = places::wrote_page(slug, NOTION, &had.title, &line).map_err(store)?;
         }
         if had.making == Some(Making::Rows) {
             known = adopt(w, &who, slug, &had.source_id, &known)?;
@@ -341,6 +370,9 @@ fn run(w: &With, want: &Want) -> Result<End, String> {
         had = match w.one(&who, notion::page_call(&w.setup.parent_id, want.title, want.line)) {
             Ok(Ok(v)) => {
                 let (id, url, _) = notion::made(&v).and_then(|mut m| m.pop()).ok_or("Notion's answer didn't name the page")?;
+                if !w.setup.error.is_empty() {
+                    places::checked(NOTION, "").map_err(store)?;
+                }
                 places::made_page(slug, NOTION, &id, &url, want.title, want.line).map_err(store)?
             }
             Ok(Err(f)) => {
@@ -403,7 +435,14 @@ fn run(w: &With, want: &Want) -> Result<End, String> {
     }
     calls.extend(c.moved.iter().map(|(id, r)| (Is::Moved(id, r), notion::row_call(id, &dated(r)))));
     calls.extend(c.removed.iter().map(|(k, id)| (Is::Removed(k, id), notion::removed_call(id))));
+    // Both lines are kept until Notion answers, so the next sync can tell
+    // which one is there (see above).
+    let either = format!("{}\n{}", had.line, want.line);
     let (mut title, mut line, mut edited) = (had.title.clone(), had.line.clone(), false);
+    if want.line != had.line {
+        places::wrote_page(slug, NOTION, &title, &either).map_err(store)?;
+        line = either;
+    }
     let mut failed: Vec<String> = Vec::new();
     for some in calls.chunks(ROWS_MAX) {
         if !(w.still)() {
@@ -416,6 +455,12 @@ fn run(w: &With, want: &Want) -> Result<End, String> {
                 (Is::Title, Ok(_)) => title = want.title.into(),
                 (Is::Line, Ok(_)) => line = want.line.into(),
                 (Is::Line, Err(Fault::Edited)) => edited = true,
+                (Is::Line, Err(f)) => {
+                    if nothing(&f) {
+                        line = had.line.clone();
+                    }
+                    failed.push(said(&f));
+                }
                 // A row someone deleted stays deleted: it is as good as
                 // written, and is tried again only when its item moves.
                 (Is::Moved(id, r), Ok(_) | Err(Fault::Missing)) => landed.push(PlacedRow { key: r.key.clone(), row_id: id.to_string(), hash: r.hash() }),
@@ -433,7 +478,6 @@ fn run(w: &With, want: &Want) -> Result<End, String> {
             Ok(_) => {
                 places::wrote_page(slug, NOTION, &title, want.line).map_err(store)?;
             }
-            // Said twice is better than never: the next sync finds one of them.
             Err(f) => failed.push(said(&f)),
         }
     }
@@ -462,7 +506,9 @@ fn made(w: &With, who: &Who, slug: &str, call: Call) -> Result<Option<Value>, St
                 places::not_made(slug, NOTION).map_err(store)?;
             }
             if f == Fault::Missing {
-                return gone(slug).map(|_| None);
+                // The page was there a moment ago, so with a table on it, it is the table.
+                let table = places::placed(slug, NOTION).map_err(store)?.table_id;
+                return if table.is_empty() { gone(slug).map(|_| None) } else { Err(NO_TABLE.into()) };
             }
             Err(said(&f))
         }
