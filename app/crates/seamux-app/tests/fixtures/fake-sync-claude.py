@@ -31,6 +31,7 @@ Notion's connector gives. FAKE_DO there:
   strange   answers each call with a failure in no known shape
   missing   answers each call with Notion's object_not_found
   slow      waits half a second after each answer
+  thinks    takes two seconds before each call
   unloaded  finds each tool missing the first time, and makes the call again
   askread   asks for reads too, as when the person's settings say to
   noask     never asks, as when the person's settings allow the tools
@@ -155,6 +156,8 @@ def notion_turn(text):
     for t, i in [] if DO == "lazy" else calls:
         if DO == "changed":
             i = json.loads(json.dumps(i).replace("Living", "Lively"))
+        if DO == "thinks":
+            time.sleep(2)
         for _ in range(2 if DO == "again" else 1):
             notion_call(t, i)
     result("DONE")

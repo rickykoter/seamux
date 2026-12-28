@@ -238,6 +238,18 @@ fn a_turn_no_longer_wanted_sends_nothing_more() {
     assert!(s.got[0].json().is_ok() && refused(&s.got[1]), "{:?}", s.got);
     assert_eq!(r.log("called").len(), 1);
     assert!(r.left().is_empty());
+
+    // Turned off while claude writes its next call, with no line from it.
+    let r = rig("thinks");
+    r.approve();
+    assert!(r.send(&calls[..1]).got[0].json().is_ok(), "the tool is allowed from here on, unasked");
+    let from = Instant::now();
+    let s = r.s.send(&Job { who: &who("a"), dir: &r.dir, calls: &calls[..1], limit: Duration::from_secs(30), still: &|| from.elapsed() < Duration::from_millis(300) });
+    assert!(refused(&s.got[0]), "{:?}", s.got);
+    assert_eq!(r.log("called").len(), 1);
+
+    let s = r.s.send(&Job { who: &who("a"), dir: &r.dir, calls: &calls[..1], limit: Duration::from_millis(1500), still: &|| true });
+    assert!(refused(&s.got[0]) && s.error.unwrap().contains("did not finish"), "the limit holds across the looks");
 }
 
 #[test]

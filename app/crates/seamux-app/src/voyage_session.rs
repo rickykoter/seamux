@@ -518,8 +518,19 @@ impl Session {
         // The listed call each tool use makes, by the use's id.
         let mut uses: std::collections::HashMap<String, usize> = Default::default();
         loop {
+            // Claude Code asks once a tool, so later calls would go unasked.
+            // Whether they are still wanted is looked at after every line and
+            // each second between: with the list gone the guard stops them.
+            let calls = if let Work::Calls(job, _, listed) = work {
+                if !(job.still)() {
+                    listed.close();
+                }
+                true
+            } else {
+                false
+            };
             let from = Instant::now();
-            let ev = p.rx.recv_timeout(if open.is_some() { LOOK } else { left });
+            let ev = p.rx.recv_timeout(if open.is_some() { LOOK } else if calls { left.min(Duration::from_secs(1)) } else { left });
             if open.is_none() {
                 left = left.saturating_sub(from.elapsed());
             }
@@ -532,6 +543,7 @@ impl Session {
                         send(&mut p.stdin, &deny(&id, GONE))?;
                     }
                 }
+                Err(RecvTimeoutError::Timeout) if !left.is_zero() => {}
                 Err(RecvTimeoutError::Timeout) => return Err(format!("claude did not finish in {}s", limit.as_secs())),
                 Err(RecvTimeoutError::Disconnected) | Ok(Ev::Eof) => return Err("claude stopped before it answered".into()),
                 Ok(Ev::Answer(to, true)) => {
@@ -571,18 +583,13 @@ impl Session {
                         }
                     }
                     "user" => {
-                        if let Work::Calls(job, got, listed) = work {
+                        if let Work::Calls(_, got, _) = work {
                             for b in v["message"]["content"].as_array().into_iter().flatten().filter(|b| b["type"] == "tool_result") {
                                 let Some(i) = b["tool_use_id"].as_str().and_then(|id| uses.get(id)) else { continue };
                                 // One already refused here stays refused.
                                 if got[*i] == Got::NoAnswer {
                                     got[*i] = Got::Said { text: said(&b["content"]), failed: b["is_error"] == Value::Bool(true) };
                                 }
-                            }
-                            // Claude Code asks once a tool, so later calls would go
-                            // unasked: with the list gone the guard stops them.
-                            if !(job.still)() {
-                                listed.close();
                             }
                         }
                     }
