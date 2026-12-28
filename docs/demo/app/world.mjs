@@ -144,8 +144,8 @@ export const QUESTION = {
 /** The command bash-guard holds in the coupons-ui pane, measured before it
  *  refused it (guard_measure.sh's effect). The pane's banner (mock.js
  *  pane_held) and the board's card (boardCast) both draw it, and a card's
- *  run or copy names it by its time, so the time is fixed here: the board
- *  runs in its own process, with its own clock. */
+ *  run or copy names it by its time, so the time is fixed here: both have
+ *  to say the same one, whenever each is drawn. */
 export const HELD_UI = {
   reason: "git checkout/restore -- (discards uncommitted changes)",
   command: "git checkout -- .",
