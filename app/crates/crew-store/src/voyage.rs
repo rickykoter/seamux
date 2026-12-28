@@ -1100,7 +1100,8 @@ pub fn replied(slug: &str, tid: &str, text: &str) -> Res<()> {
 /// the person wrote it. Mode "publish": the living page in `dir`, alone.
 /// Mode "sync": the writes `dir`/sync.json lists, to the page it names; the
 /// run's own `url` is not read, since one session syncs every voyage. Mode
-/// "notion": the calls `dir`/notion.json lists (places::guard_notion).
+/// "notion": the calls `dir`/notion.json lists (places::guard_notion). Mode
+/// "search": the same, of the tools that search (places::guard_search).
 pub fn guard(call: &Value, mode: &str, url: &str, thread: &str, text: &str, dir: &str) -> std::result::Result<(), String> {
     let tool = call["tool_name"].as_str().unwrap_or("");
     let inp = &call["tool_input"];
@@ -1112,6 +1113,9 @@ pub fn guard(call: &Value, mode: &str, url: &str, thread: &str, text: &str, dir:
     }
     if mode == "notion" {
         return crate::places::guard_notion(tool, inp, dir);
+    }
+    if mode == "search" {
+        return crate::places::guard_search(tool, inp, dir);
     }
     if tool == "ToolSearch" {
         return if inp["query"].as_str().map(str::trim) == Some("select:ArtifactComments") {

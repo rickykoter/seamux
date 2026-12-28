@@ -68,6 +68,9 @@
 .turn-chip { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; padding: 2px 4px 2px 8px; border: 1px solid var(--ef-line2); border-radius: 999px; background: var(--ef-bg1); color: var(--ef-text); font: var(--fs-1)/1.4 var(--ef-mono); animation: turn-chip-in 140ms ease-out; }
 .turn-chip.revert { font-family: inherit; color: var(--role-attend-t, var(--ef-text)); }
 .turn-chip-l { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.turn-chip-l.link { padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.turn-chip-l.link:hover { color: var(--role-link); text-decoration: underline; }
+.turn-chip-l.link:focus-visible { outline: 2px solid var(--role-focus); outline-offset: 2px; }
 .turn-chip-x { display: inline-grid; place-items: center; width: 24px; height: 24px; margin: -2px 0; border: 0; border-radius: 50%; background: none; color: var(--ef-text-faint); cursor: pointer; padding: 0; }
 .turn-chip-x:hover { color: var(--ef-text); background: var(--ef-bg2); }
 .turn-chip-x:focus-visible { outline: 2px solid var(--role-focus); outline-offset: 0; }

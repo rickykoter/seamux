@@ -3,7 +3,8 @@
 // pick goes into the sentence as @path, lines and folders and typed paths
 // work, the places down its side change by key and by click, the search widens
 // by itself, sessions are found by words and become chips, Enter pressed
-// before the answer still takes it, and a sent @path is a chip. With
+// before the answer still takes it, a sent @path is a chip, and an online
+// place sends nothing until it is pressed. With
 // --shot DIR it saves pictures of the menu.
 //
 //   node docs/demo/app/files_probe.mjs
@@ -14,6 +15,7 @@ import { launch, startServer } from "./shoot.mjs";
 const srv = await startServer();
 const at = process.argv.indexOf("--shot");
 const { browser, page, errors } = await launch({ scale: at > 0 ? 2 : 1 });
+page.setDefaultTimeout(8000);
 let bad = 0;
 const check = (ok, what, extra) => {
   console.log(`${ok ? "ok  " : "FAIL"} ${what}${!ok && extra !== undefined ? `  :: ${JSON.stringify(extra)}` : ""}`);
@@ -62,6 +64,17 @@ try {
     await page.screenshot({ path: join(shots, `${name}.png`), clip: { x: b.x, y, width: b.width, height: b.y + b.height - y } });
   };
 
+  /** ⇧⇥ from the first place, over Google Drive and Notion. */
+  const sessions = async () => {
+    for (let i = 0; i < 3; i++) await press("Shift+Tab");
+  };
+
+  /** The end of the chat and the composer, with no menu open. */
+  const shoot2 = async (name) => {
+    if (!shots) return;
+    const b = await view.boundingBox();
+    await page.screenshot({ path: join(shots, `${name}.png`), clip: { x: b.x, y: b.y + b.height - 260, width: b.width, height: 260 } });
+  };
   await type("@");
   const heads = await menu.locator(".at-h").allInnerTexts();
   check(heads.length === 2 && /changed/i.test(heads[0]) && /^Plans/.test(heads[1]), "a bare @ has near files, then plans and PRs", heads);
@@ -182,8 +195,8 @@ try {
   await type("ask @coupon");
   await page.waitForTimeout(500);
   check((await n("Sessions")) === "4" && (await n("This worktree")) !== "" && (await n("This Mac")) === "", "typing that rests counts the sessions, and not the Mac", [await n("Sessions"), await n("This worktree"), await n("This Mac")]);
-  await press("Shift+Tab");
-  check((await place()) === "Sessions" && (await menu.locator(".at-h").allInnerTexts()).join() === "Open sessions,Past sessions", "⇧⇥ goes round to the sessions", await place());
+  await sessions();
+  check((await place()) === "Sessions" && (await menu.locator(".at-h").allInnerTexts()).join() === "Open sessions,Past sessions", "⇧⇥ goes round to the sessions, past the online places", await place());
   check((await on()) === "coupon-admin" && /shop-admin · waiting for you, 4 min/.test(await menu.locator(".at-row.on").innerText()), "an open one says what it is doing", await menu.locator(".at-row.on").innerText());
   check(/default to this month/.test(await menu.locator(".at-look").innerText()), "and what it last said", await menu.locator(".at-look").innerText());
   await shoot("sessions");
@@ -198,14 +211,14 @@ try {
   check(/4d1720f1-de6f-498e-b58e-cc8b66b09021\.jsonl/.test((await chips.getAttribute("title")) ?? ""), "that names its transcript", await chips.getAttribute("title"));
   await view.locator(".turn-chip-x").first().click();
   await type("ask @");
-  await press("Shift+Tab");
+  await sessions();
   await press("Meta+Enter");
   check((await v()) === "ask @" && (await place()) === "Sessions" && (await chips.count()) === 1, "⌘↵ adds one and is ready for another session", [await v(), await place()]);
   await box.press("Enter");
   check((await v()) === "ask " && (await chips.count()) === 1, "the same one twice is one chip", await chips.count());
   await view.locator(".turn-chip-x").first().click();
   await type("ask @");
-  await press("Shift+Tab");
+  await sessions();
   await box.pressSequentially("coupon zq");
   await page.waitForTimeout(150);
   check(await menu.isHidden(), "words no session has are the sentence going on");
@@ -220,7 +233,7 @@ try {
   check((await place()) === "This worktree", "an emptied box starts over in this worktree", await place());
   await box.press("Escape");
   await type("@coupon");
-  await press("Shift+Tab");
+  await sessions();
   // The app loses the front to another one, and gets it back.
   await box.evaluate((b) => {
     document.hasFocus = () => false;
@@ -229,6 +242,132 @@ try {
   });
   check(await menu.isVisible(), "another app in front leaves the menu be");
   await box.press("Escape");
+
+  // Online: nothing goes until it is pressed.
+  const ask = menu.locator(".at-ask");
+  const asked = () => page.evaluate(() => (window.__onlineAsked ?? []).map((a) => `${a.place}: ${a.q}`));
+  const online = async (p, set = {}) => {
+    await page.evaluate((s) => { window.__online = s; }, set);
+    await menu.locator(".at-place", { hasText: p }).click();
+    await page.waitForTimeout(60);
+  };
+  const opened = () => page.evaluate(() => window.__opened ?? []);
+  await page.evaluate(() => {
+    const was = window.__TAURI_INTERNALS__.invoke;
+    window.__opened = [];
+    window.__TAURI_INTERNALS__.invoke = (c, a, o) => (c === "open_url" ? (window.__opened.push(a.url), Promise.resolve()) : was(c, a, o));
+  });
+  await type("see @");
+  await online("Notion", { ms: 400, says: 5100 });
+  check(/^Search Notion\n/.test(await ask.innerText()), "a bare @ in Notion asks for words", await ask.innerText());
+  await press("Enter");
+  check((await v()) === "see @" && !(await asked()).length, "and Enter sends nothing there", await asked());
+  await box.pressSequentially("coupon launch");
+  await page.waitForTimeout(500);
+  check(/Search Notion for “coupon launch”\?/.test(await ask.innerText()) && /Nothing has been sent yet/.test(await ask.innerText()) && /about 1¢/.test(await ask.innerText()), "words wait for a press, which says what it costs", await ask.innerText());
+  check(!(await asked()).length && (await n("Notion")) === "", "typing sent nothing", await asked());
+  await shoot("online-ready");
+  await box.press("Enter");
+  await page.waitForTimeout(150);
+  check(/Starting Claude/.test(await ask.innerText()) && (await ask.locator(".at-press").innerText()).startsWith("Stop"), "Enter starts it, and says so", await ask.innerText());
+  await ask.getByText("Claude is ready").waitFor({ timeout: 3000 });
+  await shoot("online-searching");
+  await menu.locator(".at-row").first().waitFor({ timeout: 3000 });
+  await page.waitForTimeout(100);
+  check((await names()).length === 4 && /^4 results from Notion · 5\.1 s · used 0\.7¢/.test(await menu.locator(".at-h").innerText()), "the results say what they took and cost", await menu.locator(".at-h").innerText());
+  check((await n("Notion")) === "4" && (await asked()).join() === "notion: coupon launch", "one search was made", await asked());
+  check(await menu.locator(".at-again").isEnabled(), "and can be asked for again");
+  await shoot("online-results");
+  await box.press("Alt+Enter");
+  await menu.locator(".at-look .at-press").click();
+  check((await opened()).length === 2 && /^https:\/\/app\.notion\.com\/p\//.test((await opened())[0]) && (await menu.isVisible()), "⌥↵ and the look's button open it in the browser, and the menu stays", await opened());
+  await box.press("Meta+Enter");
+  await box.press("ArrowDown");
+  check((await chips.count()) === 1 && (await names()).length === 4 && (await menu.locator(".at-row").first().innerText()).includes("added"), "⌘↵ adds one and keeps the results", await chips.count());
+  await box.press("Enter");
+  check((await v()) === "see " && (await chips.count()) === 2 && (await menu.isHidden()), "Enter adds another and closes", await v());
+  await chips.first().locator(".turn-chip-l").click();
+  check((await opened()).length === 3, "a chip's name opens its page", await opened());
+  await shoot2("online-chips");
+  await type("see @");
+  await online("Notion");
+  await box.pressSequentially("coupon launch");
+  await page.waitForTimeout(60);
+  check((await names()).length === 4 && (await asked()).length === 1, "the same words again show what was found, with no new search", await asked());
+  await box.press("Meta+Enter");
+  await box.press("Escape");
+  check((await v()) === "see " && (await menu.isHidden()), "Escape after ⌘↵ takes the search's words away", await v());
+  await type("see @");
+  await online("Notion", { ms: 300 });
+  await box.pressSequentially("coupon launch");
+  await page.waitForTimeout(60);
+  await menu.locator(".at-again").click();
+  await page.waitForTimeout(60);
+  await box.press("Escape");
+  check((await names()).length === 4, "stopping a second search keeps what the first one found", await names());
+  await menu.locator(".at-again").click();
+  await page.waitForTimeout(900);
+  await box.press("Meta+Enter");
+  await box.evaluate((b) => b.blur());
+  check((await v()) === "see " && (await menu.isHidden()), "leaving the box after ⌘↵ takes them away too", await v());
+  while (await view.locator(".turn-chip-x").count()) await view.locator(".turn-chip-x").first().click();
+
+  await type("@budget");
+  await online("Google Drive", { ms: 400 });
+  check(/under 1¢/.test(await ask.innerText()), "once Claude is up a search costs less", await ask.innerText());
+  await box.press("Enter");
+  await page.waitForTimeout(100);
+  await online("Notion", { ms: 400 });
+  check(/Google Drive is still being searched/.test(await ask.innerText()) && (await ask.locator(".at-press").count()) === 0, "one search at a time", await ask.innerText());
+  await box.press("Shift+Tab");
+  await press("Tab");
+  await press("Tab");
+  await box.press("Escape");
+  check((await menu.isVisible()) && /Search Google Drive for “budget”\?/.test(await ask.innerText()), "Escape stops the search and leaves the menu", await ask.innerText());
+  await page.waitForTimeout(900);
+  check((await names()).length === 0 && /Search Google Drive/.test(await ask.innerText()), "and nothing comes of it later", await names());
+  await box.press("Enter");
+  await page.waitForTimeout(100);
+  await box.fill("");
+  await page.waitForTimeout(900);
+  await type("@budget");
+  await online("Google Drive", { ms: 30, fail: "slow" });
+  check(/Search Google Drive for/.test(await ask.innerText()), "a menu that closes stops its search", await ask.innerText());
+  await box.press("Enter");
+  await page.waitForTimeout(200);
+  check(/did not answer in 20 seconds/.test(await ask.innerText()) && /not known/.test(await ask.innerText()) && /Try again/.test(await ask.innerText()), "a slow one says so, and waits for a press", await ask.innerText());
+  await shoot("online-slow");
+  const tries = (await asked()).length;
+  await page.waitForTimeout(600);
+  check((await asked()).length === tries, "it does not try again by itself");
+  await page.evaluate(() => { window.__online = { ms: 30, signin: ["drive"] }; });
+  await box.press("Enter");
+  await page.waitForTimeout(200);
+  check(/not signed in to Google Drive/.test(await ask.innerText()) && (await n("Google Drive")) === "sign in", "signed out says where to sign in", await ask.innerText());
+  await shoot("online-signin");
+  await box.press("Enter");
+  check((await opened()).at(-1) === "https://claude.ai/settings/connectors", "and Enter opens it", await opened());
+  await page.evaluate(() => { window.__online = { ms: 30 }; window.dispatchEvent(new Event("focus")); });
+  await page.waitForTimeout(250);
+  check(/Search Google Drive for/.test(await ask.innerText()), "back from signing in, it is looked at again", await ask.innerText());
+  await box.pressSequentially(" zq");
+  await box.press("Enter");
+  await page.waitForTimeout(250);
+  check(/Google Drive has nothing for “budget zq”/.test(await ask.innerText()), "nothing found says so", await ask.innerText());
+  await box.press("Escape");
+  await box.fill("");
+  // Sent: the chip's page is a link in the message.
+  await type("@");
+  await online("Notion");
+  await box.pressSequentially("coupon launch");
+  await page.waitForTimeout(60);
+  await box.press("Enter");
+  await box.pressSequentially("Is this still right?");
+  await box.press("Enter");
+  const told = view.locator(".chat-msg-u").last();
+  await told.getByText("Is this still right?").waitFor({ timeout: 5000 });
+  check((await told.locator('a[href^="https://app.notion.com/p/"]').count()) === 1, "a sent page is a link in the message", await told.innerHTML());
+  await shoot2("online-sent");
 
   // Escape stays closed for that word.
   await type("use @coupon");
@@ -294,7 +433,7 @@ try {
 
   // Last, since it leaves this chat: an open session's workspace.
   await type("@coupon");
-  await press("Shift+Tab");
+  await sessions();
   await box.press("Alt+Enter");
   const gone = await box.waitFor({ state: "hidden", timeout: 5000 }).then(() => true, () => false);
   if (shots) await page.screenshot({ path: join(shots, "went.png") });

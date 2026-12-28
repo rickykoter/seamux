@@ -656,6 +656,12 @@ export function chatTurns(host: ChatHost): ChatExt {
           });
         }
         chip.append(icon(ico), label);
+        const url = ch.k === "ref" ? ch.r.url : undefined;
+        if (url) {
+          const open = button("turn-chip-l link", chipLabel(ch), `turn-chip-l:${ch.id}`, `Open in ${ch.k === "ref" && ch.r.kind === "drive" ? "Google Drive" : "Notion"}`);
+          open.addEventListener("click", () => void invoke("open_url", { url }).catch((e) => say(`Couldn't open it: ${e}`)));
+          label.replaceWith(open);
+        }
         chip.title = ch.k === "comment" ? ch.c.text : ch.k === "ref" ? ch.r.text : ch.k === "video" ? `${ch.path} (click to preview)` : ch.files.join("\n");
         const x = button("turn-chip-x", "", `turn-chip-x:${ch.id}`, "Take this out of the next message");
         x.setAttribute("aria-label", `Take ${chipLabel(ch)} out of the next message`);

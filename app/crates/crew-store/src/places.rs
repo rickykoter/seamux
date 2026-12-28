@@ -368,22 +368,36 @@ pub const NOTION_CALLS: &str = "notion.json";
 /// The guard only says what is listed; whether a write may run at all is the
 /// person's Approve, which comes before the app lists one.
 pub(crate) fn guard_notion(tool: &str, inp: &Value, dir: &str) -> std::result::Result<(), String> {
-    const NOTHING: &str = "nothing is listed to send to Notion";
-    if dir.is_empty() {
-        return Err("no session folder".into());
-    }
-    let dir = Path::new(dir);
-    let file: Value = std::fs::read_to_string(dir.join(NOTION_CALLS)).ok().and_then(|t| serde_json::from_str(&t).ok()).ok_or(NOTHING)?;
-    let calls = file["calls"].as_array().ok_or(NOTHING)?;
-    // A Notion tool this guard knows, and whether it writes.
-    let known = |t: &str| {
+    guard_listed(tool, inp, dir, |t| {
         let n = t.strip_prefix(NOTION_TOOLS)?;
         if NOTION_WRITES.contains(&n) {
             Some(true)
         } else {
             NOTION_READS.contains(&n).then_some(false)
         }
-    };
+    })
+}
+
+/// The tools a search from the chat's @ menu may use: each only looks.
+pub const SEARCH_NOTION: &str = "mcp__claude_ai_Notion__notion-search";
+pub const SEARCH_DRIVE: &str = "mcp__claude_ai_Google_Drive__search_files";
+
+/// A search the person pressed (guard mode "search") may make only the calls
+/// listed in `dir`, in the same file and by the same rules as a Notion run,
+/// and only of the two tools that search.
+pub(crate) fn guard_search(tool: &str, inp: &Value, dir: &str) -> std::result::Result<(), String> {
+    guard_listed(tool, inp, dir, |t| [SEARCH_NOTION, SEARCH_DRIVE].contains(&t).then_some(false))
+}
+
+/// `known` says whether a tool the run may use at all writes.
+fn guard_listed(tool: &str, inp: &Value, dir: &str, known: impl Fn(&str) -> Option<bool>) -> std::result::Result<(), String> {
+    const NOTHING: &str = "nothing is listed to send";
+    if dir.is_empty() {
+        return Err("no session folder".into());
+    }
+    let dir = Path::new(dir);
+    let file: Value = std::fs::read_to_string(dir.join(NOTION_CALLS)).ok().and_then(|t| serde_json::from_str(&t).ok()).ok_or(NOTHING)?;
+    let calls = file["calls"].as_array().ok_or(NOTHING)?;
     if tool == "ToolSearch" {
         let names = inp["query"].as_str().and_then(|q| q.trim().strip_prefix("select:")).unwrap_or("");
         let plain = inp.as_object().is_some_and(|o| o.keys().all(|k| k == "query" || k == "max_results"));
@@ -391,7 +405,7 @@ pub(crate) fn guard_notion(tool: &str, inp: &Value, dir: &str) -> std::result::R
         return if plain && names.split(',').all(|n| listed(n.trim())) {
             Ok(())
         } else {
-            Err("this run may only load the Notion tools listed for it".into())
+            Err("this run may only load the tools listed for it".into())
         };
     }
     let writes = known(tool).ok_or_else(|| format!("this run may not use {tool}"))?;

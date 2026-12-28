@@ -7,8 +7,8 @@
 // settings changes words, never a field someone changed or the focus.
 import { invoke } from "@tauri-apps/api/core";
 import {
-  CONTENTS, headline, notionError, notionShows, notionWords, pageWords, saved, TICKETS, untitled, words,
-  type Conn, type Hit, type Kind, type Notion, type Words,
+  CONTENTS, driveWords, headline, notionError, notionShows, notionWords, pageWords, saved, TICKETS, untitled, words,
+  type Conn, type Drive, type Hit, type Kind, type Notion, type Words,
 } from "./connections_model";
 import { onShown } from "./seen";
 import { ago } from "./voyages_model";
@@ -47,6 +47,7 @@ const SVG = "http://www.w3.org/2000/svg";
 const MARKS: Record<string, string> = {
   claude: "M17.5 10a7.5 7.5 0 1 1-15 0a7.5 7.5 0 0 1 15 0M10 5v10M5.7 7.5l8.6 5M14.3 7.5l-8.6 5",
   notion: "M4.5 3h11a1.5 1.5 0 0 1 1.5 1.5v11a1.5 1.5 0 0 1-1.5 1.5h-11a1.5 1.5 0 0 1-1.5-1.5v-11a1.5 1.5 0 0 1 1.5-1.5M7.5 13.5v-7l5 7v-7",
+  drive: "M7.5 3h5L18 12.5 15.5 17h-11L2 12.5zM7.5 3 13 12.5M12.5 3 4.5 17M2 12.5h16",
   jira: "M10 2.5l7.5 7.5-7.5 7.5L2.5 10zM10 7.5l2.5 2.5-2.5 2.5L7.5 10z",
   shortcut: "M5 3h10v14l-5-4-5 4z",
   github_issues: "M17.5 10a7.5 7.5 0 1 1-15 0a7.5 7.5 0 0 1 15 0M11.6 10a1.6 1.6 0 1 1-3.2 0a1.6 1.6 0 0 1 3.2 0",
@@ -222,8 +223,57 @@ class TicketSide extends Side {
   }
 }
 
-/** Where a person signs Claude in to Notion. */
+/** Where a person signs Claude in to a connector. */
 const SIGN_IN = "https://claude.ai/settings/connectors";
+
+/** Google Drive: only searched, from a chat's @ menu, so there is nothing to
+ *  set up but Claude's own sign-in. */
+class DriveSide extends Side {
+  private drive: Drive = { is: "" };
+  /** Sign in was pressed: coming back to the app checks again. */
+  private signing = false;
+  private signBtn = button("Sign in", () => {
+    this.signing = true;
+    void invoke("open_url", { url: SIGN_IN }).catch((e) => this.fail(String(e)));
+  }, "primary");
+  private checkBtn = button("Check", () => void this.check());
+
+  constructor(private page: ConnectionsView) {
+    super("drive", "Google Drive");
+    const foot = el("div", "cn-foot");
+    foot.append(this.checkBtn, this.signBtn);
+    this.root.append(
+      el("p", "cn-about", "Type @ in a chat and pick Google Drive to find a file. Nothing is sent until you press Enter, and each search uses a little of your Claude usage."),
+      el("p", "cn-about", "Regatta stores no Google password or token, and changes nothing in your Drive."),
+      this.error, foot,
+    );
+    this.draw(this.drive);
+  }
+
+  private draw(d: Drive): void {
+    this.drive = d;
+    this.say(driveWords(d));
+    const had = document.activeElement === this.signBtn;
+    this.signBtn.hidden = d.is !== "out";
+    if (had && this.signBtn.hidden) this.checkBtn.focus();
+  }
+
+  /** Look now, or take what was found a few minutes ago. */
+  async look(again = false): Promise<void> {
+    const s = await invoke<{ signin: string[]; down: string[] }>("chat_online_state", { again }).then((v) => v, (e) => String(e));
+    this.draw(typeof s === "string" ? { is: "error", why: s } : { is: s.signin.includes("drive") ? "out" : s.down.includes("drive") ? "down" : "in" });
+  }
+
+  back(): void {
+    if (this.signing && !this.busy) void this.check();
+  }
+
+  private async check(): Promise<void> {
+    this.signing = false;
+    await this.hold(this.checkBtn, "Checking…", () => this.look(true));
+    this.page.tell(`Google Drive: ${driveWords(this.drive).state}.`);
+  }
+}
 
 /** Notion: the page new ones go under and what goes there, for every voyage. */
 class NotionSide extends Side {
@@ -255,6 +305,7 @@ class NotionSide extends Side {
 
   constructor(private page: ConnectionsView) {
     super("notion", "Notion");
+    this.root.append(el("p", "cn-about", "Chats can search it too: type @ and pick Notion. That needs no setup here."));
     const { form, input } = this;
     form.noValidate = true;
     input.setAttribute("aria-describedby", this.error.id);
@@ -497,8 +548,9 @@ export class ConnectionsView {
   private trouble = el("div", "cn-trouble");
   private split = el("div", "cn-split");
   private notionSide = new NotionSide(this);
+  private driveSide = new DriveSide(this);
   private ticketSides = TICKETS.map((k) => new TicketSide(k, this));
-  private sides: Side[] = [new ClaudeSide(), this.notionSide, ...this.ticketSides];
+  private sides: Side[] = [new ClaudeSide(), this.notionSide, this.driveSide, ...this.ticketSides];
   private chosen: Side = this.notionSide;
   private state: Conn[] = [];
   private notion: Notion | null = null;
@@ -514,8 +566,8 @@ export class ConnectionsView {
     this.trouble.setAttribute("role", "alert");
     const list = el("nav", "cn-list");
     list.setAttribute("aria-label", "Connections");
-    const [claude, notion, ...tickets] = this.sides.map((s) => s.item);
-    list.append(el("h3", "", "Where voyages can go"), claude, notion, el("h3", "", "Ticket links"), ...tickets);
+    const [claude, notion, drive, ...tickets] = this.sides.map((s) => s.item);
+    list.append(el("h3", "", "Where voyages can go"), claude, notion, el("h3", "", "Searched from chats"), drive, el("h3", "", "Ticket links"), ...tickets);
     for (const s of this.sides) s.item.addEventListener("click", () => this.choose(s));
     list.addEventListener("keydown", (e) => {
       const by = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
@@ -538,7 +590,11 @@ export class ConnectionsView {
     });
     // The browser can open beside the app, which then never hides: coming
     // back from signing in only gives it the keys again.
-    window.addEventListener("focus", () => !this.root.hidden && this.notionSide.back());
+    window.addEventListener("focus", () => {
+      if (this.root.hidden) return;
+      this.notionSide.back();
+      this.driveSide.back();
+    });
   }
 
   /** Show one connection's side. */
@@ -556,6 +612,9 @@ export class ConnectionsView {
   /** The page was selected, or the window shows again: read them afresh. */
   shown(): void {
     this.notionSide.back();
+    this.driveSide.back();
+    // Apart from the rest: it takes a few seconds.
+    void this.driveSide.look();
     void this.load().then(
       () => {
         const held = this.trouble.contains(document.activeElement);

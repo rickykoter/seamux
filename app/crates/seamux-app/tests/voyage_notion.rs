@@ -74,7 +74,7 @@ fn who(slug: &str) -> Who {
 
 impl Rig {
     fn send(&self, calls: &[Call]) -> Sent {
-        self.s.send(&Job { who: &who("a"), dir: &self.dir, calls, limit: Duration::from_secs(30), still: &|| true })
+        self.s.send(&Job { who: &who("a"), dir: &self.dir, calls, limit: Duration::from_secs(30), still: &|| true, quit: false, called: &|| {} })
     }
     fn ask(&self, slug: &'static str, still: Arc<AtomicBool>) -> std::thread::JoinHandle<bool> {
         let s = self.s.clone();
@@ -242,7 +242,7 @@ fn a_turn_no_longer_wanted_sends_nothing_more() {
     let r = rig("slow");
     r.approve();
     let calls = [notion::title_call("p1", "One"), notion::title_call("p1", "Two")];
-    let s = r.s.send(&Job { who: &who("a"), dir: &r.dir, calls: &calls, limit: Duration::from_secs(30), still: &|| r.log("called").is_empty() });
+    let s = r.s.send(&Job { who: &who("a"), dir: &r.dir, calls: &calls, limit: Duration::from_secs(30), still: &|| r.log("called").is_empty(), quit: false, called: &|| {} });
     assert!(s.got[0].json().is_ok() && refused(&s.got[1]), "{:?}", s.got);
     assert_eq!(r.log("called").len(), 1);
     assert!(r.left().is_empty());
@@ -252,11 +252,11 @@ fn a_turn_no_longer_wanted_sends_nothing_more() {
     r.approve();
     assert!(r.send(&calls[..1]).got[0].json().is_ok(), "the tool is allowed from here on, unasked");
     let from = Instant::now();
-    let s = r.s.send(&Job { who: &who("a"), dir: &r.dir, calls: &calls[..1], limit: Duration::from_secs(30), still: &|| from.elapsed() < Duration::from_millis(300) });
+    let s = r.s.send(&Job { who: &who("a"), dir: &r.dir, calls: &calls[..1], limit: Duration::from_secs(30), still: &|| from.elapsed() < Duration::from_millis(300), quit: false, called: &|| {} });
     assert!(refused(&s.got[0]), "{:?}", s.got);
     assert_eq!(r.log("called").len(), 1);
 
-    let s = r.s.send(&Job { who: &who("a"), dir: &r.dir, calls: &calls[..1], limit: Duration::from_millis(1500), still: &|| true });
+    let s = r.s.send(&Job { who: &who("a"), dir: &r.dir, calls: &calls[..1], limit: Duration::from_millis(1500), still: &|| true, quit: false, called: &|| {} });
     assert!(refused(&s.got[0]) && s.error.unwrap().contains("did not finish"), "the limit holds across the looks");
 }
 

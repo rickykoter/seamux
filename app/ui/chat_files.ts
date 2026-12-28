@@ -1,15 +1,18 @@
 // The composer's @ menu: places to search down its side (this chat's
-// worktree, every repo, the whole Mac, the sessions), what the one shown
-// found, and a look at the picked row. A file goes into the sentence as @path
-// (Claude Code reads it, lines and all); a plan, a PR or a session becomes a
-// chip. What to list is chat_files_model.ts's; the searches are
-// chat_files_app.rs's and chat_sessions_app.rs's.
-import { follow, invoke, transport } from "./chat_transport";
+// worktree, every repo, the whole Mac, the sessions, then Notion and Google
+// Drive), what the one shown found, and a look at the picked row. A file goes
+// into the sentence as @path (Claude Code reads it, lines and all); a plan, a
+// PR, a session or an online page becomes a chip. What to list is
+// chat_files_model.ts's; the searches are chat_files_app.rs's,
+// chat_sessions_app.rs's and chat_online_app.rs's. An online one sends the
+// words off the machine and uses Claude, so it runs only when pressed.
+import { follow, invoke, listen, transport } from "./chat_transport";
 import type { ChatHost } from "./chat";
 import { atQuery, dropAt, refMatches, REF_KINDS, sizeText, type Ref } from "./chat_turns_model";
 import {
-  addPicked, claudeFiles, countText, fileIcon, intoDir, isPath, mention, PICKED_KEY, PLACES, putAt, readPicked, runs, sections, sessionSays, sessionSections, sessionWord,
-  STATUS, step, whenText, wordOf, wordRuns, type FileAnswer, type FileHit, type Lines, type Place, type Row, type Run, type Scope, type Section, type SessAnswer, type SessRef,
+  addPicked, centsText, claudeFiles, countText, estimate, failText, fileIcon, intoDir, isOnline, isPath, mention, ONLINE, ONLINE_MIN, ONLINE_Q_MAX, pageSays, paidText, PICKED_KEY, PLACES, putAt, readPicked, runs, secsText,
+  sections, sessionSays, sessionSections, sessionWord, STATUS, step, whenText, wordOf, wordRuns, wordy,
+  type FileAnswer, type FileHit, type Lines, type Online, type OnlineAnswer, type PageRef, type Place, type Row, type Run, type Scope, type Section, type SessAnswer, type SessRef,
 } from "./chat_files_model";
 import "./chat_files.css";
 
@@ -26,12 +29,22 @@ const ICONS: Record<ReturnType<typeof fileIcon>, string> = {
 const TALK = "M1.5 2.5h9v6H6L3.5 10.5v-2h-2z";
 const PAST = "M6 1.5a4.5 4.5 0 1 0 .1 0M6 3.5V6l2 1";
 /** Each place's icon. */
-const PLACE_ICONS: Record<Place, string> = {
+const PLACE_ICONS: Record<Exclude<Place, Online>, string> = {
   worktree: "M3.5 1.5v6.2M3.5 10.5a1.4 1.4 0 1 0 0-2.8 1.4 1.4 0 0 0 0 2.8M8.5 4.3a1.4 1.4 0 1 0 0-2.8 1.4 1.4 0 0 0 0 2.8M8.5 4.3c0 2.2-5 1.4-5 3.4",
   repos: "M1.5 3h3l1 1.2h5v5.3h-9z",
   mac: "M1.5 2.5h9v5.5h-9zM4.5 10h3M6 8v2",
   sessions: TALK,
 };
+/** Goes out through Claude: its sparkle, and an arrow leaving. 16 wide. */
+const OUT_SPARK = "M6 4.2C6.5 7.6 7.9 9 11.3 9.5 7.9 10 6.5 11.4 6 14.8 5.5 11.4 4.1 10 .7 9.5 4.1 9 5.5 7.6 6 4.2z";
+const OUT_ARROW = "M10 6L14.6 1.4M10.8 1.4h3.8v3.8";
+/** Where a person signs Claude in to a connector. */
+const SIGN_IN = "https://claude.ai/settings/connectors";
+/** How long an online answer is kept, how many, and how often the sign-ins
+ *  are looked at. */
+const ONLINE_FOR_MS = 600_000;
+const ONLINE_KEPT = 30;
+const SIGNED_FOR_MS = 60_000;
 /** How long typing must rest before the other places are counted. */
 const COUNT_MS = 300;
 /** How long the list of plans and PRs is kept before it is asked for again. */
@@ -68,6 +81,15 @@ type Menu = {
   busy: boolean; error: string;
   /** The rows are for what is typed now, with more to come (the Mac's). */
   part: boolean;
+  /** The online pages this @ word added, by id: it goes when the menu does. */
+  added: Set<string>;
+};
+
+/** An online search that is out. */
+type Out = {
+  id: string; place: Online; q: string; from: number; warm: boolean;
+  /** When the words left, in ms after it began: 0 until they do. */
+  called: number;
 };
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = "", text?: string): HTMLElementTagNameMap[K] {
@@ -84,6 +106,15 @@ function icon(d: string, cls: string): SVGSVGElement {
   svg.setAttribute("class", `chat-ico ${cls}`);
   const p = document.createElementNS(SVG, "path");
   p.setAttribute("d", d);
+  svg.append(p);
+  return svg;
+}
+
+function outIcon(): SVGSVGElement {
+  const svg = icon(OUT_SPARK, "at-i at-out");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  const p = document.createElementNS(SVG, "path");
+  p.setAttribute("d", OUT_ARROW);
   svg.append(p);
   return svg;
 }
@@ -122,7 +153,11 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
   const said = el("div", "at-said");
   said.setAttribute("role", "status");
   const body = el("div", "at-body");
-  body.append(list, look);
+  /** An online place before its results: what a search sends and costs, how
+   *  far it is, or why it failed. */
+  const pane = el("div", "at-ask");
+  pane.hidden = true;
+  body.append(pane, list, look);
   const mid = el("div", "at-mid");
   mid.append(rail, body);
   root.append(head, mid, foot, said);
@@ -143,6 +178,16 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
   const peeks = new Map<string, { at: number; peek: Promise<Peek> }>();
   let peekLater = 0;
   let peekFor = "";
+  /** The online search that is out, one at a time, and its clock. */
+  let out: Out | null = null;
+  let clock = 0;
+  /** What online searches answered, by place and words. */
+  const answers = new Map<string, { at: number; a: OnlineAnswer }>();
+  /** The online places that need a sign-in, when that was last looked at,
+   *  and whether a claude is up to search with. */
+  let signin = new Set<string>();
+  let lookedAt = 0;
+  let warm = false;
 
   const app = () => transport().kind === "app";
   const caretAt = () => host.box.selectionStart ?? host.box.value.length;
@@ -152,14 +197,14 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
     const next = atQuery(box.value, caretAt());
     // Its @ went, or every letter after it: an @ there now is a new one.
     if (quiet && !/^@\S/.test(box.value.slice(quiet.from))) quiet = null;
-    const was = m ? (m.place === "sessions" ? m : null) : quiet;
+    const was = m ? (wordy(m.place) ? m : null) : quiet;
     if (!was || (next && next.from > was.from)) return next;
-    const q = sessionWord(box.value, was.from, caretAt());
+    const q = sessionWord(box.value, was.from, caretAt(), m && isOnline(m.place) ? ONLINE_Q_MAX : undefined);
     // One that closed comes back only as its letters are taken back.
-    return q !== null && (m || (q.length < was.q.length && was.q.startsWith(q))) ? { from: was.from, q, place: "sessions" } : next;
+    return q !== null && (m || (q.length < was.q.length && was.q.startsWith(q))) ? { from: was.from, q, place: m?.place ?? "sessions" } : next;
   };
   /** A typed path lists its folder, whichever file place is on. */
-  const typed = () => !!m && m.place !== "sessions" && isPath(m.q);
+  const typed = () => !!m && !wordy(m.place) && isPath(m.q);
 
   const close = () => {
     turn++;
@@ -168,6 +213,8 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
     window.clearTimeout(count);
     window.clearTimeout(peekLater);
     peekFor = "";
+    // A search nobody sees any more sends nothing more.
+    stopOut();
     if (!m) return;
     m = null;
     list.setAttribute("aria-busy", "false");
@@ -177,6 +224,21 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
     said.textContent = "";
     host.box.removeAttribute("aria-activedescendant");
     host.box.removeAttribute("aria-controls");
+  };
+
+  /** Close it as the person does, by Escape or by leaving the box. Words that
+   *  were for finding what is now chips are no part of the message. */
+  const leave = (): boolean => {
+    const was = m;
+    close();
+    const { box } = host;
+    const end = was ? was.from + 1 + was.q.length : 0;
+    if (!was?.added.size || box.value.slice(was.from, end) !== `@${was.q}`) return false;
+    const v = dropAt(box.value, was.from, end);
+    box.value = v.value;
+    box.setSelectionRange(v.caret, v.caret);
+    box.dispatchEvent(new Event("input"));
+    return true;
   };
 
   const refsFor = (cwd: string): Promise<Ref[]> => {
@@ -201,13 +263,14 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
     quiet = null;
     const same = m && m.from === w.from ? m : null;
     const place = w.place ?? same?.place ?? "worktree";
-    const { q, lines } = place === "sessions" ? { q: w.q, lines: null } : wordOf(w.q);
+    const { q, lines } = wordy(place) ? { q: w.q, lines: null } : wordOf(w.q);
     // The two places counted as you type keep theirs until the new ones.
     const { worktree, sessions } = same?.counts ?? {};
     m = {
       from: w.from, q, lines, place, secs: same?.secs ?? [], counts: same?.q === q ? same.counts : q ? { worktree, sessions } : {},
       files: same?.files ?? null, refs: same?.refs ?? [], widened: same?.widened ?? false,
       rows: same?.rows ?? [], at: same?.at ?? 0, busy: false, error: "", part: false,
+      added: same?.added ?? new Set(),
     };
     // Only the lines moved: the same files, another place in them.
     if (same && same.q === q && !same.busy) {
@@ -233,6 +296,11 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
     window.clearTimeout(count);
     moved = false;
     if (place === "sessions") return searchSessions(cwd, q, mine);
+    if (isOnline(place)) {
+      showOnline(place);
+      countOthers(cwd, mine);
+      return;
+    }
     const scope = place;
     const near = { picked: picked()[cwd] ?? [], claude: claudeFiles(host.chat().items as never[]) };
     const ask = (s: Scope) => invoke<FileAnswer>("chat_files", { cwd, q, scope: s, ...near });
@@ -321,6 +389,198 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
     countOthers(cwd, mine);
   };
 
+  // ---- the online places ----
+
+  const keyOf = (p: Online, q: string) => `${p}\n${q.trim().replace(/\s+/g, " ")}`;
+  const answerOf = (p: Online, q: string): OnlineAnswer | null => {
+    const k = answers.get(keyOf(p, q));
+    return k && Date.now() - k.at < ONLINE_FOR_MS ? k.a : null;
+  };
+
+  /** The place as it stands for what is typed: nothing is sent. */
+  const showOnline = (p: Online) => {
+    if (!m) return;
+    const hits = out?.place === p ? [] : answerOf(p, m.q)?.hits ?? [];
+    Object.assign(m, { files: null, refs: [], widened: false, busy: false, part: false, error: "", at: 0 });
+    m.secs = hits.length ? [{ title: paidText(p, answerOf(p, m.q)!), rows: hits.map((r) => ({ k: "page", r })), more: 0 }] : [];
+    m.rows = m.secs.flatMap((s) => s.rows);
+    after = "";
+    list.setAttribute("aria-busy", "false");
+    void lookSigned();
+    paint();
+  };
+
+  /** Ask which places Claude is signed in to: no model, and none of the
+   *  person's words. */
+  const lookSigned = async (again = false) => {
+    if (!again && Date.now() - lookedAt < SIGNED_FOR_MS) return;
+    lookedAt = Date.now();
+    const s = await invoke<{ signin: string[]; warm: boolean }>("chat_online_state").catch(() => null);
+    // Not known: a search will say.
+    if (!s) return;
+    signin = new Set(s.signin);
+    if (!out) warm = s.warm;
+    if (m && isOnline(m.place) && !m.rows.length) paint();
+    else paintRail();
+  };
+
+  const canSearch = () => !!m && isOnline(m.place) && !out && m.q.trim().length >= ONLINE_MIN;
+
+  /** Send the words: only ever from a press. */
+  const searchOnline = () => {
+    if (!m || !isOnline(m.place) || !canSearch()) return;
+    const mine: Out = { id: crypto.randomUUID(), place: m.place, q: m.q.trim(), from: performance.now(), warm, called: 0 };
+    out = mine;
+    if (!answerOf(mine.place, mine.q)?.hits) answers.delete(keyOf(mine.place, mine.q));
+    const off = listen<{ id: string; ms: number }>("chat:online", (e) => {
+      if (out?.id !== e.payload.id || out.called) return;
+      out.called = e.payload.ms;
+      paintClock();
+    });
+    clock = window.setInterval(paintClock, 100);
+    showOnline(mine.place);
+    void invoke<OnlineAnswer>("chat_online", { id: mine.id, place: mine.place, q: mine.q })
+      .catch((e): OnlineAnswer => ({ why: "said", said: String(e instanceof Error ? e.message : e), ms: performance.now() - mine.from, cost: 0, sent: false }))
+      .then((a) => {
+        void off.then((f) => f(), () => null);
+        if (out !== mine) return;
+        endOut();
+        if (a.why === "signin") {
+          signin.add(mine.place);
+          warm = false;
+          // The first search's results may still be shown.
+          if (answerOf(mine.place, mine.q)?.hits) say(`Claude is not signed in to ${ONLINE[mine.place]}. Sign in from its connector settings.`);
+        } else if (a.why !== "stopped") {
+          if (a.hits) signin.delete(mine.place);
+          warm = !!a.hits;
+          // A second search that fails leaves what the first one found.
+          if (!a.hits && answerOf(mine.place, mine.q)?.hits) say(failText(mine.place, a).head);
+          else answers.set(keyOf(mine.place, mine.q), { at: Date.now(), a });
+          if (answers.size > ONLINE_KEPT) answers.delete(answers.keys().next().value!);
+        }
+        if (m?.place === mine.place) showOnline(mine.place);
+        else paintRail();
+      });
+  };
+
+  const endOut = () => {
+    window.clearInterval(clock);
+    out = null;
+  };
+
+  const stopOut = () => {
+    if (!out) return;
+    const { id } = out;
+    endOut();
+    // Its claude goes with it.
+    warm = false;
+    void invoke("chat_online_stop", { id }).catch(() => null);
+  };
+
+  const signIn = () => void invoke("open_url", { url: SIGN_IN }).catch((e) => say(`Couldn't open it: ${e}`));
+  // Back from signing in, perhaps.
+  window.addEventListener("focus", () => m && isOnline(m.place) && signin.has(m.place) && void lookSigned(true));
+
+  type Ask = "short" | "ready" | "out" | "signin" | "failed" | "none";
+  const askOf = (): Ask | null => {
+    if (!m || !isOnline(m.place) || m.rows.length) return null;
+    if (out?.place === m.place) return "out";
+    if (signin.has(m.place)) return "signin";
+    if (m.q.trim().length < ONLINE_MIN) return "short";
+    const a = answerOf(m.place, m.q);
+    return !a ? "ready" : a.hits ? "none" : "failed";
+  };
+
+  /** What Enter does in the pane; null when it does nothing. */
+  const pressOf = (): (() => void) | null => {
+    const a = askOf();
+    return a === "signin" ? signIn : (a === "ready" || a === "failed") && canSearch() ? searchOnline : null;
+  };
+
+  const pressButton = (label: string, key: string, does: () => void, cls = "") => {
+    const b = el("button", `at-press ${cls}`.trim(), label);
+    b.type = "button";
+    b.tabIndex = -1;
+    b.dataset.k = "at-press";
+    b.append(el("kbd", "", key));
+    b.addEventListener("click", does);
+    return b;
+  };
+
+  /** The parts of the pane the clock moves. */
+  let ticks: { one: HTMLElement; two: HTMLElement; bar: HTMLElement } | null = null;
+
+  const paintAsk = () => {
+    const a = askOf();
+    pane.hidden = !a;
+    list.hidden = !!a;
+    ticks = null;
+    pane.className = `at-ask ${a ?? ""}`;
+    if (!a || !m || !isOnline(m.place)) return pane.replaceChildren();
+    const p = m.place;
+    const name = ONLINE[p];
+    const q = m.q.trim();
+    const est = estimate(warm);
+    const cost = `${est.cost} of Claude usage, about ${est.secs} seconds`;
+    const press = (label: string, does: () => void, note = "") => {
+      const row = el("div", "at-ask-do");
+      row.append(pressButton(label, "↵", does), el("span", "", note));
+      return row;
+    };
+    const parts: Node[] = [];
+    if (a === "short") parts.push(el("b", "", `Search ${name}`), el("p", "", "Type what to look for. Nothing is sent until you press Enter."));
+    if (a === "ready") {
+      parts.push(el("b", "", `Search ${name} for “${q}”?`), el("p", "", `Claude sends these words to ${name}. Nothing has been sent yet.`));
+      if (out) parts.push(el("p", "", `${ONLINE[out.place]} is still being searched. One search runs at a time.`));
+      else parts.push(press(`Search ${name}`, searchOnline, cost));
+    }
+    if (a === "signin") {
+      parts.push(el("b", "", `Claude is not signed in to ${name}`), el("p", "", `Sign in once in Claude’s connector settings. Then you can search ${name} here.`), press("Open connector settings", signIn));
+    }
+    if (a === "failed") {
+      const f = failText(p, answerOf(p, q)!);
+      parts.push(el("b", "", f.head), el("p", "", f.rest));
+      if (!out) parts.push(press("Try again", searchOnline, cost));
+    }
+    if (a === "none") {
+      const got = answerOf(p, q)!;
+      parts.push(el("b", "", `${name} has nothing for “${q}”`), el("p", "", [`Searched in ${secsText(got.ms)}`, got.cost === null ? "" : `used ${centsText(got.cost)}`].filter(Boolean).join(" · ")), el("p", "", "Change the words to search again."));
+    }
+    if (a === "out" && out) {
+      const one = el("div", "at-step");
+      const two = el("div", "at-step");
+      const bar = el("i");
+      const track = el("div", "at-bar");
+      track.append(bar);
+      const row = el("div", "at-ask-do");
+      const first = estimate(out.warm);
+      row.append(pressButton("Stop", "esc", halt, "quiet"), el("span", "", out.warm ? `About ${first.secs} seconds` : `Claude has to start first, so about ${first.secs} seconds`));
+      parts.push(one, two, track, row);
+      ticks = { one, two, bar };
+    }
+    pane.replaceChildren(...parts);
+    paintClock();
+  };
+
+  const paintClock = () => {
+    if (!out || !ticks) return;
+    const ms = performance.now() - out.from;
+    const step = (into: HTMLElement, state: "done" | "now" | "next", text: string, t: string) => {
+      into.className = `at-step ${state}`;
+      into.replaceChildren(el("i"), el("span", "", text), el("small", "", t));
+    };
+    const { called } = out;
+    step(ticks.one, called ? "done" : "now", called ? "Claude is ready" : out.warm ? "Claude is getting ready" : "Starting Claude", secsText(called || ms));
+    step(ticks.two, called ? "now" : "next", `Searching ${ONLINE[out.place]} for “${out.q}”`, called ? secsText(Math.max(0, ms - called)) : "");
+    ticks.bar.style.width = `${Math.min(95, (ms / (estimate(out.warm).secs * 1000)) * 90)}%`;
+  };
+
+  /** The person stopped the search that is out. */
+  const halt = () => {
+    stopOut();
+    if (m && isOnline(m.place)) showOnline(m.place);
+  };
+
   /** Keep how many a place found for what is typed; nothing typed has none. */
   const tally = (p: Place, a: FileAnswer | SessAnswer) => {
     if (!m) return;
@@ -364,7 +624,7 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
     else take(m.at, next === "more");
   };
 
-  const idOf = (r: Row) => (r.k === "file" ? r.f.abs : `${r.r.kind}:${r.r.id}`);
+  const idOf = (r: Row): string => (r.k === "file" ? r.f.abs : `${r.r.kind}:${r.r.id}`);
   /** The person moved off the first row since the last search. */
   let moved = false;
 
@@ -377,6 +637,7 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
     root.classList.toggle("places", app());
     paintRail();
     paintList();
+    paintAsk();
     paintFoot();
     mark();
   };
@@ -388,7 +649,8 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
     b.tabIndex = -1;
     b.dataset.k = `at-place:${p.id}`;
     const n = el("small");
-    b.append(icon(PLACE_ICONS[p.id], "at-i"), el("span", "", p.name), n);
+    if (p.id === "notion") rail.append(el("hr", "at-line"));
+    b.append(isOnline(p.id) ? outIcon() : icon(PLACE_ICONS[p.id], "at-i"), el("span", "", p.name), n);
     b.addEventListener("click", () => setPlace(p.id));
     rail.append(b);
     return { ...p, b, n };
@@ -406,6 +668,11 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
       p.b.setAttribute("aria-pressed", String(!typed() && p.id === m.place));
       p.b.title = c?.of ? `${p.title}: ${c.of}` : p.title;
       p.n.textContent = c?.n ?? "";
+      if (isOnline(p.id)) {
+        const hits = answerOf(p.id, m.q)?.hits;
+        p.b.classList.toggle("out", out?.place === p.id);
+        p.n.textContent = out?.place === p.id ? "" : signin.has(p.id) ? "sign in" : hits ? String(hits.length) : "";
+      }
     }
   };
 
@@ -442,6 +709,21 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
     ];
   };
 
+  const pageRow = (r: PageRef): Node[] => [
+    icon(ICONS[r.detail === "Folder" ? "dir" : /^(?:Sheet|Database)$/.test(r.detail) ? "data" : r.detail === "Image" ? "image" : "doc"], "at-i"),
+    marked(el("span", "at-name"), wordRuns(r.title, m?.q ?? "")),
+    el("span", "at-dir", r.detail),
+    el("span", "at-tag", whenText(Date.parse(r.edited) || 0, Date.now())),
+    ...(m?.added.has(r.id) ? [el("span", "at-tag", "added")] : []),
+  ];
+
+  /** What a screen reader hears of an online place: not its clock. */
+  const saysAsk = (): string => {
+    if (!m || !isOnline(m.place)) return "";
+    const a = askOf();
+    return a === "out" ? `Searching ${ONLINE[m.place]}` : [...pane.children].filter((e) => /^(?:B|P)$/.test(e.tagName)).map((e) => e.textContent).join(". ");
+  };
+
   const none = (): string => {
     if (!m) return "";
     if (m.busy) return "Looking…";
@@ -456,8 +738,8 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
   const paintList = () => {
     if (!m) return;
     const secs = m.secs;
-    list.setAttribute("aria-label", m.place === "sessions" ? "Sessions" : "Files, plans, reviews, charts, PRs and sessions");
-    const out: Node[] = [];
+    list.setAttribute("aria-label", m.place === "sessions" ? "Sessions" : isOnline(m.place) ? `Results from ${ONLINE[m.place]}` : "Files, plans, reviews, charts, PRs and sessions");
+    const parts: Node[] = [];
     let i = 0;
     for (const s of secs) {
       const g = el("div", "at-sec");
@@ -465,6 +747,16 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
       g.setAttribute("aria-label", s.title);
       const h = el("div", "at-h", s.title);
       h.setAttribute("aria-hidden", "true");
+      if (isOnline(m.place)) {
+        const again = el("button", "at-again", "Search again");
+        again.type = "button";
+        again.tabIndex = -1;
+        again.dataset.k = "at-again";
+        again.title = `Sends the words again, ${estimate(warm).cost} of Claude usage`;
+        again.disabled = !!out;
+        again.addEventListener("click", searchOnline);
+        h.append(again);
+      }
       g.append(h);
       for (const r of s.rows) {
         const n = i++;
@@ -473,19 +765,20 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
         row.setAttribute("role", "option");
         row.dataset.k = `at:${idOf(r)}`;
         row.title = r.k === "file" ? r.f.abs : r.r.title;
-        row.append(...(r.k === "file" ? fileRow(r.f) : r.k === "session" ? sessionRow(r.r) : refRow(r.r)));
+        row.append(...(r.k === "file" ? fileRow(r.f) : r.k === "session" ? sessionRow(r.r) : r.k === "page" ? pageRow(r.r) : refRow(r.r)));
         // Moved, not just under a resting pointer as the list scrolls.
         row.addEventListener("mousemove", () => m && m.at !== n && go(n, false));
         row.addEventListener("click", (e) => (e.altKey ? openHit(n) : take(n, e.metaKey || e.ctrlKey)));
         g.append(row);
       }
       if (s.more) g.append(el("div", "at-more", `${s.more.toLocaleString("en-US")} more: type on to narrow them`));
-      out.push(g);
+      parts.push(g);
     }
-    if (!out.length) out.push(el("div", "at-none", none()));
-    else if (m.files?.note) out.push(el("div", "at-more", m.files.note));
-    list.replaceChildren(...out);
+    if (!parts.length) parts.push(el("div", "at-none", none()));
+    else if (m.files?.note) parts.push(el("div", "at-more", m.files.note));
+    list.replaceChildren(...parts);
     list.scrollTop = 0;
+    if (isOnline(m.place) && !m.rows.length) return;
     said.textContent = m.busy ? "" : m.rows.length ? `${m.rows.length} listed` : none();
   };
 
@@ -494,6 +787,9 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
     const r = m.rows[m.at] ?? m.rows[0];
     const file = r?.k === "file" ? r.f : null;
     const keys: [string, string, (() => void)?][] = [];
+    const asks = askOf();
+    if (asks) said.textContent = saysAsk();
+    if (pressOf()) keys.push(["↵", asks === "signin" ? "open the settings" : asks === "failed" ? "try again" : "search"]);
     const on = r && m.at >= 0;
     const inPlaces = app() && !typed();
     if (r) keys.push(m.at < 0 ? ["↓", "pick the first"] : ["↵", m.lines && file?.kind === "file" ? `add lines ${m.lines.from}${m.lines.to > m.lines.from ? `–${m.lines.to}` : ""}` : "add"]);
@@ -502,9 +798,10 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
     const i = m.at;
     if (on && file && app()) keys.push(["⌥↵", file.kind === "dir" ? "show in Finder" : "open", () => openHit(i)]);
     if (on && r.k === "session" && r.r.state !== "past") keys.push(["⌥↵", "go to it", () => openHit(i)]);
+    if (on && r.k === "page") keys.push(["⌥↵", "open in browser", () => openHit(i)]);
     if (inPlaces) keys.push(["⇥", "next place"]);
-    keys.push(["esc", "close"]);
-    const tip = file?.kind === "file" && !m.lines && on ? "name:12-40 adds lines" : !m.q && inPlaces && m.place !== "sessions" ? "~/ or ../ goes to any folder" : "";
+    keys.push(asks === "out" ? ["esc", "stop"] : ["esc", "close"]);
+    const tip = file?.kind === "file" && !m.lines && on ? "name:12-40 adds lines" : !m.q && inPlaces && !wordy(m.place) ? "~/ or ../ goes to any folder" : "";
     foot.replaceChildren(...keys.map(([k, what, does]) => {
       const s = el(does ? "button" : "span", "at-key");
       s.append(el("kbd", "", k), what);
@@ -574,6 +871,13 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
       h.append(el("b", "", r.r.title));
       if (r.k === "ref") {
         look.replaceChildren(h, el("p", "at-look-say", r.r.detail), el("p", "at-look-say", r.r.text));
+        return;
+      }
+      if (r.k === "page") {
+        const at = m.at;
+        h.append(pressButton(`Open in ${ONLINE[r.r.kind as Online]}`, "⌥↵", () => openHit(at), "quiet"));
+        look.replaceChildren(h, el("p", "at-look-by", pageSays(r.r, Date.now())), ...(r.r.snippet ? [marked(el("p", "at-look-said"), wordRuns(r.r.snippet, m.q))] : []));
+        look.scrollTop = 0;
         return;
       }
       const s = r.r;
@@ -659,13 +963,23 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
       next.place = place;
       void search();
     };
+    if (r.k === "page" && more) {
+      // The results were paid for: they stay for the next pick, and the word
+      // goes when the menu does.
+      const { kind, id, title, detail, text, url } = r.r;
+      now.added.add(id);
+      addRef({ kind, id, title, detail, text, url });
+      paintList();
+      mark(false);
+      return;
+    }
     if (r.k !== "file") {
       close();
       const { value, caret: c } = dropAt(box.value, now.from, caret);
       const tail = value.slice(c);
       const { kind, id, title, detail, text } = r.r;
       setBox(more ? { value: `${value.slice(0, c)}@${tail && ` ${tail}`}`, caret: c + 1 } : { value, caret: c });
-      addRef({ kind, id, title, detail, text });
+      addRef({ kind, id, title, detail, text, ...(r.k === "page" ? { url: r.r.url } : {}) });
       again();
       return;
     }
@@ -706,6 +1020,7 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
       window.dispatchEvent(new CustomEvent("seamux:go-workspace", { detail: { ws: r.r.id } }));
       return;
     }
+    if (r.k === "page") return void invoke("open_url", { url: r.r.url }).catch((e) => say(`Couldn't open it: ${e}`));
     if (r.k !== "file") return;
     const { abs, kind } = r.f;
     const line = m?.lines?.from;
@@ -719,9 +1034,11 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
     if (!m || (m.place === p && !typed())) return;
     host.box.focus();
     m.place = p;
+    // In a narrow menu's row it may be out of sight.
+    places.find((x) => x.id === p)?.b.scrollIntoView({ block: "nearest", inline: "nearest" });
     // The word as this place reads it: a session's name may hold a colon.
     const w = host.box.value.slice(m.from + 1, caretAt());
-    Object.assign(m, p === "sessions" ? { q: w, lines: null } : wordOf(w));
+    Object.assign(m, wordy(p) ? { q: w, lines: null } : wordOf(w));
     // The last place's rows are not this one's.
     Object.assign(m, { files: null, refs: [], secs: [], rows: [], at: 0, widened: false, busy: true });
     after = "";
@@ -746,8 +1063,11 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
     const plain = !mod && !e.altKey && !e.shiftKey;
     const wait = m.busy && !(m.part && n);
     if (e.key === "Escape") {
-      dropped = m.from;
-      close();
+      const { from } = m;
+      if (askOf() === "out") halt();
+      else dropped = leave() ? -1 : from;
+    } else if (enter && !e.altKey && askOf()) {
+      pressOf()?.();
     } else if (e.key === "Tab" && app() && !mod && !e.altKey && !(typed() && !e.shiftKey)) {
       if (!typed()) setPlace(step(m.place, e.shiftKey ? -1 : 1));
     } else if (e.key === "ArrowRight" && plain && app() && atEnd() && (wait || (m.at >= 0 && n && opens(m.rows[m.at])))) {
@@ -771,7 +1091,7 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
   root.addEventListener("mousedown", (e) => e.preventDefault());
   new ResizeObserver(() => m && !root.hidden && paintLook()).observe(root);
 
-  return { el: root, input, key, close, forget: () => {
+  return { el: root, input, key, close: () => void leave(), forget: () => {
     dropped = -1;
     quiet = null;
   } };

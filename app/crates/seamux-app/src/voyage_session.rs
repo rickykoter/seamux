@@ -96,6 +96,12 @@ pub struct Job<'a> {
     pub limit: Duration,
     /// Whether the calls should still go (`Ask::still`).
     pub still: &'a dyn Fn() -> bool,
+    /// A person waits on these: the turn ends as soon as it is not wanted,
+    /// and its process with it. Else claude ends the turn itself, with its
+    /// calls refused.
+    pub quit: bool,
+    /// Hears each listed call as claude makes it.
+    pub called: &'a dyn Fn(),
 }
 
 /// What came of a turn of listed calls.
@@ -105,6 +111,9 @@ pub struct Sent {
     pub got: Vec<Got>,
     /// Why the turn broke off, when it did. What did come is still in `got`.
     pub error: Option<String>,
+    /// What the turn used, in US dollars at Claude's list prices. None when
+    /// it broke off, since only its end says.
+    pub cost: Option<f64>,
 }
 
 /// What a turn may do.
@@ -181,6 +190,8 @@ struct Proc {
     rx: Receiver<Ev>,
     /// The context's size after the last turn.
     tokens: u64,
+    /// What its turns used so far, in US dollars, as claude adds it up.
+    spent: f64,
 }
 
 impl Drop for Proc {
@@ -371,7 +382,7 @@ impl Session {
     /// (`permit`). The calls are listed for the guard only while the turn
     /// runs, and each answer is the tool's own.
     pub fn send(&self, job: &Job) -> Sent {
-        let none = |why: &str| Sent { got: job.calls.iter().map(|_| Got::NotSent(why.into())).collect(), error: Some(why.into()) };
+        let none = |why: &str| Sent { got: job.calls.iter().map(|_| Got::NotSent(why.into())).collect(), error: Some(why.into()), cost: Some(0.0) };
         let writes = job.calls.iter().any(Call::writes);
         let mut slot = held(&self.proc);
         if writes && (!self.approved() || self.resting()) {
@@ -385,8 +396,15 @@ impl Session {
             Err(e) => return none(&format!("the calls can't be listed: {e}")),
         };
         self.begin(job.who.clone());
+        let mut cost = None;
         let mut got: Vec<Got> = job.calls.iter().map(|_| Got::NotSent("claude never made the call".into())).collect();
-        let ran = self.ready(&mut slot).and_then(|_| self.run(slot.as_mut().expect("a ready session"), &calls_prompt(job.calls), job.limit, &mut Work::Calls(job, &mut got, &listed), &mut false));
+        let ran = self.ready(&mut slot).and_then(|_| {
+            let p = slot.as_mut().expect("a ready session");
+            let before = p.spent;
+            let v = self.run(p, &calls_prompt(job.calls), job.limit, &mut Work::Calls(job, &mut got, &listed), &mut false)?;
+            cost = v["total_cost_usd"].as_f64().map(|_| (p.spent - before).max(0.0));
+            Ok(v)
+        });
         self.end(&mut slot, ran.is_err());
         for (i, g) in got.iter_mut().enumerate() {
             // The guard's own mark is the last word on whether a write left:
@@ -400,7 +418,7 @@ impl Session {
             }
         }
         let error = ran.and_then(|v| crate::voyage_comments::answer(&v.to_string())).err();
-        Sent { got, error }
+        Sent { got, error, cost }
     }
 
     fn begin(&self, who: Who) {
@@ -438,6 +456,20 @@ impl Session {
         p.tokens = 0;
         let r = self.run(p, "/compact", COMPACT_LIMIT, &mut Work::Quiet, &mut false);
         self.end(&mut slot, r.is_err());
+    }
+
+    /// End the process once its context is past `at` tokens, for a session
+    /// with no approval to lose: a new one costs less than a long one read
+    /// again each turn.
+    pub fn shed(&self, at: u64) {
+        if held(&self.proc).as_ref().is_some_and(|p| p.tokens > at) {
+            self.stop();
+        }
+    }
+
+    /// Whether a process is up, so the next turn need not start one.
+    pub fn live(&self) -> bool {
+        held(&self.shown).live.is_some()
     }
 
     /// Settle after a turn. One that broke off with no result may have left
@@ -504,7 +536,7 @@ impl Session {
             }
             let _ = tx.send(Ev::Eof);
         });
-        *slot = Some(Proc { child, stdin, rx, tokens: 0 });
+        *slot = Some(Proc { child, stdin, rx, tokens: 0, spent: 0.0 });
         Ok(())
     }
 
@@ -524,6 +556,9 @@ impl Session {
             let calls = if let Work::Calls(job, _, listed) = work {
                 if !(job.still)() {
                     listed.close();
+                    if job.quit {
+                        return Err("it is no longer wanted".into());
+                    }
                 }
                 true
             } else {
@@ -577,6 +612,7 @@ impl Session {
                                 let i = all.iter().copied().find(|i| !uses.values().any(|u| u == i)).or(all.first().copied().filter(|i| !job.calls[*i].writes() || !listed.sent(*i)));
                                 if let (Some(i), Some(id)) = (i, b["id"].as_str()) {
                                     uses.insert(id.into(), i);
+                                    (job.called)();
                                     got[i] = Got::NoAnswer;
                                 }
                             }
@@ -644,7 +680,10 @@ impl Session {
                         open = None;
                         self.close_ask();
                     }
-                    "result" => return Ok(v),
+                    "result" => {
+                        p.spent = v["total_cost_usd"].as_f64().unwrap_or(p.spent);
+                        return Ok(v);
+                    }
                     _ => {}
                 },
             }

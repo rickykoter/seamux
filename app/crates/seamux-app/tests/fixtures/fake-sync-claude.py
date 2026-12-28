@@ -36,6 +36,11 @@ Notion's connector gives. FAKE_DO there:
   askread   asks for reads too, as when the person's settings say to
   noask     never asks, as when the person's settings allow the tools
 
+Under VOYAGE_GUARD=search it is the same, for the two tools that search, and
+each turn costs 0.004 dollars. FAKE_DO there: "signedout" has neither
+connector signed in and makes no call, "loading" makes no call the first time,
+and "reworded", "thinks", "again" and "strange" as above.
+
 With FAKE_WORLD, a file, it keeps a Notion of its own there, and FAKE_DO may
 list "lost:TOOL" (makes the next such call, then dies with no answer) and
 "fail:TOOL" (the next such call is a 500), each once.
@@ -95,7 +100,8 @@ def hooked(tool, inp):
 def result(text, error=False):
     emit({"type": "assistant", "message": {"content": [{"type": "text", "text": text}],
           "usage": {"input_tokens": 10, "cache_read_input_tokens": TOKENS, "cache_creation_input_tokens": 0}}})
-    emit({"type": "result", "subtype": "success", "is_error": error, "result": text, "permission_denials": []})
+    state["spent"] = state.get("spent", 0) + 0.004
+    emit({"type": "result", "subtype": "success", "is_error": error, "result": text, "permission_denials": [], "total_cost_usd": state["spent"]})
 
 
 rules = set()
@@ -200,6 +206,10 @@ def notion_answer(tool, inp):
     page = lambda i: "443df6d9-6c59-8155-937f-%012x" % i
     if DO == "strange":
         return "upstream connect error", True
+    if tool == "mcp__claude_ai_Google_Drive__search_files":
+        return json.dumps({"files": [{"id": "1AbC_d-9", "title": "Coupon launch brief", "mimeType": "application/vnd.google-apps.document", "modifiedTime": "2026-12-20T10:00:00Z", "contentSnippet": "Launch on\nMarch 3.", "viewUrl": "https://docs.google.com/document/d/1AbC_d-9/edit?usp=drivesdk"}]}), False
+    if n == "search":
+        return json.dumps({"results": [{"id": page(7), "title": "Coupon launch", "url": "https://app.notion.com/p/%s?pvs=204" % page(7).replace("-", ""), "type": "page", "highlight": "the **coupon** launch", "timestamp": "2026-12-21T09:00:00.000Z"}], "type": "workspace_search"}), False
     if DO == "missing":
         return json.dumps({"code": "object_not_found", "message": "Could not find page with ID: x."}), True
     if n == "create-pages":
@@ -242,7 +252,7 @@ def notion_call(tool, inp):
 
 
 def notion_turn(text):
-    emit({"type": "system", "subtype": "init", "mcp_servers": [{"name": "claude.ai Slack", "status": "connected"}, {"name": "claude.ai Notion", "status": "needs-auth" if DO == "lazy" else "connected"}]})
+    emit({"type": "system", "subtype": "init", "mcp_servers": [{"name": "claude.ai Slack", "status": "connected"}, {"name": "claude.ai Notion", "status": "needs-auth" if DO in ("lazy", "signedout") else "connected"}, *([] if DO == "signedout" else [{"name": "claude.ai Google Drive", "status": "pending"}])]})
     calls = [(t, json.loads(j)) for t, j in re.findall(r"^\d+\. (\S+)\n(\{.*\})$", text, re.M)]
     if DO == "unlisted":
         extra = "mcp__claude_ai_Notion__notion-update-page"
@@ -250,9 +260,11 @@ def notion_turn(text):
         rid = request(extra, {"page_id": "other"})
         r = json.loads(sys.stdin.readline())["response"]["response"]
         log("answer", tool=extra, behavior=r["behavior"], same=False)
-    for t, i in [] if DO == "lazy" else calls:
+    for t, i in [] if DO in ("lazy", "signedout") or DO == "loading" and not state.get("spent") else calls:
         if DO == "changed":
             i = json.loads(json.dumps(i).replace("Living", "Lively"))
+        if DO == "reworded":
+            i = {**i, "query": i["query"] + " and more"}
         if DO == "thinks":
             time.sleep(2)
         for _ in range(2 if DO == "again" else 1):
@@ -271,7 +283,7 @@ for line in iter(sys.stdin.readline, ""):
         emit({"type": "system", "subtype": "compact_boundary"})
         emit({"type": "result", "subtype": "success", "is_error": False, "result": "", "permission_denials": []})
         continue
-    if os.environ.get("VOYAGE_GUARD") == "notion":
+    if os.environ.get("VOYAGE_GUARD") in ("notion", "search"):
         notion_turn(text)
         continue
     url = re.search(r"https://claude\.ai/\S+?(?=[:,]? )", text).group(0)

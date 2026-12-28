@@ -266,7 +266,7 @@ mod tests {
 
     #[test]
     fn host_only_commands_are_refused_by_name() {
-        for c in ["chat_sessions", "chat_restart", "chat_resume", "chat_remote", "chat_color", "open_url", "wake_open", "chat_shell_run", "chat_shell_stop", "chart_keep", "flow_grade", "flow_open_gate", "chat_attach", "views_frame", "anything"] {
+        for c in ["chat_sessions", "chat_online", "chat_online_state", "chat_online_stop", "chat_restart", "chat_resume", "chat_remote", "chat_color", "open_url", "wake_open", "chat_shell_run", "chat_shell_stop", "chart_keep", "flow_grade", "flow_open_gate", "chat_attach", "views_frame", "anything"] {
             assert_eq!(route(c), Err(HOST_ONLY), "{c}");
         }
         assert_eq!(route("chat_send"), Ok(Route::Relay("send")));

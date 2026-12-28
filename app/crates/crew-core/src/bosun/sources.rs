@@ -153,8 +153,16 @@ pub fn in_sandbox() -> bool {
 /// Run `claude mcp list` in `root` (project servers count) and read its rows,
 /// killing it past `limit`.
 pub fn mcp_list(root: &Path, limit: Duration) -> Result<Vec<Server>, String> {
+    mcp_list_on(root, limit, None)
+}
+
+/// `mcp_list`, with `claude` looked for on `path` when one is given.
+pub fn mcp_list_on(root: &Path, limit: Duration, path: Option<&str>) -> Result<Vec<Server>, String> {
     let mut cmd = Command::new("claude");
     cmd.args(["mcp", "list"]).current_dir(root);
+    if let Some(p) = path {
+        cmd.env("PATH", p);
+    }
     Ok(parse_mcp_list(&output_within(cmd, limit, "claude mcp list")?))
 }
 
@@ -455,5 +463,14 @@ splunk: npx -y splunk-mcp - \u{2717} Failed to connect\n";
     fn a_missing_claude_is_an_error_not_an_empty_list() {
         // A folder that is not there: the spawn fails, it does not read as "no servers".
         assert!(mcp_list(Path::new("/nowhere/at/all"), Duration::from_secs(5)).is_err());
+        // Another PATH than this process's finds its own claude.
+        let d = std::env::temp_dir().join(format!("mcp-list-on-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let bin = d.join("claude");
+        std::fs::write(&bin, "#!/bin/sh\necho 'mine: x - \u{2714} Connected'\n").unwrap();
+        std::fs::set_permissions(&bin, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let got = mcp_list_on(&d, Duration::from_secs(20), Some(&format!("{}:/usr/bin:/bin", d.display())));
+        let _ = std::fs::remove_dir_all(&d);
+        assert_eq!(got.unwrap()[0].name, "mine");
     }
 }

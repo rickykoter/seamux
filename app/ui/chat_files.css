@@ -20,6 +20,45 @@
 .at-menu.row .at-rail { width: auto; flex-direction: row; padding: 4px 5px; overflow: auto hidden; border-right: 0; border-bottom: 1px solid var(--ef-line); }
 .at-menu.row .at-place { flex: none; min-height: 24px; }
 .at-menu.row .at-place .at-i, .at-menu.row .at-place small:empty { display: none; }
+/* An online place: Claude's sparkle and an arrow out, in the colour of what
+   waits for the person, since it costs. */
+.at-line { flex: none; width: auto; height: 0; margin: 4px 7px; border: 0; border-top: 1px solid var(--ef-line2); }
+.at-i.at-out, .at-place[aria-pressed="true"] .at-i.at-out { width: 14px; height: 14px; color: var(--role-attend-t, #f2ba3a); }
+.at-out path:first-child { fill: currentColor; stroke: none; }
+.at-out path + path { stroke-width: 1.5; }
+.at-place.out small::after, .at-step.now i::before { content: ""; display: inline-block; width: 9px; height: 9px; border: 1.5px solid var(--ef-line2); border-top-color: var(--role-attend-t, #f2ba3a); border-radius: 50%; animation: at-spin 0.8s linear infinite; }
+@keyframes at-spin { to { transform: rotate(360deg); } }
+.at-menu.row .at-line { width: 0; height: auto; margin: 3px 4px; border-top: 0; border-left: 1px solid var(--ef-line2); }
+.at-menu.row .at-place .at-i.at-out { display: block; }
+.at-menu.row .at-place.out small { display: block; }
+
+.at-ask { flex: 0 0 auto; min-width: 0; margin: 10px; padding: 12px 14px; align-self: stretch; border: 1px solid var(--ef-line2); border-radius: var(--r-ctl); font-size: var(--fs-2); color: var(--ef-text); overflow-wrap: anywhere; }
+.at-ask[hidden], .at-list[hidden] { display: none; }
+.at-ask.ready { border: 1px dashed var(--role-attend-t, #f2ba3a); }
+.at-ask b { font-weight: 600; }
+.at-ask p { margin: 4px 0 0; font-size: var(--fs-1); color: var(--ef-text-dim); }
+.at-ask-do { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 10px; font-size: var(--fs-1); color: var(--ef-text-dim); }
+.at-menu.beside .at-ask { flex: 1; align-self: flex-start; }
+.at-look-h .at-press { flex: none; min-height: 22px; padding: 1px 8px; font-size: var(--fs-1); }
+.at-press { display: inline-flex; align-items: center; gap: 8px; min-height: 26px; padding: 3px 11px; border: 1px solid var(--role-attend-t, #f2ba3a); border-radius: var(--r-ctl); background: color-mix(in srgb, var(--role-attend-t, #f2ba3a) 16%, transparent); color: var(--ef-text); font: inherit; font-weight: 600; cursor: pointer; }
+.at-press:hover { background: color-mix(in srgb, var(--role-attend-t, #f2ba3a) 28%, transparent); }
+.at-press.quiet, .at-ask.signin .at-press { border-color: var(--ef-line2); background: var(--ef-bg2); font-weight: 400; }
+.at-press.quiet:hover, .at-ask.signin .at-press:hover { border-color: var(--role-link); }
+.at-press kbd { font: inherit; font-weight: 400; color: var(--ef-text-dim); }
+.at-step { display: flex; align-items: center; gap: 8px; min-height: 22px; }
+.at-step i { flex: none; width: 12px; display: inline-grid; place-items: center; }
+.at-step span { min-width: 0; }
+.at-step small { margin-left: auto; font-size: var(--fs-1); color: var(--ef-text-faint); font-variant-numeric: tabular-nums; }
+.at-step.done { color: var(--ef-text-dim); }
+.at-step.done i::before { content: ""; width: 7px; height: 4px; margin-top: -2px; border: solid var(--ef-text-green); border-width: 0 0 1.5px 1.5px; transform: rotate(-45deg); }
+.at-step.next { color: var(--ef-text-faint); }
+.at-step.next i::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--ef-line2); }
+.at-bar { height: 3px; margin-top: 8px; border-radius: 2px; background: var(--ef-line); overflow: hidden; }
+.at-bar i { display: block; height: 100%; width: 0; border-radius: 2px; background: var(--role-attend-t, #f2ba3a); transition: width 120ms linear; }
+.at-h .at-again { margin-left: 10px; padding: 0; border: 0; background: none; font: inherit; color: var(--role-link); cursor: pointer; }
+.at-h .at-again:hover { text-decoration: underline; }
+.at-h .at-again:disabled { color: var(--ef-text-faint); cursor: default; text-decoration: none; }
+
 .at-count { margin-left: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: var(--fs-1); color: var(--ef-text-faint); white-space: nowrap; font-variant-numeric: tabular-nums; }
 
 .at-body { flex: 1; min-width: 0; min-height: 0; display: flex; }
@@ -55,13 +94,14 @@
 .at-menu.places:not(.beside, .row) .at-list { flex: 1 1 auto; }
 .at-menu:not(.beside) .at-look { flex: 0 0 128px; border-top: 1px solid var(--ef-line); }
 .at-menu:not(.beside) .at-tip { display: none; }
-.at-look-h { position: sticky; top: 0; left: 0; display: flex; justify-content: space-between; gap: 10px; padding: 6px 10px; font-size: var(--fs-1); color: var(--ef-text-faint); background: var(--ef-bg); border-bottom: 1px solid var(--ef-line); }
+.at-look-h { position: sticky; top: 0; left: 0; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 10px; font-size: var(--fs-1); color: var(--ef-text-faint); background: var(--ef-bg); border-bottom: 1px solid var(--ef-line); }
 .at-look-h b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--ef-text-dim); }
 .at-look-h span { flex: none; }
 .at-look-say { margin: 0; padding: 8px 10px 0; font-size: var(--fs-1); color: var(--ef-text-dim); overflow-wrap: anywhere; }
 .at-look-gives { margin: 0; padding: 8px 10px 0; font-size: var(--fs-1); color: var(--ef-text-dim); }
 .at-look-by { margin: 0; padding: 8px 10px 0; font-size: var(--fs-1); color: var(--ef-text-faint); }
 .at-look-said { margin: 0; padding: 1px 10px 10px; font-size: var(--fs-1); color: var(--ef-text); white-space: pre-wrap; overflow-wrap: anywhere; }
+.at-look-said mark { background: none; color: var(--role-link); font-weight: 600; }
 .at-look-img { display: block; max-width: calc(100% - 20px); max-height: 240px; margin: 10px auto; }
 .at-look-dir { display: flex; flex-direction: column; gap: 3px; padding: 8px 10px; font-size: var(--fs-1); color: var(--ef-text-dim); }
 .at-look-dir > span { display: flex; align-items: center; gap: 6px; }
@@ -78,4 +118,4 @@ button.at-key { font: inherit; padding: 0; border: 0; background: none; color: i
 button.at-key:hover, button.at-key:hover kbd { color: var(--role-link); }
 .at-tip { margin-left: auto; white-space: nowrap; }
 .at-said { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-@media (prefers-reduced-motion: reduce) { .at-place { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .at-place, .at-bar i { transition: none; } .at-place.out small::after, .at-step.now i::before { animation: none; } }
