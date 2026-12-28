@@ -304,6 +304,9 @@ const parts = [
     check(await c.btn("drive", "Sign in").isHidden(), "with no sign-in to press");
     check(/Nothing is sent until you press Enter/.test(await c.side("drive").innerText()), "and says what the @ menu does with it");
     await c.shot("dark-drive");
+    await page.evaluate(() => { window.__online = { down: ["drive"] }; });
+    await c.btn("drive", "Check").click();
+    check((await c.says("drive", "^Didn't connect")) && (await c.btn("drive", "Sign in").isHidden()), "one that didn't connect is not called ready", await c.said("drive"));
     await page.evaluate(() => { window.__online = { signin: ["drive"] }; });
     await c.btn("drive", "Check").click();
     check(await c.lists("drive", "^Not signed in$"), "Check finds it signed out");

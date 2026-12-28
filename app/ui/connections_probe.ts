@@ -51,7 +51,7 @@ ok("a page says when it synced", p({}).text === "Synced (t1)" && p({ synced_at: 
 ok("or that it doesn't", p({ keep_sync: false }).text === "Keep in sync is off");
 ok("or what went wrong, the worst first", p({ sync_error: "slow", keep_sync: false }).tone === "ask" && p({ gone: true, sync_error: "slow" }).tone === "bad");
 
-ok("Drive says how it stands, and signed out is no trouble", (["", "in", "out", "error"] as const).map((is) => `${driveWords({ is }).state}/${driveWords({ is }).tone}`).join() === "Checking…/quiet,Ready/good,Not signed in/quiet,Couldn't check/ask");
+ok("Drive says how it stands, and signed out is no trouble", (["", "in", "out", "down", "error"] as const).map((is) => `${driveWords({ is }).state}/${driveWords({ is }).tone}`).join() === "Checking…/quiet,Ready/good,Not signed in/quiet,Didn't connect/ask,Couldn't check/ask");
 ok("nothing to look at says nothing", headline([jira, sc], notion()) === "" && headline([], null) === "");
 ok("one", headline([jira, noBd], notion()) === "1 needs a look");
 ok("two, Notion's too", headline([noBd], gone) === "2 need a look");

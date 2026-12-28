@@ -75,17 +75,22 @@ fn wanted(id: &str) -> bool {
     held(&WANTED).0 == id
 }
 
-/// Which places need a sign-in, when last looked.
-static SIGNED: Mutex<Option<(Instant, Vec<Place>)>> = Mutex::new(None);
+/// The places that need a sign-in, and those that didn't connect.
+type Look = (Vec<Place>, Vec<Place>);
+/// How they stood when last looked.
+static SIGNED: Mutex<Option<(Instant, Look)>> = Mutex::new(None);
 
-/// The places `claude mcp list` says need one. A server that failed to
-/// connect may answer yet, so it is not among them.
-fn signed_out(rows: &[crew_core::bosun::sources::Server]) -> Vec<Place> {
-    PLACES.into_iter().filter(|p| rows.iter().find(|r| r.name == p.server()).is_none_or(|r| r.status.to_lowercase().contains("auth"))).collect()
+/// What `claude mcp list` says of them. One it doesn't list was never signed
+/// in to. One that failed to connect may answer a search yet.
+fn look(rows: &[crew_core::bosun::sources::Server]) -> Look {
+    let row = |p: &Place| rows.iter().find(|r| r.name == p.server());
+    let out: Vec<Place> = PLACES.into_iter().filter(|p| row(p).is_none_or(|r| r.status.to_lowercase().contains("auth"))).collect();
+    let down = PLACES.into_iter().filter(|p| !out.contains(p) && row(p).is_some_and(|r| !r.up())).collect();
+    (out, down)
 }
 
-/// {signin: [place], warm}: the places Claude is not signed in to, and
-/// whether a claude is up already. It asks `claude mcp list`, which uses no
+/// {signin: [place], down: [place], warm}: the places Claude is not signed in
+/// to, those that didn't connect just now, and whether a claude is up already. It asks `claude mcp list`, which uses no
 /// model and sends nothing of the person's. With `again` it asks even when it
 /// did a moment ago.
 #[tauri::command]
@@ -93,20 +98,21 @@ pub async fn chat_online_state(again: Option<bool>) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
         // Held while it looks, so two menus ask once.
         let mut kept = held(&SIGNED);
-        let fresh = kept.as_ref().filter(|(at, out)| again != Some(true) && out.is_empty() && at.elapsed() < SIGNED_IN_FRESH).map(|(_, out)| out.clone());
-        let out = match fresh {
-            Some(out) => out,
+        let fresh = kept.as_ref().filter(|(at, (out, down))| again != Some(true) && out.is_empty() && down.is_empty() && at.elapsed() < SIGNED_IN_FRESH).map(|(_, l)| l.clone());
+        let (out, down) = match fresh {
+            Some(l) => l,
             None => {
-                let out = signed_out(&crew_core::bosun::sources::mcp_list_on(&crew_core::py::home(), LIST_LIMIT, Some(&crate::shell::login_path()))?);
+                let now = look(&crew_core::bosun::sources::mcp_list_on(&crew_core::py::home(), LIST_LIMIT, Some(&crate::shell::login_path()))?);
                 // Signed in since: only a claude that starts now sees it.
-                if kept.as_ref().is_some_and(|(_, was)| was.iter().any(|p| !out.contains(p))) {
+                if kept.as_ref().is_some_and(|(_, (was, _))| was.iter().any(|p| !now.0.contains(p))) {
                     session().stop();
                 }
-                *kept = Some((Instant::now(), out.clone()));
-                out
+                *kept = Some((Instant::now(), now.clone()));
+                now
             }
         };
-        Ok(json!({"signin": out.iter().map(|p| p.id()).collect::<Vec<_>>(), "warm": session().live()}))
+        let ids = |l: &[Place]| l.iter().map(|p| p.id()).collect::<Vec<_>>();
+        Ok(json!({"signin": ids(&out), "down": ids(&down), "warm": session().live()}))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -152,11 +158,11 @@ pub async fn chat_online(app: tauri::AppHandle, id: String, place: String, q: St
                 if why == Why::SignedOut {
                     // Looked at again next time, and known then to have changed.
                     let mut kept = held(&SIGNED);
-                    let mut out = kept.take().map_or(vec![], |(_, out)| out);
+                    let (mut out, down) = kept.take().map_or_else(Look::default, |(_, l)| l);
                     if !out.contains(&place) {
                         out.push(place);
                     }
-                    *kept = Some((Instant::now(), out));
+                    *kept = Some((Instant::now(), (out, down)));
                 }
                 (v["why"], v["said"]) = match why {
                     Why::SignedOut => (json!("signin"), json!("")),
@@ -189,9 +195,9 @@ mod tests {
 
     #[test]
     fn the_listing_says_which_places_need_a_sign_in() {
-        let rows = |t: &str| signed_out(&crew_core::bosun::sources::parse_mcp_list(t));
-        assert_eq!(rows("claude.ai Notion: https://x - \u{2714} Connected\nclaude.ai Google Drive: https://x - ! Needs authentication\n"), [Place::Drive]);
-        assert_eq!(rows("claude.ai Notion: https://x - \u{2717} Failed to connect\n"), [Place::Drive], "one that failed may answer yet; one not listed is not set up");
+        let rows = |t: &str| look(&crew_core::bosun::sources::parse_mcp_list(t));
+        assert_eq!(rows("claude.ai Notion: https://x - \u{2714} Connected\nclaude.ai Google Drive: https://x - ! Needs authentication\n"), (vec![Place::Drive], vec![]));
+        assert_eq!(rows("claude.ai Notion: https://x - \u{2717} Failed to connect\n"), (vec![Place::Drive], vec![Place::Notion]), "one that failed is signed in; one not listed is not");
     }
 
     #[test]

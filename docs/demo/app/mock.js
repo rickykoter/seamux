@@ -2556,7 +2556,7 @@ async function chatSessions({ q }) {
   return { open, past, total: open.length + past.length };
 }
 // Notion and Google Drive from the @ menu. A walk may set window.__online:
-// {signin: ["drive"], ms, fail: "slow" or words}.
+// {signin: ["drive"], down: ["drive"], ms, fail: "slow" or words}.
 const ONLINE = (() => {
   const ago = (days) => new Date(Date.now() - days * 86_400_000).toISOString();
   const page = (n, title, detail, days, snippet) => {
@@ -2912,7 +2912,7 @@ const chatHandlers = {
   chat_online: chatOnline,
   chat_online_state: async () => {
     await wait(80);
-    return { signin: window.__online?.signin ?? [], warm: ONLINE.up };
+    return { signin: window.__online?.signin ?? [], down: window.__online?.down ?? [], warm: ONLINE.up };
   },
   chat_online_stop: ({ id }) => void ONLINE.stopped.add(id),
   chat_file_peek: chatFilePeek,

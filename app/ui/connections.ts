@@ -260,8 +260,8 @@ class DriveSide extends Side {
 
   /** Look now, or take what was found a few minutes ago. */
   async look(again = false): Promise<void> {
-    const s = await invoke<{ signin: string[] }>("chat_online_state", { again }).then((v) => v, (e) => String(e));
-    this.draw(typeof s === "string" ? { is: "error", why: s } : { is: s.signin.includes("drive") ? "out" : "in" });
+    const s = await invoke<{ signin: string[]; down: string[] }>("chat_online_state", { again }).then((v) => v, (e) => String(e));
+    this.draw(typeof s === "string" ? { is: "error", why: s } : { is: s.signin.includes("drive") ? "out" : s.down.includes("drive") ? "down" : "in" });
   }
 
   back(): void {
