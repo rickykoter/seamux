@@ -297,6 +297,19 @@ try {
   await box.press("Meta+Enter");
   await box.press("Escape");
   check((await v()) === "see " && (await menu.isHidden()), "Escape after ⌘↵ takes the search's words away", await v());
+  await type("see @");
+  await online("Notion", { ms: 300 });
+  await box.pressSequentially("coupon launch");
+  await page.waitForTimeout(60);
+  await menu.locator(".at-again").click();
+  await page.waitForTimeout(60);
+  await box.press("Escape");
+  check((await names()).length === 4, "stopping a second search keeps what the first one found", await names());
+  await menu.locator(".at-again").click();
+  await page.waitForTimeout(900);
+  await box.press("Meta+Enter");
+  await box.evaluate((b) => b.blur());
+  check((await v()) === "see " && (await menu.isHidden()), "leaving the box after ⌘↵ takes them away too", await v());
   while (await view.locator(".turn-chip-x").count()) await view.locator(".turn-chip-x").first().click();
 
   await type("@budget");

@@ -10,7 +10,7 @@ import { follow, invoke, listen, transport } from "./chat_transport";
 import type { ChatHost } from "./chat";
 import { atQuery, dropAt, refMatches, REF_KINDS, sizeText, type Ref } from "./chat_turns_model";
 import {
-  addPicked, centsText, claudeFiles, countText, estimate, failText, fileIcon, intoDir, isOnline, isPath, mention, ONLINE, ONLINE_MIN, pageSays, paidText, PICKED_KEY, PLACES, putAt, readPicked, runs, secsText,
+  addPicked, centsText, claudeFiles, countText, estimate, failText, fileIcon, intoDir, isOnline, isPath, mention, ONLINE, ONLINE_MIN, ONLINE_Q_MAX, pageSays, paidText, PICKED_KEY, PLACES, putAt, readPicked, runs, secsText,
   sections, sessionSays, sessionSections, sessionWord, STATUS, step, whenText, wordOf, wordRuns, wordy,
   type FileAnswer, type FileHit, type Lines, type Online, type OnlineAnswer, type PageRef, type Place, type Row, type Run, type Scope, type Section, type SessAnswer, type SessRef,
 } from "./chat_files_model";
@@ -199,7 +199,7 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
     if (quiet && !/^@\S/.test(box.value.slice(quiet.from))) quiet = null;
     const was = m ? (wordy(m.place) ? m : null) : quiet;
     if (!was || (next && next.from > was.from)) return next;
-    const q = sessionWord(box.value, was.from, caretAt());
+    const q = sessionWord(box.value, was.from, caretAt(), m && isOnline(m.place) ? ONLINE_Q_MAX : undefined);
     // One that closed comes back only as its letters are taken back.
     return q !== null && (m || (q.length < was.q.length && was.q.startsWith(q))) ? { from: was.from, q, place: m?.place ?? "sessions" } : next;
   };
@@ -224,6 +224,21 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
     said.textContent = "";
     host.box.removeAttribute("aria-activedescendant");
     host.box.removeAttribute("aria-controls");
+  };
+
+  /** Close it as the person does, by Escape or by leaving the box. Words that
+   *  were for finding what is now chips are no part of the message. */
+  const leave = (): boolean => {
+    const was = m;
+    close();
+    const { box } = host;
+    const end = was ? was.from + 1 + was.q.length : 0;
+    if (!was?.added.size || box.value.slice(was.from, end) !== `@${was.q}`) return false;
+    const v = dropAt(box.value, was.from, end);
+    box.value = v.value;
+    box.setSelectionRange(v.caret, v.caret);
+    box.dispatchEvent(new Event("input"));
+    return true;
   };
 
   const refsFor = (cwd: string): Promise<Ref[]> => {
@@ -416,7 +431,7 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
     if (!m || !isOnline(m.place) || !canSearch()) return;
     const mine: Out = { id: crypto.randomUUID(), place: m.place, q: m.q.trim(), from: performance.now(), warm, called: 0 };
     out = mine;
-    answers.delete(keyOf(mine.place, mine.q));
+    if (!answerOf(mine.place, mine.q)?.hits) answers.delete(keyOf(mine.place, mine.q));
     const off = listen<{ id: string; ms: number }>("chat:online", (e) => {
       if (out?.id !== e.payload.id || out.called) return;
       out.called = e.payload.ms;
@@ -436,7 +451,9 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
         } else if (a.why !== "stopped") {
           if (a.hits) signin.delete(mine.place);
           warm = !!a.hits;
-          answers.set(keyOf(mine.place, mine.q), { at: Date.now(), a });
+          // A second search that fails leaves what the first one found.
+          if (!a.hits && answerOf(mine.place, mine.q)?.hits) say(failText(mine.place, a).head);
+          else answers.set(keyOf(mine.place, mine.q), { at: Date.now(), a });
           if (answers.size > ONLINE_KEPT) answers.delete(answers.keys().next().value!);
         }
         if (m?.place === mine.place) showOnline(mine.place);
@@ -1044,18 +1061,9 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
     const plain = !mod && !e.altKey && !e.shiftKey;
     const wait = m.busy && !(m.part && n);
     if (e.key === "Escape") {
-      const { from, added } = m;
+      const { from } = m;
       if (askOf() === "out") halt();
-      else {
-        const caret = caretAt();
-        dropped = from;
-        close();
-        // Its words were for finding what is now chips.
-        if (added.size) {
-          dropped = -1;
-          setBox(dropAt(host.box.value, from, caret));
-        }
-      }
+      else dropped = leave() ? -1 : from;
     } else if (enter && !e.altKey && askOf()) {
       pressOf()?.();
     } else if (e.key === "Tab" && app() && !mod && !e.altKey && !(typed() && !e.shiftKey)) {
@@ -1081,7 +1089,7 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
   root.addEventListener("mousedown", (e) => e.preventDefault());
   new ResizeObserver(() => m && !root.hidden && paintLook()).observe(root);
 
-  return { el: root, input, key, close, forget: () => {
+  return { el: root, input, key, close: () => void leave(), forget: () => {
     dropped = -1;
     quiet = null;
   } };

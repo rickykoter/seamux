@@ -250,7 +250,11 @@ pub fn search(session: &Session, dir: &Path, place: Place, q: &str, limit: Durat
                 return done(Err(Why::SignedOut));
             }
             Some("connected" | "pending") if got.error.is_none() && std::mem::take(&mut again) => {}
-            _ => return done(Err(Why::Said(got.error.map_or_else(|| format!("Claude didn't reach {}", place.name()), |e| format!("The search did not run: {}", line(&e, 200)))))),
+            // A connector that failed to load may load in a new claude.
+            _ => {
+                session.stop();
+                return done(Err(Why::Said(got.error.map_or_else(|| format!("Claude didn't reach {}", place.name()), |e| format!("The search did not run: {}", line(&e, 200))))));
+            }
         }
     }
 }

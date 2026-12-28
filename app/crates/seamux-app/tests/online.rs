@@ -96,6 +96,7 @@ fn other_words_than_the_persons_never_leave() {
     let r = rig("reworded");
     let f = r.search(Place::Notion, "coupon");
     assert!(matches!(f.hits, Err(Why::Said(w)) if w.contains("Claude didn't reach Notion")) && !f.sent);
+    assert!(!r.s.live(), "trying again starts a new claude");
     assert!(about(f.cost, 0.008), "both tries are counted: {:?}", f.cost);
     assert!(r.log("called").is_empty() && r.log("hook").iter().all(|h| h["code"] == 2));
 }

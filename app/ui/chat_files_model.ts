@@ -37,14 +37,16 @@ export function step(p: Place, by: 1 | -1): Place {
 
 /** The most a search with spaces in it reads after its @. */
 const SESSION_Q_MAX = 80;
+/** The same for an online one: online.rs sends no more. */
+export const ONLINE_Q_MAX = 200;
 
 /** What a sessions or online search asks for: all from the @ at `from` to
  *  the caret, spaces too, since a session's name has them. Null once the caret is
  *  elsewhere, or a space right after the @ or a new line ends it. */
-export function sessionWord(value: string, from: number, caret: number): string | null {
+export function sessionWord(value: string, from: number, caret: number, max = SESSION_Q_MAX): string | null {
   if (value[from] !== "@" || caret <= from) return null;
   const q = value.slice(from + 1, caret);
-  return q.length > SESSION_Q_MAX || /^\s|[\n\r]/.test(q) ? null : q;
+  return q.length > max || /^\s|[\n\r]/.test(q) ? null : q;
 }
 
 /** One file or folder, as chat_files answers it: `at` marks the matched

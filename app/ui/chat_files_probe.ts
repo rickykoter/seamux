@@ -2,7 +2,7 @@
 // (chat_files_model.ts): where it searches, what an @ word asks for, how a
 // pick is written, and what the menu lists.
 import {
-  addPicked, centsText, claudeFiles, countText, failText, fileIcon, intoDir, isOnline, isPath, mention, pageSays, paidText, PLACES, putAt, readPicked, runs, sections, sessionSays, sessionSections, sessionWord, step, whenText, wordOf, wordRuns, FILES_ALONE, FILES_WITH, PICKED_DIRS, PICKED_EACH,
+  addPicked, centsText, claudeFiles, countText, failText, fileIcon, intoDir, isOnline, isPath, mention, ONLINE_Q_MAX, pageSays, paidText, PLACES, putAt, readPicked, runs, sections, sessionSays, sessionSections, sessionWord, step, whenText, wordOf, wordRuns, FILES_ALONE, FILES_WITH, PICKED_DIRS, PICKED_EACH,
   type FileHit, type PageRef, type SessRef,
 } from "./chat_files_model.ts";
 import { pathSplit } from "./chat_paths.ts";
@@ -95,6 +95,7 @@ eq("page: its row", [pageSays(page(), Date.parse("2026-12-28T10:10:00Z")), pageS
 eq("session word: spaces stay", sessionWord("ask @stack coupons", 4, 18), "stack coupons");
 eq("session word: up to the caret", sessionWord("ask @stack coupons", 4, 10), "stack");
 eq("session word: ended by a space first, a new line, or the caret leaving", [sessionWord("a @ b", 2, 5), sessionWord("@a\nb", 0, 4), sessionWord("@ab", 0, 0), sessionWord("xab", 0, 3)], [null, null, null, null]);
+eq("online word: may be longer, up to what is sent", [sessionWord(`@${"a ".repeat(50)}`, 0, 101, ONLINE_Q_MAX)?.length, sessionWord(`@${"a".repeat(201)}`, 0, 202, ONLINE_Q_MAX)], [100, null]);
 eq("session word: a sentence is no name", sessionWord(`@${"a ".repeat(50)}`, 0, 100), null);
 const NOW = new Date(2026, 11, 27, 12, 0).getTime();
 const min = 60_000;

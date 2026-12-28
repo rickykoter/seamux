@@ -97,6 +97,10 @@ pub async fn chat_online_state() -> Result<Value, String> {
             Some(out) => out,
             None => {
                 let out = signed_out(&crew_core::bosun::sources::mcp_list(&crew_core::py::home(), LIST_LIMIT)?);
+                // Signed in since: only a claude that starts now sees it.
+                if kept.as_ref().is_some_and(|(_, was)| was.iter().any(|p| !out.contains(p))) {
+                    session().stop();
+                }
                 *kept = Some((Instant::now(), out.clone()));
                 out
             }
