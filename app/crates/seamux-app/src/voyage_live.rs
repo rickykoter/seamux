@@ -421,9 +421,12 @@ pub fn compare(had: &BTreeMap<String, Value>, hashes: &HashMap<String, String>, 
                         } else if b["phase"] != d.data["phase"] {
                             c.lines.push(format!("{}: {}", title(&d.data), s(&d.data, "phase")));
                         }
-                        let merged = |x: &Value| x["prs"].as_array().into_iter().flatten().filter(|p| p["state"] == "merged").map(|p| p["number"].as_u64().unwrap_or(0)).collect::<Vec<_>>();
-                        for n in merged(&d.data).into_iter().filter(|n| !merged(b).contains(n)) {
-                            c.lines.push(format!("#{n} merged"));
+                        // Told apart by link: pages synced before the number
+                        // was read right hold every one as 0.
+                        let merged = |x: &Value| x["prs"].as_array().into_iter().flatten().filter(|p| p["state"] == "merged").cloned().collect::<Vec<_>>();
+                        let was = merged(b);
+                        for p in merged(&d.data).iter().filter(|p| !was.iter().any(|w| w["url"] == p["url"])) {
+                            c.lines.push(format!("#{} merged", p["number"]));
                         }
                     }
                     "settled" if s(b, "kind") == "decision" || b["picked"] != d.data["picked"] => {
@@ -935,6 +938,17 @@ mod tests {
         assert!(c.now && c.meaningful);
         assert_eq!(c.lines, vec!["Search layout picked: Overlay"]);
         assert_eq!(c.delete, vec!["rows/decision-chart-room-layout"]);
+
+        // A page from when every number was read as 0: only what merged
+        // since is news.
+        let mut old = had.clone();
+        for d in old.values_mut() {
+            for p in d["prs"].as_array_mut().into_iter().flatten() {
+                p["number"] = json!(0);
+            }
+        }
+        let c = compare(&old, &HashMap::new(), &docs(&input()));
+        assert!(!c.lines.iter().any(|l| l.contains("merged")), "{:?}", c.lines);
 
         // A merge shows; a removed item is deleted and said.
         let mut i = input();
