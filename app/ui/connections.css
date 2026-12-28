@@ -1,0 +1,55 @@
+/* The Connections page (connections.ts): a card per connection, each opening
+   in place. It wears the Doctor page's measures, the two being neighbours
+   under More. */
+.connections { padding: 0 0 24px; color: var(--fg); background: var(--bg); }
+.cn-head {
+  position: sticky; top: 0; z-index: 2; display: flex; align-items: baseline; gap: 12px;
+  padding: 14px 20px 10px; background: var(--bg); border-bottom: 1px solid var(--line2);
+}
+.cn-title { margin: 0; font-size: var(--fs-5); }
+.cn-headline { color: var(--ask-t); font-size: var(--fs-3); }
+.cn-live { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+.cn-body { padding: 4px 20px; max-width: 980px; }
+.cn-group > h3 { margin: 16px 0 6px; font-size: var(--fs-3); font-weight: 700; }
+.cn-row { border: 1px solid var(--line2); border-radius: var(--r-surf); background: var(--card); margin-bottom: 8px; }
+.cn-top { display: flex; align-items: center; gap: 6px 12px; flex-wrap: wrap; padding: 10px 12px; min-height: 28px; }
+.cn-name { display: flex; align-items: center; gap: 9px; flex: 0 0 180px; margin: 0; font-size: var(--fs-4); font-weight: 600; }
+.cn-mark { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.cn-said { flex: 1 1 220px; min-width: 0; margin: 0; color: var(--muted); font-size: var(--fs-3); overflow-wrap: anywhere; }
+.cn-said b { font-weight: 600; }
+.cn-good { color: var(--good-t); }
+.cn-ask { color: var(--ask-t); }
+.cn-quiet { color: var(--fg); }
+.cn-acts { display: flex; gap: 6px; }
+
+.connections .sheet-btn { white-space: nowrap; }
+.connections .sheet-btn:not(.primary) { background: none; }
+.connections .sheet-btn:not(.primary):hover { border-color: var(--fg); }
+.connections .sheet-btn.primary { font-weight: 600; }
+.connections .sheet-btn:focus-visible, .cn-input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.connections .sheet-btn[aria-disabled="true"] { opacity: 0.6; cursor: default; }
+
+.cn-more { display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: 6px 12px; align-items: center; padding: 12px; border-top: 1px solid var(--line2); }
+.cn-more[hidden] { display: none; }
+.cn-label { font-size: var(--fs-3); }
+.cn-input {
+  min-width: 0; min-height: max(30px, var(--tap)); box-sizing: border-box; padding: 4px 9px; border: 1px solid var(--line2);
+  border-radius: var(--r-ctl); background: var(--field); color: var(--fg); font: inherit; font-size: var(--fs-3);
+}
+.cn-input::placeholder { color: var(--muted); opacity: 1; }
+.cn-input[aria-invalid="true"] { border-color: var(--bad); }
+.cn-hint { grid-column: 2; margin: 0; color: var(--muted); font-size: var(--fs-2); }
+.cn-foot { grid-column: 1 / -1; display: flex; gap: 6px; margin-top: 6px; }
+.cn-grow { flex: 1; }
+.cn-error { margin: 0; padding: 0 12px 10px; color: var(--bad-t); font-size: var(--fs-3); overflow-wrap: anywhere; }
+.cn-more .cn-error { grid-column: 2; padding: 0; }
+.cn-error[hidden] { display: none; }
+.cn-trouble { display: flex; align-items: center; gap: 12px; margin: 16px 0 0; padding: 10px 12px; border: 1px solid var(--bad); border-radius: var(--r-surf); color: var(--bad-t); font-size: var(--fs-3); }
+.cn-trouble[hidden] { display: none; }
+.cn-trouble p { flex: 1; margin: 0; overflow-wrap: anywhere; }
+
+@media (max-width: 640px) {
+  .cn-more { grid-template-columns: minmax(0, 1fr); }
+  .cn-hint, .cn-more .cn-error { grid-column: 1; }
+}

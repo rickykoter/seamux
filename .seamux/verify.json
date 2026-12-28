@@ -175,7 +175,7 @@
   { "id": "app-ui-connections", "kind": "test",
     "run": "node app/ui/connections_probe.ts",
     "match": ["app/ui/connections_model.ts", "app/ui/connections_probe.ts"], "default": true,
-    "note": "the Connections page's model: what each row says and offers, what a pasted Jira or Shortcut link becomes, and how many rows need a look; a pure module, which Node runs as TypeScript" },
+    "note": "the Connections page's model: what each row says and offers in each state, and how many rows need a look; a pure module, which Node runs as TypeScript" },
   { "id": "app-connections-demo", "kind": "test",
     "run": "{ test -x app/node_modules/.bin/vite || (cd app && npm ci --silent --no-audit --no-fund); } && { test -d docs/demo/reel/node_modules/playwright-core || (cd docs/demo/reel && npm ci --silent --no-audit --no-fund --ignore-scripts); } && node docs/demo/app/connections_probe.mjs",
     "match": ["app/ui/connections.ts", "app/ui/connections_model.ts", "app/ui/connections.css", "docs/demo/app/connections_probe.mjs", "docs/demo/app/mock.js"], "default": true, "timeout": 240, "sideEffects": ["network", "writes-files"],

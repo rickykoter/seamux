@@ -17,6 +17,8 @@ import { RadarView } from "./radar";
 import "./radar.css";
 import { DoctorView } from "./doctor";
 import "./doctor.css";
+import { ConnectionsView } from "./connections";
+import "./connections.css";
 import { BosunView } from "./bosun";
 import { VoyagesView } from "./voyages";
 import { tabNote, type SyncSession } from "./voyages_model";
@@ -65,6 +67,8 @@ const radarEl = document.getElementById("radar")!;
 const radarView = new RadarView(radarEl);
 const doctorEl = document.getElementById("doctor")!;
 const doctorView = new DoctorView(doctorEl);
+const connectionsEl = document.getElementById("connections")!;
+const connectionsView = new ConnectionsView(connectionsEl);
 const voyagesEl = document.getElementById("voyages")!;
 const voyagesView = new VoyagesView(voyagesEl);
 // The Bosun: its ⌘5 tab, and the ⌘B drop-down it lays over the stage.
@@ -82,6 +86,7 @@ const tabs = new Tabs(
     ["voyages", voyagesEl],
     ["review", reviewEl],
     ["radar", radarEl],
+    ["connections", connectionsEl],
     ["doctor", doctorEl],
     ["bosun", bosunEl],
   ]),
@@ -91,6 +96,7 @@ tabs.onSelect = (id) => {
   voyagesView.setShown(id === "voyages");
   reviewView.setShown(id === "review");
   radarView.setShown(id === "radar");
+  if (id === "connections") connectionsView.shown();
   if (id === "doctor") doctorView.shown();
   bosunView.setShown(id === "bosun");
   if (id === "bosun") bosunView.focusMain();
@@ -100,7 +106,7 @@ tabs.onSelect = (id) => {
 };
 
 /** Each view's main area, which takes the keys when its tab is selected. */
-const mains: Record<string, { focusMain(): boolean }> = { dock: dockView, voyages: voyagesView, review: reviewView, radar: radarView, doctor: doctorView };
+const mains: Record<string, { focusMain(): boolean }> = { dock: dockView, voyages: voyagesView, review: reviewView, radar: radarView, connections: connectionsView, doctor: doctorView };
 let focusGen = 0;
 /** Keys to the selected tab's main area: now, or once the view has drawn it
  *  (Doctor and Lookout draw after a scan, the Dock's terminal after it

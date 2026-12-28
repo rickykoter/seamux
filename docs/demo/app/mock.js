@@ -1109,6 +1109,11 @@ let doctorFindings = [
   finding(null, { id: "d4", kind: "orphan-pane-file", class: "safe", subject: "%57", summary: "A pane file for a pane tmux no longer has", fixes: [{ verb: "remove", label: "Remove" }] }),
   finding(null, { id: "d5", kind: "dead-pane", class: "safe", subject: "%12", summary: "A pane whose command ended", fixes: [{ verb: "close", label: "Close" }] }),
 ];
+/** The Connections page's settings, as connections.rs answers them. */
+const connSet = { jira: "demo-shop.atlassian.net", shortcut: "", github_issues: "true", beads: "true" };
+let connRead = 0;
+const connections = () =>
+  Object.entries(connSet).map(([id, v]) => ({ id, on: !!v, value: v === "true" ? "" : v, missing: id === "beads" && v && params.get("bd") === "missing" ? "bd" : "" }));
 const doctorScan = () => ({ tmux: "ok", registry: "ok", findings: doctorFindings });
 const doctorRow = (o) => ({ state: "live", latest: "", branch: "", when: 0, exists: true, ws: "", sessions: [], transcript: "", ...o });
 let doctorRows = [
@@ -3387,6 +3392,27 @@ const handlers = {
   disk_access: () => ({ granted: true, ask: false }),
   disk_access_open: () => null,
   disk_access_later: () => null,
+
+  // connections.ts: the ticket settings. ?bd=missing is a Mac without Beads.
+  // ?connections=broken fails the first read.
+  connections_state: () => {
+    if (params.get("connections") === "broken" && !connRead++) throw "integrations.json: permission denied";
+    return connections();
+  },
+  connections_set: async ({ id, value }) => {
+    await new Promise((r) => setTimeout(r, 250));
+    const v = value.trim();
+    if (v && id === "jira") {
+      const host = v.replace(/^.*?:\/\//, "").split(/[/?#]/)[0].toLowerCase();
+      if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(host)) throw "That isn't a Jira address. Type it like yourco.atlassian.net.";
+      connSet.jira = host;
+    } else if (v && id === "shortcut") {
+      const slug = v.replace(/^.*?:\/\//, "").replace(/^app\.shortcut\.com\//, "").split(/[/?#]/)[0];
+      if (!/^[\w-]+$/.test(slug)) throw "That isn't a Shortcut workspace. Type the yourco in app.shortcut.com/yourco.";
+      connSet.shortcut = slug;
+    } else connSet[id] = v === "false" ? "" : v;
+    return connections();
+  },
 
   doctor_scan: doctorScan,
   doctor_rows: () => ({ rows: doctorRows, live_known: true }),
