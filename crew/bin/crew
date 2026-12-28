@@ -571,7 +571,7 @@ PY
     fi
   fi
 
-  printf '\nNew Claude sessions pick up the hooks. The board is the regatta app'"'"'s Board tab\n(http://127.0.0.1:%s/board).\n' "${CREW_INTENT_PORT:-7345}"
+  printf '\nNew Claude sessions pick up the hooks. The board is the regatta app'"'"'s first tab\n(in a browser: http://127.0.0.1:%s/board).\n' "${CREW_INTENT_PORT:-7345}"
 }
 
 # Rewrites only crew's own hook entries. Every other hook — whimsy, gitnexus,

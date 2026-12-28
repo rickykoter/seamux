@@ -15,7 +15,7 @@ worth looking at.
   Claude Code hooks ──▶ seamux-hook.sh ──▶ seamux crew-hook ──▶ pane files + the app's registry
        │                                                  ▲           │
        └── ~/.claude/tasks/<session>/*.json ──────────────┘           ▼
-              (authoritative plan state, read not parsed)     regatta app: Board tab,
+              (authoritative plan state, read not parsed)     regatta app: Dock tab,
                                                               agent wall (/board, SSE)
 ```
 
