@@ -196,7 +196,7 @@ export function localMatches(all: PageRef[], q: string): PageRef[] {
 export const unfound = (here: PageRef[], paid: PageRef[]): PageRef[] => here.filter((r) => !paid.some((h) => h.id === r.id || h.slug === r.id));
 
 /** What a search that stopped short says of itself. */
-export const MORE = "claude.ai has more than one search looks through. More of the title's words may find it.";
+export const MORE = "This search may not have seen all of them. More of the title's words may find it.";
 
 /** The Artifacts place's sections: what a search on claude.ai found, then
  *  those published from this Mac that it left out, which cost nothing to
