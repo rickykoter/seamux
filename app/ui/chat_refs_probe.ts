@@ -32,6 +32,7 @@ eq("a bare one-digit # is a list's, not an issue", refs("option #2 is better"), 
 eq("an explicit one-digit ref still counts", refs("octo/shop#2"), ["#2 https://github.com/octo/shop/issues/2"]);
 eq("no repo: bare # stays text", refs("#412", NONE), []);
 eq("no repo: explicit repo still counts", refs("cli/cli#12", NONE), ["cli/cli#12 https://github.com/cli/cli/issues/12"]);
+for (const s of ['see @"notes #412/PROJ-12 x.md" now', "see @PROJ-12/a.md now", "see @docs/PROJ-12.md"]) eq(`an @ path is not cut up: ${s}`, refSplit(s, ALL), [s]);
 eq("repo later: a bare ref waits for it", refSplit("#412", { ...NONE, repo: null }), [{ kind: "gh", label: "#412", href: "", repo: "", n: "412" }]);
 eq("anchor, colour, C#, word#1 stay text", refs("#L12 #fff C#10 word#12 a&#123;"), []);
 eq("a URL's fragment stays text", refs("https://x.io/a#123"), []);

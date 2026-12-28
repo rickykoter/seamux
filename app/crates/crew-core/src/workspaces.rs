@@ -137,7 +137,8 @@ pub fn live_workspaces() -> Option<Vec<Ws>> {
 /// The app's tmux panes as session records (ADR 0085): each pane's session
 /// from its pane file, mid-turn while that file says working or
 /// needs_input, and live only while a claude process runs on the pane's
-/// terminal. None when the registry cannot be read, or tmux or ps would not
+/// terminal. A chat asleep is live too, and says `asleep`: nobody answers in
+/// it until it is woken. None when the registry cannot be read, or tmux or ps would not
 /// say.
 pub fn agent_sessions() -> Option<Vec<Value>> {
     use crate::backend::Backend;
@@ -166,8 +167,12 @@ pub fn agent_sessions() -> Option<Vec<Value>> {
             },
         };
         // A chat asleep has no claude process, and is no less open for it.
-        let runs = runs || crate::status::asleep(&dir, &p.id);
-        if let Some(r) = tmux_record(&p.workspace, file.as_ref().map(|f| (f.session.as_str(), f.state.as_str())), runs) {
+        let asleep = !runs && crate::status::asleep(&dir, &p.id);
+        let runs = runs || asleep;
+        if let Some(mut r) = tmux_record(&p.workspace, file.as_ref().map(|f| (f.session.as_str(), f.state.as_str())), runs) {
+            if asleep {
+                r["asleep"] = json!(true);
+            }
             out.push(r);
         }
     }

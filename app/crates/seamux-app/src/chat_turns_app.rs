@@ -154,7 +154,7 @@ const TITLE_MAX: usize = 120;
 /// Words from a file someone else wrote (a PR's title, a workspace's name)
 /// as one short plain line inside the text claude reads: no line breaks or
 /// control characters, no backticks to close the command quote, and cut.
-fn clean(s: &str) -> String {
+pub(crate) fn clean(s: &str) -> String {
     let one: String = s.chars().map(|c| if c.is_control() { ' ' } else { c }).filter(|c| *c != '`').collect();
     let one = one.split_whitespace().collect::<Vec<_>>().join(" ");
     if one.chars().count() > TITLE_MAX {

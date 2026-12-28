@@ -55,6 +55,8 @@ const RE = new RegExp(
     // ABC-123: two to ten capitals or digits, starting with a capital. A key
     // with one letter (Q4-2025, H1-2) is a quarter or a half, not a project.
     String.raw`(?<![\w/.-])([A-Z][A-Z0-9]{1,9})-(\d{1,7})(?![\w-]|\.\d)`,
+    // An @ mention of a path, taken whole so that nothing in it is a ref.
+    String.raw`(?<![\w./~@+-])@(?:"[^"\n]+"|[\w@.+~-]*\/[\w@.+/-]*)`,
   ].join("|"),
   "g",
 );
@@ -68,6 +70,7 @@ export function refSplit(text: string, ctx: RefCtx): (string | Ref)[] {
   let last = 0;
   for (const m of text.matchAll(RE)) {
     let ref: Ref | null = null;
+    if (m[0].startsWith("@")) continue;
     if (m[2] !== undefined) {
       const repo = m[1] ?? ctx.repo;
       // A bare #1 to #9 is more often a list's "option #2" than an issue.

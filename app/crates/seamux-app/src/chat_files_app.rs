@@ -34,7 +34,7 @@ pub enum Who {
 pub const GUEST_WIDE: &str = "Only the host can search outside this chat's worktree.";
 pub const GUEST_NO_GIT: &str = "This chat's folder is not a git checkout, so only the host can search its files.";
 
-fn canon(p: &Path) -> PathBuf {
+pub(crate) fn canon(p: &Path) -> PathBuf {
     std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())
 }
 
@@ -75,7 +75,7 @@ fn named(abs: &Path, at: &Place) -> String {
 
 /// A checkout's name on a row: its folder, with its repo's for a worktree
 /// kept in <repo>.worktrees.
-fn repo_name(root: &Path) -> String {
+pub(crate) fn repo_name(root: &Path) -> String {
     let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     match root.parent().map(name).as_deref().and_then(|p| p.strip_suffix(".worktrees")) {
         Some(repo) => format!("{repo} · {}", name(root)),

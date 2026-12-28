@@ -1,9 +1,9 @@
-// node app/ui/chat_files_probe.ts — the @ menu's file finder as pure state
-// (chat_files_model.ts): what an @ word asks for, how a pick is written, and
-// what the menu lists.
+// node app/ui/chat_files_probe.ts — the @ menu as pure state
+// (chat_files_model.ts): where it searches, what an @ word asks for, how a
+// pick is written, and what the menu lists.
 import {
-  addPicked, claudeFiles, countText, fileIcon, intoDir, isPath, mention, putAt, readPicked, runs, sections, wider, wordOf, FILES_ALONE, FILES_WITH, PICKED_DIRS, PICKED_EACH,
-  type FileHit,
+  addPicked, claudeFiles, countText, fileIcon, intoDir, isPath, mention, putAt, readPicked, runs, sections, sessionSays, sessionSections, sessionWord, step, whenText, wordOf, wordRuns, FILES_ALONE, FILES_WITH, PICKED_DIRS, PICKED_EACH,
+  type FileHit, type SessRef,
 } from "./chat_files_model.ts";
 import { pathSplit } from "./chat_paths.ts";
 import type { Ref } from "./chat_turns_model.ts";
@@ -77,7 +77,23 @@ eq("sections: a bare @ has both, and no count of more", said(sections("", "workt
 eq("sections: looked wider", sections("zed", "worktree", { hits: [hit("zed")], total: 1 }, [], true)[0].title, "Not in this worktree. In your other repos");
 eq("sections: a folder by its name", sections("~/c", "worktree", { hits: [hit("code", { kind: "dir" })], total: 1, dir: "~" }, [], false)[0].title, "~");
 eq("sections: no files, the rest still lists", said(sections("", "worktree", null, [pr], false)), ["Plans, reviews, charts, PRs, sessions: 1+0"]);
-eq("scope: round", [wider("worktree"), wider("repos"), wider("mac")], ["repos", "mac", "worktree"]);
+eq("place: on, round", (["worktree", "repos", "mac", "sessions"] as const).map((p) => step(p, 1)), ["repos", "mac", "sessions", "worktree"]);
+eq("place: back, round", (["worktree", "sessions"] as const).map((p) => step(p, -1)), ["sessions", "mac"]);
+
+// ---- the sessions ----
+eq("session word: spaces stay", sessionWord("ask @stack coupons", 4, 18), "stack coupons");
+eq("session word: up to the caret", sessionWord("ask @stack coupons", 4, 10), "stack");
+eq("session word: ended by a space first, a new line, or the caret leaving", [sessionWord("a @ b", 2, 5), sessionWord("@a\nb", 0, 4), sessionWord("@ab", 0, 0), sessionWord("xab", 0, 3)], [null, null, null, null]);
+eq("session word: a sentence is no name", sessionWord(`@${"a ".repeat(50)}`, 0, 100), null);
+const NOW = new Date(2026, 11, 27, 12, 0).getTime();
+const min = 60_000;
+eq("when: near and far", [NOW, NOW - 4 * min, NOW - 180 * min, NOW - 13 * 60 * min, NOW - 8 * 1440 * min, new Date(2025, 2, 4, 9).getTime(), 0].map((t) => whenText(t, NOW)), ["just now", "4 min", "3 h", "yesterday", "Dec 19", "Mar 4, 2025", ""]);
+const sess = (o: Partial<SessRef>): SessRef => ({ kind: "session", id: "s", title: "t", detail: "shop", text: "", state: "idle", at: NOW - 4 * min, said: "", ...o });
+eq("session: what it is doing", [sess({ state: "working" }), sess({ state: "waiting" }), sess({}), sess({ state: "past" }), sess({ at: 0 }), sess({ state: "asleep" })].map((s) => sessionSays(s, NOW)), ["shop · working now", "shop · waiting for you, 4 min", "shop · idle, 4 min", "shop · 4 min", "shop · idle", "shop · asleep, 4 min"]);
+eq("sessions: open, then past with how many more", said(sessionSections({ open: [sess({})], past: [sess({}), sess({})], total: 40 })), ["Open sessions: 1+0", "Past sessions: 2+37"]);
+eq("sessions: an empty kind has no heading", said(sessionSections({ open: [], past: [sess({})], total: 1 })), ["Past sessions: 1+0"]);
+eq("marks: every word, any case", wordRuns("Stack coupons", "COUP st").filter((r) => r.hit).map((r) => r.s), ["St", "coup"]);
+eq("marks: a letter that grows in lower case marks nothing", wordRuns("İstanbul", "stan").length, 1);
 eq("runs: name and folder", runs("app/chat.ts", [0, 4, 5]), { name: [{ s: "ch", hit: true }, { s: "at.ts", hit: false }], dir: [{ s: "a", hit: true }, { s: "pp", hit: false }] });
 eq("runs: at the top", runs("a.ts", []), { name: [{ s: "a.ts", hit: false }], dir: [] });
 eq("icon: by kind", [fileIcon("a.rs", "file"), fileIcon("ui", "dir"), fileIcon("a.md", "file"), fileIcon("a.json", "file"), fileIcon("a.PNG", "file"), fileIcon("Makefile", "file")], ["code", "dir", "doc", "data", "image", "file"]);
