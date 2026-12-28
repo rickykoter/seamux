@@ -86,6 +86,7 @@ fn each_place_is_searched_once_with_the_persons_words() {
     let h = f.hits.unwrap();
     assert_eq!(h.iter().map(|h| (h.id.as_str(), h.detail.as_str(), h.edited.as_str())).collect::<Vec<_>>(), [("Dc5yVQJCnVDZXMNBWaSEEZ", "Page \u{b7} yours", "2026-12-21T03:12:52Z"), ("PrW9XzBva8GFD3ZhN79MxR", "Doc \u{b7} shared with you", "")], "with a notice around the list");
     assert!(h[0].text.ends_with("read it with read_artifact from Claude's artifact tools (claude-artifacts).") && h[1].text.contains("Docs connector"));
+    assert!(f.more, "its list went on");
     let called = r.log("called");
     assert_eq!(called.iter().map(|c| c["input"]["query"].as_str().unwrap()).collect::<Vec<_>>(), ["coupon launch", "fullText contains 'coupon'", "coupon"]);
     let start = r.log("start");
@@ -134,6 +135,16 @@ fn signed_out_says_so_and_the_next_search_starts_a_new_claude() {
     assert_eq!((r.log("start").len(), r.log("called").len()), (2, 0));
     let f = r.search(Place::Artifact, "coupon");
     assert!(matches!(f.hits, Err(Why::Said(w)) if w.contains("no artifact search")) && !r.s.live(), "there is nothing to sign in to");
+}
+
+#[test]
+fn several_words_find_an_artifact_in_any_order() {
+    let r = rig("");
+    let f = r.search(Place::Artifact, "launch coupon");
+    assert_eq!(f.hits.unwrap().iter().map(|h| h.title.clone()).collect::<Vec<_>>(), ["Coupon launch"], "not the brief, which has one of them");
+    assert_eq!(r.log("called").iter().map(|c| c["input"].clone()).collect::<Vec<_>>(), [json!({"query": "launch coupon", "limit": 100}), json!({"query": "coupon", "limit": 100})]);
+    let gone = hits(Place::Artifact, &json!({"artifacts": [{"slug": "s-1", "title": "a", "rel": "mine", "url": "https://claude.ai/artifact/A1", "soft_deleted": true}, {"slug": "s-2", "title": "b", "rel": "mine", "url": "https://claude.ai/artifact/A2"}]})).unwrap();
+    assert_eq!(gone.iter().map(|h| (h.id.as_str(), h.slug.as_str())).collect::<Vec<_>>(), [("A2", "s-2")], "a deleted one is left out");
 }
 
 #[test]

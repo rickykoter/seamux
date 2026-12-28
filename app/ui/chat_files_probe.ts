@@ -2,7 +2,7 @@
 // (chat_files_model.ts): where it searches, what an @ word asks for, how a
 // pick is written, and what the menu lists.
 import {
-  addPicked, artifactSections, centsText, claudeFiles, countText, failText, fileIcon, intoDir, isOnline, isPath, localMatches, mention, ONLINE_Q_MAX, pageSays, paidText, PLACES, putAt, readPicked, runs, sections, sessionSays, sessionSections, sessionWord, step, whenText, wordOf, wordRuns, FILES_ALONE, FILES_WITH, PICKED_DIRS, PICKED_EACH,
+  addPicked, artifactSections, centsText, claudeFiles, countText, failText, fileIcon, intoDir, isOnline, isPath, localMatches, mention, ONLINE_Q_MAX, pageSays, paidText, PLACES, putAt, readPicked, runs, sections, sessionSays, sessionSections, sessionWord, step, unfound, whenText, wordOf, wordRuns, FILES_ALONE, FILES_WITH, PICKED_DIRS, PICKED_EACH,
   type FileHit, type PageRef, type SessRef,
 } from "./chat_files_model.ts";
 import { pathSplit } from "./chat_paths.ts";
@@ -102,6 +102,8 @@ eq("artifacts: none here leaves it to the pane", arts("zq", mine, null, "ready")
 eq("artifacts: nothing typed lists them, with no search", arts("", mine, null, "short"), ["Published from this Mac: a,b,c"]);
 eq("artifacts: found online first, each once", arts("launch", mine, found([art("z", "Launch Q&A"), art("a", "Coupon launch")]), "ready"), ["2 results from claude.ai · 2.1 s · used 0.4¢: z,a", "Published from this Mac: b"]);
 eq("artifacts: none online says so", arts("launch", mine, found([]), "ready"), ["Published from this Mac: a,b / claude.ai has none for “launch” · 2.1 s · used 0.4¢"]);
+eq("artifacts: one with an old link is still one", unfound(mine, [{ ...art("new", "x"), slug: "b" }]).map((r) => r.id), ["a", "c"]);
+eq("artifacts: a search that stopped short does not say none", arts("launch", mine, { ...found([]), more: true }, "ready")[0].includes("None found for “launch” · 2.1 s · used 0.4¢. claude.ai has more"), true);
 eq("artifacts: a failure waits for a press", arts("coupon", mine, { why: "said", said: "It broke", ms: 9, cost: 0.004, sent: true }, "ready"), ["Published from this Mac: a", "It broke: [Try again] / The search stopped. It used 0.4¢. It will not try again by itself."]);
 eq("artifacts: while one is out, none to press", [arts("coupon", mine, null, "out"), arts("coupon", mine, null, "ready", "Notion")], [["Published from this Mac: a"], ["Published from this Mac: a / Notion is still being searched. One search runs at a time."]]);
 

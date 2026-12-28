@@ -18,6 +18,11 @@ use crate::voyage_session::{Job, Session, Who};
 pub const Q_MAX: usize = 200;
 /// The most a search answers.
 const HITS_MAX: usize = 10;
+/// The same for artifacts, whose answers are short.
+const ARTIFACTS_MAX: usize = 20;
+/// How far one artifact search looks: claude.ai reads its list a stretch at a
+/// time, longer for a higher limit, and this is the highest.
+const ARTIFACTS_LOOK: usize = 100;
 const TITLE_MAX: usize = 120;
 const SNIPPET_MAX: usize = 400;
 /// Past this many tokens of context the next search starts a new claude.
@@ -75,7 +80,8 @@ fn line(s: &str, max: usize) -> String {
     }
 }
 
-/// The one call a search of `place` for `q` makes.
+/// The first call a search of `place` for `q` makes, and the only one but for
+/// several words in artifacts (`calls`).
 pub fn call(place: Place, q: &str) -> Call {
     let q: String = q.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(Q_MAX).collect();
     match place {
@@ -84,8 +90,21 @@ pub fn call(place: Place, q: &str) -> Call {
             let q = q.replace('\\', "\\\\").replace('\'', "\\'");
             Call { tool: SEARCH_DRIVE.into(), input: json!({"query": format!("fullText contains '{q}'"), "pageSize": HITS_MAX, "snippetVerbosity": "BRIEF"}) }
         }
-        Place::Artifact => Call { tool: SEARCH_ARTIFACTS.into(), input: json!({"query": q, "limit": HITS_MAX}) },
+        Place::Artifact => Call { tool: SEARCH_ARTIFACTS.into(), input: json!({"query": q, "limit": ARTIFACTS_LOOK}) },
     }
+}
+
+/// Every call a search makes. claude.ai finds an artifact only by words in the
+/// order they are typed, so several are also looked for by the longest of
+/// them, and `search` keeps those whose titles have the rest.
+fn calls(place: Place, q: &str) -> Vec<Call> {
+    let mut all = vec![call(place, q)];
+    let words: Vec<&str> = q.split_whitespace().collect();
+    if place == Place::Artifact && words.len() > 1 {
+        let long = words.iter().max_by_key(|w| w.chars().count()).expect("words");
+        all.extend(Some(call(place, long)).filter(|c| c.input != all[0].input));
+    }
+    all
 }
 
 /// How the search's claude starts: the smallest model, since it only copies a
@@ -113,6 +132,9 @@ pub struct Hit {
     /// The place's id: what kind of chip a pick makes.
     pub kind: &'static str,
     pub id: String,
+    /// An artifact's other id, which its older links end in.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub slug: String,
     pub title: String,
     pub url: String,
     /// What it is and where it sits, for its row.
@@ -167,7 +189,7 @@ fn artifact(title: String, url: String, what: &str, whose: &str, edited: String,
         _ => "list_files and read_file from Claude's artifact tools (claude-artifacts)",
     };
     let text = format!("The claude.ai artifact [{}]({url}): read it with {read}.", words(&title));
-    Some(Hit { kind: "artifact", id, title, url, detail: format!("{kind} \u{b7} {whose}"), edited, snippet, text })
+    Some(Hit { kind: "artifact", id, slug: String::new(), title, url, detail: format!("{kind} \u{b7} {whose}"), edited, snippet, text })
 }
 
 /// The artifacts regatta's own index saw sessions publish from this Mac, with
@@ -213,9 +235,11 @@ pub fn hits(place: Place, v: &Value) -> Option<Vec<Hit>> {
         let said = words(&title);
         let id = || Some(s(r, "id")).filter(|i| !i.is_empty() && i.len() <= 200 && i.chars().all(|c| c.is_ascii_alphanumeric() || "-_".contains(c)));
         match place {
+            // One the person deleted is still in their list.
+            Place::Artifact if r["soft_deleted"] == Value::Bool(true) => None,
             Place::Artifact => {
                 let whose = if s(r, "rel") == "mine" { "yours" } else { "shared with you" };
-                artifact(title, link(place, &s(r, "url"))?, &s(r, "type_title"), whose, s(r, "updated_at"), line(&s(r, "description"), SNIPPET_MAX))
+                artifact(title, link(place, &s(r, "url"))?, &s(r, "type_title"), whose, s(r, "updated_at"), line(&s(r, "description"), SNIPPET_MAX)).map(|h| Hit { slug: s(r, "slug"), ..h })
             }
             Place::Notion => {
                 let id = id()?;
@@ -227,7 +251,7 @@ pub fn hits(place: Place, v: &Value) -> Option<Vec<Hit>> {
                 };
                 let detail = Some(line(&path, TITLE_MAX)).filter(|p| !p.is_empty()).unwrap_or_else(|| if what == "page" { "Page".into() } else { "Database".into() });
                 let text = format!("The Notion {what} [{said}]({url}): read it with Claude's Notion connector (notion-fetch).");
-                Some(Hit { kind: "notion", id, title, url, detail, edited: s(r, "timestamp"), snippet: line(&s(r, "highlight").replace("**", ""), SNIPPET_MAX), text })
+                Some(Hit { kind: "notion", id, slug: String::new(), title, url, detail, edited: s(r, "timestamp"), snippet: line(&s(r, "highlight").replace("**", ""), SNIPPET_MAX), text })
             }
             Place::Drive => {
                 let id = id()?;
@@ -235,11 +259,11 @@ pub fn hits(place: Place, v: &Value) -> Option<Vec<Hit>> {
                 let what = drive_kind(&s(r, "mimeType"));
                 let read = if what == "Folder" { format!("folder id {id}: list it with Claude's Google Drive connector (search_files)") } else { format!("file id {id}: read it with Claude's Google Drive connector (read_file_content)") };
                 let text = format!("In Google Drive, [{said}]({url}), {read}.");
-                Some(Hit { kind: "drive", id, title, url, detail: what.into(), edited: s(r, "modifiedTime"), snippet: line(&s(r, "contentSnippet"), SNIPPET_MAX), text })
+                Some(Hit { kind: "drive", id, slug: String::new(), title, url, detail: what.into(), edited: s(r, "modifiedTime"), snippet: line(&s(r, "contentSnippet"), SNIPPET_MAX), text })
             }
         }
     };
-    Some(list.as_array()?.iter().filter_map(one).take(HITS_MAX).collect())
+    Some(list.as_array()?.iter().filter_map(one).take(if place == Place::Artifact { ARTIFACTS_LOOK } else { HITS_MAX }).collect())
 }
 
 /// Why a search found nothing to show.
@@ -261,10 +285,13 @@ pub struct Found {
     pub cost: Option<f64>,
     /// Whether the words may have reached the place.
     pub sent: bool,
+    /// It has more than this search looked through.
+    pub more: bool,
 }
 
-/// What the tool answered, as finds or why not.
-fn read(place: Place, got: &Got) -> Result<Vec<Hit>, Why> {
+/// What the tool answered, as finds or why not, and whether it stopped
+/// before the end of its list.
+fn read(place: Place, got: &Got) -> Result<(Vec<Hit>, bool), Why> {
     let name = place.name();
     let (text, failed) = match got {
         Got::NotSent(w) => return Err(Why::Said(format!("The search was not sent: {}", line(w, 200)))),
@@ -278,14 +305,41 @@ fn read(place: Place, got: &Got) -> Result<Vec<Hit>, Why> {
     if failed || said.is_some() {
         return Err(Why::Said(format!("{name} said: {}", line(said.unwrap_or(text), 200))));
     }
-    hits(place, &v).ok_or_else(|| Why::Said(format!("{name}'s answer made no sense")))
+    let more = place == Place::Artifact && v["next_cursor"].as_str().is_some_and(|c| !c.is_empty());
+    hits(place, &v).map(|h| (h, more)).ok_or_else(|| Why::Said(format!("{name}'s answer made no sense")))
+}
+
+/// What a search's answers come to: the first's, then for several words what
+/// the longest one found with the rest in its title.
+fn read_all(place: Place, q: &str, got: &[Got]) -> Result<(Vec<Hit>, bool), Why> {
+    let (mut out, mut more) = read(place, &got[0])?;
+    let words: Vec<String> = q.split_whitespace().map(str::to_lowercase).collect();
+    for g in &got[1..] {
+        // The first is an answer of its own when this one fails.
+        let Ok((also, m)) = read(place, g) else {
+            more = true;
+            continue;
+        };
+        more |= m;
+        for h in also {
+            let title = h.title.to_lowercase();
+            if words.iter().all(|w| title.contains(w)) && out.iter().all(|o| o.id != h.id) {
+                out.push(h);
+            }
+        }
+    }
+    if place == Place::Artifact {
+        more |= out.len() > ARTIFACTS_MAX;
+        out.truncate(ARTIFACTS_MAX);
+    }
+    Ok((out, more))
 }
 
 /// Search `place` for `q`, blocking until it answers, `limit` passes or
 /// `still` says no. `called` hears the call go. It is tried again only when
 /// the call never left, which is when the connector was still loading.
 pub fn search(session: &Session, dir: &Path, place: Place, q: &str, limit: Duration, still: &dyn Fn() -> bool, called: &dyn Fn()) -> Found {
-    let calls = [call(place, q)];
+    let calls = calls(place, q);
     let (from, who) = (Instant::now(), Who::default());
     let mut cost = Some(0.0);
     let mut again = true;
@@ -294,9 +348,12 @@ pub fn search(session: &Session, dir: &Path, place: Place, q: &str, limit: Durat
         let got = session.send(&Job { who: &who, dir, calls: &calls, limit: left, still, quit: true, called });
         cost = cost.zip(got.cost).map(|(a, b)| a + b);
         let sent = !matches!(got.got[0], Got::NotSent(_));
-        let done = |hits| Found { hits, cost, sent };
+        let done = |r: Result<(Vec<Hit>, bool), Why>| {
+            let more = r.as_ref().is_ok_and(|(_, m)| *m);
+            Found { hits: r.map(|(h, _)| h), cost, sent, more }
+        };
         if matches!(got.got[0], Got::Said { .. }) {
-            return done(read(place, &got.got[0]));
+            return done(read_all(place, q, &got.got));
         }
         if !still() {
             return done(Err(Why::Stopped));
@@ -305,7 +362,7 @@ pub fn search(session: &Session, dir: &Path, place: Place, q: &str, limit: Durat
             return done(Err(Why::Slow));
         }
         if sent {
-            return done(read(place, &got.got[0]));
+            return done(read_all(place, q, &got.got));
         }
         match session.server(place.server()).as_deref() {
             // Nothing to sign in to: this Claude Code doesn't have them.

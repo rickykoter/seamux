@@ -114,10 +114,11 @@ export type SessAnswer = { open: SessRef[]; past: SessRef[]; total: number };
 
 /** A page found online, as chat_online gives it: a ref with its link, when it
  *  was last edited (as the place says it) and the words around the match. */
-export type PageRef = Ref & { url: string; edited: string; snippet: string };
+export type PageRef = Ref & { url: string; edited: string; snippet: string; slug?: string };
 /** How an online search ended: what it found, or why not. `cost` is in US
- *  dollars, null when nobody can say; `sent`, whether the words may have left. */
-export type OnlineAnswer = { hits?: PageRef[]; why?: "signin" | "slow" | "stopped" | "said"; said?: string; ms: number; cost: number | null; sent: boolean };
+ *  dollars, null when nobody can say; `sent`, whether the words may have left;
+ *  `more`, whether the place has more than was looked through. */
+export type OnlineAnswer = { hits?: PageRef[]; why?: "signin" | "slow" | "stopped" | "said"; said?: string; ms: number; cost: number | null; sent: boolean; more?: boolean };
 
 /** `ask` is the row that sends an online search, below what was found here. */
 export type Row = { k: "file"; f: FileHit } | { k: "ref"; r: Ref } | { k: "session"; r: SessRef } | { k: "page"; r: PageRef } | { k: "ask"; title: string };
@@ -190,6 +191,13 @@ export function localMatches(all: PageRef[], q: string): PageRef[] {
   return all.filter((r) => words.every((w) => r.title.toLowerCase().includes(w)));
 }
 
+/** Those of `here` that a search on claude.ai did not find too. A link made
+ *  long ago ends in the artifact's other id. */
+export const unfound = (here: PageRef[], paid: PageRef[]): PageRef[] => here.filter((r) => !paid.some((h) => h.id === r.id || h.slug === r.id));
+
+/** What a search that stopped short says of itself. */
+export const MORE = "claude.ai has more than one search looks through. More of the title's words may find it.";
+
 /** The Artifacts place's sections: what a search on claude.ai found, then
  *  those published from this Mac that it left out, which cost nothing to
  *  list, then the row that searches claude.ai. That row is never the first,
@@ -199,14 +207,14 @@ export function localMatches(all: PageRef[], q: string): PageRef[] {
  *  place still being searched. */
 export function artifactSections(q: string, all: PageRef[], a: OnlineAnswer | null, state: "short" | "ready" | "out", busy = ""): Section[] {
   const paid = a?.hits ?? [];
-  const here = localMatches(all, q).filter((r) => !paid.some((h) => h.id === r.id));
+  const here = unfound(localMatches(all, q), paid);
   const rows = (l: PageRef[]): Row[] => l.map((r) => ({ k: "page", r }));
   const shown = here.slice(0, q.trim() ? LOCAL_MAX : LOCAL_BARE);
   const out: Section[] = [];
-  if (paid.length) out.push({ title: paidText("artifact", a!), rows: rows(paid), more: 0, paid: true });
+  if (paid.length) out.push({ title: paidText("artifact", a!), rows: rows(paid), more: 0, paid: true, ...(a!.more ? { note: MORE } : {}) });
   if (shown.length) out.push({ title: "Published from this Mac", rows: rows(shown), more: q.trim() ? here.length - shown.length : 0 });
   if (!out.length || paid.length || state !== "ready") return out;
-  if (a?.hits) out[0].note = `claude.ai has none for “${q.trim()}” · ${paidText("artifact", a).split(" · ").slice(1).join(" · ")}`;
+  if (a?.hits) out[0].note = `${a.more ? "None found" : "claude.ai has none"} for “${q.trim()}” · ${paidText("artifact", a).split(" · ").slice(1).join(" · ")}${a.more ? `. ${MORE}` : ""}`;
   else if (busy) out[0].note = `${busy} is still being searched. One search runs at a time.`;
   else {
     const f = a && failText("artifact", a);

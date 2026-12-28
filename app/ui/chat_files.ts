@@ -10,8 +10,8 @@ import { follow, invoke, listen, transport } from "./chat_transport";
 import type { ChatHost } from "./chat";
 import { atQuery, dropAt, refMatches, REF_KINDS, sizeText, type Ref } from "./chat_turns_model";
 import {
-  addPicked, artifactSections, centsText, claudeFiles, countText, estimate, failText, fileIcon, intoDir, isOnline, isPath, localMatches, mention, ONLINE, ONLINE_MIN, ONLINE_Q_MAX, pageSays, paidText, PICKED_KEY, PLACES, putAt, readPicked, runs, secsText,
-  sections, sessionSays, sessionSections, sessionWord, STATUS, step, whenText, wordOf, wordRuns, wordy,
+  addPicked, artifactSections, centsText, claudeFiles, countText, estimate, failText, fileIcon, intoDir, isOnline, isPath, localMatches, mention, MORE, ONLINE, ONLINE_MIN, ONLINE_Q_MAX, pageSays, paidText, PICKED_KEY, PLACES, putAt, readPicked, runs, secsText,
+  sections, sessionSays, sessionSections, sessionWord, STATUS, step, unfound, whenText, wordOf, wordRuns, wordy,
   type FileAnswer, type FileHit, type Lines, type Online, type OnlineAnswer, type PageRef, type Place, type Row, type Run, type Scope, type Section, type SessAnswer, type SessRef,
 } from "./chat_files_model";
 import "./chat_files.css";
@@ -573,7 +573,7 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
     }
     if (a === "none") {
       const got = answerOf(p, q)!;
-      parts.push(el("b", "", `${name} has nothing for “${q}”`), el("p", "", [`Searched in ${secsText(got.ms)}`, got.cost === null ? "" : `used ${centsText(got.cost)}`].filter(Boolean).join(" · ")), el("p", "", "Change the words to search again."));
+      parts.push(el("b", "", got.more ? `Found nothing for “${q}”` : `${name} has nothing for “${q}”`), el("p", "", [`Searched in ${secsText(got.ms)}`, got.cost === null ? "" : `used ${centsText(got.cost)}`].filter(Boolean).join(" · ")), el("p", "", got.more ? MORE : "Change the words to search again."));
     }
     if (a === "out" && out) {
       const one = el("div", "at-step");
@@ -701,7 +701,7 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
       if (isOnline(p.id)) {
         const hits = answerOf(p.id, m.q)?.hits;
         p.b.classList.toggle("out", out?.place === p.id);
-        const here = p.id === "artifact" && m.q.trim() ? localMatches(local.all, m.q).filter((r) => !hits?.some((h) => h.id === r.id)).length : 0;
+        const here = p.id === "artifact" && m.q.trim() ? unfound(localMatches(local.all, m.q), hits ?? []).length : 0;
         p.n.textContent = out?.place === p.id ? "" : signin.has(p.id) ? "sign in" : hits || here ? String((hits?.length ?? 0) + here) : "";
       }
     }

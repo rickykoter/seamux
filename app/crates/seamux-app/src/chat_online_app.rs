@@ -120,8 +120,8 @@ pub async fn chat_online_state(again: Option<bool>) -> Result<Value, String> {
 }
 
 /// Search `place` for `q`, as search `id`: {hits} or {why, said}, with `ms`,
-/// `cost` in US dollars or null when nobody can say, and `sent`, whether the
-/// words may have left. `chat:online` {id, ms} says when they do.
+/// `cost` in US dollars or null when nobody can say, `sent`, whether the
+/// words may have left, and `more`, whether it stopped short of all it has. `chat:online` {id, ms} says when they do.
 #[tauri::command]
 pub async fn chat_online(app: tauri::AppHandle, id: String, place: String, q: String) -> Result<Value, String> {
     let place = Place::of(&place).ok_or("no such place")?;
@@ -152,7 +152,7 @@ pub async fn chat_online(app: tauri::AppHandle, id: String, place: String, q: St
                 session().stop();
             }
         });
-        let mut v = json!({"ms": ms, "cost": f.cost, "sent": f.sent});
+        let mut v = json!({"ms": ms, "cost": f.cost, "sent": f.sent, "more": f.more});
         match f.hits {
             Ok(hits) => v["hits"] = json!(hits),
             Err(why) => {
