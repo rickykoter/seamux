@@ -57,7 +57,7 @@ function __boardIntent(cfg) {
   // newer handler, and the check inside the listener retires the older one --
   // which is why removeEventListener is not needed (and not possible: the old
   // function is not reachable from here).
-  var V = "28";
+  var V = "29";
   // In a page of its own, or (cfg.root) inside the regatta app's page: cfg.root
   // holds its elements, cfg.mount takes its toast and styles, and cfg.app
   // carries what a frame sends by postMessage and fetch (tell, act, listen).
@@ -597,6 +597,8 @@ function __boardIntent(cfg) {
     // pointer dragged sideways on a card (a pen, or mactouch's hold then
     // drag) does the same at Touch, and the click that ends it is
     // swallowed; at the other densities a mouse drag selects text, as ever.
+    // In "Next up" an up-or-down drag moves the card among the pins, at any
+    // density; the app keeps the order and draws it (board.ts).
     var SWIPE = 64, QUIET = 150, sw = null, pd = null, swallow = false;
     // Touch: the app's density on the board's host (density.ts), or a
     // browser on a touch screen.
@@ -655,11 +657,25 @@ function __boardIntent(cfg) {
       if (!row || ev.target.closest(".tk, .tkm, .caret, a, input, textarea, select")) return;
       // Away from Touch a drag only selects text: it is watched so the
       // click it ends with does not jump.
-      pd = { row: row, x0: ev.clientX, y0: ev.clientY, id: ev.pointerId, on: false, swipes: touchy(), moved: false };
+      var strip = row.closest(".next");
+      pd = { row: row, x0: ev.clientX, y0: ev.clientY, id: ev.pointerId, on: false, swipes: touchy(), moved: false,
+             strip: strip && row.parentNode === strip ? strip : null, pin: false };
     });
     host.addEventListener("pointermove", function (ev) {
       if (ev.type !== "pointermove" || !pd || ev.pointerId !== pd.id) return;
       var dx = ev.clientX - pd.x0, dy = ev.clientY - pd.y0;
+      if (pd.pin || (pd.strip && !pd.on && Math.abs(dy) >= 6 && Math.abs(dy) > Math.abs(dx))) {
+        if (!pd.pin) {
+          pd.pin = true;
+          // No push redraws the rows under the drag (board.ts holds it).
+          host.setAttribute("data-pin-drag", "1");
+          pd.row.classList.add("lifted");
+          try { pd.row.setPointerCapture(ev.pointerId); } catch (e) { /* the pointer is gone */ }
+        }
+        ev.preventDefault();
+        pd.row.style.transform = "translateY(" + dy + "px)";
+        return;
+      }
       if (!pd.swipes) {
         if (Math.abs(dx) >= 10 || Math.abs(dy) >= 10) pd.moved = true;
         return;
@@ -676,6 +692,19 @@ function __boardIntent(cfg) {
       if ((ev.type !== "pointerup" && ev.type !== "pointercancel") || !pd || ev.pointerId !== pd.id) return;
       var p = pd;
       pd = null;
+      if (p.pin) {
+        // Its new place: how many of the other pins its middle is below.
+        var others = [].filter.call(p.strip.children, function (r) { return r !== p.row && r.classList.contains("row"); });
+        var box = p.row.getBoundingClientRect(), mid = box.top + box.height / 2;
+        var to = others.filter(function (r) { var b = r.getBoundingClientRect(); return mid > b.top + b.height / 2; }).length;
+        p.row.classList.remove("lifted");
+        p.row.style.transform = "";
+        host.removeAttribute("data-pin-drag");
+        tell({ crew: "pin", ws: p.row.getAttribute("data-id"), act: ev.type === "pointerup" ? "to" : "stay", at: to });
+        swallow = true;
+        setTimeout(function () { swallow = false; }, 0);
+        return;
+      }
       if (!p.swipes) {
         // A text selection, not a click on the card.
         if (p.moved && ev.type === "pointerup") {
@@ -705,6 +734,26 @@ function __boardIntent(cfg) {
       if (host.getAttribute("data-intent") !== V) return;
       // A click anywhere but the ⋯ menu shuts an open one.
       if (!(ev.target.closest && ev.target.closest(".tk, .tkm"))) shutMenu();
+      // Dismiss, on an unanswered row or for all of them: the app clears the
+      // records these name, by pane and time, and stays where it is.
+      var lg = ev.target.closest && ev.target.closest('[data-a="letgo"]');
+      if (lg) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (framed() && (" " + (host.getAttribute("data-app-can") || "") + " ").indexOf(" letgo ") >= 0) {
+          lg.disabled = true;
+          tell({ crew: "letgo", holds: (lg.getAttribute("data-x") || "").split(",").map(function (h) {
+            return { pane: h.split("|")[0], at: Number(h.split("|")[1]) };
+          }) });
+        }
+        return;
+      }
+      // The unanswered section's header: open or shut for the next push too.
+      var us = ev.target.closest && ev.target.closest(".unans summary");
+      if (us) {
+        setTimeout(function () { host.setAttribute("data-unans-open", us.parentNode.open ? "1" : "0"); }, 0);
+        return;
+      }
       // The hidden shelf's header (snoozed, settled and tucked rows, all in
       // one): remember it open or shut for the next push.
       var sum = ev.target.closest && ev.target.closest("details.away > summary");
@@ -777,6 +826,12 @@ function __boardIntent(cfg) {
           host.setAttribute("data-tk-open", rid);
           host.setAttribute("data-tk-up", up ? "1" : "0");
         }
+        return;
+      }
+      // The ⋯ menu's Pin to top, Unpin, Move up and Move down.
+      if (t.a === "pin") {
+        shutMenu();
+        if (framed()) tell({ crew: "pin", ws: rid, act: t.x });
         return;
       }
       // The ⋯ menu's Rename item: the app asks for a new sticky name.

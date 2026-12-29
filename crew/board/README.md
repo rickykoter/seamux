@@ -65,6 +65,15 @@ today, "Sat 1:31 AM" within the week. Framed by the app, the ⋯ menu comes afte
 the badge on hover, never over it, so the badge and the pill read in full; the
 name gives it the room by its ellipsis.
 
+After the badge comes how long it has been so, where the board knows: since a
+question was asked, a command was held or a landing failed, and since a quiet row's
+panes last did anything ("Needs you · 19h", "Idle · 11d"). A failed check or a red
+CI run shows no age, because nothing records when it started.
+
+A card has one state but can have several things wrong. The most pressing sets the
+state, and each of the others is an **Also** line under it with the buttons that
+answer it, so a question never hides a failed landing.
+
 The **button row** is everything you can do. The first chip is the verb that
 resolves the row (the collector orders them that way), and on a card that needs
 you it is filled, in the app's one primary style:
@@ -146,6 +155,20 @@ of its own.
 The reorder animation measures every row against the page, not its card, and
 takes the card's slide out of each child's: the card's own animation already
 carries the child, and adding it again moved children twice.
+
+**Unanswered** holds the commands bash-guard refused that nobody took up. Two hours
+on, and once the turn it was refused in has ended, a held command stops counting as
+"needs you" (ADR 0159). Its row moves here, below the work going on, newest first.
+The section is shut until you open it. Each row has a `dismiss` and the header has
+Dismiss all; both clear the records without leaving the workspace you are in. A
+family's member stays in its family's card, with a "Held" badge.
+
+**Next up** is your own list at the top: up to three cards, pinned from the ⋯ menu
+and numbered. The number folds the card, and a pinned card starts folded. Drag one up
+or down to reorder, or use Move up and Move down in the menu. A pinned card shows only
+there, keeps its state and still counts in the headline. The app keeps the pins
+(`app/ui/pins.ts`, in localStorage) by workspace and worktree, so a parked workspace
+that comes back keeps its pin. The browser's `/board` has no pins.
 
 **Every piece of text reads at 4.5:1** on the ground behind it. The colours are
 tokens on `:root` in `board.html`, and `board_probe.mjs` resolves every `color:` in

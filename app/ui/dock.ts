@@ -232,6 +232,10 @@ export class DockView {
           if (r === null) say("Couldn't open that pane to answer: answer from its banner", undefined, true);
         });
       }
+      // Dismiss in the board's unanswered section: those records go, by pane
+      // and time, with no pane brought forward (nothing is run or allowed).
+      const lg = d as { holds?: unknown } | null;
+      if (d?.crew === "letgo" && Array.isArray(lg?.holds)) void this.letGo(lg.holds);
       // A landing's chip (land_watch.rs): approve, skip or retry through the
       // app, for the workspace's worktree; log opens the change in Lookout.
       const l = d as { act?: unknown; merge?: unknown; recipe?: unknown; cwd?: unknown } | null;
@@ -403,7 +407,21 @@ export class DockView {
    *  `peek`: ⌘. brought it here, so its card opens for the visit only. */
   private tell(): void {
     const peek = !!this.peek && this.peek === this.ws;
-    this.boardView.tell({ crew: "selected", ws: this.ws, can: ["reclaim", "sprites", "agents", "prs", "held", "land", "diff", "color", "rename"], peek, sprite: sprite.get() });
+    this.boardView.tell({ crew: "selected", ws: this.ws, can: ["reclaim", "sprites", "agents", "prs", "held", "letgo", "land", "diff", "color", "rename"], peek, sprite: sprite.get() });
+  }
+
+  /** Clear held commands nobody answered. One that is gone or newer than the
+   *  one the board drew is left alone, and counted in what is said. */
+  private async letGo(holds: unknown[]): Promise<void> {
+    const ok = (holds as { pane?: unknown; at?: unknown }[]).filter((h): h is { pane: string; at: number } =>
+      typeof h?.pane === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(h.pane) && typeof h.at === "number" && Number.isFinite(h.at));
+    const went = await Promise.all(ok.map((h) => invoke<boolean>("held_act", { surface: h.pane, at: h.at, act: "dismiss" }).catch(() => false)));
+    const n = went.filter(Boolean).length, kept = ok.length - n;
+    const cmds = (k: number): string => `${k} held command${k === 1 ? "" : "s"}`;
+    if (n) say(`Dismissed ${cmds(n)}${kept ? `; ${kept} changed since and stayed` : ""}`);
+    else say(`Couldn't dismiss ${cmds(kept)}: look again`, undefined, true);
+    // A button pressed for one that stayed is live again.
+    if (kept) this.boardView.redraw();
   }
 
   /** The board's diff chip (its can list says diff): a lookout

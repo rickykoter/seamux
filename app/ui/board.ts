@@ -9,8 +9,9 @@ import page from "../../crew/board/board.html?raw";
 import "../../crew/board/render.js";
 import "../../crew/board/intent.js";
 import { shadowCss, takeApart } from "./boardcss";
+import { act, onBoard, parse, PINS_KEY, type Pin } from "./pins";
 
-type Render = (d: unknown, env: { root: ShadowRoot; host: HTMLElement; app: true }) => void;
+type Render = (d: unknown, env: { root: ShadowRoot; host: HTMLElement; app: true; pins: string[] }) => void;
 type Act = { ok: boolean; detail?: string };
 type Intent = (cfg: {
   port: number; token: string; parents: string[]; root: ShadowRoot; mount: HTMLElement;
@@ -115,6 +116,9 @@ export class Board {
   private root: ShadowRoot;
   private body: HTMLElement;
   private hear: ((d: unknown) => void) | null = null;
+  /** The last board the hub built: a pin redraws from it at once. */
+  private last: unknown = null;
+  private pins: Pin[] = [];
   /** What the board says to the app, as a frame's postMessage would. */
   onMessage: (d: Record<string, unknown>) => void = () => {};
   /** The board's headline changed (how many need you, the tally, whether
@@ -175,17 +179,45 @@ export class Board {
     new MutationObserver(theme).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-daylight", "data-density"] });
   }
 
+  private rows(): Record<string, unknown>[] {
+    const rows = (this.last as { rows?: unknown } | null)?.rows;
+    return Array.isArray(rows) ? rows : [];
+  }
+
+  /** The ⋯ menu's Pin to top and the rest, or a drag in Next up. */
+  private pin(d: Record<string, unknown>): void {
+    this.pins = act(this.pins, this.rows(), String(d.ws ?? ""), String(d.act ?? ""), typeof d.at === "number" ? d.at : 0);
+    try {
+      localStorage.setItem(PINS_KEY, JSON.stringify(this.pins));
+    } catch {
+      /* storage full or off: they hold until the app restarts */
+    }
+    this.draw(this.last);
+  }
+
   /** Draw the board the hub built, and wire its clicks (each push, as a page's). */
   private draw(d: unknown): void {
-    g.__boardRender(d, { root: this.root, host: this.el, app: true });
+    this.last = d;
+    // A pin is being dragged: the drop draws the newest board (pin).
+    if (this.root.getElementById("rows")?.hasAttribute("data-pin-drag")) return;
+    g.__boardRender(d, { root: this.root, host: this.el, app: true, pins: onBoard(this.pins, this.rows()).map((p) => p.id) });
     g.__boardIntent({
       port: 0, token: "", parents: [], root: this.root, mount: this.body,
       app: {
-        tell: (msg) => this.onMessage(msg as Record<string, unknown>),
+        tell: (msg) => {
+          const m = msg as Record<string, unknown>;
+          if (m.crew === "pin") this.pin(m);
+          else this.onMessage(m);
+        },
         act: (a, r, x) => invoke<Act>("board_act", { action: a, row: r, extra: x }).catch((e) => ({ ok: false, detail: String(e) })),
         listen: (fn) => { this.hear = fn; },
       },
     });
+  }
+
+  /** Draw the last board again. */
+  redraw(): void {
+    if (this.last) this.draw(this.last);
   }
 
   /** The headline as the board last wrote it. */
@@ -220,6 +252,11 @@ export class Board {
   }
 
   async start(): Promise<void> {
+    try {
+      this.pins = parse(localStorage.getItem(PINS_KEY));
+    } catch {
+      /* no storage: no pins */
+    }
     await listen<unknown>("hub:board", (e) => this.draw(e.payload));
     const d = await invoke<unknown>("board_state").catch(() => null);
     if (d) this.draw(d);

@@ -126,6 +126,17 @@
       "urgency": 0.0,
       "cost": 0,
       "cost_unpriced": [],
+      "also": [
+        {
+          "kind": "attend",
+          "badge": "review",
+          "said": "{{Alignment check not taken.}} 0 increments are locked behind it \u2014 nothing in this worktree can be edited until it passes.",
+          "chips": [
+            "take the check",
+            "plan"
+          ]
+        }
+      ],
       "branch": "",
       "dirty": false,
       "pr": "",

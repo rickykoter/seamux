@@ -4187,6 +4187,91 @@ setInterval(() => { try { fs.mkdirSync(p); fs.utimesSync(p, old, old); } catch {
   checks.push(["held: a record with no effect draws no effect line", !/class="he"/.test(els.rows.innerHTML), els.rows.innerHTML.slice(0, 1200)]);
 }
 
+// ---- unanswered, Also, ages and Next up (rank.rs also/since/unanswered) ------
+{
+  const NOW = Date.now(), H = 3600e3;
+  const app = (rows, env = {}) => { render({ rows, quiet: "", stamp: "9" }, { app: true, pins: [], ...env }); return els.rows.innerHTML; };
+  const R = (id, kind, extra = {}) => ({ id, name: id, kind, badge: "working", said: "", chips: [], frac: null, meta: "", ref: "w:" + id, cwd: "/w/" + id, ...extra });
+  const hold = (pane, h, reason = "git <push>") => ({ pane, at: NOW - h * H, reason, kind: "run", command: "git <push> " + pane, lines: 1, run: true });
+  const un = (id, h, extra = {}) => R(id, "quiet", { badge: "idle", unanswered: true, held: hold("P-" + id, h), since: NOW - h * H, active: NOW - 9 * H, ...extra });
+  const order = (h) => [...h.matchAll(/data-id="([^"]+)"/g)].map((x) => x[1]);
+  const board = () => [R("ask", "attend", { badge: "asked you", since: NOW - 19 * H - 5e3 }), R("busy", "running"),
+    un("old", 72), un("new", 5, { kind: "done", badge: "merged", chips: ["reclaim"] }), R("fin", "done", { badge: "merged" }),
+    R("still", "quiet", { badge: "idle", active: NOW - 50 * H })];
+  const h = app(board());
+  checks.push(["unanswered: a section of its own, newest first, between work going on and work done",
+    order(h).join() === "ask,busy,new,old,fin,still" && /<summary class="sect">Unanswered \u00b7 2<\/summary>/.test(h), order(h).join()]);
+  checks.push(["unanswered: it is no part of the headline, the tally or the idle count",
+    els.need.textContent === "1 needs you" && /<b>1<\/b> merged/.test(els.tally.innerHTML) && /idle · 1</.test(h), els.tally.innerHTML]);
+  checks.push(["unanswered: shut until opened, and open across a push once it is",
+    /class="unans"><details><summary/.test(h) && (() => { els.rows.setAttribute("data-unans-open", "1"); const o = app(board()); els.rows.removeAttribute("data-unans-open"); return /class="unans"><details open>/.test(o); })()]);
+  const at = (h2) => NOW - h2 * H;
+  checks.push(["unanswered: dismiss names the pane and the record's time; Dismiss all names every one, and sits outside the summary",
+    h.includes(`class="lg" data-a="letgo" data-x="P-new|${at(5)}"`) && h.includes(`</details><button type="button" class="lg all" data-a="letgo" data-x="P-new|${at(5)},P-old|${at(72)}"`), h.slice(0, 3000)]);
+  checks.push(["unanswered: its reason and command are escaped", h.includes("<code title=\"git &lt;push&gt; P-new\">git &lt;push&gt;</code>") && !h.includes("<push>")]);
+  checks.push(["unanswered: a plain browser, which can't dismiss, offers no button",
+    (() => { render({ rows: board(), quiet: "" }); return !/data-a="letgo"/.test(els.rows.innerHTML) && /Unanswered \u00b7 2/.test(els.rows.innerHTML); })()]);
+  checks.push(["unanswered: a family's member stays in its card, badged held",
+    (() => { const f = app([R("p", "running", { family: "F", famrole: "parent", famkid: false }), un("k", 5, { family: "F", famrole: "child", famkid: true, famtier: "running" })]);
+      return !/class="unans"/.test(f) && /<span class="badge">held<span class="age"/.test(f); })()]);
+  checks.push(["unanswered: a merged card whose hold grew old does not celebrate",
+    (() => { app([R("m", "attend", { badge: "held" })]); const m2 = app([un("m", 3, { kind: "done", badge: "merged" })]); return !/ripple|confetti/.test(m2) && !/\bhop\b/.test(els.cat.attrs.class || ""); })()]);
+
+  checks.push(["ages: a badge says how long, and carries its time for the ticker",
+    h.includes(`needs you<span class="age" data-since="${NOW - 19 * H - 5e3}"`) && /> \u00b7 19h<\/span>/.test(h) && />idle<span class="age"[^>]*> \u00b7 2d</.test(h) && />held<span class="age"[^>]*> \u00b7 5h</.test(h), h.slice(0, 1500)]);
+  checks.push(["ages: none where the time is not known, or on what just landed",
+    !/class="age"/.test(app([R("a", "attend", { badge: "review" }), R("l", "quiet", { badge: "live \u2713", active: NOW - H }), R("w", "running")]))]);
+
+  const landing = { merge: "a".repeat(40), recipe: "app", status: "failed" };
+  const al = app([R("q", "attend", { badge: "asked you", held: hold("P9", 3), landing, also: [
+    { kind: "attend", badge: "landing failed", said: "#490's {{app}} failed at {{<install>}}.", chips: ["retry land", "land log"] },
+    { kind: "wilt", badge: "ci failed", said: "Checks are red.", chips: ["checks"] },
+    { kind: "attend", badge: "held", said: "bash-guard held a command: {{git push}}.", chips: ["copy held"] }] })]);
+  checks.push(["also: every other reason is a line, escaped, with the buttons that answer it",
+    (al.match(/class="also /g) || []).length === 3 && al.includes("Also: <b>landing failed</b> \u00b7 #490&#39;s <b>app</b> failed at <b>&lt;install&gt;</b>.") &&
+    al.includes(`data-a="land" data-x="retry|${landing.merge}|app|/w/q"`) && /data-a="held" data-x="copy\|P9\|/.test(al) && />checks<\/span>/.test(al), al.slice(0, 2500)]);
+  checks.push(["also: the held command sits under the line that names it", al.indexOf('class="held') > al.lastIndexOf('class="also ')]);
+
+  const rows = board();
+  const pn = app(rows, { pins: ["still", "ask"] });
+  checks.push(["pins: pinned cards lead in the person's order, once each, numbered",
+    order(pn).join() === "still,ask,busy,new,old,fin" && /class="next"><div class="sect">Next up<\/div>/.test(pn) &&
+    /aria-label="Pinned 1">1<\/span>/.test(pn) && /aria-label="Pinned 2: fold or unfold">2<\/button>/.test(pn), order(pn).join()]);
+  checks.push(["pins: a pinned card starts folded and still counts", !/data-id="ask"[^>]*open/.test(pn) && !/class="row attend[^"]* open/.test(pn) && els.need.textContent === "1 needs you"]);
+  checks.push(["pins: an unanswered row that is pinned leaves the section", /Unanswered \u00b7 1</.test(app(rows, { pins: ["new"] }))]);
+  const menu = (html, id) => html.slice(html.indexOf(`data-id="${id}"`)).split('class="tkm"')[1].split('data-a="rename"')[0];
+  checks.push(["pins: the menu pins, unpins and moves, and offers no move past an end",
+    /data-x="pin"[^>]*>Pin to top/.test(menu(pn, "busy")) && /data-x="unpin"/.test(menu(pn, "still")) && !/data-x="up"/.test(menu(pn, "still")) &&
+    /data-x="down"/.test(menu(pn, "still")) && /data-x="up"/.test(menu(pn, "ask")) && !/data-x="down"/.test(menu(pn, "ask"))]);
+  checks.push(["pins: a full list says so in place of the verb",
+    /aria-disabled="true" title="3 are pinned: unpin one first"/.test(menu(app(rows, { pins: ["still", "ask", "busy"] }), "fin"))]);
+  checks.push(["pins: a page the app does not draw has none", !/Pin to top/.test((render({ rows, quiet: "" }), els.rows.innerHTML))]);
+}
+
+// The same from the files up: a record as bash-guard writes it (milliseconds),
+// its pane idle, through the board's own build.
+{
+  const m = new TmuxMachine("holds");
+  const home = join(m.root, "home"), at = Date.now();
+  const id = (n) => `401D0000-AAAA-4AAA-8AAA-00000000000${n}`;
+  const rows = [["fresh", 1, "idle"], ["old", 3, "idle"], ["midturn", 3, "working"]];
+  rows.forEach(([name, h, state], i) => {
+    const wt = join(m.root, name), pane = id(i + 4);
+    mkdirSync(wt, { recursive: true });
+    m.workspace(id(i + 1), name, wt);
+    m.pane(pane, id(i + 1), wt, { jobs: ["zsh", "claude"] });
+    paneFile(home, pane, id(i + 1), state, "s" + i);
+    writeFileSync(join(home, ".cache", "cmux-crew", `held-${pane}.json`), JSON.stringify({ pane, workspace: id(i + 1), session: "s" + i, cwd: wt,
+      reason: "git reset --hard", kind: "run", command: "git reset --hard", truncated: false, branch: null, pr: null, effect: null, at: at - h * 3600e3 }));
+  });
+  const env = { ...process.env, HOME: home, ...m.env(), CREW_HISTORY_DIR: join(m.root, "history"), PATH: "/usr/bin:/bin:" + dirname(process.execPath) };
+  const d = JSON.parse(runTool("crew-board", ["state", "--json"], { env }));
+  const r = Object.fromEntries(d.rows.map((x) => [x.name, [x.kind, !!x.unanswered, x.since]]));
+  checks.push(["unanswered: from bash-guard's record, a hold needs you for two hours and until its turn ends, then waits in its section",
+    JSON.stringify(r.fresh) === JSON.stringify(["attend", false, at - 3600e3]) && JSON.stringify(r.old) === JSON.stringify(["quiet", true, at - 3 * 3600e3]) &&
+    r.midturn?.[0] === "attend", JSON.stringify(r)]);
+}
+
 // ---- a landing (rank.rs landing, render.js heldAttrs/LAND_ACT) -------------
 {
   const merge = "a".repeat(40);

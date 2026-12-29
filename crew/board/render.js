@@ -261,8 +261,15 @@ function __boardRender(d, env) {
     var now = {};
     for (var n = 0; n < els.length; n++) now[els[n].getAttribute("data-id")] = at(els[n]);
 
+    // Pinning, unpinning or moving a pin is the person's own doing: the rows
+    // slide to their places, and none is said to have climbed.
+    var pinKey = pins.join(), repinned = !!host && (host.getAttribute("data-pins") || "") !== pinKey;
+    if (host) host.setAttribute("data-pins", pinKey);
     for (var i = 0; i < els.length; i++) {
       var el = els[i], id = el.getAttribute("data-id");
+      // Inside a shut section nothing shows, and an animation left on the row
+      // would play when it opens.
+      if (el.closest && el.closest("details:not([open])")) { seen[id] = 1; continue; }
       if (!(id in was.at)) {
         // Arriving. A new row is news, so it fades in from slightly above --
         // never from below, which would read as "demoted".
@@ -289,7 +296,8 @@ function __boardRender(d, env) {
                    { duration: 200, easing: "cubic-bezier(.65,0,.35,1)" });
       }
       var moved = wasRank[id] - nowRank[id];
-      if (moved !== 0) el.classList.add(moved > 0 ? "up" : "down");
+      var fixed = repinned || (el.closest && el.closest(".next, .unans"));
+      if (moved !== 0 && !fixed) el.classList.add(moved > 0 ? "up" : "down");
       seen[id] = 1;
     }
     // Bounded: past 400 ids, keep only the cards drawn now. A card gone that
@@ -366,7 +374,7 @@ function __boardRender(d, env) {
   function reaction(rows) {
     if (host.getAttribute("data-pushed") !== "1") return null;
     var ids = Object.keys(prev);
-    var hop = rows.filter(function (a) { return a.kind === "done" && prev[a.id] && prev[a.id] !== "done"; })[0];
+    var hop = rows.filter(function (a) { return a.kind === "done" && !a.unanswered && prev[a.id] && prev[a.id] !== "done"; })[0];
     if (hop) return { cls: "hop", top: hop.name };
     var had = ids.filter(function (id) { return prev[id] === "attend"; }).length;
     var need = rows.filter(function (a) { return a.kind === "attend"; }).length;
@@ -875,6 +883,15 @@ function __boardRender(d, env) {
     if (!d && shelfOf(a) === "snoozed") d = (+a.until || Infinity) - (+b.until || Infinity);
     return d || x[1] - y[1];
   }).map(function (p) { return p[0]; });
+  // Pinned by the person ("Next up"): the app keeps which, and hands over the
+  // ids of the ones on this board, in their order. A pinned card shows once, at
+  // the top, folded to its line, and keeps its state and its place in the counts.
+  var pins = bare && env.pins && env.pins.length ? env.pins : [];
+  var PIN_MAX = 3;
+  function pinNo(id) { return pins.indexOf(id) + 1; }
+  // A command bash-guard held that nobody answered, its turn long over
+  // (rank.rs): in a section of its own. A family's member stays in its card.
+  function isUn(r) { return !!r.unanswered && !!r.held && r.kind !== "attend" && !r.family && !shelfOf(r) && !pinNo(r.id); }
   var was = positions();
   // Every card folds in place. Unfolded by default are the cards that ask
   // something of you -- waiting and broken -- and nothing else; a child starts
@@ -911,7 +928,7 @@ function __boardRender(d, env) {
   function isOpen(id, kind, isKid) {
     var f = fold[id], open;
     if (Array.isArray(f)) { keptFold[id] = [f[0] ? 1 : 0, f[1] || kind, foldNow, chosen(f)]; open = !!f[0]; }
-    else open = !isKid && (kind === "attend" || kind === "wilt");
+    else open = !isKid && !pinNo(id) && (kind === "attend" || kind === "wilt");
     return open || (!!peek && id === peek);
   }
 
@@ -985,7 +1002,8 @@ function __boardRender(d, env) {
   // take the card's own slide out of the child's (see slide()).
   // A row that turned done on THIS push: the ripple, the confetti and the
   // family-complete moment all key off it, and data-prev is what makes it once.
-  function turned(a) { return !!prev[a.id] && prev[a.id] !== "done" && a.kind === "done"; }
+  // One whose held command only grew old did not just finish.
+  function turned(a) { return !!prev[a.id] && prev[a.id] !== "done" && a.kind === "done" && !a.unanswered; }
 
   // Pixel confetti for a card that just turned done. Every bit's spot, drift,
   // delay and colour come from the row id through a small LCG, so the same card
@@ -1028,6 +1046,13 @@ function __boardRender(d, env) {
   // Folding is the caret's job everywhere else: a real button, its own
   // data-a, nearer the click than the header around it.
   var CARET = '<button type="button" class="caret" data-a="fold" aria-label="Fold or unfold"></button>';
+  // A pinned card's place in "Next up" stands where the chevron does, and folds.
+  function caretOf(a, foldable) {
+    var n = pinNo(a.id);
+    if (!n) return foldable ? CARET : "";
+    return foldable ? '<button type="button" class="caret num" data-a="fold" aria-label="Pinned ' + n + ': fold or unfold">' + n + "</button>"
+      : '<span class="caret num" aria-label="Pinned ' + n + '">' + n + "</span>";
+  }
   // The opening of a card's header: what a click on it does, then the caret.
   function topOpen(a, cls, foldable, more) {
     // The header's tooltip replaces the row's, so it leads with the name: a
@@ -1038,7 +1063,7 @@ function __boardRender(d, env) {
     // when the limit pill holds the slot their pips would crowd).
     var facts = factsOf(a), tip = a.name + (a.ref ? " \u00b7 " + TIP.jump : "") + (facts ? "\n" + facts : "") + (more ? "\n" + more : "");
     var does = a.ref ? ' data-a="jump" title="' + esc(tip) + '"' : (foldable ? ' data-a="fold"' : "") + (facts || more ? ' title="' + esc(tip) + '"' : "");
-    return '<div class="top' + cls + (a.ref ? " jumps" : "") + '"' + does + ">" + (foldable ? CARET : "");
+    return '<div class="top' + cls + (a.ref ? " jumps" : "") + '"' + does + ">" + caretOf(a, foldable);
   }
   function topClose() { return "</div>"; }
   // The footer's hover-only facts as words, for the header's tooltip.
@@ -1084,10 +1109,21 @@ function __boardRender(d, env) {
   // A row that needs you says it in the headline's words, "needs you"; its
   // reason opens its said line instead (reasonOf). A limit takes the badge's
   // place: it is the reason the row needs you, and two pills cut the name.
-  function badgeText(a) { return a.kind === "attend" ? "needs you" : a.badge; }
+  function badgeText(a) { return a.kind === "attend" ? "needs you" : a.unanswered ? "held" : a.badge; }
+  // How long it has been so, where the board knows: since it asked (rank.rs
+  // `since`, a hold's its own time), or since a quiet row's panes last did anything.
+  // The ticker below keeps it true between pushes.
+  function sinceOf(a) {
+    if (a.kind === "attend" || a.unanswered) return +a.since || 0;
+    return a.kind === "quiet" && !/^(live|landed)/.test(a.badge || "") ? +a.active || 0 : 0;
+  }
+  function ageOf(a) {
+    var t = sinceOf(a);
+    return t > 0 ? '<span class="age" data-since="' + t + '" title="' + esc(new Date(t).toString()) + '"> \u00b7 ' + ago(t) + "</span>" : "";
+  }
   function badgeOf(a) {
     if (a.limited) return limPill(a);
-    return a.badge ? '<span class="badge">' + esc(badgeText(a)) + "</span>" : "";
+    return a.badge ? '<span class="badge">' + esc(badgeText(a)) + ageOf(a) + "</span>" : "";
   }
   // The badge's slot: the badge, then the ⋯ after it in the line, which takes
   // its width only while the pointer or focus is on the row (board.html). The
@@ -1153,10 +1189,19 @@ function __boardRender(d, env) {
     var back = item("Show again", "none");
     var snooze = a.tuck === "snooze" ? back :
       SNOOZES.map(function (s) { return item(s[1], "snooze:" + s[0]); }).join("");
+    // Pins are the app's to keep; a full list says so in place of the verb.
+    var pin = function (label, x, tip) {
+      return '<span class="tki' + (x ? "" : " off") + '" data-a="' + (x ? "pin" : "none") + '"' + (x ? ' data-x="' + x + '"' : ' aria-disabled="true"') +
+        (tip ? ' title="' + esc(tip) + '"' : "") + ' role="menuitem" tabindex="0">' + label + "</span>";
+    };
+    var no = pinNo(a.id);
+    var pinned = !bare || !env.pins ? "" : no ? pin("Unpin", "unpin") + (no > 1 ? pin("Move up", "up") : "") + (no < pins.length ? pin("Move down", "down") : "") + sep
+      : (pins.length < PIN_MAX ? pin("Pin to top", "pin", "Keep this card in Next up, at the top of the board")
+        : pin("Pin to top", "", PIN_MAX + " are pinned: unpin one first")) + sep;
     return '<span class="tk' + (verbs ? " tkv" : "") + '" data-a="tk" role="button" tabindex="0" title="' + (verbs ? "Actions and hide" : "Hide") + '" aria-label="' +
       (verbs ? "Actions, hide or show again" : "Hide or show again") + '">' +
       '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="12.5" cy="8" r="1.3"/></svg></span>' +
-      '<span class="tkm">' + tkHead(a) + (verbs ? verbs + sep : "") +
+      '<span class="tkm">' + tkHead(a) + (verbs ? verbs + sep : "") + pinned +
       '<span class="tki" data-a="rename" role="menuitem" tabindex="0" title="Rename this workspace">Rename\u2026</span>' + sep +
       (a.tuck === "mute" ? back : item("Hide until it needs you", "mute")) + sep + snooze + sep +
       (a.tuck === "tuck" ? back : item("Hide until you bring it back", "tuck")) +
@@ -1192,7 +1237,20 @@ function __boardRender(d, env) {
   // Everything under a card's head: what was said, the reply window, the
   // buttons, the footer.
   function body(a) {
-    return (a.said || a.limited || reasonOf(a) ? '<p class="said">' + saidOf(a) + "</p>" : "") + heldOf(a) + thumb(a) + paneList(a) + buttons(a) + foot(a, true);
+    // The held command sits under the line that names it.
+    var also = alsoOf(a), below = also && a.badge !== "held";
+    return (a.said || a.limited || reasonOf(a) ? '<p class="said">' + saidOf(a) + "</p>" : "") + (below ? also + heldOf(a) : heldOf(a) + also) +
+      thumb(a) + paneList(a) + buttons(a) + foot(a, true);
+  }
+  // What else the card holds beside the state it leads with (rank.rs `also`):
+  // one line each, with the buttons that answer it.
+  function alsoOf(a) {
+    return (a.also || []).map(function (r) {
+      return '<div class="also ' + (r.kind === "wilt" ? "wilt" : "attend") + '"><span class="alt">Also: <b>' + esc(r.badge) + "</b> \u00b7 " + said(r.said) + "</span>" +
+        (r.chips || []).map(function (c) {
+          return '<span class="chip"' + heldAttrs(a, c) + ' title="' + esc(chipTip(c)) + '">' + esc(c) + "</span>";
+        }).join("") + "</div>";
+    }).join("");
   }
 
   // A command bash-guard held in one of the card's panes (rank.rs held_row):
@@ -1274,6 +1332,16 @@ function __boardRender(d, env) {
       (a.dirty ? DIRTY_MARK : "") + (shelf ? "" : slotOf(a, acts.length || arm ? "" : badgeOf(a))) + (acts.length || arm ? qb + limPill(a) : "") +
       (shelf ? whyOf(a) + slotOf(a, "") : "") + cost(a) + topClose(a) +
       (more ? '<div class="fold">' + more + "</div>" : "") + "</div>";
+  }
+
+  // An unanswered row: its name and how long the command has been held, then
+  // what bash-guard stopped and the one thing left to do about it here. The
+  // header jumps, as any card's does, to read it in its pane.
+  function unRow(a) {
+    return opening(a, " un", "", "") + topOpen(a, "", false) + nameOf(a) + slotOf(a, badgeOf(a)) + topClose(a) +
+      '<div class="unr"><code title="' + esc(a.held.command) + '">' + esc(a.held.reason) + "</code>" +
+      (bare ? '<button type="button" class="lg" data-a="letgo" data-x="' + esc(a.held.pane + "|" + a.held.at) + '" aria-label="' +
+        esc("Dismiss " + a.name + "\u2019s held command") + '">dismiss</button>' : "") + "</div></div>";
   }
 
   // The header is the fold. Folded, a card that needs you or is broken keeps
@@ -1389,24 +1457,43 @@ function __boardRender(d, env) {
   // A quiet member of a family that sorts above the divider sits with its
   // family, not under it (as families.py did), so it neither opens the quiet
   // section nor counts toward it.
-  var belowDivider = function (r) { return r.kind === "quiet" && (!r.famtier || r.famtier === "quiet"); };
+  var belowDivider = function (r) { return r.kind === "quiet" && (!r.famtier || r.famtier === "quiet") && !isUn(r) && !pinNo(r.id); };
   // One shelf for every row put away, so a missing workspace is in one
   // place. Each row says why it is there (whyOf). It stays open or shut
   // across pushes, as a card's fold does (intent.js keeps data-hidden-open).
   var tuckSect = shelved.length ? '<details class="away"' + (host.getAttribute("data-hidden-open") === "1" ? " open" : "") +
     '><summary class="sect">hidden · ' + shelved.length + "</summary>" + shelved.map(quietRow).join("") + "</details>" : "";
-  host.innerHTML = (rows.length ? groups.map(function (g) {
+  // Unanswered: newest first, between the work going on and the work done.
+  var uns = rows.filter(isUn).sort(function (x, y) { return (+y.since || 0) - (+x.since || 0); });
+  var unSect = uns.length ? '<div class="unans"><details' + (host.getAttribute("data-unans-open") === "1" ? " open" : "") +
+    '><summary class="sect">Unanswered \u00b7 ' + uns.length + "</summary>" + uns.map(unRow).join("") + "</details>" +
+    (bare ? '<button type="button" class="lg all" data-a="letgo" data-x="' + esc(uns.map(function (a) { return a.held.pane + "|" + a.held.at; }).join(",")) +
+      '" title="Let every one of these held commands go">Dismiss all</button>' : "") + "</div>" : "";
+  var pinned = [], rest = [];
+  groups.forEach(function (g) {
+    if (g.lead && pinNo(g.lead.id)) pinned.push(g);
+    else if (!(g.lead && isUn(g.lead))) rest.push(g);
+  });
+  pinned.sort(function (x, y) { return pinNo(x.lead.id) - pinNo(y.lead.id); });
+  var drawGroup = function (g) {
     var lead = g.lead || g.kids[0], sect = "";
+    var tier = lead.famtier || lead.kind;
+    if (unSect && !pinNo(lead.id) && (tier === "done" || tier === "quiet")) {
+      sect = unSect;
+      unSect = "";
+    }
     if (belowDivider(lead) && !seenQuiet) {
       seenQuiet = true;
-      sect = '<div class="sect">idle · ' + rows.filter(belowDivider).length + "</div>";
+      sect += '<div class="sect">idle · ' + rows.filter(belowDivider).length + "</div>";
     }
     if (!g.lead) return sect + shell(g);
     var kids = g.kids.length ? '<div class="kids">' + g.kids.map(function (k) {
       return kid(k, g.lead.id);
     }).join("") + "</div>" : "";
     return sect + card(g.lead, kids, g.kids.length ? rollup(g.kids, g.lead.kind) : "", g.kids.length ? g : null);
-  }).join("") :
+  };
+  var nextUp = pinned.length ? '<div class="next"><div class="sect">Next up</div>' + pinned.map(drawGroup).join("") + "</div>" : "";
+  host.innerHTML = (rows.length ? nextUp + rest.map(drawGroup).join("") + unSect :
     '<div class="empty">Nothing needs you.<br>' + esc(d.quiet || "") + "</div>") + tuckSect;
   // A turning dial keeps the wall clock's stroke: its start is set back by
   // where the two-second stroke is now, so a push that redraws it does not
@@ -1455,9 +1542,12 @@ function __boardRender(d, env) {
   // A running row's elapsed time is drawn here, not pushed: one ticker for
   // the page, installed once (its mark is on the DOM, which outlives pushes).
   var docEl = (env && env.host) || document.documentElement;
-  if (docEl && docEl.getAttribute("data-ag-tick") !== "1" && typeof setInterval === "function") {
-    docEl.setAttribute("data-ag-tick", "1");
+  if (docEl && docEl.getAttribute("data-ag-tick") !== "2" && typeof setInterval === "function") {
+    docEl.setAttribute("data-ag-tick", "2");
     setInterval(function () {
+      // A badge's age too: a quiet board is not pushed again.
+      var ages = R.querySelectorAll(".age[data-since]");
+      for (var j = 0; j < ages.length; j++) ages[j].textContent = " \u00b7 " + ago(Number(ages[j].getAttribute("data-since")));
       var els = R.querySelectorAll(".ag .at[data-t0]:not([data-t1])");
       for (var i = 0; i < els.length; i++) els[i].textContent = took(Date.now() - Number(els[i].getAttribute("data-t0")));
     }, 15000);
@@ -1505,7 +1595,7 @@ function __boardRender(d, env) {
   var treats = treatsLine(rows);
   if (says) says.textContent = treats || (asks ? "" : rx ? line(rx.cls, rx.top, d.stamp) : line(m, lead ? lead.name : "", d.stamp));
   var tl = $("tally");
-  if (tl) tl.innerHTML = tally(rows, groups);
+  if (tl) tl.innerHTML = tally(rows.filter(function (r) { return !isUn(r); }), groups.filter(function (g) { return !(g.lead && isUn(g.lead)); }));
 
   var n = rows.filter(function (a) { return a.kind === "attend"; }).length;
   // "all clear" claimed more than this number knows: it counts the attend tier

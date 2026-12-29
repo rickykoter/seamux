@@ -6,6 +6,17 @@ an entry is live after `/reload-plugins`, and crew's after `crew apply`.
 
 ## Unreleased
 
+- **"Needs you" on the board means it again.** A command bash-guard held stops
+  counting two hours on, once its turn has ended. It moves to an Unanswered
+  section with a dismiss on each row and a Dismiss all, and ⌘. no longer stops
+  there. A question from Claude never goes old.
+- **A card names everything that is wrong.** Under its state, an "Also" line
+  for each other thing (a failed landing, red checks, a held command) carries
+  the buttons that answer it.
+- **Badges say how long.** "Needs you · 19h", "Uncommitted · 5h", "Idle · 11d",
+  and of two cards that ask alike, the one waiting longer comes first.
+- **Pin up to three workspaces to the top of the board.** Pin to top is in each
+  card's ⋯ menu. Drag to reorder.
 - **Long chats open much faster.** A chat shows as soon as its newest turns
   are drawn, and the older ones fill in behind them, holding off while you type
   or scroll. Search, the outline and jumps still reach every turn, and the
