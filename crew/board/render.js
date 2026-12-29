@@ -886,7 +886,10 @@ function __boardRender(d, env) {
   // Pinned by the person ("Next up"): the app keeps which, and hands over the
   // ids of the ones on this board, in their order. A pinned card shows once, at
   // the top, folded to its line, and keeps its state and its place in the counts.
-  var pins = bare && env.pins && env.pins.length ? env.pins : [];
+  // One put away (hidden, snoozed, settled) is on the shelf and out of the
+  // numbers till it is back; it still holds its place, and can be unpinned.
+  var kept = bare && env.pins && env.pins.length ? env.pins : [];
+  var pins = kept.filter(function (id) { return !all.some(function (r) { return r.id === id && shelfOf(r); }); });
   var PIN_MAX = 3;
   function pinNo(id) { return pins.indexOf(id) + 1; }
   // A command bash-guard held that nobody answered, its turn long over
@@ -1195,8 +1198,8 @@ function __boardRender(d, env) {
         (tip ? ' title="' + esc(tip) + '"' : "") + ' role="menuitem" tabindex="0">' + label + "</span>";
     };
     var no = pinNo(a.id);
-    var pinned = !bare || !env.pins ? "" : no ? pin("Unpin", "unpin") + (no > 1 ? pin("Move up", "up") : "") + (no < pins.length ? pin("Move down", "down") : "") + sep
-      : (pins.length < PIN_MAX ? pin("Pin to top", "pin", "Keep this card in Next up, at the top of the board")
+    var pinned = !bare || !env.pins ? "" : kept.indexOf(a.id) >= 0 ? pin("Unpin", "unpin") + (no > 1 ? pin("Move up", "up") : "") + (no && no < pins.length ? pin("Move down", "down") : "") + sep
+      : (kept.length < PIN_MAX ? pin("Pin to top", "pin", "Keep this card in Next up, at the top of the board")
         : pin("Pin to top", "", PIN_MAX + " are pinned: unpin one first")) + sep;
     return '<span class="tk' + (verbs ? " tkv" : "") + '" data-a="tk" role="button" tabindex="0" title="' + (verbs ? "Actions and hide" : "Hide") + '" aria-label="' +
       (verbs ? "Actions, hide or show again" : "Hide or show again") + '">' +
@@ -1337,11 +1340,18 @@ function __boardRender(d, env) {
   // An unanswered row: its name and how long the command has been held, then
   // what bash-guard stopped and the one thing left to do about it here. The
   // header jumps, as any card's does, to read it in its pane.
+  // A workspace can hold one per pane (rank.rs `holds`): dismiss is for all.
+  function holdsOf(a) { return a.holds && a.holds.length ? a.holds : [a.held]; }
+  function letGo(rs) {
+    return esc(rs.map(function (a) { return holdsOf(a).map(function (h) { return h.pane + "|" + h.at; }).join(","); }).join(","));
+  }
   function unRow(a) {
+    var hs = holdsOf(a), more = hs.length > 1 ? " +" + (hs.length - 1) + " more" : "";
+    var tip = more ? hs.map(function (h) { return h.reason; }).join("\n") : a.held.command;
     return opening(a, " un", "", "") + topOpen(a, "", false) + nameOf(a) + slotOf(a, badgeOf(a)) + topClose(a) +
-      '<div class="unr"><code title="' + esc(a.held.command) + '">' + esc(a.held.reason) + "</code>" +
-      (bare ? '<button type="button" class="lg" data-a="letgo" data-x="' + esc(a.held.pane + "|" + a.held.at) + '" aria-label="' +
-        esc("Dismiss " + a.name + "\u2019s held command") + '">dismiss</button>' : "") + "</div></div>";
+      '<div class="unr"><code title="' + esc(tip) + '">' + esc(a.held.reason + more) + "</code>" +
+      (bare ? '<button type="button" class="lg" data-a="letgo" data-x="' + letGo([a]) + '" aria-label="' +
+        esc("Dismiss " + a.name + "\u2019s held command" + (more ? "s" : "")) + '">dismiss</button>' : "") + "</div></div>";
   }
 
   // The header is the fold. Folded, a card that needs you or is broken keeps
@@ -1467,7 +1477,7 @@ function __boardRender(d, env) {
   var uns = rows.filter(isUn).sort(function (x, y) { return (+y.since || 0) - (+x.since || 0); });
   var unSect = uns.length ? '<div class="unans"><details' + (host.getAttribute("data-unans-open") === "1" ? " open" : "") +
     '><summary class="sect">Unanswered \u00b7 ' + uns.length + "</summary>" + uns.map(unRow).join("") + "</details>" +
-    (bare ? '<button type="button" class="lg all" data-a="letgo" data-x="' + esc(uns.map(function (a) { return a.held.pane + "|" + a.held.at; }).join(",")) +
+    (bare ? '<button type="button" class="lg all" data-a="letgo" data-x="' + letGo(uns) +
       '" title="Let every one of these held commands go">Dismiss all</button>' : "") + "</div>" : "";
   var pinned = [], rest = [];
   groups.forEach(function (g) {

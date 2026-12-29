@@ -657,6 +657,10 @@ function __boardIntent(cfg) {
       if (!row || ev.target.closest(".tk, .tkm, .caret, a, input, textarea, select")) return;
       // Away from Touch a drag only selects text: it is watched so the
       // click it ends with does not jump.
+      // One pin drag at a time: a second pointer would lose the first one's
+      // drop, and the board waits on it to redraw.
+      if (pd && pd.pin && pd.id !== ev.pointerId) return;
+      host.removeAttribute("data-pin-drag");
       var strip = row.closest(".next");
       pd = { row: row, x0: ev.clientX, y0: ev.clientY, id: ev.pointerId, on: false, swipes: touchy(), moved: false,
              strip: strip && row.parentNode === strip ? strip : null, pin: false };

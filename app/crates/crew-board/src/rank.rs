@@ -870,6 +870,8 @@ nothing in this worktree can be edited until it passes.", pct_d(get(progress(p),
             }
             if unanswered {
                 r.insert("unanswered".into(), json!(true));
+                // Every pane's, so a dismiss lets all of them go.
+                r.insert("holds".into(), holds.iter().map(|h| json!({"pane": h.pane, "at": h.at, "reason": h.reason})).collect());
             }
             if !also.is_empty() {
                 r.insert("also".into(), also.iter().map(Reason::to_json).collect());
@@ -1310,10 +1312,11 @@ mod tests {
             pane: "P1".into(), session: "s1".into(), reason: "git reset --hard".into(), kind: "run".into(),
             command: "git reset --hard".into(), at: 9, old, ..Default::default()
         }];
+        let two = || [hold(true), vec![Held { pane: "P2".into(), at: 5, ..hold(true).remove(0) }]].concat();
         let wss = vec![ws("w-idle", ""), ws("w-merged", "gone:merged"), ws("w-asks", "phase:waiting ci:fail"),
                        ws("w-busy", "phase:working"), ws("w-fresh", "")];
-        let held = ["W-IDLE", "W-MERGED", "W-ASKS", "W-BUSY"].iter().map(|k| (k.to_string(), hold(true)))
-            .chain([("W-FRESH".to_string(), hold(false))]).collect();
+        let held = ["W-MERGED", "W-ASKS", "W-BUSY"].iter().map(|k| (k.to_string(), hold(true)))
+            .chain([("W-IDLE".to_string(), two()), ("W-FRESH".to_string(), hold(false))]).collect();
         let land = crew_core::landing::View { status: "failed", stage: "install".into(), recipe: "app".into(),
                                               merge: "a".repeat(40), pr: 490, live: false, ended: 77 };
         let lands = std::collections::HashMap::from([("W-ASKS".to_string(), land)]);
@@ -1323,6 +1326,8 @@ mod tests {
         let idle = row("w-idle");
         assert_eq!((idle["kind"].as_str(), idle["unanswered"].as_bool(), idle["held"]["at"].as_u64()), (Some("quiet"), Some(true), Some(9)));
         assert_eq!(idle["since"], 9000, "since the hold");
+        let panes: Vec<_> = idle["holds"].as_array().unwrap().iter().map(|h| (h["pane"].as_str().unwrap(), h["at"].as_u64().unwrap())).collect();
+        assert_eq!(panes, [("P1", 9), ("P2", 5)], "both panes' holds, so dismiss clears both");
         assert!(idle["chips"].as_array().unwrap().contains(&json!("dismiss held")));
         let merged = row("w-merged");
         assert_eq!((merged["kind"].as_str(), merged["badge"].as_str(), merged["unanswered"].as_bool()), (Some("done"), Some("merged"), Some(true)));

@@ -982,6 +982,8 @@ details.away>.row>.top>.nm{font-weight:500;font-size:var(--fs-3);color:var(--fg2
 .next{margin-bottom:9px}
 .next>.sect{margin-top:0;padding-top:0;border-top:0}
 .next>.row>.top{user-select:none;-webkit-user-select:none}
+/* A finger on a pinned card's line drags the pin; the page pans from anywhere else. */
+#rows .next>.row>.top{touch-action:pinch-zoom}
 .caret.num{font:600 var(--fs-2)/1 system-ui;font-variant-numeric:tabular-nums}
 .caret.num::before{display:none}
 span.caret.num{cursor:default}

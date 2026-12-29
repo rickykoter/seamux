@@ -4245,6 +4245,13 @@ setInterval(() => { try { fs.mkdirSync(p); fs.utimesSync(p, old, old); } catch {
     /data-x="down"/.test(menu(pn, "still")) && /data-x="up"/.test(menu(pn, "ask")) && !/data-x="down"/.test(menu(pn, "ask"))]);
   checks.push(["pins: a full list says so in place of the verb",
     /aria-disabled="true" title="3 are pinned: unpin one first"/.test(menu(app(rows, { pins: ["still", "ask", "busy"] }), "fin"))]);
+  const hid = app(rows.map((r) => (r.id === "still" ? { ...r, tuck: "snooze" } : r)), { pins: ["still", "ask", "busy"] });
+  checks.push(["pins: a hidden one leaves the numbers, keeps its Unpin and still counts to three",
+    /aria-label="Pinned 1: fold or unfold">1<\/button>/.test(hid) && !/Pinned 3/.test(hid) && !/data-x="up"/.test(menu(hid, "ask")) && /data-x="unpin"/.test(menu(hid, "still")) &&
+    !/data-x="(up|down)"/.test(menu(hid, "still")) && /aria-disabled="true"/.test(menu(hid, "fin")), order(hid).join()]);
+  checks.push(["unanswered: a workspace with two panes' holds says so, and dismiss names both",
+    (() => { const t = app([un("two", 5, { holds: [hold("PA", 5), hold("PB", 6)] })]);
+      return (t.match(new RegExp(`data-x="PA\\|${at(5)},PB\\|${at(6)}"`, "g")) || []).length === 2 && / \+1 more<\/code>/.test(t); })()]);
   checks.push(["pins: a page the app does not draw has none", !/Pin to top/.test((render({ rows, quiet: "" }), els.rows.innerHTML))]);
 }
 

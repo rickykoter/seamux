@@ -21,6 +21,9 @@ is("until then its pin is kept", ids(act(pin("a", "gone"), rows, "d", "stay")), 
 is("unpin", ids(act(pin("a", "b"), rows, "a", "unpin")), "b");
 is("up, down and to a place", [ids(act(pin("a", "b", "c"), rows, "c", "up")), ids(act(pin("a", "b", "c"), rows, "a", "down")), ids(act(pin("a", "b", "c"), rows, "a", "to", 2))], ["acb", "bac", "bca"]);
 is("past either end stays put", [ids(act(pin("a", "b"), rows, "a", "up")), ids(act(pin("a", "b"), rows, "b", "down")), ids(act(pin("a", "b"), rows, "a", "to", 9))], ["ab", "ab", "ab"]);
+const snoozed = rows.map((r) => (r.id === "a" ? { ...r, tuck: "snooze" } : r));
+is("with the first one hidden, moves count the cards shown and it keeps its slot", [ids(act(pin("a", "b", "c"), snoozed, "b", "to", 1)), ids(act(pin("a", "b", "c"), snoozed, "c", "up")), ids(act(pin("a", "b", "c"), snoozed, "b", "up"))], ["acb", "acb", "abc"]);
+is("a hidden one can be unpinned and still counts to three", [ids(act(pin("a", "b"), snoozed, "a", "unpin")), ids(act(pin("a", "b", "c"), snoozed, "d", "pin"))], ["b", "abc"]);
 is("a workspace back under a new id keeps its pin", onBoard(pin("a"), [{ id: "new", cwd: "/w/a" }]), [{ id: "new", cwd: "/w/a" }]);
 is("a second workspace in the same worktree does not take it", ids(onBoard(pin("a"), [{ id: "x", cwd: "/w/a" }, { id: "a", cwd: "/w/a" }])), "a");
 is("a family's child is not pinned apart from it", [ids(act([], [{ id: "k", cwd: "/w/k", famkid: true } as never], "k", "pin"))], [""]);

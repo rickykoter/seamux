@@ -134,10 +134,13 @@ try {
   await page.mouse.down();
   await page.mouse.move(from.x + 30, from.y + 20, { steps: 4 });
   await push();
+  // A second pointer lands on another card meanwhile: the drag keeps going.
+  await card(s).evaluate((r) => r.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 77, button: 0, bubbles: true, composed: true })));
   await page.mouse.move(from.x + 32, to.y + to.height + 6, { steps: 6 });
   await shot("5-drag");
   await page.mouse.up();
   await page.waitForTimeout(350);
+  check(await board.locator("#rows").evaluate((r) => !r.hasAttribute("data-pin-drag")), "a second pointer does not leave the board held");
   check((await order()).slice(0, 3).join() === ["q2", "q1", a.id].join(), "a drag puts a card where it is dropped, a push meanwhile or not");
   check((await page.locator(".dock-board .row.appsel").getAttribute("data-id").catch(() => "")) === here, "and is no click on the card");
   await page.reload();

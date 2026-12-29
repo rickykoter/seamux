@@ -44,7 +44,8 @@ pub struct Pane {
     pub review: bool,
     /// Milliseconds since the epoch of the last write.
     pub at: u64,
-    /// Milliseconds since the epoch when `state` last changed (`update`), 0
+    /// Milliseconds since the epoch when `state` last changed (`update`, or
+    /// `settle_interrupted` for a change no hook reports), 0
     /// when the file is older than the field: `at` moves on every write, so
     /// it can't say how long a pane has waited.
     pub since: u64,
@@ -873,7 +874,7 @@ pub fn settle_interrupted(dir: &Path, hist: &Path, seen: &Pane, screen: &str, no
             return false;
         }
         p.state = "needs_input".into();
-        p.at = now_ms;
+        (p.at, p.since) = (now_ms, now_ms);
         write(dir, &p);
         write_markers(dir, &p.ws, &rollup_of(&panes(dir, &p.ws)));
         crate::history::record_in(hist, &p.ws, &p.surface, "needs_input", "approval", "agy");
@@ -896,7 +897,7 @@ pub fn settle_interrupted(dir: &Path, hist: &Path, seen: &Pane, screen: &str, no
         return true;
     }
     p.state = "idle".into();
-    p.at = now_ms;
+    (p.at, p.since) = (now_ms, now_ms);
     write(dir, &p);
     let r = rollup_of(&panes(dir, &p.ws));
     write_markers(dir, &p.ws, &r);
@@ -1314,7 +1315,8 @@ mod tests {
         assert!(interrupted(&c, (0, 0), "agy idle prompt", late), "an unmarked pane is Claude");
         fs::write(d.join("act-AGY"), b"").unwrap();
         assert!(settle_interrupted(&d, &hist, &p, prompt, late));
-        assert_eq!(read(&d, "AGY").unwrap().state, "needs_input");
+        let now = read(&d, "AGY").unwrap();
+        assert_eq!((now.state.as_str(), now.since), ("needs_input", late), "the wait is counted from when it was seen");
         let _ = fs::remove_dir_all(&d);
     }
 

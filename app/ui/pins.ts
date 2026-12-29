@@ -9,9 +9,13 @@ export const PINS_KEY = "seamux.board.pins";
 /** A pin holds the worktree too: a parked workspace comes back under a new
  *  id, and its pin follows it. */
 export type Pin = { id: string; cwd: string };
-type Row = { id?: unknown; cwd?: unknown; famkid?: unknown };
+type Row = { id?: unknown; cwd?: unknown; famkid?: unknown; family?: unknown; tuck?: unknown; settled?: unknown };
 
 const str = (v: unknown): string => (typeof v === "string" ? v : "");
+
+/** Whether the board has put this card on its hidden shelf (render.js
+ *  shelfOf): its pin keeps its place, but Next up does not draw it. */
+const shelved = (r: Row | undefined): boolean => !!r && !r.family && (r.tuck === "snooze" || r.tuck === "tuck" || r.settled === true);
 
 /** What was kept, or none when it does not read. */
 export function parse(raw: string | null): Pin[] {
@@ -37,8 +41,9 @@ export function onBoard(pins: Pin[], rows: Row[]): Pin[] {
 }
 
 /** The pins after one act on `id`. "pin" adds it last, letting go of pins
- *  whose workspace is gone; "to" puts it `at` a place. An act that makes no
- *  sense leaves them as they were. */
+ *  whose workspace is gone; "to" puts it `at` a place. Moves count only
+ *  the cards Next up draws: a hidden one keeps its slot. An act that makes
+ *  no sense leaves them as they were. */
 export function act(pins: Pin[], rows: Row[], id: string, what: string, at = 0): Pin[] {
   const now = onBoard(pins, rows);
   const i = now.findIndex((p) => p.id === id);
@@ -47,9 +52,12 @@ export function act(pins: Pin[], rows: Row[], id: string, what: string, at = 0):
     return i >= 0 || !row || now.length >= PIN_MAX ? pins : [...now, { id, cwd: str(row.cwd) }];
   }
   if (i < 0) return pins;
-  const rest = now.filter((_, k) => k !== i);
-  if (what === "unpin") return rest;
-  const to = what === "up" ? i - 1 : what === "down" ? i + 1 : what === "to" ? at : i;
-  if (!Number.isInteger(to) || to < 0 || to > rest.length || to === i) return pins;
-  return [...rest.slice(0, to), now[i], ...rest.slice(to)];
+  if (what === "unpin") return now.filter((_, k) => k !== i);
+  const drawn = (p: Pin): boolean => !shelved(rows.find((r) => r.id === p.id));
+  const seen = now.filter(drawn);
+  const from = seen.findIndex((p) => p.id === id);
+  const to = what === "up" ? from - 1 : what === "down" ? from + 1 : what === "to" ? at : from;
+  if (from < 0 || !Number.isInteger(to) || to < 0 || to >= seen.length || to === from) return pins;
+  seen.splice(to, 0, ...seen.splice(from, 1));
+  return now.map((p) => (drawn(p) ? seen.shift()! : p));
 }
