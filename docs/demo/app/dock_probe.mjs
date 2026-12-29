@@ -143,6 +143,18 @@ try {
   check(await board.locator("#rows").evaluate((r) => !r.hasAttribute("data-pin-drag")), "a second pointer does not leave the board held");
   check((await order()).slice(0, 3).join() === ["q2", "q1", a.id].join(), "a drag puts a card where it is dropped, a push meanwhile or not");
   check((await page.locator(".dock-board .row.appsel").getAttribute("data-id").catch(() => "")) === here, "and is no click on the card");
+  // A push between the press and the first move draws the card anew.
+  const last = await card(a).locator(":scope > .top .nm").boundingBox(), mid = await card("q1").boundingBox();
+  await page.mouse.move(last.x + 30, last.y + last.height / 2);
+  await page.mouse.down();
+  await card(a).evaluate((r) => (r.dataset.old = "1"));
+  await push();
+  check((await card(a).getAttribute("data-old")) === null, "the push drew the pressed card anew");
+  await page.mouse.move(last.x + 32, mid.y + 2, { steps: 6 });
+  await page.mouse.up();
+  await page.waitForTimeout(350);
+  check((await order()).slice(0, 3).join() === ["q2", a.id, "q1"].join(), `it still lands where it is dropped (${(await order()).slice(0, 3)})`);
+  await menu(a.id, "Move down");
   await page.reload();
   await openApp(page, "dock", { url: srv.url });
   await push();

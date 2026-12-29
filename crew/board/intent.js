@@ -670,6 +670,13 @@ function __boardIntent(cfg) {
       var dx = ev.clientX - pd.x0, dy = ev.clientY - pd.y0;
       if (pd.pin || (pd.strip && !pd.on && Math.abs(dy) >= 6 && Math.abs(dy) > Math.abs(dx))) {
         if (!pd.pin) {
+          // A push since the press drew the card anew: lift the one there now.
+          if (!pd.row.isConnected) {
+            var id = pd.row.getAttribute("data-id");
+            pd.row = [].filter.call(host.querySelectorAll(".next>.row"), function (r) { return r.getAttribute("data-id") === id; })[0];
+            if (!pd.row) { pd = null; return; }
+            pd.strip = pd.row.parentNode;
+          }
           pd.pin = true;
           // No push redraws the rows under the drag (board.ts holds it).
           host.setAttribute("data-pin-drag", "1");

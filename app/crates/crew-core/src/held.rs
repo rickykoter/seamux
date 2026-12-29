@@ -83,8 +83,11 @@ pub fn unanswered(h: &Held, pane: &Pane, now_ms: u64, hist: &Path) -> bool {
             return *over;
         }
     }
+    // A turn that ends with background work left says "working" for it, with
+    // the detail "background" (crew-hooks' Stop), and no idle.
+    let ended = |e: &crate::history::Entry| matches!(e.state.as_str(), "idle" | "ended") || e.detail == "background";
     let over = crate::history::read_since(hist, at).iter()
-        .any(|e| matches!(e.state.as_str(), "idle" | "ended") && e.surface.eq_ignore_ascii_case(&pane.surface));
+        .any(|e| ended(e) && e.surface.eq_ignore_ascii_case(&pane.surface));
     seen.retain(|_, (_, when)| now_ms.saturating_sub(*when) < SURELY_OLD_MS);
     seen.insert(key, (over, now_ms));
     over
@@ -413,6 +416,14 @@ mod tests {
         e(now - 2 * H, "idle");
         assert!(!unanswered(&h(4 * H), &p, now, &d), "asked again at once: the last answer holds");
         assert!(unanswered(&h(4 * H), &p, now + RECHECK_MS, &d), "the turn ended, whatever runs now");
+        // A turn that left a shell running ended too, though it was never idle.
+        let q = Pane { surface: "P2".into(), ..p.clone() };
+        let bg = |detail: &str| crate::history::append(&d, &crate::history::Entry {
+            at: now - 2 * H, ws: "W1".into(), surface: "p2".into(), state: "working".into(), source: "hook".into(), detail: detail.into() }).unwrap();
+        bg("subagent");
+        assert!(!unanswered(&h(3 * H), &q, now, &d), "a line from inside the turn ends nothing");
+        bg("background");
+        assert!(unanswered(&h(3 * H), &q, now + RECHECK_MS, &d));
         let _ = fs::remove_dir_all(&d);
     }
 
