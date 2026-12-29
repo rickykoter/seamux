@@ -558,7 +558,7 @@ PR for the rest of the session (below); an approval only ever copies.
 In a pane of the regatta app's own tmux, a refused command doesn't stop
 there. A banner over Claude's prompt shows the whole command and why it was
 refused, and the workspace's Dock card moves to *needs you* with the same
-choices:
+choices (two hours on, once that turn has ended, it moves to *Unanswered*):
 
 - **Run in chat** types it into Claude's prompt as a `!` command. It runs as
   you, and Claude sees its output. It waits for Claude's turn to end and for

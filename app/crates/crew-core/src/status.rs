@@ -44,6 +44,11 @@ pub struct Pane {
     pub review: bool,
     /// Milliseconds since the epoch of the last write.
     pub at: u64,
+    /// Milliseconds since the epoch when `state` last changed (`update`, or
+    /// `settle_interrupted` for a change no hook reports), 0
+    /// when the file is older than the field: `at` moves on every write, so
+    /// it can't say how long a pane has waited.
+    pub since: u64,
     /// The turn was stopped by a usage limit (a StopFailure of rate_limit or
     /// billing_error), until the pane works again.
     pub limited: Option<Limited>,
@@ -239,6 +244,7 @@ impl Pane {
             asked: None,
             review: false,
             at: 0,
+            since: 0,
             limited: None,
             background: Vec::new(),
             bg_only: false,
@@ -318,6 +324,9 @@ impl Pane {
     pub fn to_json(&self) -> Value {
         let mut v = json!({"ws": self.ws, "surface": self.surface, "session": self.session, "state": self.state,
                "question": self.question, "asked": self.asked, "review": self.review, "at": self.at});
+        if self.since > 0 {
+            v["since"] = json!(self.since);
+        }
         if let Some(l) = &self.limited {
             v["limited"] = l.to_json();
         }
@@ -357,6 +366,7 @@ impl Pane {
             asked: s("asked"),
             review: v.get("review").and_then(Value::as_bool).unwrap_or(false),
             at: v.get("at").and_then(Value::as_u64).unwrap_or(0),
+            since: v.get("since").and_then(Value::as_u64).unwrap_or(0),
             limited: v.get("limited").and_then(Limited::from_json),
             background: v.get("background").and_then(Value::as_array)
                 .map(|a| a.iter().filter_map(Background::from_json).collect()).unwrap_or_default(),
@@ -738,7 +748,14 @@ pub fn update(dir: &Path, ws: &str, surface: &str, session: &str, now_ms: u64, c
         Some(i) => all.remove(i),
         None => Pane::new(ws, surface),
     };
+    let (was, wrote) = (pane.state.clone(), pane.at);
     change(&mut pane);
+    if pane.state != was || wrote == 0 {
+        pane.since = now_ms;
+    } else if pane.since == 0 {
+        // Its file predates the field: it has been so since then at least.
+        pane.since = wrote;
+    }
     if !session.is_empty() {
         pane.session = session.to_string();
     }
@@ -857,7 +874,7 @@ pub fn settle_interrupted(dir: &Path, hist: &Path, seen: &Pane, screen: &str, no
             return false;
         }
         p.state = "needs_input".into();
-        p.at = now_ms;
+        (p.at, p.since) = (now_ms, now_ms);
         write(dir, &p);
         write_markers(dir, &p.ws, &rollup_of(&panes(dir, &p.ws)));
         crate::history::record_in(hist, &p.ws, &p.surface, "needs_input", "approval", "agy");
@@ -877,10 +894,12 @@ pub fn settle_interrupted(dir: &Path, hist: &Path, seen: &Pane, screen: &str, no
         p.bg_only = true;
         p.at = now_ms;
         write(dir, &p);
+        // The same line a Stop with background work writes: the turn is over.
+        crate::history::record_in(hist, &p.ws, &p.surface, "working", "interrupt", "background");
         return true;
     }
     p.state = "idle".into();
-    p.at = now_ms;
+    (p.at, p.since) = (now_ms, now_ms);
     write(dir, &p);
     let r = rollup_of(&panes(dir, &p.ws));
     write_markers(dir, &p.ws, &r);
@@ -890,6 +909,21 @@ pub fn settle_interrupted(dir: &Path, hist: &Path, seen: &Pane, screen: &str, no
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn since_moves_when_the_state_does_and_not_on_every_write() {
+        let d = std::env::temp_dir().join(format!("status-since-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        let set = |at: u64, state: &str| update(&d, "W1", "P1", "s1", at, |p| p.state = state.into()).2.since;
+        assert_eq!((set(10, "idle"), set(20, "idle"), set(30, "needs_input"), set(40, "needs_input")), (10, 10, 30, 30));
+        assert_eq!(read(&d, "P1").map(|p| (p.at, p.since)), Some((40, 30)), "the file keeps it");
+        // A file from before the field: as old as its last write, at least.
+        let mut p = read(&d, "P1").unwrap();
+        p.since = 0;
+        write(&d, &p);
+        assert_eq!(set(50, "needs_input"), 40);
+        let _ = fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn a_pane_inside_a_long_tool_is_busy_and_one_with_none_in_flight_is_silent() {
         let pane = |s: &str, at: u64| { let mut p = Pane::new("W1", s); p.state = "working".into(); p.at = at; p };
@@ -1154,6 +1188,8 @@ mod tests {
         assert!(!quiet(std::slice::from_ref(&mine), later + 600_000, 600_000, &|_| (0, 0)).is_empty(), "a turn of its own can go silent");
         assert_eq!(interrupt_suspects(&dir, later).len(), 1);
         assert!(settle_interrupted(&dir, &hist, &mine, DONE, later));
+        assert!(crate::history::read_since(&hist, 0).iter().any(|e| e.state == "working" && e.detail == "background"),
+            "history says the turn ended, for a held command's age");
         let after = read(&dir, "S1").unwrap();
         assert_eq!((after.state.as_str(), after.bg_only, after.background.len()), ("working", true, 1));
     }
@@ -1283,7 +1319,8 @@ mod tests {
         assert!(interrupted(&c, (0, 0), "agy idle prompt", late), "an unmarked pane is Claude");
         fs::write(d.join("act-AGY"), b"").unwrap();
         assert!(settle_interrupted(&d, &hist, &p, prompt, late));
-        assert_eq!(read(&d, "AGY").unwrap().state, "needs_input");
+        let now = read(&d, "AGY").unwrap();
+        assert_eq!((now.state.as_str(), now.since), ("needs_input", late), "the wait is counted from when it was seen");
         let _ = fs::remove_dir_all(&d);
     }
 

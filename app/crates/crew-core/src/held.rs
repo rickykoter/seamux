@@ -41,8 +41,56 @@ pub struct Held {
     /// What the command would have done, when bash-guard measured it
     /// (guard_measure.sh): absent in a record from an older bash-guard.
     pub effect: Option<Effect>,
-    /// Seconds since the epoch, bash-guard's clock.
+    /// When bash-guard refused it, by its clock, and what names the record: an
+    /// answer matches it exactly. Milliseconds since the epoch; a record from
+    /// an older bash-guard may hold seconds, so read a time with `at_ms`.
     pub at: u64,
+    /// Nobody answered it and its turn is long over (`unanswered`). Never in
+    /// the record: the board sets it as it reads one.
+    pub old: bool,
+}
+
+/// How long a held command asks for the person before it only waits.
+pub const FRESH_MS: u64 = 2 * 3_600_000;
+/// Past this a hold is old whatever the history says: no turn runs so long,
+/// and a pane's history is only read this far back.
+const SURELY_OLD_MS: u64 = 24 * 3_600_000;
+/// How long a "still the same turn" answer is kept before history is read
+/// again: the wall asks every second.
+const RECHECK_MS: u64 = 30_000;
+
+/// Whether a hold has gone unanswered: FRESH_MS old, and the turn bash-guard
+/// refused it in has ended. The agent has moved on by then, so it no longer
+/// counts as needing the person; the record stays until they dismiss it. A
+/// turn started since does not make the hold fresh again: `hist` (the state
+/// history) says whether the pane went idle after the hold.
+pub fn unanswered(h: &Held, pane: &Pane, now_ms: u64, hist: &Path) -> bool {
+    let at = h.at_ms();
+    let age = now_ms.saturating_sub(at);
+    if age < FRESH_MS {
+        return false;
+    }
+    if age >= SURELY_OLD_MS || pane.bg_only || matches!(pane.state.as_str(), "idle" | "ended") {
+        return true;
+    }
+    type Seen = std::collections::HashMap<(PathBuf, String, u64), (bool, u64)>;
+    static SEEN: std::sync::Mutex<Option<Seen>> = std::sync::Mutex::new(None);
+    let key = (hist.to_path_buf(), pane.key().to_uppercase(), h.at);
+    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    let seen = seen.get_or_insert_with(Seen::new);
+    if let Some((over, when)) = seen.get(&key) {
+        if *over || now_ms.saturating_sub(*when) < RECHECK_MS {
+            return *over;
+        }
+    }
+    // A turn that ends with background work left says "working" for it, with
+    // the detail "background" (crew-hooks' Stop, `status::settle_interrupted`), and no idle.
+    let ended = |e: &crate::history::Entry| matches!(e.state.as_str(), "idle" | "ended") || e.detail == "background";
+    let over = crate::history::read_since(hist, at).iter()
+        .any(|e| ended(e) && e.surface.eq_ignore_ascii_case(&pane.surface));
+    seen.retain(|_, (_, when)| now_ms.saturating_sub(*when) < SURELY_OLD_MS);
+    seen.insert(key, (over, now_ms));
+    over
 }
 
 /// What a held command would have done, as bash-guard measured it before
@@ -76,6 +124,12 @@ impl Effect {
 }
 
 impl Held {
+    /// `at` as milliseconds since the epoch, whichever unit the record holds:
+    /// in milliseconds, a number this small was in 2001.
+    pub fn at_ms(&self) -> u64 {
+        if self.at < 1_000_000_000_000 { self.at.saturating_mul(1000) } else { self.at }
+    }
+
     pub fn from_json(v: &Value) -> Option<Held> {
         let s = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
         let h = Held {
@@ -91,6 +145,7 @@ impl Held {
             pr: v.get("pr").and_then(Value::as_str).filter(|p| pr_ok(p)).map(str::to_string),
             effect: v.get("effect").and_then(Effect::from_json),
             at: v.get("at").and_then(Value::as_u64).unwrap_or(0),
+            old: false,
         };
         (!h.command.is_empty() && matches!(h.kind.as_str(), "run" | "copy")).then_some(h)
     }
@@ -335,6 +390,41 @@ mod tests {
         p.session = session.into();
         p.state = state.into();
         p
+    }
+
+    #[test]
+    fn a_hold_is_unanswered_two_hours_on_once_its_turn_has_ended() {
+        const H: u64 = 3_600_000;
+        let d = std::env::temp_dir().join(format!("held-old-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        let now = 1_800_000_000_000;
+        let h = |age: u64| Held { pane: "P1".into(), at: now - age, ..Default::default() };
+        let mut p = Pane::new("W1", "P1");
+        assert!(!unanswered(&h(H), &p, now, &d), "an hour is not old");
+        assert!(unanswered(&h(3 * H), &p, now, &d));
+        let secs = |age: u64| Held { at: (now - age) / 1000, ..h(age) };
+        assert!(!unanswered(&secs(H), &p, now, &d) && unanswered(&secs(3 * H), &p, now, &d), "a record in seconds reads the same");
+        // Still working: old only if the turn it was refused in ended.
+        p.state = "working".into();
+        assert!(!unanswered(&h(3 * H), &p, now, &d), "the same turn still runs");
+        assert!(unanswered(&h(25 * H), &p, now, &d), "no turn runs a day");
+        let e = |at: u64, state: &str| crate::history::append(&d, &crate::history::Entry {
+            at, ws: "W1".into(), surface: "p1".into(), state: state.into(), source: "hook".into(), detail: "stop".into() }).unwrap();
+        e(now - 5 * H, "idle");
+        e(now - H, "working");
+        assert!(!unanswered(&h(4 * H), &p, now, &d), "an end before the hold is another turn's");
+        e(now - 2 * H, "idle");
+        assert!(!unanswered(&h(4 * H), &p, now, &d), "asked again at once: the last answer holds");
+        assert!(unanswered(&h(4 * H), &p, now + RECHECK_MS, &d), "the turn ended, whatever runs now");
+        // A turn that left a shell running ended too, though it was never idle.
+        let q = Pane { surface: "P2".into(), ..p.clone() };
+        let bg = |detail: &str| crate::history::append(&d, &crate::history::Entry {
+            at: now - 2 * H, ws: "W1".into(), surface: "p2".into(), state: "working".into(), source: "hook".into(), detail: detail.into() }).unwrap();
+        bg("subagent");
+        assert!(!unanswered(&h(3 * H), &q, now, &d), "a line from inside the turn ends nothing");
+        bg("background");
+        assert!(unanswered(&h(3 * H), &q, now + RECHECK_MS, &d));
+        let _ = fs::remove_dir_all(&d);
     }
 
     #[test]

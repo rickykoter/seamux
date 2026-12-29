@@ -942,6 +942,55 @@ details.away>.row>.top.jumps:hover{background:none}
 details.away>.row>.top{min-height:22px}
 details.away>.row>.top>.why{margin-left:auto;padding-left:8px}
 details.away>.row>.top>.nm{font-weight:500;font-size:var(--fs-3);color:var(--fg2)}
+/* Unanswered: a held command nobody took up, its turn long over. A section of
+   its own, shut until asked for, its rows as plain as the shelf's. Its Dismiss
+   all sits on the header's line but outside <summary>: a button in a button
+   reads as neither. */
+.unans{position:relative;margin-bottom:6px}
+.unans summary{cursor:pointer;list-style:none;min-height:24px;padding-right:90px;display:flex;align-items:center}
+.unans summary::-webkit-details-marker{display:none}
+.unans summary::before{content:"\25B8";width:12px;color:var(--grey)}
+.unans [open]>summary::before{content:"\25BE"}
+.unans summary:focus-visible,.lg:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
+#rows .unans .row{--gnd:var(--bg);background:transparent;border:0;box-shadow:none;padding:3px 5px;margin-bottom:0}
+#rows .unans .row:hover{background:var(--hover-a)}
+.unans .row>.top.jumps:hover{background:none}
+.unans .row>.top>.nm{font-weight:500;color:var(--fg2)}
+#rows .unans .row>.top .badge{color:var(--grey)}
+.unr{display:flex;align-items:center;gap:8px;min-width:0}
+.unr code{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--fg2);
+  font:var(--fs-2) ui-monospace,SFMono-Regular,Menlo,monospace}
+.lg{flex:none;min-height:24px;padding:0 8px;border:0;border-radius:var(--r-chip);background:none;cursor:pointer;
+  color:var(--fg2);font:500 var(--fs-2)/1.3 system-ui}
+.lg:hover{background:var(--hover-b);color:var(--fg)}
+.lg:disabled{color:var(--grey);cursor:default;background:none}
+.lg.all{position:absolute;right:0;top:2px}
+
+/* What else a card holds beside the state it leads with. */
+.also{display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin-top:6px;padding-top:6px;border-top:1px solid var(--line);
+  font-size:var(--fs-3);line-height:1.4;color:var(--fg2)}
+.alt{flex:1 1 100%;min-width:0;word-break:break-word}
+.alt b{color:var(--fg);font-weight:600}
+.alt code{font:var(--fs-2) ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--running-t)}
+.also.wilt .alt>b:first-child{color:var(--wilt-tx)}
+.also.attend .alt>b:first-child{color:var(--attend-t)}
+
+/* How long a badge has said so. */
+.age{font-weight:400;font-variant-numeric:tabular-nums}
+
+/* Next up: the cards pinned to the top, numbered. The number is the fold. */
+.next{margin-bottom:9px}
+.next>.sect{margin-top:0;padding-top:0;border-top:0}
+.next>.row>.top{user-select:none;-webkit-user-select:none}
+/* A finger on a pinned card's line drags the pin; the page pans from anywhere else. */
+#rows .next>.row>.top{touch-action:pinch-zoom}
+.caret.num{font:600 var(--fs-2)/1 system-ui;font-variant-numeric:tabular-nums}
+.caret.num::before{display:none}
+span.caret.num{cursor:default}
+.row.lifted{z-index:4;box-shadow:0 6px 18px var(--shadow)}
+.tki.off{color:var(--grey);cursor:default}
+.tki.off:hover{background:none}
+
 /* Why a row is on the hidden shelf: muted words, not a pill. */
 .why{flex:none;margin-left:6px;color:var(--grey);font:400 var(--fs-2)/1.2 system-ui;white-space:nowrap}
 /* A settled row's reclaim, a link in its why. */
@@ -1066,7 +1115,10 @@ details.away>.row>.top>.nm{font-weight:500;font-size:var(--fs-3);color:var(--fg2
 :root[data-density="touch"] .row:not(:hover):not(:focus-within):not(.tkopen) .tk{opacity:1;width:44px;margin:-10px -8px -10px 4px;overflow:visible}
 :root[data-density="touch"] .tki{padding:13px 14px}
 :root[data-density="touch"] #shelf{height:44px}
-:root[data-density="touch"] details.away>summary{min-height:44px;display:flex;align-items:center}
+:root[data-density="touch"] :is(details.away>summary,.unans summary){min-height:44px;display:flex;align-items:center}
+:root[data-density="touch"] .lg{min-height:44px;padding:0 12px}
+:root[data-density="touch"] .lg.all{top:2px}
+:root[data-density="touch"] .also .chip{min-height:44px;padding:0 12px;display:inline-flex;align-items:center}
 :root[data-density="touch"] #news summary{min-height:44px;align-items:center}
 @media (pointer:coarse){
 :is(.top,.kids>.row.kid>.kidhd,.row.quiet>.top,details.away>.row>.top){min-height:44px}
@@ -1075,7 +1127,10 @@ details.away>.row>.top>.nm{font-weight:500;font-size:var(--fs-3);color:var(--fg2
 .row:not(:hover):not(:focus-within):not(.tkopen) .tk{opacity:1;width:44px;margin:-10px -8px -10px 4px;overflow:visible}
 .tki{padding:13px 14px}
 #shelf{height:44px}
-details.away>summary{min-height:44px;display:flex;align-items:center}
+:is(details.away>summary,.unans summary){min-height:44px;display:flex;align-items:center}
+.lg{min-height:44px;padding:0 12px}
+.lg.all{top:2px}
+.also .chip{min-height:44px;padding:0 12px;display:inline-flex;align-items:center}
 #news summary{min-height:44px;align-items:center}
 }
 .row.open>.top>.caret::before{transform:translateY(-1px) rotate(45deg)}

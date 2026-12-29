@@ -500,8 +500,10 @@ pub fn background_by_ws(panes: &[crew_core::status::Pane]) -> std::collections::
 /// follows XDG_CACHE_HOME), so the card and the banner read the same record.
 pub fn held_by_ws(dir: &std::path::Path, panes: &[crew_core::status::Pane]) -> std::collections::HashMap<String, Vec<crew_core::held::Held>> {
     let mut out: std::collections::HashMap<String, Vec<crew_core::held::Held>> = std::collections::HashMap::new();
+    let (now, hist) = (crew_core::history::now_ms(), crew_core::history::dir());
     for p in panes {
-        if let Some(h) = crew_core::held::for_pane(dir, p.key(), Some(p)) {
+        if let Some(mut h) = crew_core::held::for_pane(dir, p.key(), Some(p)) {
+            h.old = crew_core::held::unanswered(&h, p, now, &hist);
             out.entry(p.ws.to_ascii_uppercase()).or_default().push(h);
         }
     }
@@ -514,6 +516,34 @@ pub fn held_by_ws(dir: &std::path::Path, panes: &[crew_core::status::Pane]) -> s
 /// Whether a said line is only the quiet default, which a landing may replace.
 fn kind_was_quiet(said: &str) -> bool {
     said.is_empty() || said == "Mid-turn."
+}
+
+/// One thing that asks for the person, or is broken, on a workspace.
+struct Reason {
+    kind: &'static str,
+    badge: &'static str,
+    said: String,
+    chips: Vec<String>,
+}
+
+impl Reason {
+    /// As an "Also" line carries it: the header is the jump already.
+    fn to_json(&self) -> Value {
+        let chips: Vec<&String> = self.chips.iter().filter(|c| *c != "jump").collect();
+        json!({"kind": self.kind, "badge": self.badge, "said": self.said, "chips": chips})
+    }
+}
+
+/// bash-guard refused a command and holds it for you: run it, copy it or let
+/// it go, from the card or the pane's banner.
+fn held_reason(h: &crew_core::held::Held) -> Reason {
+    let chips: &[&str] = if h.runnable() { &["run held", "copy held", "dismiss held"] } else { &["copy held", "dismiss held"] };
+    Reason {
+        kind: "attend",
+        badge: "held",
+        said: format!("bash-guard held a command: {{{{{}}}}}.", h.reason.replace("{{", "{ {").replace("}}", "} }")),
+        chips: chips.iter().map(|c| c.to_string()).collect(),
+    }
 }
 
 /// What a card says of a held command: the reason in its markup, the
@@ -648,98 +678,96 @@ pub fn rank_with_landings(wss: &[Value], plan_by_root: &Map<String, Value>, scre
         let blocked = plan.map(|p| get(progress(p), "blocked")).filter(|b| truthy(b));
 
         let stuck: Vec<&crew_core::status::Background> = bg.iter().filter(|b| !b.waiting.is_empty()).collect();
-        let held = ctx.held.get(&py_str(get(w, "id")).to_ascii_uppercase()).and_then(|v| v.first());
+        let holds = ctx.held.get(&py_str(get(w, "id")).to_ascii_uppercase()).map(Vec::as_slice).unwrap_or(&[]);
+        // One nobody answered asks for nobody now (crew_core::held::unanswered).
+        let held = holds.iter().find(|h| !h.old);
+        let old_held = holds.first().filter(|_| held.is_none());
         let land = ctx.landings.get(&py_str(get(w, "id")).to_ascii_uppercase());
         let land_needs = land.filter(|l| matches!(l.status, "awaiting" | "failed" | "stopped"));
+        // Everything that asks for the person or is broken, most pressing
+        // first: the card's state is the first, and the rest are named on its
+        // "Also" lines, so a question never hides a failed landing.
+        let mut reasons: Vec<Reason> = Vec::new();
+        let mut because = |kind: &'static str, badge: &'static str, said: String, chips: &[&str]| {
+            reasons.push(Reason { kind, badge, said, chips: chips.iter().map(|c| c.to_string()).collect() });
+        };
         if has(d, "phase:waiting") {
-            (kind, badge) = (Some("attend"), "asked you");
-            said = "Waiting on an answer.".into();
-            chips = vec!["jump".into()];
-        } else if let Some(h) = held {
-            // bash-guard refused a command and holds it for you: run it,
-            // copy it or let it go, from the card or the pane's banner.
-            (kind, badge) = (Some("attend"), "held");
-            said = format!("bash-guard held a command: {{{{{}}}}}.", h.reason.replace("{{", "{ {").replace("}}", "} }"));
-            chips = if h.runnable() { vec!["run held".into(), "copy held".into(), "dismiss held".into()] }
-                    else { vec!["copy held".into(), "dismiss held".into()] };
-        } else if !stuck.is_empty() {
+            because("attend", "asked you", "Waiting on an answer.".into(), &["jump"]);
+        }
+        if let Some(h) = held {
+            let r = held_reason(h);
+            because(r.kind, r.badge, r.said, &r.chips.iter().map(String::as_str).collect::<Vec<_>>());
+        }
+        if !stuck.is_empty() {
             // A background agent stopped on a permission prompt: only you
             // can let it go on.
-            (kind, badge) = (Some("attend"), "agent needs you");
             let n: usize = stuck.iter().map(|b| b.waiting.len()).sum();
-            said = match (stuck.as_slice(), n) {
+            because("attend", "agent needs you", match (stuck.as_slice(), n) {
                 ([one], 1) => format!("{{{{{}}}}} is waiting on a permission prompt.", one.label.replace("{{", "{ {").replace("}}", "} }")),
                 (_, n) => format!("{n} background agents are waiting on a permission prompt."),
-            };
-            chips = vec!["jump".into()];
-        } else if let Some(l) = land_needs {
+            }, &["jump"]);
+        }
+        if let Some(l) = land_needs {
             // A merge's landing waits on the person, failed, or stopped:
             // approve or skip it, or retry it and read its log.
             let pr = if l.pr > 0 { format!("#{}", l.pr) } else { l.merge.chars().take(7).collect() };
             let at = |s: &str| s.replace("{{", "{ {").replace("}}", "} }");
-            match l.status {
-                "awaiting" => {
-                    (kind, badge) = (Some("attend"), "landing needs you");
-                    said = format!("{pr}'s {{{{{}}}}} waits at {{{{{}}}}}: approve or skip it.", at(&l.recipe), at(&l.stage));
-                    chips = vec!["approve land".into(), "skip land".into(), "land log".into()];
-                }
-                _ => {
-                    (kind, badge) = (Some("attend"), if l.status == "failed" { "landing failed" } else { "landing stopped" });
-                    said = format!("{pr}'s {{{{{}}}}} {} at {{{{{}}}}}.", at(&l.recipe), if l.status == "failed" { "failed" } else { "stopped" },
-                                   at(if l.stage.is_empty() { "its start" } else { &l.stage }));
-                    chips = vec!["retry land".into(), "land log".into(), "dismiss land".into()];
-                }
+            if l.status == "awaiting" {
+                because("attend", "landing needs you",
+                        format!("{pr}'s {{{{{}}}}} waits at {{{{{}}}}}: approve or skip it.", at(&l.recipe), at(&l.stage)),
+                        &["approve land", "skip land", "land log"]);
+            } else {
+                let how = if l.status == "failed" { "failed" } else { "stopped" };
+                because("attend", if l.status == "failed" { "landing failed" } else { "landing stopped" },
+                        format!("{pr}'s {{{{{}}}}} {how} at {{{{{}}}}}.", at(&l.recipe), at(if l.stage.is_empty() { "its start" } else { &l.stage })),
+                        &["retry land", "land log", "dismiss land"]);
             }
-        } else if let Some(p) = plan.filter(|_| phase == "review") {
-            (kind, badge) = (Some("attend"), "review");
-            said = format!("{{{{Alignment check not taken.}}}} {} increments are locked behind it — \
-nothing in this worktree can be edited until it passes.", pct_d(get(progress(p), "total")));
-            chips = vec!["take the check".into(), "plan".into()];
+        }
+        if let Some(p) = plan.filter(|_| phase == "review") {
+            because("attend", "review", format!("{{{{Alignment check not taken.}}}} {} increments are locked behind it — \
+nothing in this worktree can be edited until it passes.", pct_d(get(progress(p), "total"))), &["take the check", "plan"]);
         } else if let Some(p) = plan.filter(|_| !gate_allow) {
             let nxt = get(progress(p), "next");
             let nxt = if truthy(nxt) { nxt.clone() } else { json!({}) };
-            (kind, badge) = (Some("attend"), "gate shut");
-            said = go_said(plan, &get_s(&nxt, "title", "The next increment"),
-                           Some(&py_str(get(get(p, "gate"), "why"))));
-            chips = vec![go_chip(plan, &get_s(&nxt, "n", "?")), "diff".into(), "jump".into()];
-        } else if let Some(a) = &asking {
-            (kind, badge) = (Some("attend"), "needs a value");
-            said = format!("{} Pick it on the plan.", ask_said(a));
-            chips = vec!["plan".into(), "jump".into()];
-        } else if has(d, "ci:fail") {
-            (kind, badge) = (Some("wilt"), "ci failed");
-            said = if is_none_str(branch) { "Checks are red.".into() }
-                   else { format!("Checks are red on `{}`.", py_str(branch)) };
-            chips = vec!["checks".into(), "diff".into(), "jump".into()];
+            because("attend", "gate shut",
+                    go_said(plan, &get_s(&nxt, "title", "The next increment"), Some(&py_str(get(get(p, "gate"), "why")))),
+                    &[&go_chip(plan, &get_s(&nxt, "n", "?")), "diff", "jump"]);
+        }
+        if let Some(a) = &asking {
+            because("attend", "needs a value", format!("{} Pick it on the plan.", ask_said(a)), &["plan", "jump"]);
+        }
+        if has(d, "ci:fail") {
+            because("wilt", "ci failed", if is_none_str(branch) { "Checks are red.".into() }
+                    else { format!("Checks are red on `{}`.", py_str(branch)) }, &["checks", "diff", "jump"]);
         } else if !prs.failing.is_empty() {
             // A red draft or open PR that is not the branch's: name it.
-            (kind, badge) = (Some("wilt"), "ci failed");
             let nums: Vec<String> = prs.failing.iter().map(|n| format!("#{n}")).collect();
-            said = format!("Checks are red on {}.", nums.join(", "));
-            chips = vec!["prs".into(), "jump".into()];
-        } else if let Some(f) = failed.filter(|_| bg.is_empty()) {
+            because("wilt", "ci failed", format!("Checks are red on {}.", nums.join(", ")), &["prs", "jump"]);
+        }
+        if let Some(f) = failed.filter(|_| bg.is_empty()) {
             // While background agents run, a failed check waits on them: a
             // review with no reviewer yet, or a test an agent is fixing.
-            (kind, badge) = (Some("wilt"), "check failed");
             let how = if get(f, "status") == "lost" { "lost its runner" } else { "failed" };
-            said = format!("{{{{Increment {}'s check `{}` {}.}}}} It cannot close until the check passes.",
-                           py_str(get(f, "n")), py_str(get(f, "id")), how);
-            chips = vec!["plan".into(), "jump".into()];
-            thumb = check_thumb(plan, f);
-        } else if has(d, "pr:conflict") {
-            (kind, badge) = (Some("wilt"), "conflicts");
-            said = "This branch conflicts with its base.".into();
-            chips = vec!["diff".into(), "jump".into()];
-        } else if has(d, "review:changes") {
-            (kind, badge) = (Some("wilt"), "changes");
-            said = "A reviewer asked for changes.".into();
-            chips = vec!["pr".into(), "jump".into()];
-        } else if let Some(b) = blocked {
+            because("wilt", "check failed", format!("{{{{Increment {}'s check `{}` {}.}}}} It cannot close until the check passes.",
+                    py_str(get(f, "n")), py_str(get(f, "id")), how), &["plan", "jump"]);
+        }
+        if has(d, "pr:conflict") {
+            because("wilt", "conflicts", "This branch conflicts with its base.".into(), &["diff", "jump"]);
+        }
+        if has(d, "review:changes") {
+            because("wilt", "changes", "A reviewer asked for changes.".into(), &["pr", "jump"]);
+        }
+        if let Some(b) = blocked {
             let b = &b[0];
-            (kind, badge) = (Some("wilt"), "blocked");
-            said = format!("{{{{{}}}}} is blocked: {}", get_s(b, "title", "An increment"),
-                           get_s(b, "note", "no reason recorded"));
-            chips = vec!["jump".into()];
+            because("wilt", "blocked", format!("{{{{{}}}}} is blocked: {}", get_s(b, "title", "An increment"),
+                    get_s(b, "note", "no reason recorded")), &["jump"]);
+        }
+        let mut also = reasons.split_off(reasons.len().min(1));
+        if let Some(r) = reasons.pop() {
+            (kind, badge, said, chips) = (Some(r.kind), r.badge, r.said, r.chips);
+            if let Some(f) = failed.filter(|_| badge == "check failed") {
+                thumb = check_thumb(plan, f);
+            }
         } else if judgments::stuck_for(w, &ctx.jmap, Some(ctx.stuck_t)) {
             (kind, badge) = (Some("wilt"), "stuck");
             said = "Last turn ended on an error the agent could not get past.".into();
@@ -814,10 +842,42 @@ nothing in this worktree can be edited until it passes.", pct_d(get(progress(p),
             }
         }
 
+        // An old hold on a row with nothing going on puts it in the board's
+        // "unanswered" section; on any other it is one more "Also" line.
+        let unanswered = old_held.is_some() && matches!(kind, None | Some("done"));
+        if let Some(h) = old_held.filter(|_| !unanswered) {
+            also.push(held_reason(h));
+        }
+        // When the wait began, where something records it: the oldest open
+        // question, the hold, or the landing's end.
+        let since = match badge {
+            "asked you" => ctx.panes.iter()
+                .filter(|p| p.state == "needs_input" && p.ws.eq_ignore_ascii_case(&py_str(get(w, "id"))))
+                .map(|p| if p.since > 0 { p.since } else { p.at }).filter(|t| *t > 0).min(),
+            "held" => held.map(|h| h.at_ms()),
+            "landing failed" | "landing stopped" => land.map(|l| l.ended),
+            _ if unanswered => old_held.map(|h| h.at_ms()),
+            _ => None,
+        }.filter(|t| *t > 0);
+
         let (cost, unpriced) = ctx.cost(get(w, "cwd"));
         let tail = |r: &mut Map<String, Value>, signals: Vec<Value>| {
             for (k, v) in ctx.issue_fields(w) {
                 r.insert(k, v);
+            }
+            if let Some(h) = held.or(old_held) {
+                r.insert("held".into(), held_row(h));
+            }
+            if unanswered {
+                r.insert("unanswered".into(), json!(true));
+                // Every pane's, so a dismiss lets all of them go.
+                r.insert("holds".into(), holds.iter().map(|h| json!({"pane": h.pane, "at": h.at, "reason": h.reason})).collect());
+            }
+            if !also.is_empty() {
+                r.insert("also".into(), also.iter().map(Reason::to_json).collect());
+            }
+            if let Some(t) = since {
+                r.insert("since".into(), json!(t));
             }
             r.insert("branch".into(), none_blank(branch));
             r.insert("dirty".into(), json!(truthy(get(w, "dirty"))));
@@ -864,6 +924,9 @@ nothing in this worktree can be edited until it passes.", pct_d(get(progress(p),
             if !running {
                 qchips.push("archive".into());
             }
+            if let Some(h) = old_held.filter(|_| unanswered) {
+                qchips.extend(held_reason(h).chips);
+            }
             qchips.push("wake".into());
             let mut r = Map::new();
             r.insert("id".into(), get(w, "id").clone());
@@ -888,6 +951,9 @@ nothing in this worktree can be edited until it passes.", pct_d(get(progress(p),
             continue;
         };
 
+        if let Some(h) = old_held.filter(|_| unanswered) {
+            chips.extend(held_reason(h).chips);
+        }
         chips.push("wake".into());
         if screens && held.is_none() && matches!(kind, "attend" | "running" | "wilt") {
             let live = state::last_line(&py_str(get(w, "id")));
@@ -908,9 +974,6 @@ nothing in this worktree can be edited until it passes.", pct_d(get(progress(p),
             r.insert("silent_ms".into(), json!(ms));
         }
         r.insert("chips".into(), json!(chips));
-        if let Some(h) = held {
-            r.insert("held".into(), held_row(h));
-        }
         if let Some(l) = land {
             r.insert("landing".into(), json!({"status": l.status, "stage": l.stage, "recipe": l.recipe, "merge": l.merge, "pr": l.pr, "live": l.live}));
         }
@@ -948,7 +1011,8 @@ fn tier(r: &Value) -> i64 {
 }
 
 /// Stable sort by tier, then (with urgency) the higher priority first, then
-/// the higher urgency (a board with no priorities orders as it always did).
+/// the higher urgency, then the longer wait (a board that knows none of them
+/// orders as it always did).
 fn sort_tiers(rows: &mut [Value], by_urgency: bool) {
     rows.sort_by(|a, b| {
         let t = tier(a).cmp(&tier(b));
@@ -958,6 +1022,11 @@ fn sort_tiers(rows: &mut [Value], by_urgency: bool) {
         let f = |r: &Value, k: &str| r.get(k).and_then(py_float).unwrap_or(0.0);
         t.then(f(b, "priority").partial_cmp(&f(a, "priority")).unwrap_or(std::cmp::Ordering::Equal))
             .then(f(b, "urgency").partial_cmp(&f(a, "urgency")).unwrap_or(std::cmp::Ordering::Equal))
+            // Of two that ask alike, the one that has waited longer.
+            .then_with(|| {
+                let at = |r: &Value| r.get("since").and_then(Value::as_u64).filter(|_| tier(r) == 0).unwrap_or(u64::MAX);
+                at(a).cmp(&at(b))
+            })
     });
 }
 
@@ -1233,6 +1302,62 @@ mod tests {
         assert!(!c["chips"].as_array().unwrap().contains(&json!("run held")));
         assert_eq!((c["held"]["clipped"].as_bool(), c["held"]["command"].as_str().map(str::len)), (Some(true), Some(600)));
         assert!(c["held"]["effect"].is_null());
+    }
+
+    #[test]
+    fn an_old_hold_leaves_needs_you_and_every_other_reason_is_named() {
+        use crew_core::held::Held;
+        let ws = |id: &str, desc: &str| json!({"id": id, "title": id, "cwd": format!("/w/{id}"), "desc": desc});
+        let hold = |old: bool| vec![Held {
+            pane: "P1".into(), session: "s1".into(), reason: "git reset --hard".into(), kind: "run".into(),
+            command: "git reset --hard".into(), at: 9, old, ..Default::default()
+        }];
+        let two = || [hold(true), vec![Held { pane: "P2".into(), at: 5, ..hold(true).remove(0) }]].concat();
+        let wss = vec![ws("w-idle", ""), ws("w-merged", "gone:merged"), ws("w-asks", "phase:waiting ci:fail"),
+                       ws("w-busy", "phase:working"), ws("w-fresh", "")];
+        let held = ["W-MERGED", "W-ASKS", "W-BUSY"].iter().map(|k| (k.to_string(), hold(true)))
+            .chain([("W-IDLE".to_string(), two()), ("W-FRESH".to_string(), hold(false))]).collect();
+        let land = crew_core::landing::View { status: "failed", stage: "install".into(), recipe: "app".into(),
+                                              merge: "a".repeat(40), pr: 490, live: false, ended: 77 };
+        let lands = std::collections::HashMap::from([("W-ASKS".to_string(), land)]);
+        let (rows, quiet) = rank_with_landings(&wss, &Map::new(), false, Default::default(), Default::default(), held, lands);
+        let row = |id: &str| rows.iter().chain(&quiet).find(|r| r["id"] == id).unwrap();
+        // Nothing else going on: unanswered, in the tier it would have had.
+        let idle = row("w-idle");
+        assert_eq!((idle["kind"].as_str(), idle["unanswered"].as_bool(), idle["held"]["at"].as_u64()), (Some("quiet"), Some(true), Some(9)));
+        assert_eq!(idle["since"], 9000, "since the hold");
+        let panes: Vec<_> = idle["holds"].as_array().unwrap().iter().map(|h| (h["pane"].as_str().unwrap(), h["at"].as_u64().unwrap())).collect();
+        assert_eq!(panes, [("P1", 9), ("P2", 5)], "both panes' holds, so dismiss clears both");
+        assert!(idle["chips"].as_array().unwrap().contains(&json!("dismiss held")));
+        let merged = row("w-merged");
+        assert_eq!((merged["kind"].as_str(), merged["badge"].as_str(), merged["unanswered"].as_bool()), (Some("done"), Some("merged"), Some(true)));
+        assert_eq!(merged["chips"][0], "reclaim");
+        // A question wins, and the failed landing, red checks and hold are named.
+        let asks = row("w-asks");
+        assert_eq!((asks["badge"].as_str(), asks.get("unanswered")), (Some("asked you"), None));
+        let also: Vec<_> = asks["also"].as_array().unwrap().iter().map(|r| r["badge"].as_str().unwrap()).collect();
+        assert_eq!(also, ["landing failed", "ci failed", "held"]);
+        assert_eq!(asks["also"][0]["said"], "#490's {{app}} failed at {{install}}.");
+        assert_eq!(asks["also"][1]["chips"], json!(["checks", "diff"]), "no jump: the header is that");
+        // Work going on: it says so, and the hold is one line under it.
+        let busy = row("w-busy");
+        assert_eq!((busy["kind"].as_str(), busy["also"][0]["badge"].as_str()), (Some("running"), Some("held")));
+        // A new hold still needs you, says since when, and names nothing else.
+        let fresh = row("w-fresh");
+        assert_eq!((fresh["kind"].as_str(), fresh["since"].as_u64(), fresh.get("also")), (Some("attend"), Some(9000), None));
+    }
+
+    #[test]
+    fn of_two_that_need_you_the_longer_wait_comes_first() {
+        let r = |id: &str, kind: &str, since: Option<u64>| {
+            let mut v = json!({"id": id, "kind": kind});
+            if let Some(t) = since { v["since"] = json!(t); }
+            v
+        };
+        let mut rows = vec![r("none", "attend", None), r("new", "attend", Some(50)), r("old", "attend", Some(10)), r("w2", "wilt", Some(9)), r("w1", "wilt", Some(3))];
+        sort_tiers(&mut rows, true);
+        let ids: Vec<_> = rows.iter().map(|r| r["id"].as_str().unwrap()).collect();
+        assert_eq!(ids, ["old", "new", "none", "w2", "w1"]);
     }
 
     #[test]

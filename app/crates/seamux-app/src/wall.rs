@@ -368,7 +368,8 @@ pub struct Tile {
     /// "chat" for a chat pane: the Dock shows its chat, not its terminal.
     pub view: Option<String>,
     /// bash-guard holds a command in this pane for the person's OK
-    /// (crew_core::held): the pane needs them whatever its state says.
+    /// (crew_core::held): the pane needs them whatever its state says. One
+    /// gone unanswered no longer counts, as on the board.
     pub held: bool,
 }
 
@@ -381,6 +382,7 @@ fn progress_of(dir: &std::path::Path) -> HashMap<String, String> {
 /// case). Read only: a record whose pane moved on is held_app's and the
 /// board's to clear, not the wall's.
 fn held_of(dir: &std::path::Path) -> HashSet<String> {
+    let (now, hist) = (crew_core::history::now_ms(), crew_core::history::dir());
     crew_core::status::all(dir)
         .into_iter()
         .filter(|p| {
@@ -388,7 +390,9 @@ fn held_of(dir: &std::path::Path) -> HashSet<String> {
             let k = p.key();
             [k.to_string(), k.to_uppercase(), k.to_lowercase()]
                 .iter()
-                .any(|k| crew_core::held::read(dir, k).is_some_and(|h| crew_core::held::live(&h, Some(p))))
+                .any(|k| crew_core::held::read(dir, k).is_some_and(|h| {
+                    crew_core::held::live(&h, Some(p)) && !crew_core::held::unanswered(&h, p, now, &hist)
+                }))
         })
         .map(|p| p.surface.to_uppercase())
         .collect()
@@ -918,11 +922,15 @@ mod tests {
             p.state = state.into();
             status::write(&d, &p);
         };
-        let rec = |surface: &str| {
+        let now = crew_core::history::now_ms();
+        let rec_at = |surface: &str, at: u64| {
             let r = serde_json::json!({"pane": surface, "workspace": "W1", "session": "s1", "cwd": "/w", "reason": "a test reason",
-                                       "kind": "run", "command": "echo held", "truncated": false, "at": 7});
+                                       "kind": "run", "command": "echo held", "truncated": false, "at": at});
             std::fs::write(held::path(&d, surface), r.to_string()).unwrap();
         };
+        let rec = |surface: &str| rec_at(surface, now);
+        pane("P5", "s1", "idle");
+        rec_at("P5", now - 3 * 3_600_000);
         pane("P1", "s1", "idle");
         rec("P1");
         pane("P2", "s1", "idle");
@@ -930,7 +938,7 @@ mod tests {
         rec("P3");
         pane("P4", "s1", "ended");
         rec("P4");
-        assert_eq!(held_of(&d), HashSet::from(["P1".to_string()]), "a new session or an ended pane is not held");
+        assert_eq!(held_of(&d), HashSet::from(["P1".to_string()]), "a new session, an ended pane or an old hold is not held");
         assert!(held::path(&d, "P3").exists(), "the wall only reads: a stale record is left to held_app and the board");
         let _ = std::fs::remove_dir_all(&d);
     }

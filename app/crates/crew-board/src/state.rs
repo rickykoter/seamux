@@ -526,6 +526,8 @@ pub fn mark_limits(rows: Vec<Value>, quiet: Vec<Value>, files: &[crew_core::stat
         let retrying = retry && l.gave_up.is_none();
         if !on && !retrying && o.get("kind").and_then(Value::as_str) != Some("attend") {
             o.insert("kind".into(), json!("attend"));
+            // It needs you for the limit now, so it leaves "unanswered".
+            o.remove("unanswered");
             let mut chips: Vec<Value> = o.get("chips").and_then(Value::as_array).cloned().unwrap_or_default();
             chips.retain(|c| c.as_str() != Some("jump"));
             chips.insert(0, json!("jump"));

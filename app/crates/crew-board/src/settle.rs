@@ -27,6 +27,10 @@ pub fn mark(rows: &mut [Value], now_ms: u64, hours: f64, panes: impl Fn(&str) ->
         if get(r, "kind").as_str() != Some("done") || get(r, "badge").as_str() != Some("merged") {
             continue;
         }
+        // A held command nobody answered stays in sight until it is dismissed.
+        if get(r, "unanswered").as_bool() == Some(true) {
+            continue;
+        }
         let ps = panes(&py_str(get(r, "id")));
         let Some(newest) = ps.iter().map(|p| p.at).max() else { continue };
         if ps.iter().any(|p| p.state == "working") || now_ms.saturating_sub(newest) < idle_ms {
@@ -74,6 +78,7 @@ mod tests {
             json!({"id": "nofile", "kind": "done", "badge": "merged"}),
             json!({"id": "plan", "kind": "done", "badge": "plan done"}),
             json!({"id": "edge", "kind": "done", "badge": "merged"}),
+            json!({"id": "old", "kind": "done", "badge": "merged", "unanswered": true}),
         ];
         let panes = |ws: &str| match ws {
             "old" => vec![pane(ws, "idle", now - 3 * H), pane(ws, "idle", now - 5 * H)],
@@ -85,7 +90,7 @@ mod tests {
         };
         mark(&mut rows, now, 2.0, panes);
         let got: Vec<_> = rows.iter().map(|r| r.get("settled").is_some()).collect();
-        assert_eq!(got, vec![true, false, false, false, false, true]);
+        assert_eq!(got, vec![true, false, false, false, false, true, false]);
         assert!(away(&rows[0]) && !away(&rows[1]));
         assert!(away(&json!({"tuck": "snooze"})) && !away(&json!({"tuck": "mute"})));
     }
