@@ -894,6 +894,8 @@ pub fn settle_interrupted(dir: &Path, hist: &Path, seen: &Pane, screen: &str, no
         p.bg_only = true;
         p.at = now_ms;
         write(dir, &p);
+        // The same line a Stop with background work writes: the turn is over.
+        crate::history::record_in(hist, &p.ws, &p.surface, "working", "interrupt", "background");
         return true;
     }
     p.state = "idle".into();
@@ -1186,6 +1188,8 @@ mod tests {
         assert!(!quiet(std::slice::from_ref(&mine), later + 600_000, 600_000, &|_| (0, 0)).is_empty(), "a turn of its own can go silent");
         assert_eq!(interrupt_suspects(&dir, later).len(), 1);
         assert!(settle_interrupted(&dir, &hist, &mine, DONE, later));
+        assert!(crate::history::read_since(&hist, 0).iter().any(|e| e.state == "working" && e.detail == "background"),
+            "history says the turn ended, for a held command's age");
         let after = read(&dir, "S1").unwrap();
         assert_eq!((after.state.as_str(), after.bg_only, after.background.len()), ("working", true, 1));
     }

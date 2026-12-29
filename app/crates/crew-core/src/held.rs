@@ -84,7 +84,7 @@ pub fn unanswered(h: &Held, pane: &Pane, now_ms: u64, hist: &Path) -> bool {
         }
     }
     // A turn that ends with background work left says "working" for it, with
-    // the detail "background" (crew-hooks' Stop), and no idle.
+    // the detail "background" (crew-hooks' Stop, `status::settle_interrupted`), and no idle.
     let ended = |e: &crate::history::Entry| matches!(e.state.as_str(), "idle" | "ended") || e.detail == "background";
     let over = crate::history::read_since(hist, at).iter()
         .any(|e| ended(e) && e.surface.eq_ignore_ascii_case(&pane.surface));
