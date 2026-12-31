@@ -67,7 +67,7 @@ ok("output: a tab goes to the next stop", plainOutput("a\tb") === "a       b");
 ok("output: bold and bright", outputLines("\x1b[1;92mok")[0][0].style.b === true && outputLines("\x1b[1;92mok")[0][0].style.fg === 10);
 
 // ---- the card and what Claude gets ---------------------------------------------------
-ok("end: words for each way a run ends", endWord("run", null).cls === "run" && endWord("done", 0).word === "exit 0" && endWord("done", 2).cls === "bad" && endWord("lost", null).cls === "lost");
+ok("end: words for each way a run ends", endWord("run", null).cls === "run" && endWord("done", 0).word === "exit 0" && endWord("done", 2).cls === "bad" && endWord("lost", null).cls === "lost" && endWord("lost", null).word === "end not seen");
 ok("took: short times", took(0) === "" && took(420) === "420ms" && took(4200) === "4.2s" && took(75_000) === "1m 15s");
 {
   const s = sendText("cargo test", "done", 101, "\x1b[31merror\x1b[0m: 2 failed\n");
