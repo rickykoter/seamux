@@ -284,7 +284,9 @@ fn slack_plain(text: &str) -> String {
 
 /// The messages in Slack's answer, which is Markdown: a `### Result` heading
 /// for each, its facts a line each, then its text, quoted. None when it is no
-/// search's answer.
+/// search's answer, or not one this can read: when none of its results are, or
+/// it has more or fewer headings than it says, since one may then be a line
+/// somebody wrote in a message.
 fn slack_hits(said: &str) -> Option<Vec<Hit>> {
     if !said.trim_start().starts_with("# Search Results") {
         return None;
@@ -308,7 +310,10 @@ fn slack_hits(said: &str) -> Option<Vec<Hit>> {
         let says = format!("The Slack message [{}]({link}) ({}): read its thread with Claude's Slack connector (slack_read_thread, channel_id {channel}, message_ts {thread}).", words(&title), words(&detail));
         Some(Hit { kind: "slack", id: format!("{channel}-{ts}"), slug: String::new(), title, url: link, detail, edited: crew_store::iso(ts.parse().ok()?), snippet: text, text: says })
     };
-    Some(said.split("\n### Result ").skip(1).filter_map(one).take(HITS_MAX).collect())
+    let blocks: Vec<&str> = said.split("\n### Result ").skip(1).collect();
+    let count = said.lines().find_map(|l| l.strip_prefix("## Messages (")?.split(' ').next()?.parse::<usize>().ok()).unwrap_or(0);
+    let hits: Vec<Hit> = blocks.iter().filter_map(|b| one(b)).take(HITS_MAX).collect();
+    (blocks.len() == count && (count == 0 || !hits.is_empty())).then_some(hits)
 }
 
 fn drive_kind(mime: &str) -> &'static str {

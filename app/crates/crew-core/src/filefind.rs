@@ -706,9 +706,10 @@ pub fn browse(q: &str, cwd: &Path, home: &Path, limit: usize) -> Result<(PathBuf
 
 // ---- the whole Mac ----
 
-/// Spotlight's query for a name holding each of `words`: quotes, stars and
-/// backslashes in one are the letters they are. With `dirs`, only folders.
-fn spotlight_query(words: &str, dirs: bool) -> String {
+/// Spotlight's query for a name holding each of `words`, or with `any` one of
+/// them: quotes, stars and backslashes in one are the letters they are. With
+/// `dirs`, only folders.
+fn spotlight_query(words: &str, dirs: bool, any: bool) -> String {
     let one = |word: &str| {
         let mut w = String::new();
         for c in word.chars() {
@@ -719,7 +720,8 @@ fn spotlight_query(words: &str, dirs: bool) -> String {
         }
         format!("kMDItemFSName == \"*{w}*\"cd")
     };
-    let all = words.split_whitespace().map(one).collect::<Vec<_>>().join(" && ");
+    let all = words.split_whitespace().map(one).collect::<Vec<_>>().join(if any { " || " } else { " && " });
+    let all = if any { format!("({all})") } else { all };
     let only = if dirs { " && kMDItemContentTypeTree == \"public.folder\"" } else { "" };
     format!("{all}{only}")
 }
@@ -733,7 +735,23 @@ fn worth(rel: &str) -> bool {
 /// The files and folders under `home` whose name holds `q`'s last part, by
 /// Spotlight, as one list to search. The second answer is whether Spotlight
 /// had more than was read.
+///
+/// Of several words, some may be in a folder's name, which Spotlight cannot be
+/// asked for: names with one of them are read too, and `search` keeps the paths
+/// with the rest. Those with every word come first, so a limit cuts them last.
 pub fn spotlight(q: &str, home: &Path) -> Result<(Index, bool), String> {
+    let (mut list, cut) = spotlit(q, home, false)?;
+    if cut || q.split_whitespace().count() < 2 {
+        return Ok((list, cut));
+    }
+    let (wider, cut) = spotlit(q, home, true)?;
+    let have: std::collections::HashSet<_> = list.entries.iter().map(|e| e.path.clone()).collect();
+    list.entries.extend(wider.entries.into_iter().filter(|e| !have.contains(&e.path)));
+    list.took += wider.took;
+    Ok((list, cut))
+}
+
+fn spotlit(q: &str, home: &Path, any: bool) -> Result<(Index, bool), String> {
     // `invoices/` asks for a folder of that name, as in `search`.
     let dirs = q.ends_with('/');
     let word = q.trim_end_matches('/').rsplit('/').next().unwrap_or("");
@@ -742,7 +760,7 @@ pub fn spotlight(q: &str, home: &Path) -> Result<(Index, bool), String> {
         .arg("-0")
         .arg("-onlyin")
         .arg(home)
-        .arg(spotlight_query(word, dirs))
+        .arg(spotlight_query(word, dirs, any))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -1117,9 +1135,10 @@ mod tests {
 
     #[test]
     fn spotlight_is_asked_for_the_letters_typed_and_its_noise_left_out() {
-        assert_eq!(spotlight_query("a*b\"c", false), "kMDItemFSName == \"*a\\*b\\\"c*\"cd");
-        assert_eq!(spotlight_query("bills", true), "kMDItemFSName == \"*bills*\"cd && kMDItemContentTypeTree == \"public.folder\"");
-        assert_eq!(spotlight_query("tax  2025", false), "kMDItemFSName == \"*tax*\"cd && kMDItemFSName == \"*2025*\"cd");
+        assert_eq!(spotlight_query("a*b\"c", false, false), "kMDItemFSName == \"*a\\*b\\\"c*\"cd");
+        assert_eq!(spotlight_query("bills", true, false), "kMDItemFSName == \"*bills*\"cd && kMDItemContentTypeTree == \"public.folder\"");
+        assert_eq!(spotlight_query("tax  2025", false, false), "kMDItemFSName == \"*tax*\"cd && kMDItemFSName == \"*2025*\"cd");
+        assert_eq!(spotlight_query("tax 2025", true, true), "(kMDItemFSName == \"*tax*\"cd || kMDItemFSName == \"*2025*\"cd) && kMDItemContentTypeTree == \"public.folder\"");
         assert!(worth("Documents/plan.pdf"));
         assert!(!worth("Library/Caches/x") && !worth("code/x/node_modules/y.js") && !worth("code/.git/config"));
     }

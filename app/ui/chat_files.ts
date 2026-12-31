@@ -331,7 +331,7 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
       m.rows = m.secs.flatMap((s) => s.rows);
       // A path typed out in full, and a space after it: that word is done.
       if (/\s$/.test(q) && files?.hits.some((h) => h.insert === q.trim())) {
-        close();
+        done();
         return false;
       }
       if (!busy && goneOn()) return false;
@@ -388,10 +388,14 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
       m.idle = true;
       return false;
     }
+    done();
+    return true;
+  };
+  /** The word is over: close, and send if Enter was pressed meanwhile. */
+  const done = () => {
     const send = after === "take";
     close();
     if (send) host.box.form?.requestSubmit();
-    return true;
   };
 
   const searchSessions = async (cwd: string, q: string, mine: number) => {
@@ -1048,7 +1052,7 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
     const now = m;
     const r = now?.rows[i];
     if (!now || !r) return;
-    if (r.k === "ask") return void (more || searchOnline(!!r.wide));
+    if (r.k === "ask") return void ((more && !r.wide) || searchOnline(!!r.wide));
     const box = host.box;
     const caret = caretAt();
     const { place } = now;

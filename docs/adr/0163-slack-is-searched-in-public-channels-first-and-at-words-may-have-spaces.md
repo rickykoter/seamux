@@ -30,6 +30,8 @@ A space used to end an `@` word when searching files, so `@coupon field` could n
 
 "fix @coupon field" and Enter now takes the file it found, where before the menu had closed at the space and Enter sent the message. The lit row shows this, and Escape closes the menu.
 
-The connector answers in Markdown, not JSON. The app reads only the headings it knows, checks that each link is a slack.com message, and reads the message's own words last so that they cannot pass for a heading.
+The connector answers in Markdown, not JSON. The app reads only the headings it knows, checks that each link is a slack.com message, and refuses an answer with more or fewer results than it says it has. A line somebody wrote in a message can then not pass for a result.
 
-The answer for private channels and direct messages was not looked at while building this, since that would have read someone's messages. It is assumed to have the same shape as the public one.
+The answer for private channels and direct messages was not looked at while building this, since that would have read someone's messages. It is assumed to have the same shape as the public one. If it does not, the search says that it could not be read, not that nothing was found.
+
+On the whole Mac, several words are two Spotlight searches: names with every word, then names with any of them, since Spotlight cannot search folder names in a path.

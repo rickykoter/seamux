@@ -409,9 +409,9 @@ try {
   const asks = (await asked()).length;
   await box.press("ArrowUp");
   check((await asked()).length === asks && /Nothing has been sent for the private ones/.test(await menu.locator(".at-look").innerText()), "its last row says what it would search", await menu.locator(".at-look").innerText());
-  await box.press("Enter");
+  await box.press("Meta+Enter");
   await page.waitForTimeout(700);
-  check((await asked()).at(-1) === "slack-all: coupon launch" && (await names()).length === 4 && /^4 results from all of your Slack/.test(await menu.locator(".at-h").first().innerText()), "and Enter on it searches them", [await asked(), await names()]);
+  check((await asked()).at(-1) === "slack-all: coupon launch" && (await names()).length === 4 && /^4 results from all of your Slack/.test(await menu.locator(".at-h").first().innerText()), "and ⌘↵ on it, as in the pane, searches them", [await asked(), await names()]);
   await box.press("Alt+Enter");
   check(/^https:\/\/shop\.slack\.com\/archives\//.test((await opened()).at(-1)), "⌥↵ opens the message in Slack", (await opened()).at(-1));
   await box.press("Enter");
@@ -524,6 +524,12 @@ try {
   await chip.waitFor({ timeout: 5000 });
   check((await chip.innerText()) === "web/checkout/CouponField.js:10-16", "a sent @path is a chip that opens the file", await chip.innerText());
   check((await mine.innerText()).includes('@"docs/*new* #412 notes.md"') && (await mine.locator("em, .r-gh").count()) === 0, "a quoted path is not cut up by its marks", await mine.innerText());
+
+  // Enter before the answer to a finished path still sends.
+  await box.fill("");
+  await box.pressSequentially("read @web/checkout/route.js ");
+  await box.press("Enter");
+  await page.waitForFunction(() => [...document.querySelectorAll(".chat-input")].every((b) => !b.value), null, { timeout: 3000 }).then(() => check(true, "Enter right after a finished path sends"), () => check(false, "Enter right after a finished path sends"));
 
   // Sent with the menu closed by Escape: the next message's @ opens it.
   await type("@coupon");
