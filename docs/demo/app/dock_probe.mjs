@@ -60,6 +60,23 @@ const small = (px, sel) => board.locator(sel).evaluateAll((els, px) => els.filte
 
 try {
   await openApp(page, "dock", { url: srv.url });
+  // The demo's own board, before any push of ours: what a person who opens it meets.
+  const own = board.locator(".mrg"), mine = own.locator(".row", { hasText: "receipt-copy" });
+  await own.waitFor();
+  check(/^merged · 10$/i.test((await own.locator("summary").innerText()).trim()) && !(await mine.isVisible()), "the demo's board has a merged shelf, shut");
+  await own.locator("summary").click();
+  check(await mine.isVisible() && (await own.innerText()).includes("9 more have no workspace"), "with its settled workspace and the rest counted");
+  await shot("0-demo-shelf");
+  await own.locator(".lg.all").click();
+  await page.waitForFunction(() => /10 worktrees checked/.test(document.querySelector(".many .rcm-at")?.textContent ?? ""));
+  check((await page.locator(".reclaim.many .rcm-row", { hasText: "receipt-copy" }).innerText()).includes("workspace receipt-copy"), "its button opens the window on the same ten");
+  await page.keyboard.press("Escape");
+  await mine.locator('[data-a="reclaim"]').first().click();
+  const one = page.locator(".reclaim:not(.many)", { hasText: "Reclaim sam/receipt-copy" });
+  await one.getByRole("button", { name: "Reclaim 184M" }).waitFor();
+  check((await one.innerText()).includes("PR #39"), "and its row's reclaim opens that one's checks");
+  await page.keyboard.press("Escape");
+  await own.locator("summary").click();
   // What the page asks held_act for, answered as the app answers it: the
   // third record is gone.
   await page.evaluate((gone) => {
