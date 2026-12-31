@@ -221,8 +221,13 @@ export class PhoneBoard {
     }
   }
 
-  private tell(r: Row, words: string): void {
+  /** Good news, at the top until the next. */
+  say(words: string): void {
     this.over.replaceChildren(icon("tick", 18), el("span", "", words));
+  }
+
+  private tell(r: Row, words: string): void {
+    this.say(words);
     this.settled.set(r.id, Date.now());
     const c = this.cards.get(r.id);
     // The next ask comes up where this one's button was: a second tap of the

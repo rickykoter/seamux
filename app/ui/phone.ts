@@ -42,10 +42,10 @@ async function post(path: string, body: unknown): Promise<Record<string, unknown
   return (await r.json()) as Record<string, unknown>;
 }
 
-async function look(): Promise<void> {
+async function look(news = ""): Promise<void> {
   try {
     const me = (await (await fetch("/api/me")).json()) as { paired: boolean; name: string; pairing: boolean };
-    if (me.paired) return await enter();
+    if (me.paired) return await enter(news);
     show(me.pairing ? PAIR : CLOSED);
   } catch {
     show(LOST);
@@ -54,7 +54,7 @@ async function look(): Promise<void> {
 
 /** Paired: the app takes the door's place. Its modules load only now, with
  *  the link to the Mac already under them. */
-async function enter(): Promise<void> {
+async function enter(news: string): Promise<void> {
   const { openApp } = await import("./phone_shell");
   const link = install();
   link.watch((s) => {
@@ -64,7 +64,7 @@ async function enter(): Promise<void> {
     location.reload();
   });
   $("door").hidden = true;
-  await openApp($("app"), link);
+  await openApp($("app"), link, news);
 }
 
 const REFUSED: Record<string, Door> = {
@@ -88,7 +88,7 @@ async function pair(): Promise<void> {
     for (let lost = 0; lost < 10; ) {
       await new Promise((ok) => setTimeout(ok, POLL_MS));
       const s = await post("/pair/wait", { ticket: a.ticket }).then((r) => String(r.state), () => "lost");
-      if (s === "paired") return void (await look());
+      if (s === "paired") return void (await look(`This phone is paired with ${mac}.`));
       if (ENDED[s]) return show(ENDED[s]);
       lost = s === "lost" ? lost + 1 : 0;
     }

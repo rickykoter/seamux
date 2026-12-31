@@ -17,7 +17,7 @@ const TABS: { at: string; name: string; icon: Icon }[] = [
   { at: "more", name: "More", icon: "more" },
 ];
 
-export async function openApp(root: HTMLElement, link: PhoneLink): Promise<void> {
+export async function openApp(root: HTMLElement, link: PhoneLink, news: string): Promise<void> {
   const board = new PhoneBoard();
   const main = el("main", "pages"), other = el("section", "page"), tabs = el("nav", "tabs");
   tabs.setAttribute("aria-label", "Pages");
@@ -102,6 +102,7 @@ export async function openApp(root: HTMLElement, link: PhoneLink): Promise<void>
   main.append(board.el, other);
   root.append(off, main, tabs);
   root.hidden = false;
+  if (news) board.say(news);
   await board.start();
   let grace: ReturnType<typeof setTimeout> | undefined;
   link.watch((s) => {

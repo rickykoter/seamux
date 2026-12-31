@@ -238,6 +238,7 @@ const parts = [
     check(await page.locator("#door-title").evaluate((e) => e === document.activeElement), `phone ${w}: a screen reader is taken to what is new`);
     await shot(page, `phone-${w}-code`);
     check(await p.title("Regatta") && await page.locator("#door").isHidden(), `phone ${w}: once allowed, the app takes the door's place`);
+    check(/This phone is paired with your Mac/.test(await page.locator(".ans[role=status]").innerText()), `phone ${w}: and it says the phone was let in`);
     await shot(page, `phone-${w}-paired`);
     check(p.errors.length === 0, `phone ${w}: no errors in the page`, p.errors);
     await p.browser.close();
