@@ -91,9 +91,18 @@ export function phoneMac({ handlers, chatOf, chatEmit }) {
   });
   const real = window.fetch.bind(window);
   window.fetch = async (url, o) => {
-    if (url !== "/api/me") return real(url, o);
+    if (url !== "/api/me" && url !== "/api/unpair") return real(url, o);
     if (away) throw new TypeError("Failed to fetch");
-    return new Response(JSON.stringify({ paired, name: "Pixel 9", pairing: false }));
+    if (url === "/api/unpair") {
+      unpair();
+      return new Response('{"ok":true}');
+    }
+    return new Response(JSON.stringify({ paired, name: "Pixel 9", pairedAt: Date.UTC(2026, 11, 28, 12) / 1000, pairing: false }));
+  };
+  const unpair = () => {
+    paired = false;
+    sessionStorage.setItem(GONE, "1");
+    for (const s of [...open]) s.drop();
   };
 
   // ---- terminals ----
@@ -291,11 +300,7 @@ export function phoneMac({ handlers, chatOf, chatEmit }) {
       away = on;
       if (on) for (const s of [...open]) s.drop();
     },
-    unpair() {
-      paired = false;
-      sessionStorage.setItem(GONE, "1");
-      for (const s of [...open]) s.drop();
-    },
+    unpair,
     lose: (cmd, ran) => void losing.set(cmd, ran),
     answer(name, label) {
       const r = named(name), [requestId, ev] = [...chatFor(r).pending][0];

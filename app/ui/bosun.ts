@@ -1,11 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { onShown } from "./seen";
-import { TermSlot } from "./native";
 import { openShare, shareItem } from "./sharechip";
-import { follow, openFile } from "./panelinks";
-import { BosunSide } from "./bosun_side";
-import { setAside } from "./sheet";
+import { follow, openFile } from "./openers";
+import type { BosunSide } from "./bosun_side";
 import { say } from "./tuck";
 import {
   ago, askAgain, card as toCard, chipTitle, daysToLoad, dayLabel, dropAct, filterRail, freshIds, hits, kindLabel, landed, matchedWhere, mdBlocks, mdInline, detailRepeatsLine, mood, newerAnswers, olderDays,
@@ -122,13 +120,26 @@ const SEND_MS = 15000;
 const SETTLE_MS = 600;
 
 /** The ⌘5 tab and the ⌘B drop-down: one Bosun, two places to see it. */
+/** Where the Bosun's own chat or terminal shows (native.ts's TermSlot on the
+ *  Mac, the phone's in phone_more.ts). */
+export interface BosunPane {
+  readonly el: HTMLElement;
+  onTrouble: (bad: boolean) => void;
+  onNote: (m: string) => void;
+  onHandover: (command?: string) => void;
+  show(surface: string, chat?: { cwd: string }): void;
+  stop(): void;
+  focus(): void;
+  draft(text: string): void;
+  agentState(state: string, since: number): void;
+}
+
 export class BosunView {
   /** Told when the drop-down opens or closes (main.ts keeps no state of its own). */
   onDrop: (open: boolean) => void = () => {};
   /** The drop-down's "Answers" button: main.ts shows the Bosun tab. */
   onAnswers: () => void = () => {};
 
-  private term = new TermSlot({ workflow: false });
   private rail = el("aside", "bosun-rail");
   private railList = el("div", "bosun-list");
   private find = el("input", "bosun-find-q");
@@ -146,7 +157,7 @@ export class BosunView {
   private whistles: SVGSVGElement[] = [];
   private note = el("div", "bosun-note");
   /** The pages its links open, beside the terminal or chat. */
-  private side = new BosunSide(() => this.term.focus());
+  private side: BosunSide | null;
   /** The chat pane the notifier was last told is on screen. */
   private looked = "";
 
@@ -210,7 +221,13 @@ export class BosunView {
   private ensureErr = "";
   private before: HTMLElement | null = null;
 
-  constructor(private panel: HTMLElement, stage: HTMLElement) {
+  /** The reading pane closed. */
+  onRead: () => void = () => {};
+
+  /** `column` makes the column its links open in, or null where they open
+   *  elsewhere; it is told when the Bosun is in view. */
+  constructor(private panel: HTMLElement, stage: HTMLElement, private term: BosunPane, column: (focus: () => void, shown: () => boolean) => BosunSide | null) {
+    this.side = column(() => this.term.focus(), () => this.visible());
     // Unseen, its state (the tab's dot) is read when the hub says the
     // registry or a pane's record changed, which is all it reads from.
     const told = () => !this.visible() && this.tick();
@@ -304,7 +321,7 @@ export class BosunView {
       (e) => {
         if (e.key === "Escape" && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
           // In the side column, Esc closes that (bosun_side.ts), not the Bosun.
-          if (this.side.el.contains(e.target as Node)) return;
+          if (this.side?.el.contains(e.target as Node)) return;
           // And in the share popover, that (sharechip.ts).
           if ((e.target as Element).closest?.(".share-pop")) return;
           e.preventDefault();
@@ -337,7 +354,6 @@ export class BosunView {
       host.replaceWith(row);
       row.append(host);
     }
-    setAside(() => (this.visible() ? this.side : null));
   }
 
   private mark(): SVGSVGElement {
@@ -509,7 +525,7 @@ export class BosunView {
     const host = this.dropOpen ? this.dropHost : this.tabHost;
     if (this.term.el.parentElement !== host) host.prepend(this.term.el);
     if (this.note.parentElement !== host) host.insertBefore(this.note, this.term.el.nextSibling);
-    this.side.moveTo(host.parentElement!);
+    this.side?.moveTo(host.parentElement!);
     this.tellLooking();
   }
 
@@ -1272,11 +1288,12 @@ export class BosunView {
   }
 
   /** Back to the terminal; `focus` puts the keys there too (Esc, the Terminal button). */
-  private closeReader(focus: boolean): void {
+  closeReader(focus: boolean): void {
     if (!this.reading && !this.readingOb) return;
     this.reading = null;
     this.readingOb = "";
     this.redraw();
+    this.onRead();
     if (focus) this.term.focus();
   }
 

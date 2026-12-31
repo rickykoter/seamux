@@ -695,6 +695,31 @@ the app quits, after 12 hours, or if the tunnel drops. It needs `cloudflared`
 |---|---|
 | ![a shared pane in the Dock: an amber ring and a LIVE 1 pill, the Share popover with the read-write and read-only links, Sam Lee listed as a guest who can type, and a banner at the foot of the pane asking whether to let Ana Ruiz watch](docs/img/share-host.png) | ![the guest page in a browser: the shared terminal on the left showing git log, and on the right the workspace's share-session plan page; the top bar shows the share's name, two guests' initials and a READ-WRITE badge](docs/img/share-guest.png) |
 
+**Use all of it from your own phone**, at home. The phone button in the
+window's top bar opens Regatta on your phone, which is off until you turn it
+on. It works with an Android phone and Chrome, on the same network as the Mac:
+
+1. Scan the code with the phone's camera. It opens a page on your Mac.
+2. Install the certificate that page offers, once for each phone. Android
+   shows its SHA-256 fingerprint under Trusted credentials, User. Compare it
+   with the one on the Mac, and if they differ, remove it and stop.
+3. Open Regatta on the phone. Both screens show a six-digit code. If they
+   match, press Allow on the Mac.
+
+A paired phone can do almost anything you can do in the window. It has the
+board with what needs you on top, chats, terminals, plans and their Go,
+reviews and new workspaces. The Bosun and Lookout have tabs of their own, and
+Radar, Voyages, Connections, Usage and Doctor are under More. A terminal
+keeps the Mac's width until you press Fit to phone. Opening something in
+VS Code or Finder, and pairing or removing other phones, stays on the Mac.
+The phone hears nothing while its page is closed, and the Mac has to be
+awake.
+
+To remove a phone, press Remove beside its name on the Mac, or open More,
+This phone, Unpair on the phone. It loses access at once. Turning the switch
+off closes the ports and keeps your phones paired for next time. ADRs 0160 to
+0163 say why it works this way.
+
 Install it with `./install.sh --app` (see [Install](#install)). It needs
 `tmux` on your PATH.
 
@@ -1236,6 +1261,14 @@ Read these before you rely on regatta.
   you expect. The links travel in the URL fragment, which browsers don't send
   to servers, but anyone holding one can knock. Cloudflare terminates TLS
   for the tunnel and can see the traffic.
+- **A paired phone is a shell on your Mac too.** Anyone holding the unlocked
+  phone, on your network, can do what you can. Remove a lost phone on the
+  Mac. The QR code holds only an address, so a photo of it lets nobody in.
+  While it is on, phone access opens ports 7443 and 7444 to your local
+  network, and 7442 too while its setup sheet is open.
+  The certificate you install makes the phone trust what your Mac's key
+  signs. The key stays in your Keychain, and the certificate names only this
+  Mac and private addresses. Take it off a phone you stop using.
 - **bash-guard's session allow is a file Claude could write.** The app
   writes `~/.cache/cmux-crew/allow/<session>.json` when you allow a force
   push for a session, and bash-guard trusts it. bash-guard refuses commands

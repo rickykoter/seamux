@@ -20,6 +20,11 @@ import "./doctor.css";
 import { ConnectionsView } from "./connections";
 import "./connections.css";
 import { BosunView } from "./bosun";
+import { BosunSide } from "./bosun_side";
+import { TermSlot } from "./native";
+import { setAside } from "./sheet";
+import { setOpeners, type Pages } from "./openers";
+import { follow, openFile, openFramed, openPage } from "./panelinks";
 import { VoyagesView } from "./voyages";
 import { SESSION_OFF, tabNote, type Place, type SyncSession } from "./voyages_model";
 import "./voyages.css";
@@ -61,6 +66,8 @@ function show(s: Status): void {
   conn.textContent = `${s.backend} · ${n} workspace${n === 1 ? "" : "s"}`;
 }
 
+setOpeners({ follow, openFile, openFramed, openPage, pages: () => invoke<Pages>("intent_server"), mac: true });
+
 const dockEl = document.getElementById("dock")!;
 const dockView = new DockView(dockEl);
 const reviewEl = document.getElementById("review")!;
@@ -75,7 +82,11 @@ const voyagesEl = document.getElementById("voyages")!;
 const voyagesView = new VoyagesView(voyagesEl);
 // The Bosun: its ⌘5 tab, and the ⌘B drop-down it lays over the stage.
 const bosunEl = document.getElementById("bosun")!;
-const bosunView = new BosunView(bosunEl, document.getElementById("stage")!);
+const bosunView = new BosunView(bosunEl, document.getElementById("stage")!, new TermSlot({ workflow: false }), (focus, shown) => {
+  const side = new BosunSide(focus);
+  setAside(() => (shown() ? side : null));
+  return side;
+});
 // One deck: each page's own header (its title, state and tools) sits in the
 // window's top bar, after the tabs; index.html shows the one whose panel is up.
 document.getElementById("deck")!.append(reviewView.head, radarView.deck, bosunView.tabHead);

@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { follow, openFramed, openPage } from "./panelinks";
+import { follow, openers } from "./openers";
 import { openAsk } from "./bosun_ask";
 import { reviewAsk, type AskContext } from "./bosun_model";
 import { listen } from "@tauri-apps/api/event";
@@ -63,7 +63,6 @@ type Finding = {
   github?: { postedAt?: string; url?: string; reviewUrl?: string };
 };
 type PageThread = { id: string; file: string; line: number; side: string; summary: string; posted?: boolean; stale?: boolean };
-type IntentServer = { origin: string | null; up: boolean; reason: string | null };
 /**
  * What the framed page's tools row shows, as the page posts it
  * (lookout/page/review.js postState): the header row draws it instead.
@@ -504,7 +503,7 @@ export class ReviewView {
       const d = e.data as { lookout?: string; seamux?: string; gate?: unknown; mode?: unknown } | null;
       if (!d || typeof d !== "object") return;
       // Its other links, as any seamux page hands them over (panelinks.ts).
-      if (d.seamux === "open") return void openFramed(d, e.origin);
+      if (d.seamux === "open") return void openers().openFramed(d, e.origin);
       if (d.seamux === "at") return this.at(f, d as object);
       if (d.lookout === "hello") {
         // A page that says hello is new (or reloaded itself): it holds no
@@ -726,7 +725,7 @@ export class ReviewView {
   /** The ⋯ menu's "Show beside the work": the review in the Dock's side
    *  column, in its workspace, its other home. */
   private besideItem(id: string, title: string): HTMLButtonElement {
-    const b = btn("Show beside the work", () => void openPage(`/review/${id}`, title), "r-btn quiet");
+    const b = btn("Show beside the work", () => void openers().openPage(`/review/${id}`, title), "r-btn quiet");
     b.title = "Open this review in the Dock, beside its workspace's terminal";
     return b;
   }
@@ -1597,7 +1596,7 @@ export class ReviewView {
     const ask = this.askItem(() => reviewAsk({
       title: o.title, root: o.root, branch: o.branch, repo: g?.repo, pr: g?.pr, url: g?.url, state: g?.state, open: o.open,
     }));
-    this.headOf(o.title, null, meta, g?.url || null, buttons, { key, items: [ask, this.besideItem(o.id, o.title)] });
+    this.headOf(o.title, null, meta, g?.url || null, buttons, { key, items: openers().mac ? [ask, this.besideItem(o.id, o.title)] : [ask] });
     // The detail line says what can be done, as the Findings menu can do it.
     const parts = [openSummary(o.open)];
     if (g?.stale) parts.push(`${g.stale} stale`);
@@ -1706,7 +1705,7 @@ export class ReviewView {
       title: this.title(j), repo: j.repo, branch: j.branch, pr: j.pr,
       url: j.repo && j.pr ? `https://github.com/${j.repo}/pull/${j.pr}` : null, open: j.open,
     })));
-    if (j.review_id) items.push(this.besideItem(j.review_id, this.title(j)));
+    if (j.review_id && openers().mac) items.push(this.besideItem(j.review_id, this.title(j)));
     const more = { key: j.id, items };
     // A fix or post underway says what it is doing on the header row.
     let status: HTMLElement | null = null;
@@ -1805,7 +1804,7 @@ export class ReviewView {
       p.append(btn("Retry", () => this.showFrame(rid, title), "r-btn quiet"));
       this.frameBox.replaceChildren(p);
     };
-    invoke<IntentServer>("intent_server").then((s) => {
+    openers().pages().then((s) => {
       if (!s.up || !s.origin) return down(s.reason ?? "no answer");
       if (this.framed !== rid) return;
       this.pageOrigin = new URL(s.origin).origin;

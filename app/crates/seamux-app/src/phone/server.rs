@@ -358,7 +358,7 @@ pub(crate) fn answer(inner: &Arc<Inner>, place: &Place, req: &Request, rd: TlsRe
             }
             respond(w, 200, "text/html; charset=utf-8", &page, &extra)
         }
-        ("GET", "/api/me") => say(w, 200, json!({"paired": phone.is_some(), "name": phone.as_ref().map(|p| p.name.as_str()).unwrap_or(""), "pairing": inner.pairing()})),
+        ("GET", "/api/me") => say(w, 200, json!({"paired": phone.is_some(), "name": phone.as_ref().map(|p| p.name.as_str()).unwrap_or(""), "pairedAt": phone.as_ref().map(|p| p.paired_at), "pairing": inner.pairing()})),
         ("POST", "/pair/ask") => {
             let name = body(req)["name"].as_str().unwrap_or("").to_string();
             match inner.ask(&name, place.peer) {
@@ -378,6 +378,11 @@ pub(crate) fn answer(inner: &Arc<Inner>, place: &Place, req: &Request, rd: TlsRe
             None => respond(w, 404, "text/plain", b"not found", ""),
         },
         _ if phone.is_none() => respond(w, 401, "text/plain", b"not paired", ""),
+        // A phone may leave by itself. Only the Mac takes another one off.
+        ("POST", "/api/unpair") => match place.leave(&phone.expect("checked above").id) {
+            Ok(()) => say(w, 200, json!({"ok": true})),
+            Err(e) => say(w, 500, json!({"error": e})),
+        },
         ("GET", "/ws") => socket(place, req, inner.pages_port(), rd, w),
         ("GET", _) => respond(w, 404, "text/plain", b"not found", ""),
         _ => respond(w, 405, "text/plain", b"not allowed", ""),

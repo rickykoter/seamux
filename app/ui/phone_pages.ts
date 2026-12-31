@@ -37,7 +37,7 @@ const why = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 const slugOf = (path: string): string | null => /^\/plan\/([\w-]+)$/.exec(path)?.[1] ?? null;
 
 /** Where a kept row leads on the phone, or null when nowhere. */
-function leads(r: Kept): Target | "web" | null {
+export function leads(r: Kept): Target | "web" | null {
   if (r.kind === "chart") {
     const [room, id] = r.locator.split("/");
     return room && id ? { kind: "page", path: `/room/${room}/#${id}`, title: r.title } : null;

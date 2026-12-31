@@ -352,17 +352,7 @@ impl Phone {
     /// Unpair a phone and close its connections. It is out even when the file
     /// can't be written, and the error says it would be back after a restart.
     pub fn remove(&self, id: &str) -> Result<(), String> {
-        let i = &self.inner;
-        let saved = {
-            let mut st = i.lock();
-            st.saved.phones.retain(|p| p.id != id);
-            for c in st.conns.iter().filter(|c| c.phone == id) {
-                let _ = c.sock.shutdown(Shutdown::Both);
-            }
-            i.opts.store.save(&st.saved)
-        };
-        i.changed();
-        saved.map_err(|e| format!("The phone is out until regatta restarts, but not for good: {e}"))
+        self.inner.remove(id, None)
     }
 
     /// Replace the certificate authority. Every phone installs the new one.
@@ -431,6 +421,21 @@ impl Drop for Phone {
 impl Inner {
     fn lock(&self) -> MutexGuard<'_, State> {
         self.st.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Take a phone off the list and end its connections, but for `asked`,
+    /// which still carries the answer.
+    fn remove(&self, id: &str, asked: Option<u64>) -> Result<(), String> {
+        let saved = {
+            let mut st = self.lock();
+            st.saved.phones.retain(|p| p.id != id);
+            for c in st.conns.iter().filter(|c| c.phone == id && Some(c.id) != asked) {
+                let _ = c.sock.shutdown(Shutdown::Both);
+            }
+            self.opts.store.save(&st.saved)
+        };
+        self.changed();
+        saved.map_err(|e| format!("The phone is out until regatta restarts, but not for good: {e}"))
     }
 
     fn changed(&self) {
@@ -788,6 +793,11 @@ impl Place {
             let _ = self.inner.opts.store.save(&st.saved);
         }
         Some(phone)
+    }
+
+    /// The phone on this connection unpairs itself.
+    pub(crate) fn leave(&self, phone: &str) -> Result<(), String> {
+        self.inner.remove(phone, Some(self.id))
     }
 
     /// What is sent on this connection once it is the phone's live socket.

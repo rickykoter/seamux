@@ -8,6 +8,7 @@ import { button, el, icon, say, type Icon } from "./phone_dom";
 import { NewWorkspace } from "./newws";
 import "./newws.css";
 import type { PhoneLink } from "./phone_ipc";
+import { PhoneMore, placed } from "./phone_more";
 import { PhonePage, PhonePlan, pages, placeOf, type Target } from "./phone_pages";
 import { phoneTransport } from "./phone_chat_transport";
 import { PhoneWorkspace } from "./phone_workspace";
@@ -16,8 +17,10 @@ import { PhoneWorkspace } from "./phone_workspace";
 const GRACE_MS = 1500;
 /** How long a step back may take before the next is tried. */
 const STEP_MS = 250;
-/** The workspace a place in the address belongs to: ws/<id>, plan/<id>/…, page/<id>/…. */
-const wsOf = (at: string): string => decodeURIComponent(/^(?:ws|plan|page)\/([^/]+)/.exec(at)?.[1] ?? "");
+/** The workspace a place in the address belongs to: ws/<id>, plan/<id>/…,
+ *  page/<id>/…. A page opened from none has NONE there. */
+const NONE = "-";
+const wsOf = (at: string): string => decodeURIComponent(/^(?:ws|plan|page)\/([^/]+)/.exec(at)?.[1] ?? "").replace(/^-$/, "");
 
 /** Back within this, the phone opens on the workspace it was left in. */
 const RETURN_MS = 5 * 60_000;
@@ -33,9 +36,17 @@ const TABS: { at: string; name: string; icon: Icon }[] = [
 export async function openApp(root: HTMLElement, link: PhoneLink, news: string): Promise<void> {
   // The app's controls at their size for a finger (density.ts).
   document.documentElement.dataset.density = "touch";
-  const board = new PhoneBoard(), work = new PhoneWorkspace(board), plan = new PhonePlan(board), page = new PhonePage(board), form = new NewWorkspace();
-  const main = el("main", "pages"), other = el("section", "page"), tabs = el("nav", "tabs");
+  const board = new PhoneBoard(), work = new PhoneWorkspace(board), plan = new PhonePlan(board), page = new PhonePage(board), more = new PhoneMore(), form = new NewWorkspace();
+  const main = el("main", "pages"), tabs = el("nav", "tabs");
   tabs.setAttribute("aria-label", "Pages");
+
+  // What the app does on the Mac's own screen, done on this one.
+  Object.assign(link.here, {
+    open_url: ({ url }: { url: string }) => phoneTransport.follow(url),
+    copy_text: ({ text }: { text: string }) => navigator.clipboard.writeText(text),
+    notify_looking: () => null,
+    notify_review_looking: () => null,
+  });
 
   // ---- the Mac is away ----
   const off = el("div", "gone"), offText = el("span"), why = el("div");
@@ -46,6 +57,7 @@ export async function openApp(root: HTMLElement, link: PhoneLink, news: string):
     board.offline(away);
     work.offline(away);
     plan.offline(away);
+    more.offline(away);
   };
   why.append(el("b", "", "Can't reach your Mac"), offText);
   off.append(why, button("again", "Try again", () => {
@@ -91,7 +103,7 @@ export async function openApp(root: HTMLElement, link: PhoneLink, news: string):
   let deep = 0;
   const back = () => {
     const was = here();
-    if (deep === 0) return go(/^(plan|page)\//.test(was) ? `ws/${wsOf(was)}` : "", true);
+    if (deep === 0) return go(/^(plan|page)\//.test(was) && wsOf(was) ? `ws/${wsOf(was)}` : /^more\/|\/one$/.test(was) ? was.replace(/\/[^/]+$/, "") : "", true);
     history.back();
     // A page moved about in its frame, and each of its moves is a step of the
     // same history: go on until this place is left.
@@ -99,12 +111,16 @@ export async function openApp(root: HTMLElement, link: PhoneLink, news: string):
     let left = 40;
     const t = setInterval(() => (here() !== was || !left-- ? clearInterval(t) : history.back()), STEP_MS);
   };
-  board.go = work.go = plan.go = go;
-  work.back = plan.back = page.back = back;
+  board.go = work.go = plan.go = more.go = go;
+  work.back = plan.back = page.back = more.back = back;
+  // At the door, as a phone the Mac removed.
+  more.onOut = () => {
+    history.replaceState(null, "", location.pathname + location.search);
+    location.reload();
+  };
   page.follow = (url) => void phoneTransport.follow(url);
   pages.open = (t) => {
-    const ws = wsOf(here());
-    if (ws) go(placeOf(ws, t));
+    go(placeOf(wsOf(here()) || NONE, t));
   };
   board.onDraw = () => {
     work.draw();
@@ -139,12 +155,12 @@ export async function openApp(root: HTMLElement, link: PhoneLink, news: string):
       top = scroller.scrollTop;
     }
     at = to;
-    const tab = TABS.find((t) => t.at === to);
-    for (const m of marks) m.at === to ? m.b.setAttribute("aria-current", "page") : m.b.removeAttribute("aria-current");
+    const tab = to === "" ? "" : placed(to) ? to.split("/")[0] : null;
+    for (const m of marks) m.at === tab ? m.b.setAttribute("aria-current", "page") : m.b.removeAttribute("aria-current");
     const [kind, , ...rest] = to.split("/"), of = wsOf(to), ws = kind === "ws" && of;
     const slug = kind === "plan" && of ? rest[0] : "";
     let shown: Target | null = null;
-    if (kind === "page" && of && rest.length === 3) {
+    if (kind === "page" && rest.length === 3) {
       const [k, title, path] = rest.map(decodeURIComponent);
       shown = { kind: k as Target["kind"], title, path };
     }
@@ -153,11 +169,13 @@ export async function openApp(root: HTMLElement, link: PhoneLink, news: string):
     work.el.hidden = !ws;
     slug ? main.append(plan.el) : plan.el.remove();
     shown ? main.append(page.el) : page.el.remove();
-    other.hidden = !tab || to === "";
-    tabs.hidden = !tab;
+    const extra = placed(to);
+    more.el.hidden = !extra;
+    tabs.hidden = to !== "" && !extra?.tab;
     keep();
     page.leave();
     plan.leave();
+    if (!extra) more.leave();
     if (ws) return work.open(ws, wsOf(was ?? "") === ws);
     work.leave();
     if (slug) return plan.show(of, slug);
@@ -169,16 +187,12 @@ export async function openApp(root: HTMLElement, link: PhoneLink, news: string):
       if (was !== null) ((left?.isConnected && board.el.contains(left) ? left : board.el.querySelector("h1")) as HTMLElement).focus({ preventScroll: true });
       return;
     }
-    if (!tab) return go("", true);
-    const bar = el("header", "top"), h = el("h1", "", tab.name);
-    h.tabIndex = -1;
-    bar.append(h);
-    other.replaceChildren(bar, el("p", "calm", "This isn't on the phone yet. Use your Mac for it."));
-    h.focus({ preventScroll: true });
+    if (extra) return void more.open(to);
+    go("", true);
   };
   window.addEventListener("hashchange", route);
 
-  main.append(board.el, work.el, other);
+  main.append(board.el, work.el, more.el);
   root.append(off, main, tabs);
   root.hidden = false;
   if (news) board.say(news);

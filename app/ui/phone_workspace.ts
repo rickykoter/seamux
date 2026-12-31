@@ -21,6 +21,45 @@ const SETTLE_MS = 500;
 
 if (!own()) setTransport(phoneTransport);
 
+/** The app's chat view, with its cards, as a phone has it. `cwd` is where the
+ *  chat shown works. */
+export function phoneChat(cwd: () => string): ChatView {
+  const v = new ChatView();
+  v.onNote = (m) => say(m);
+  v.onUndoable = (text, undo) => say(text, { label: "Undo", run: () => void undo().then((m) => say(m), (e) => say(`Couldn't undo: ${String(e)}`, undefined, true)) });
+  v.onTerminal = () => say("That runs in Claude's own terminal. Hand this chat over to one on your Mac.");
+  v.onShell = () => say("This chat's shell opens on your Mac only.");
+  const cards = new ChatCards({
+    draft: (text) => v.draft(text),
+    openPage: (path, title) => void phoneTransport.openPage(path, title),
+    openWeb: (url) => void phoneTransport.follow(url),
+    cwd,
+    note: (m) => say(m),
+    items: () => v.items(),
+    whole: () => v.whole(),
+    jumped: () => v.jumped(),
+  });
+  v.decorate = (it, node) => cards.decorate(it, node);
+  v.hasOutCard = (it) => cards.hasCard(it);
+  v.outCard = (it) => cards.card(it);
+  v.outCardVisible = (it) => cards.cardVisible(it);
+  v.chartCard = (id, key) => cards.chartFor(id, key);
+  let later: ReturnType<typeof setTimeout> | undefined;
+  v.onState = (c, surface) => {
+    clearTimeout(later);
+    // The newest mention of each chart draws its card whole.
+    later = setTimeout(() => cards.settle(c.items, `${surface}\n${c.last}`), SETTLE_MS);
+  };
+  // A phone's keyboard has no Shift+Enter: its Enter is a new line, and
+  // the button sends. An open menu still takes it as its pick.
+  v.el.addEventListener("keydown", (e) => {
+    const box = e.target as HTMLElement;
+    if (e.key !== "Enter" || !box.matches("textarea.chat-input") || v.el.querySelector(".chat-slash:not([hidden])")) return;
+    e.stopPropagation();
+  }, true);
+  return v;
+}
+
 export class PhoneWorkspace {
   readonly el = el("section", "page work");
   private readonly flag = el("i", "flag");
@@ -190,41 +229,7 @@ export class PhoneWorkspace {
   // ---- the chat ----
 
   private chat(): ChatView {
-    if (this.view) return this.view;
-    const v = new ChatView();
-    v.onNote = (m) => say(m);
-    v.onUndoable = (text, undo) => say(text, { label: "Undo", run: () => void undo().then((m) => say(m), (e) => say(`Couldn't undo: ${String(e)}`, undefined, true)) });
-    v.onTerminal = () => say("That runs in Claude's own terminal. Hand this chat over to one on your Mac.");
-    v.onShell = () => say("This chat's shell opens on your Mac only.");
-    const cards = new ChatCards({
-      draft: (text) => v.draft(text),
-      openPage: (path, title) => void phoneTransport.openPage(path, title),
-      openWeb: (url) => void phoneTransport.follow(url),
-      cwd: () => this.board.panesIn(this.id)[0]?.cwd ?? "",
-      note: (m) => say(m),
-      items: () => v.items(),
-      whole: () => v.whole(),
-      jumped: () => v.jumped(),
-    });
-    v.decorate = (it, node) => cards.decorate(it, node);
-    v.hasOutCard = (it) => cards.hasCard(it);
-    v.outCard = (it) => cards.card(it);
-    v.outCardVisible = (it) => cards.cardVisible(it);
-    v.chartCard = (id, key) => cards.chartFor(id, key);
-    let later: ReturnType<typeof setTimeout> | undefined;
-    v.onState = (c, surface) => {
-      clearTimeout(later);
-      // The newest mention of each chart draws its card whole.
-      later = setTimeout(() => cards.settle(c.items, `${surface}\n${c.last}`), SETTLE_MS);
-    };
-    // A phone's keyboard has no Shift+Enter: its Enter is a new line, and
-    // the button sends. An open menu still takes it as its pick.
-    v.el.addEventListener("keydown", (e) => {
-      const box = e.target as HTMLElement;
-      if (e.key !== "Enter" || !box.matches("textarea.chat-input") || v.el.querySelector(".chat-slash:not([hidden])")) return;
-      e.stopPropagation();
-    }, true);
-    return (this.view = v);
+    return (this.view ??= phoneChat(() => this.board.panesIn(this.id)[0]?.cwd ?? ""));
   }
 
   // ---- the sheets ----

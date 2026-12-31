@@ -168,7 +168,8 @@ fn the_switch_and_the_phones_outlast_a_restart_and_quitting_closes_the_port() {
     // The same authority, so the phone installs nothing again.
     c.config = Client::trusting(cert, 0, NAME).config;
     c.port = p.ports().0.unwrap();
-    assert_eq!(c.get("/api/me").json(), json!({"paired": true, "name": "Pixel 9", "pairing": false}));
+    let me = c.get("/api/me").json();
+    assert_eq!(me, json!({"paired": true, "name": "Pixel 9", "pairedAt": p.view().phones[0].paired_at, "pairing": false}));
     let file = std::fs::read_to_string(rig.store().path()).unwrap();
     assert!(!file.contains(c.cookie.split_once('=').unwrap().1), "only a hash of the token is kept");
 }
@@ -183,7 +184,7 @@ fn an_unpaired_phone_gets_the_pairing_page_and_nothing_else() {
     assert!(page.head.contains("frame-ancestors 'none'") && !page.head.contains("Set-Cookie"));
     assert_eq!(c.get("/assets/phone-1.js").code, 200);
     assert_eq!(c.get("/assets/../phone.html").code, 404);
-    assert_eq!(c.get("/api/me").json(), json!({"paired": false, "name": "", "pairing": true}));
+    assert_eq!(c.get("/api/me").json(), json!({"paired": false, "name": "", "pairedAt": null, "pairing": true}));
     for cookie in ["", "__Host-regatta-phone=", "__Host-regatta-phone=guess"] {
         c.cookie = cookie.into();
         assert_eq!(c.get("/anything").code, 401);
@@ -267,6 +268,24 @@ fn a_removed_phone_is_cut_off_at_once() {
     let mut partial = None;
     assert!(matches!(ws::read_message(&mut sa, false, &mut partial).unwrap(), Message::Text(_)));
     assert!(matches!(ws::read_message(&mut sa, false, &mut partial).unwrap(), Message::Pong(_)));
+    assert_eq!(rig.store().load().unwrap().phones.len(), 1);
+}
+
+#[test]
+fn a_phone_can_unpair_itself_and_no_other() {
+    let rig = Rig::new();
+    let p = rig.open();
+    let (mut a, mut b) = (Client::new(&p), Client::new(&p));
+    a.pair(&p, "Pixel 9");
+    b.pair(&p, "Old phone");
+    let (mut sb, _) = b.socket(&b.origin());
+    let host = b.origin().trim_start_matches("https://").to_string();
+    assert_eq!(b.send("POST", "/api/unpair", &host, "https://evil.example", "").unwrap().code, 403);
+    assert_eq!(b.send("POST", "/api/unpair", &host, &b.origin(), "").unwrap().code, 200);
+    assert!(ends(&mut sb), "its open socket ends");
+    assert_eq!(b.get("/api/me").json()["paired"], false);
+    assert_eq!(b.send("POST", "/api/unpair", &host, &b.origin(), "").unwrap().code, 401);
+    assert_eq!(a.get("/api/me").json()["paired"], true);
     assert_eq!(rig.store().load().unwrap().phones.len(), 1);
 }
 

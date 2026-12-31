@@ -2322,7 +2322,7 @@ function chatStart(c, text, sender, images) {
   chatEmit(c, { kind: "sent", id, text, ...(sender ? { sender } : {}), ...(metas.length ? { images: metas } : {}) });
   const turns = chatTurns();
   // The opening history was turn 1: the first message plays turns[0].
-  const at = (c.turns - 1) % turns.length;
+  const at = Math.max(c.turns - 1, 0) % turns.length; // the Bosun opens on none
   // chat turns: the turn's snapshots, as the relay stamps them. The permission
   // turn (at 0) changed files; the others changed nothing.
   const visual = /\bdraw (a|me a) (chart|graph|diagram)\b/i.test(text ?? "");

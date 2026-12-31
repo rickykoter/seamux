@@ -169,7 +169,7 @@ fn a_page_comes_through_with_the_macs_own_host_and_the_phones_frame_rule() {
 fn unlisted_paths_other_hosts_and_unpaired_phones_are_refused() {
     let rig = Rig::new();
     let (app, mut pages) = rig.paired();
-    for path in ["/", "/health", "/do?a=jump", "/board", "/usage", "/artifacts/open", "/scenarios/coupons", "/plan/../do", "/plan/%2e%2e/do", "/room/x/", "/api/me", "/assets/phone-1.js", "/ws"] {
+    for path in ["/", "/health", "/do?a=jump", "/board", "/artifacts/open", "/scenarios/coupons", "/plan/../do", "/plan/%2e%2e/do", "/room/x/", "/api/me", "/assets/phone-1.js", "/ws"] {
         assert_eq!(pages.get(path).code, 404, "{path}");
     }
     for path in ["/plan/coupons", "/do", "/pair/ask", "/artifacts/publish"] {

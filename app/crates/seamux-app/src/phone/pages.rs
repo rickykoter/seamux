@@ -67,7 +67,7 @@ enum To<'a> {
 
 /// Pages, and the data and actions their scripts ask for.
 const CREW_GET: &[&str] = &[
-    "/plan-stamp", "/plan-raised", "/mermaid.min.js", "/answer", "/inc", "/check/run", "/check/answer", "/check/evidence", "/check/proof",
+    "/usage", "/plan-stamp", "/plan-raised", "/mermaid.min.js", "/answer", "/inc", "/check/run", "/check/answer", "/check/evidence", "/check/proof",
 ];
 const CREW_UNDER: &[&str] = &["/plan/", "/plan-evidence/", "/ask/", "/review/", "/agent/", "/run/", "/runs/"];
 /// GETs that change something. Each carries its page's token too.
@@ -273,7 +273,7 @@ mod tests {
         assert_eq!(route("GET", "/open"), Some(To::OnMac));
         assert_eq!(route("POST", "/runs/s/open"), Some(To::OnMac));
         for p in [
-            "/", "/plan/", "/health", "/do", "/board", "/board/events", "/usage", "/artifacts", "/artifacts/open", "/scenarios/x", "/scenarios-edit/x", "/static/x.js",
+            "/", "/plan/", "/health", "/do", "/board", "/board/events", "/usage/x", "/artifacts", "/artifacts/open", "/scenarios/x", "/scenarios-edit/x", "/static/x.js",
             "/room/0123456789AB/", "/room/short/", "/room/0123456789ab", "/media/", "/plan/../do", "/plan/%2e%2E/do", "/plan/.%2e/do", "/plan/..%2fdo", "/plan//do", "/plan/a\\b", "plan/x",
         ] {
             assert_eq!(route("GET", p), None, "{p}");

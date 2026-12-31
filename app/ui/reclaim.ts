@@ -8,6 +8,7 @@
 // crew-reclaim does the checking and the deleting (reclaim_app.rs), this only
 // shows and asks.
 import { invoke } from "@tauri-apps/api/core";
+import { openers } from "./openers";
 
 /** crew-reclaim's kinds, and "info": a note that reassures (nothing to
  *  act on), drawn with an i rather than a bang. */
@@ -413,7 +414,7 @@ export class ReclaimWizard {
       });
       acts.append(b);
     }
-    if (c.id && LOOK.has(c.id)) {
+    if (c.id && LOOK.has(c.id) && openers().mac) {
       const b = button("Open in VS Code", "", () => {
         void invoke<{ folder: string; note: string | null }>("open_in_vscode", { dir: r.worktree }).then(
           (o) => o.note && this.say(acts, { kind: "note", text: o.note }),

@@ -107,6 +107,9 @@ function channels(args: unknown): number[] {
 
 export class PhoneLink {
   state: LinkState = "connecting";
+  /** What this page does itself in place of a command that acts on the Mac's
+   *  own screen or clipboard (phone_shell.ts). */
+  readonly here: Record<string, (args: Record<string, unknown>) => unknown> = {};
   /** The port of the Mac's framed pages (phone_pages.ts), once it said so. */
   pages = 0;
   /** When the Mac was last heard, for "Showing 2 minutes ago". */
@@ -461,6 +464,7 @@ export function tauri(link: PhoneLink): { internals: Internals; unregisterListen
   link.onStream = run;
   const internals: Internals = {
     async invoke(cmd, args) {
+      if (Object.hasOwn(link.here, cmd)) return link.here[cmd](args ?? {});
       if (!cmd.startsWith("plugin:")) return link.call(cmd, args);
       // The Mac sends every event a phone may hear, and the page picks.
       if (cmd === "plugin:event|listen") {

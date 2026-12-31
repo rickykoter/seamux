@@ -327,6 +327,8 @@ export class VoyagesView {
   onOpenPage: (p: { path: string; title: string; dir: string }) => void = () => {};
   /** main.ts: open a local web page (a chart's studio) in the Dock. */
   onOpenWeb: (url: string, dir: string) => void = () => {};
+  /** The phone's page opens an item itself (true), or says why it can't. */
+  onOpenItem: ((it: Item, sub: string) => boolean) | null = null;
   /** main.ts: open Connections at Notion. */
   onNotionSetup: () => void = () => {};
 
@@ -1412,6 +1414,7 @@ export class VoyagesView {
   /** Open an item the way its Wake row opens: a page in the Dock, a chart's
    *  studio, or the browser. A gone row opens its link if it had one. */
   private async openItem(it: Item, sub = ""): Promise<void> {
+    if (it.row_id != null && this.onOpenItem?.(it, sub)) return;
     try {
       if (it.row_id == null) {
         if (it.url) return void (await invoke("open_url", { url: it.url }));

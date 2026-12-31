@@ -9,7 +9,9 @@
 // chat (phone_workspace.ts), the ways in and out of one, and a new one; and
 // its terminal (phone_terminal.ts): keys, width, paste and a held command; and
 // its pages (phone_pages.ts): a plan and its Go, a review, a chart, a file, and
-// which messages a framed page is heard for.
+// which messages a framed page is heard for; and the pages under Bosun, Lookout
+// and More (phone_more.ts), the app's own views one column at a time, and the
+// phone unpairing itself.
 //
 //   node docs/demo/app/phone_probe.mjs [--shots DIR]
 import { mkdirSync } from "node:fs";
@@ -442,7 +444,7 @@ const parts = [
     await page.setViewportSize({ width: o.width, height: 430 });
     await page.waitForTimeout(300);
     const up = await box.boundingBox();
-    check(up.y >= 0 && up.y + up.height <= 430 && await page.locator(".parts").isHidden(), `${w}: with the keyboard up, the box is above it`, up);
+    check(up.y >= 0 && up.y + up.height <= 430 && await page.locator(".work .parts").isHidden(), `${w}: with the keyboard up, the box is above it`, up);
     await shot(page, `${o.width}-keyboard`);
     await page.setViewportSize({ width: o.width, height: o.height ?? 844 });
     await chat.getByRole("button", { name: "Send", exact: true }).tap();
@@ -500,10 +502,10 @@ const parts = [
     await page.waitForTimeout(200);
     check((await b.sent("tuck_set"))[0]?.level === "mute", "it can be hidden");
     for (const [t, said] of [["Terminal", /No terminal is open here/], ["Pages", /What this branch changes/]]) {
-      await page.locator(".parts button", { hasText: t }).tap();
-      check(await chat.count() === 0 && said.test(await page.locator(".body").innerText()), `${t} says what is there for now`);
+      await page.locator(".work .parts button", { hasText: t }).tap();
+      check(await chat.count() === 0 && said.test(await page.locator(".work .body").innerText()), `${t} says what is there for now`);
     }
-    await page.locator(".parts button", { hasText: "Chat" }).tap();
+    await page.locator(".work .parts button", { hasText: "Chat" }).tap();
     const second = await b.mac((m) => m.beside("coupon-field", "Review", true));
     const chip = page.locator(".chips .chip", { hasText: "Review" });
     await chip.tap();
@@ -517,7 +519,7 @@ const parts = [
     await b.row("docs-copy").first().tap();
     await b.card.getByRole("button", { name: "Answer in its terminal" }).tap().catch(() => {});
     await b.title("docs-copy");
-    await page.locator(".parts button", { hasText: "Chat" }).tap();
+    await page.locator(".work .parts button", { hasText: "Chat" }).tap();
     await page.getByRole("button", { name: "Start a chat" }).tap();
     check(await b.says(chat, /./) && (await b.sent("chat_start"))[0]?.cwd === "~/code/docs-copy", "a workspace without a chat starts one");
     await b.mac((m) => m.shut("docs-copy"));
@@ -739,7 +741,7 @@ const parts = [
       const at = (name) => page.evaluate((n) => { location.hash = `ws/${window.__seamuxDemo.handlers.board_state().rows.find((r) => r.name === n).id}`; }, name);
       const pg = (name) => page.locator(".pages-list .pg", { hasText: name }).first();
       const back = page.locator("section:not([hidden]) > .top").getByRole("button", { name: "Back", exact: true });
-      const part = (name) => page.locator(".parts").getByRole("button", { name });
+      const part = (name) => page.locator(".work .parts").getByRole("button", { name });
       await at("coupons-ui");
       await part("Pages").tap();
       check(await b.says(page.locator(".pages-list .pg"), /^Plan.*coupons-ui/) && await pg("Diff").isVisible(), `${w}: Pages lists the workspace's plan and its diff`);
@@ -785,7 +787,7 @@ const parts = [
     await page.locator(".chat-feed a", { hasText: "Stripe" }).waitFor();
     await page.locator(".chat-feed a", { hasText: "the plan" }).tap();
     check(await b.says(page.locator(".tuck-note"), /your Mac's own/), "a page on another local port stays on the Mac");
-    await page.locator(".parts").getByRole("button", { name: "Pages" }).tap();
+    await page.locator(".work .parts").getByRole("button", { name: "Pages" }).tap();
     await pg("Review").tap();
     await inFrame.getByRole("link", { name: "Its plan" }).waitFor({ timeout: 5000 });
     // The page asked, the app answered, and its links come here.
@@ -844,7 +846,7 @@ const parts = [
     await page.reload();
     check(await inFrame.getByRole("link", { name: "Its plan" }).waitFor({ timeout: 8000 }).then(() => true, () => false), "a page the app opens on loads once the Mac answers");
     await back.tap();
-    await page.locator(".parts").getByRole("button", { name: "Pages" }).tap();
+    await page.locator(".work .parts").getByRole("button", { name: "Pages" }).tap();
     await pg("Plan").waitFor();
     // The Mac goes away on a page.
     await pg("Review").tap();
@@ -857,15 +859,171 @@ const parts = [
     check(b.errors.length === 0, "no errors in the page", b.errors);
     await b.browser.close();
   },
+  // Every page under Bosun, Lookout and More: it fits, a list opens one item
+  // at a time, and back leads from the item to its list.
+  ...[{ width: 390 }, { width: 360, height: 640, dark: false, calm: true }].map((o) => async () => {
+    const b = await board(o), { page } = b, w = `more ${o.width}`;
+    const hash = () => page.evaluate(() => location.hash), view = (id) => page.locator(`#${id}`);
+    const back = page.locator(".more > .top").getByRole("button", { name: "Back", exact: true });
+    const tab = (name) => page.locator(".tabs button", { hasText: name });
+    /** It fits: nothing runs past the edge but what scrolls sideways. (A chat
+     *  is measured in its workspace, above.) */
+    const good = async (name) => {
+      await page.waitForTimeout(300);
+      const f = await fits(page, ".more", 44);
+      const past = await page.evaluate(() => [...document.querySelectorAll(".more *")].filter((e) => {
+        const r = e.getBoundingClientRect();
+        if (!e.getClientRects().length || r.width < 1 || r.right <= innerWidth + 1 || e.closest("svg, .xterm, .chat-view")) return false;
+        for (let p = e; p.matches(".more *"); p = p.parentElement) if (/auto|scroll/.test(getComputedStyle(p).overflowX)) return false;
+        return true;
+      }).slice(0, 4).map((e) => `${e.tagName}.${e.className}`));
+      check(f.wide <= 0 && f.small.length === 0 && past.length === 0, `${w}: ${name} fits, and a finger can press all of it`, { ...f, past });
+      await shot(page, `${o.width}-more-${name.replace(/\W+/g, "-")}`);
+    };
+    /** From a list to one of its items, and back. */
+    const oneOf = async (name, list, item, one) => {
+      const from = await hash();
+      check(await list.isVisible() && !(await one.isVisible()), `${w}: ${name} opens on its list alone`);
+      await item.tap();
+      check(await one.waitFor({ timeout: 5000 }).then(() => true, () => false) && !(await list.isVisible()) && (await hash()) === `${from}/one`, `${w}: ${name} opens one item, in the list's place`, await hash());
+      await good(`one of ${name}`);
+      await back.tap();
+      check(await list.waitFor({ timeout: 5000 }).then(() => true, () => false) && !(await one.isVisible()) && (await hash()) === from, `${w}: back leads to the list of ${name}`, await hash());
+    };
+
+    // The Bosun: its terminal or its chat, and its answers.
+    await tab("Bosun").tap();
+    await view("bosun").locator(".keys").waitFor({ timeout: 8000 });
+    await page.getByRole("button", { name: "Switch to chat" }).tap();
+    const chat = view("bosun").locator(".chat-view"), box = chat.locator(".chat-input");
+    check(await b.says(chat, /Two PRs merged in shop/), `${w}: the Bosun switches to its chat`);
+    await good("the Bosun");
+    await box.tap();
+    await page.setViewportSize({ width: o.width, height: 430 });
+    await page.waitForTimeout(300);
+    const up = await box.boundingBox(), feed = await chat.locator(".chat-feed").boundingBox();
+    check(up.y + up.height <= 430 && feed.height > 100, `${w}: with the keyboard up, the Bosun's box and what was said show`, { up, feed });
+    await shot(page, `${o.width}-more-keyboard`);
+    await page.setViewportSize({ width: o.width, height: o.height ?? 844 });
+    await box.fill("What is open?");
+    await chat.getByRole("button", { name: "Send", exact: true }).tap();
+    check(await b.says(chat, /What is open\?/) && (await b.sent("chat_send")).length === 1, `${w}: the Bosun is asked once`, await b.sent("chat_send"));
+    check(await b.says(chat.locator(".chat-feed"), /coupon/) && await page.locator(".tuck-note:visible").count() === 0, `${w}: and answers, with nothing gone wrong`, await page.locator(".tuck-note").allInnerTexts());
+    await page.locator(".more > .parts").getByRole("button", { name: "Answers" }).tap();
+    await view("bosun").locator(".bosun-card-main").first().waitFor({ timeout: 5000 });
+    await good("answers");
+    await oneOf("answers", view("bosun").locator(".bosun-rail"), view("bosun").locator(".bosun-card-main").first(), view("bosun").locator(".bosun-reader"));
+
+    // Lookout.
+    await tab("Lookout").tap();
+    await view("review").locator(".r-item").first().waitFor({ timeout: 8000 });
+    await good("reviews");
+    await oneOf("reviews", view("review").locator(".r-side"), view("review").locator(".r-item").nth(1), view("review").locator(".r-main"));
+    await oneOf("reviews again", view("review").locator(".r-side"), view("review").locator(".r-item").nth(1), view("review").locator(".r-main"));
+
+    // More, and each page in it.
+    await tab("More").tap();
+    const pg = (name) => page.locator(".more .pg", { hasText: name });
+    await pg("This phone").waitFor({ timeout: 5000 });
+    check((await page.locator(".more .pg b").allInnerTexts()).join() === "Radar,Voyages,Connections,Usage,Doctor,This phone", `${w}: More lists the rest of the app`);
+    await good("More");
+    await pg("Radar").tap();
+    await b.says(view("radar"), /Who to talk to/);
+    check(await page.locator(".tabs").isHidden(), `${w}: a page in More has the whole screen`);
+    await good("radar");
+    await back.tap();
+    await pg("Voyages").tap();
+    await view("voyages").locator(".vy-v").first().waitFor({ timeout: 8000 });
+    await good("voyages");
+    await oneOf("voyages", view("voyages").locator(".vy-rail"), view("voyages").locator(".vy-v").first(), view("voyages").locator(".vy-title"));
+    await back.tap();
+    await pg("Connections").tap();
+    await view("connections").locator(".cn-item").first().waitFor({ timeout: 8000 });
+    await good("connections");
+    await oneOf("connections", view("connections").locator(".cn-list"), view("connections").locator(".cn-item", { hasText: "Notion" }), view("connections").locator('.cn-side[data-conn="notion"]'));
+    await back.tap();
+    await pg("Doctor").tap();
+    await view("doctor").locator(".doc-ws").first().waitFor({ timeout: 8000 });
+    await good("doctor");
+    await back.tap();
+    // Usage is the Mac's own page, in a frame.
+    await pg("Usage").tap();
+    check(await b.says(page.frameLocator(".framed iframe").locator("p"), /\/usage comes from/), `${w}: Usage opens in a frame`);
+    await page.goBack();
+    check(await pg("Usage").waitFor({ timeout: 5000 }).then(() => true, () => false), `${w}: Android's back leads to More`);
+    if (o.calm) check(await page.evaluate(() => [...document.querySelectorAll(".more *")].every((e) => { const c = getComputedStyle(e); return c.transitionDuration === "0s" && c.animationName === "none"; })), `${w}: with reduced motion, nothing moves`);
+    check(b.errors.length === 0, `${w}: no errors in the page`, b.errors);
+    await b.browser.close();
+  }),
+  // What these pages open: links, a copy and a voyage's items stay on the
+  // phone, and what only the Mac can do is not offered.
+  async () => {
+    const b = await board(), { page } = b, hash = () => page.evaluate(() => decodeURIComponent(location.hash));
+    const go = (at) => page.evaluate((h) => { location.hash = h; }, at);
+    const opened = () => page.context().waitForEvent("page", { timeout: 5000 }).then((p) => p.url(), () => "");
+    await page.context().route("https://**", (r) => r.fulfill({ contentType: "text/html", body: "" }));
+    await go("lookout");
+    await page.locator("#review .r-item").nth(1).tap();
+    const [web] = await Promise.all([opened(), page.locator(".view-tools").getByText("GitHub", { exact: true }).tap()]);
+    check(/^https:\/\/github\.com\//.test(web), "a review's GitHub link opens on the phone", web);
+    check((await b.sent("open_url")).length === 0, "and is not opened on the Mac");
+    await go("more/voyages");
+    await page.locator("#voyages .vy-v").first().tap();
+    await page.locator("#voyages .vy-open", { hasText: "Take coupon" }).first().tap();
+    check(await page.locator(".plan .steps, .framed iframe").first().waitFor({ timeout: 5000 }).then(() => true, () => false) && /plan/.test(await hash()), "a voyage's plan opens as a page here", await hash());
+    await page.goBack();
+    check(await page.locator("#voyages .vy-title").waitFor({ timeout: 5000 }).then(() => true, () => false), "and back leads to the voyage");
+    check((await b.sent("wake_open")).length === 0, "the Mac was not asked to open it");
+    await go("more/doctor");
+    await page.locator("#doctor").getByRole("button", { name: /^Reclaim/ }).first().tap();
+    await page.getByRole("button", { name: /^Reclaim 184/ }).waitFor({ timeout: 5000 });
+    check(await page.getByRole("button", { name: "Open in VS Code" }).count() === 0, "the reclaim window offers no app of the Mac's");
+    await page.getByRole("button", { name: "Cancel" }).last().tap();
+    await go("more/radar");
+    await page.locator("#radar button", { hasText: /^Open$/ }).first().tap();
+    check(await page.locator(".work").waitFor({ timeout: 5000 }).then(() => true, () => false) && /^#ws\//.test(await hash()), "Radar opens a workspace on the phone", await hash());
+    // Opened anew on an item, as Android does with a tab it dropped.
+    await go("lookout");
+    await page.locator("#review .r-item").nth(1).tap();
+    await page.locator("#review .r-main").waitFor();
+    await page.reload();
+    check(await b.says(page.locator(".view-tools"), /PR #41/) && (await hash()) === "#lookout/one", "opened anew on a review, it is there again", await hash());
+    await go("bosun/answers/one");
+    await page.reload();
+    check(await page.locator("#bosun .bosun-card-main").first().waitFor({ timeout: 8000 }).then(() => true, () => false) && (await hash()) === "#bosun/answers", "opened anew on an answer that is not open, the list shows", await hash());
+    check(b.errors.length === 0, "no errors in the page", b.errors);
+    await b.browser.close();
+  },
+  // This phone: its name, and unpairing it.
+  async () => {
+    const b = await board({ width: 360, height: 640 }), { page } = b, me = page.locator(".this-phone"), out = me.locator(".unpair");
+    await page.evaluate(() => { location.hash = "more/phone"; });
+    check(await b.says(me, /Pixel 9/) && await b.says(me, /Paired on .*2026/), "This phone shows its name and when it was paired");
+    const f = await fits(page, ".more", 44);
+    check(f.wide <= 0 && f.small.length === 0, "it fits, and a finger can press all of it", f);
+    await shot(page, "360-this-phone");
+    await b.mac((m) => m.away(true));
+    await b.away.waitFor({ timeout: 5000 });
+    check(await out.isDisabled(), "with the Mac away it can't unpair");
+    await b.mac((m) => m.away(false));
+    await b.away.waitFor({ state: "hidden", timeout: 12000 });
+    await out.tap();
+    check(/for good\?/.test(await out.innerText()) && await me.isVisible(), "Unpair asks first");
+    await out.tap();
+    check(await b.title("Not paired yet"), "the second press unpairs it, and it is back at the door");
+    await page.reload();
+    check(await b.title("Not paired yet") && (await page.evaluate(() => location.hash)) === "", "and stays there");
+    check(b.errors.length === 0, "no errors in the page", b.errors);
+    await b.browser.close();
+  },
 ];
 
-try {
-  await Promise.all(parts.map((p) => p()));
-} catch (e) {
+// One that stops does not hide what the others find.
+for (const r of await Promise.allSettled(parts.map((p) => p()))) {
+  if (r.status === "fulfilled") continue;
   bad++;
-  console.log(`FAIL ${e.stack}`);
-} finally {
-  await srv.close();
+  console.log(`FAIL ${r.reason?.stack ?? r.reason}`);
 }
+await srv.close();
 console.log(bad ? `phone_probe: ${bad} failed` : "phone_probe: all ok");
 process.exit(bad ? 1 : 0);
