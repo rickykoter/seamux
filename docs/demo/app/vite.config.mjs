@@ -271,7 +271,10 @@ function demo() {
         }
       });
     },
-    transformIndexHtml() {
+    transformIndexHtml(_html, ctx) {
+      // The phone's page is a plain web page: it talks to the phone server,
+      // not to Tauri (phone_probe.mjs answers it).
+      if (ctx.path === "/phone.html") return [];
       return [
         { tag: "script", injectTo: "head-prepend", children: `window.__SEAMUX_DEMO__ = ${JSON.stringify({ intentPort: intent.port })};` },
         { tag: "script", injectTo: "head-prepend", attrs: { type: "module", src: `/@fs${join(HERE, SHIM)}` } },

@@ -1,0 +1,19 @@
+/* The page a phone opens (phone.ts). Sizes are for a hand and a phone's
+   screen, not the Mac window's scale. */
+:root { color-scheme: light dark; }
+* { box-sizing: border-box; }
+body {
+  margin: 0; min-height: 100dvh; background: var(--ef-bg); color: var(--role-text); font: 17px/1.5 system-ui, sans-serif;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+[hidden] { display: none !important; }
+#door { max-width: 34rem; margin: 0 auto; padding: 18vh 24px 32px; display: grid; gap: 14px; }
+#door h1 { margin: 0; font-size: 28px; line-height: 1.2; font-weight: 650; outline: none; }
+#door p { margin: 0; color: var(--role-text-quiet); }
+#door-code { margin: 12px 0; font: 600 48px/1.1 ui-monospace, monospace; letter-spacing: 0.04em; }
+#door-form { display: grid; gap: 8px; margin-top: 12px; }
+#door label { font-weight: 600; }
+#door input { width: 100%; min-height: 52px; padding: 0 14px; border: 1px solid var(--role-text-quiet); border-radius: 12px; background: var(--ef-bg1); color: inherit; font: inherit; }
+#door button { min-height: 52px; margin-top: 8px; padding: 0 20px; border: 0; border-radius: 12px; background: var(--role-primary); color: var(--role-on-primary); font: inherit; font-weight: 650; touch-action: manipulation; }
+#door button:active { opacity: 0.85; }
+#door :is(input, button):focus-visible { outline: 3px solid var(--role-focus); outline-offset: 2px; }

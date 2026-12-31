@@ -1,0 +1,258 @@
+#!/usr/bin/env node
+// Phone access on the demo: the Mac's setup sheet (phone_setup.ts) by mouse
+// and by keyboard, what news from a phone may not take from the person, its
+// look in dark, light and Touch; and the page a phone opens to pair
+// (phone.ts), by touch at two widths, with the phone server's answers faked.
+//
+//   node docs/demo/app/phone_probe.mjs [--shots DIR]
+import { mkdirSync } from "node:fs";
+import { createRequire } from "node:module";
+import { join } from "node:path";
+import { launch, startServer } from "./shoot.mjs";
+
+const require = createRequire(new URL("../reel/package.json", import.meta.url));
+const at = process.argv.indexOf("--shots");
+const shots = at > 0 ? process.argv[at + 1] : "";
+if (shots) mkdirSync(shots, { recursive: true });
+const srv = await startServer();
+let bad = 0;
+const check = (ok, what, extra) => {
+  console.log(`${ok ? "ok  " : "FAIL"} ${what}${!ok && extra !== undefined ? `  :: ${JSON.stringify(extra)}` : ""}`);
+  if (!ok) bad++;
+};
+const shot = async (page, name) => shots && (await page.screenshot({ path: join(shots, `${name}.png`) }));
+
+/** The app, freshly loaded, with its phone button. */
+async function mac({ dark = true, touch = false, width = 1440, height = 900 } = {}) {
+  const l = await launch({ dark, width, height });
+  if (touch) await l.context.addInitScript(() => localStorage.setItem("seamux.density", "touch"));
+  const { page } = l;
+  await page.goto(srv.url);
+  await page.locator("#conn.good").waitFor({ timeout: 15000 });
+  const sheet = page.locator(".phone-sheet");
+  return {
+    ...l,
+    sheet,
+    toggle: sheet.getByRole("switch", { name: "Phone access" }),
+    btn: (name) => sheet.getByRole("button", { name, exact: true }),
+    ask: (name) => page.evaluate((n) => window.__seamuxDemo.phone.ask(n), name),
+    set: (part) => page.evaluate((p) => window.__seamuxDemo.phone.set(p), part),
+    state: () => page.evaluate(() => window.__seamuxDemo.handlers.phone_state()),
+    focus: () => page.evaluate(() => document.activeElement?.getAttribute("aria-label") || document.activeElement?.textContent || document.activeElement?.className),
+  };
+}
+
+/** The phone's page on a phone's screen. `api` answers the phone server's
+ *  routes: a value, or a function of the request's body. */
+async function phone({ width = 390, height = 844, dark = true, api }) {
+  const { chromium } = require("playwright-core");
+  const browser = await chromium.launch();
+  const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2, hasTouch: true, isMobile: true, colorScheme: dark ? "dark" : "light" });
+  const page = await context.newPage();
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.route(/\/(api|pair)\//, async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    const a = typeof api[path] === "function" ? api[path](route.request().postDataJSON()) : api[path];
+    if (a === undefined) return route.abort();
+    await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(a) });
+  });
+  await page.goto(new URL("/phone.html", srv.url).href);
+  return { browser, page, errors, title: (t) => page.getByRole("heading", { name: t }).waitFor({ timeout: 5000 }).then(() => true, () => false) };
+}
+
+/** What is too small to press, and how far the content runs past its box. */
+const fits = (page, box, tap) => page.evaluate(([box, tap]) => {
+  const b = document.querySelector(box);
+  const small = [...b.querySelectorAll("button, summary, input")].filter((e) => e.getClientRects().length).flatMap((e) => {
+    const r = e.getBoundingClientRect();
+    // The switch keeps its size and reaches further with its ::before.
+    const more = e.getAttribute("role") === "switch" ? -2 * parseFloat(getComputedStyle(e, "::before").top) : 0;
+    return r.height + more < tap - 0.5 || r.width < 24 ? [`${e.textContent || e.className} ${Math.round(r.width)}x${Math.round(r.height + more)}`] : [];
+  });
+  return { small, wide: b.scrollWidth - b.clientWidth };
+}, [box, tap]);
+
+const parts = [
+  // By mouse: on, a phone pairs, a second is turned down, one is removed, off.
+  async () => {
+    const m = await mac();
+    const { page, sheet } = m;
+    await page.locator("#phone").click();
+    check(await sheet.isVisible(), "the button opens the sheet");
+    check((await m.toggle.getAttribute("aria-checked")) === "false" && await sheet.locator(".phone-add").isHidden(), "access starts off, with no code to scan");
+    await shot(page, "mac-off");
+    await m.toggle.click();
+    await sheet.locator(".phone-qr path").first().waitFor();
+    check((await m.toggle.getAttribute("aria-checked")) === "true" && /demo-mac\.local:7442/.test(await sheet.locator(".phone-url").innerText()), "turning it on shows the code and its address");
+    const print = await sheet.locator(".phone-print").innerText();
+    check(print.replace(/\n/g, ":") === (await m.state()).fingerprint && print.split("\n").length === 4, "the fingerprint is whole, in four rows", print);
+    await m.btn("Page won't open? Use this Mac's address").click();
+    check(/192\.168\.1\.20/.test(await sheet.locator(".phone-url").innerText()) && /192\.168/.test(await sheet.locator(".phone-qr").getAttribute("aria-label")), "the code can hold the Mac's address");
+    await shot(page, "mac-on");
+    await m.ask("Pixel 9");
+    await sheet.locator(".phone-ask").waitFor();
+    const code = (await m.state()).asks[0].code;
+    check((await sheet.locator(".phone-code").innerText()).replace(/\s/g, "") === code, "an asking phone shows its name and code");
+    await shot(page, "mac-ask");
+    await m.btn("Allow").click();
+    await sheet.locator(".phone-list li").waitFor();
+    check((await sheet.locator(".phone-ask").count()) === 0 && /Pixel 9\s+Connected now/.test(await sheet.locator(".phone-list").innerText()), "Allow pairs it");
+    check((await sheet.locator(".phone-add").getAttribute("open")) === null, "the steps fold away once a phone is paired");
+    check(/1 connected/.test(await page.locator("#phone").getAttribute("aria-label")), "the button says a phone is connected");
+    await m.ask("Unknown");
+    await m.btn("Deny").click();
+    check((await m.state()).phones.length === 1 && (await sheet.locator(".phone-ask").count()) === 0, "Deny pairs nothing");
+    await shot(page, "mac-paired");
+    await m.btn("Remove Pixel 9").click();
+    check((await m.state()).phones.length === 1, "one press of Remove only asks");
+    await m.btn("Remove Pixel 9 for good?").click();
+    check((await m.state()).phones.length === 0 && await sheet.getByText("Your phones").isHidden(), "the second removes it");
+    await m.toggle.click();
+    check(!(await m.state()).on && await sheet.locator(".phone-add").isHidden(), "turning it off takes the code away");
+    await page.mouse.click(5, 400);
+    check(await sheet.isHidden(), "a press outside closes it");
+    check(m.errors.length === 0, "no errors in the page", m.errors);
+    await m.browser.close();
+  },
+  // By keyboard, with news from phones arriving meanwhile.
+  async () => {
+    const m = await mac();
+    const { page, sheet } = m;
+    await page.locator("#phone").focus();
+    await page.keyboard.press("Enter");
+    check((await m.toggle.evaluate((e) => e === document.activeElement)), "Enter opens it on the switch");
+    await page.keyboard.press("Space");
+    await sheet.locator(".phone-qr path").first().waitFor();
+    check((await m.toggle.evaluate((e) => e === document.activeElement)), "the switch keeps the keyboard");
+    await m.ask("Pixel 9");
+    await page.keyboard.press("Tab");
+    check((await m.focus()) === "Allow", "Tab goes on to Allow", await m.focus());
+    await m.ask("Tablet");
+    await m.set({ message: "phone.json could not be written." });
+    check((await m.focus()) === "Allow" && /could not be written/.test(await sheet.locator(".phone-error").innerText()), "another phone and a warning leave the keyboard where it is", await m.focus());
+    await m.set({ message: "" });
+    check((await sheet.locator(".phone-error").innerText()) === "", "a warning that is over goes away");
+    await page.keyboard.press("Enter");
+    await sheet.locator(".phone-list li").waitFor();
+    check((await m.toggle.evaluate((e) => e === document.activeElement)), "an answered ask hands the keyboard to the switch, not to nothing");
+    await m.btn("Remove Pixel 9").focus();
+    await page.keyboard.press("Enter");
+    await page.evaluate(() => { const p = window.__seamuxDemo.phone; p.connect("p1", false); });
+    check((await m.focus()) === "Remove Pixel 9 for good?", "news of the phone keeps a half-pressed Remove", await m.focus());
+    await page.keyboard.press("Shift+Tab");
+    check((await m.btn("Remove Pixel 9").count()) === 1, "leaving Remove takes the question back");
+    await page.keyboard.press("Escape");
+    check(await sheet.isHidden() && await page.locator("#phone").evaluate((e) => e === document.activeElement), "Escape closes it and gives the button the keyboard", await m.focus());
+    const s = await m.state();
+    check(s.setup.length === 0 && s.asks.length === 0 && s.on, "closing ends pairing and leaves access on");
+    await m.browser.close();
+  },
+  // The states a person meets when something is wrong.
+  async () => {
+    const m = await mac({ dark: false });
+    const { page, sheet } = m;
+    await page.locator("#phone").click();
+    await m.set({ on: true, status: "starting" });
+    check(/login password/.test(await sheet.locator(".phone-note").innerText()), "while it starts, it says macOS may ask for the password");
+    await shot(page, "mac-starting");
+    await m.set({ on: true, status: "error", message: "Port 7443 is in use by another program." });
+    check(/7443/.test(await sheet.locator(".phone-note").innerText()) && /not running/.test(await page.locator("#phone").getAttribute("aria-label")), "a failed start says why, on the button too");
+    await shot(page, "mac-error");
+    await m.toggle.click();
+    await m.toggle.click();
+    await m.set({ outdated: true });
+    const before = (await m.state()).fingerprint;
+    await m.btn("Make a new certificate").click();
+    check((await m.state()).fingerprint !== before && await sheet.locator(".phone-outdated").isHidden(), "an old certificate is replaced from the sheet");
+    await m.browser.close();
+  },
+  // Its look, and room for a pointer or a finger.
+  ...[{ dark: false }, { touch: true }, { width: 760, height: 560 }].map((o) => async () => {
+    const m = await mac(o);
+    const name = `${o.touch ? "touch" : o.dark === false ? "light" : "dark"}-${o.width ?? 1440}`;
+    await m.page.locator("#phone").click();
+    await m.toggle.click();
+    await m.ask("Pixel 9");
+    await m.btn("Allow").click();
+    await m.ask("Tablet in the kitchen with a long name");
+    await m.sheet.locator("summary").click();
+    const f = await fits(m.page, ".phone-sheet", o.touch ? 44 : 24);
+    check(f.small.length === 0, `${name}: every control takes a finger or a pointer`, f.small);
+    check(f.wide <= 0, `${name}: nothing runs past the sheet`, f.wide);
+    const off = await m.page.evaluate(() => {
+      const b = document.getElementById("phone"), i = b.querySelector("svg").getBoundingClientRect(), o = b.getBoundingClientRect(), d = getComputedStyle(b, "::after");
+      return [o.left + parseFloat(d.left) - i.right, i.top - (o.top + parseFloat(d.top) + 6)].map(Math.round);
+    });
+    check(off.every((n) => n <= 0), `${name}: the connected dot touches the icon`, off);
+    await shot(m.page, `mac-${name}`);
+    await m.browser.close();
+  }),
+  // The phone: it asks, waits, and is let in.
+  ...[{ width: 390 }, { width: 360, height: 640, dark: false }].map((o) => async () => {
+    let paired = false, polls = 0, asked = null;
+    const p = await phone({ ...o, api: {
+      "/api/me": () => ({ paired, name: paired ? "Pixel 9" : "", pairing: true }),
+      "/pair/ask": (b) => { asked = b; return { code: "204817", ticket: "t1", waitS: 120 }; },
+      "/pair/wait": (b) => { if (b.ticket !== "t1") return { state: "gone" }; if (++polls < 3) return { state: "waiting" }; paired = true; return { state: "paired" }; },
+    } });
+    const { page } = p;
+    const w = o.width;
+    check(await p.title("Pair this phone"), `phone ${w}: an unpaired phone can ask`);
+    check((await page.evaluate(() => typeof window.__seamuxDemo)) === "undefined", `phone ${w}: the page runs without the app's stand-in`);
+    check(/on your Mac's screen/.test(await page.locator("#door-text").innerText()), `phone ${w}: opened by address, it says "your Mac"`);
+    const f = await fits(page, "body", 48);
+    check(f.small.length === 0 && f.wide <= 0, `phone ${w}: it fits, and a finger can press all of it`, f);
+    await shot(page, `phone-${w}-pair`);
+    await page.locator("#door-name").fill("Kitchen phone");
+    await page.getByRole("button", { name: "Pair this phone" }).tap();
+    check(await p.title("Compare the code") && (await page.locator("#door-code").innerText()) === "204 817" && asked?.name === "Kitchen phone", `phone ${w}: it shows the code the Mac shows`, asked);
+    check(await page.locator("#door-title").evaluate((e) => e === document.activeElement), `phone ${w}: a screen reader is taken to what is new`);
+    await shot(page, `phone-${w}-code`);
+    check(await p.title("This phone is paired"), `phone ${w}: once allowed, it says so`);
+    await shot(page, `phone-${w}-paired`);
+    check(p.errors.length === 0, `phone ${w}: no errors in the page`, p.errors);
+    await p.browser.close();
+  }),
+  // The ways it does not work, each with a way on.
+  async () => {
+    let me = { paired: false, name: "", pairing: false }, ask = { error: "slow" }, wait = { state: "denied" };
+    const p = await phone({ api: { "/api/me": () => me, "/pair/ask": () => ask, "/pair/wait": () => wait } });
+    const { page } = p;
+    const again = page.locator("#door-again");
+    const press = () => page.getByRole("button", { name: "Pair this phone" }).tap();
+    check(await p.title("Not paired yet"), "with the Mac's sheet closed, it says to open it");
+    await shot(page, "phone-closed");
+    me = { ...me, pairing: true };
+    await again.tap();
+    check(await p.title("Pair this phone"), "Try again looks again");
+    await press();
+    check(await p.title("Too many tries"), "too many asks says to wait");
+    ask = { code: "111222", ticket: "t", waitS: 120 };
+    await again.tap();
+    await p.title("Pair this phone");
+    await press();
+    check(await p.title("Your Mac said no"), "a Deny is told");
+    wait = { state: "gone" };
+    await again.tap();
+    await p.title("Pair this phone");
+    await press();
+    check(await p.title("That request ended"), "an unanswered ask is told");
+    me = undefined;
+    await again.tap();
+    check(await p.title("Can't reach your Mac"), "a Mac that is away is told");
+    check(p.errors.length === 0, "no errors on the way", p.errors);
+    await p.browser.close();
+  },
+];
+
+try {
+  await Promise.all(parts.map((p) => p()));
+} catch (e) {
+  bad++;
+  console.log(`FAIL ${e.stack}`);
+} finally {
+  await srv.close();
+}
+console.log(bad ? `phone_probe: ${bad} failed` : "phone_probe: all ok");
+process.exit(bad ? 1 : 0);

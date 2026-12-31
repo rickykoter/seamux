@@ -489,6 +489,7 @@ impl Inner {
     /// Runs while the server does: this Mac's names, the certificate's age,
     /// the sheet's lease, phones nobody answered, and pings.
     fn watch(self: Arc<Self>) {
+        crew_core::macos::set_utility_qos();
         let (mut looked, mut pinged) = (Instant::now(), Instant::now());
         // The run this watch belongs to: a later start has a watch of its own.
         let mine = self.lock().running.as_ref().map(|r| r.listener.id());

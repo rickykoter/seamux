@@ -27,12 +27,14 @@ import "./bosun.css";
 import { Palette } from "./palette";
 import { appearanceButton } from "./appearance";
 import { densityButton } from "./density";
+import { phoneButton } from "./phone_setup";
 import { KeysSheet } from "./keys";
 import { onShown } from "./seen";
 
 // Light, dark or the system's, and the density, before anything draws; their
-// buttons sit just before the connection line, the density's first.
-document.getElementById("conn")!.before(densityButton(), appearanceButton());
+// buttons sit just before the connection line, the density's first. The
+// phone's is before them (phone_setup.ts).
+document.getElementById("conn")!.before(phoneButton(), densityButton(), appearanceButton());
 
 // The shape of `backend_status` in crates/seamux-app/src/main.rs.
 type Workspace = { id: string; ref: string; title: string };
