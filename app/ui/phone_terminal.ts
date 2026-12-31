@@ -64,8 +64,8 @@ export class PhoneTerminal {
   private readonly view = el("div", "term-view");
   private readonly box = el("div", "term-box");
   private readonly told = el("p", "calm");
-  private readonly fitBtn = button("chip", "Fit to phone", () => void this.setFit(!this.fit));
-  private readonly backBtn = button("chip", "Look back", () => void this.lookBack());
+  private readonly fitBtn = button("ic term-fit", "", () => void this.setFit(!this.fit));
+  private readonly backBtn = button("ic", "", () => void this.lookBack());
   private readonly keysEl = el("div", "keys");
   private readonly ctrlBtn = button("", "ctrl", () => this.setCtrl(!this.ctrl));
   private readonly line = el("input", "term-in");
@@ -120,9 +120,11 @@ export class PhoneTerminal {
       shellName: "the shell",
     });
 
-    const bar = el("div", "chips term-bar");
+    this.fitBtn.append(icon("fit"));
+    this.fitBtn.setAttribute("aria-label", "Fit to phone");
     this.fitBtn.setAttribute("aria-pressed", "false");
-    bar.append(this.fitBtn, this.backBtn);
+    this.backBtn.append(icon("past"));
+    this.backBtn.setAttribute("aria-label", "Look back");
     this.keysEl.setAttribute("role", "group");
     this.keysEl.setAttribute("aria-label", "Keys");
     const key = (name: string, label: string, seq: () => string) => {
@@ -149,7 +151,7 @@ export class PhoneTerminal {
     for (const [k, v] of Object.entries({ type: "text", placeholder: "Type a line", "aria-label": "A line for the terminal", autocapitalize: "off", autocomplete: "off", autocorrect: "off", spellcheck: "false", enterkeyhint: "send" })) this.line.setAttribute(k, v);
     this.send.setAttribute("aria-label", "Send the line with Enter");
     this.send.append(icon("right"));
-    row.append(this.line, this.send);
+    row.append(this.fitBtn, this.backBtn, this.line, this.send);
     row.addEventListener("submit", (e) => {
       e.preventDefault();
       void this.sendLine();
@@ -177,7 +179,7 @@ export class PhoneTerminal {
     });
     this.line.addEventListener("paste", (e) => this.pasted(e));
     this.view.append(this.box);
-    this.el.append(bar, this.view, this.told, this.held.el, this.keysEl, row);
+    this.el.append(this.view, this.told, this.held.el, this.keysEl, row);
     this.quiet("Opening the terminal…");
     addEventListener("resize", () => this.measure());
     this.measure();
@@ -276,7 +278,7 @@ export class PhoneTerminal {
 
   private enable(): void {
     const off = this.id === null || this.away;
-    for (const b of this.el.querySelectorAll<HTMLButtonElement>(".term-bar button, .keys button, .term-send")) b.disabled = off;
+    for (const b of this.el.querySelectorAll<HTMLButtonElement>(".keys button, .term-line button")) b.disabled = off;
     this.fitBtn.setAttribute("aria-pressed", String(this.fit));
   }
 

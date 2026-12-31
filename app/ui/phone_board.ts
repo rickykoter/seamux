@@ -30,9 +30,10 @@ export class PhoneBoard {
   private readonly none = el("p", "calm");
   private readonly needBox = el("div");
   private readonly secs = (["Went wrong", "Working", "Finished and idle"] as const).map((t) => {
-    const s = el("section"), h = el("h2", "sec", t), rows = el("div");
+    const s = el("section"), h = el("h2", "sec", `${t} `), n = el("span"), rows = el("div");
+    h.append(n);
     s.append(h, rows);
-    return { s, rows };
+    return { s, n, rows };
   });
   private readonly scroll = el("div", "scroll");
   private rows: Row[] = [];
@@ -40,6 +41,9 @@ export class PhoneBoard {
   private loaded = false;
   private away = false;
   private open = "";
+  /** The person folded the open ask, to see the rest: none opens by itself
+   *  until they open one again, or nothing asks any more. */
+  private folded = false;
   private readonly heard = new Map<string, Heard>();
   private readonly settled = new Map<string, number>();
   private readonly went = new Map<string, Went>();
@@ -215,11 +219,13 @@ export class PhoneBoard {
     say(this.none, empty ? "No workspace matches." : "No workspaces yet. Make one with the plus.");
     // The open one stays open until it is over: a newer or older ask never
     // takes its place under a finger.
-    if (!all.need.some((r) => r.id === this.open)) this.open = all.need[0]?.id ?? "";
+    if (!all.need.length) this.folded = false;
+    if (!all.need.some((r) => r.id === this.open)) this.open = this.folded ? "" : all.need[0]?.id ?? "";
     const held = document.activeElement;
     arrange(this.needBox, s.need.map((r) => (r.id === this.open ? this.card(r, now) : this.line(r, now, true))));
     for (const [i, rows] of [s.broken, s.working, s.rest].entries()) {
       this.secs[i].s.hidden = !rows.length;
+      say(this.secs[i].n, String(rows.length));
       arrange(this.secs[i].rows, rows.map((r) => this.line(r, now, false)));
     }
     const ids = new Set(this.rows.map((r) => r.id));
@@ -269,6 +275,7 @@ export class PhoneBoard {
     l.press = () => {
       if (!asks) return this.go(`ws/${r.id}`);
       this.open = r.id;
+      this.folded = false;
       this.draw();
       const c = this.cards.get(r.id)?.el;
       c?.querySelector<HTMLElement>("h2")?.focus({ preventScroll: true });
@@ -279,7 +286,8 @@ export class PhoneBoard {
     return l.el;
   }
 
-  private stateWords(r: Row, now: number): string {
+  /** How a workspace stands, and for how long when it waits. */
+  stateWords(r: Row, now: number): string {
     const since = r.kind === "attend" ? sinceOf(r, this.panes) : 0;
     const badge = this.away && r.kind === "running" ? "was working" : r.badge || "idle";
     return since ? `${badge}, ${ago(now - since)}` : badge;
@@ -293,6 +301,12 @@ export class PhoneBoard {
     const terminal = this.panes.some((p) => p.workspace === r.id && p.asks && !p.chat);
     c.openWords = ask ? "Open the chat" : r.held ? "Open the workspace" : terminal ? "Answer in its terminal" : "Open the workspace";
     c.visit = () => this.go(`ws/${r.id}`);
+    c.fold = () => {
+      this.folded = true;
+      this.open = "";
+      this.draw();
+      this.lines.get(r.id)?.el.focus({ preventScroll: true });
+    };
     c.seePlan = () => this.go(r.slug ? `plan/${encodeURIComponent(r.id)}/${r.slug}` : `ws/${r.id}`);
     c.send = (draft) => ask && void this.answer(ask, draft);
     c.start = () => void this.startGo(r, go);
@@ -396,13 +410,12 @@ export class Line {
   private readonly st = el("span", "st");
   private readonly said = el("p");
   private readonly down = icon("down", 18);
-  private readonly right = icon("right", 18);
   press: () => void = () => {};
 
   constructor() {
     this.el.type = "button";
     const r = el("span", "r");
-    r.append(this.flag, this.name, this.st, this.down, this.right);
+    r.append(this.flag, this.name, this.st, this.down);
     this.el.append(r, this.said);
     this.el.addEventListener("click", () => this.press());
   }
@@ -415,7 +428,6 @@ export class Line {
     say(this.said, r.said);
     this.said.hidden = !r.said || (!asks && (r.kind === "done" || r.kind === "quiet"));
     this.down.style.display = asks ? "" : "none";
-    this.right.style.display = asks ? "none" : "";
     if (asks) this.el.setAttribute("aria-expanded", "false");
     else this.el.removeAttribute("aria-expanded");
   }
@@ -424,13 +436,15 @@ export class Line {
 /** The open ask: the workspace, what it asks, and the answer. Its body is
  *  built once for each ask, and patched from then on. */
 class Card {
-  readonly el = el("article", "askbox");
+  readonly el = el("article", "askbox ask");
   private readonly flag = el("i", "flag");
   private readonly name = el("b");
   private readonly st = el("span", "st");
-  private readonly body = el("div", "ask");
+  private readonly body = el("div");
   private readonly note = el("p", "note");
   private readonly openBtn = button("txt", "", () => this.visit());
+  /** What else can be done, in one row under the answer. */
+  private readonly acts = el("div", "acts");
   private ok: HTMLButtonElement | null = null;
   private okWords = () => "Answer";
   private inputs: (HTMLButtonElement | HTMLTextAreaElement)[] = [];
@@ -443,13 +457,15 @@ class Card {
   private now: Standing | null = null;
   openWords = "";
   visit: () => void = () => {};
+  fold: () => void = () => {};
   seePlan: () => void = () => {};
   send: (d: Draft) => void = () => {};
   start: () => void = () => {};
 
   constructor() {
-    const who = button("who", "", () => this.visit());
-    who.append(this.flag, this.name, this.st, icon("right", 18));
+    const who = button("who", "", () => this.fold());
+    who.setAttribute("aria-expanded", "true");
+    who.append(this.flag, this.name, this.st, icon("up", 18));
     this.note.setAttribute("role", "status");
     this.el.append(who, this.body);
   }
@@ -473,6 +489,7 @@ class Card {
     this.ok = null;
     this.sync = () => {};
     this.body.replaceChildren();
+    this.acts.replaceChildren();
     if (ask?.ev.kind === "permission") this.permission(ask.ev);
     else if (ask) this.questions(ask.ev);
     else {
@@ -483,8 +500,9 @@ class Card {
         this.submit(() => `Go on increment ${go}`, () => this.start());
       }
     }
-    if (go && !ask) this.body.append(button("txt", "See the plan", () => this.seePlan()));
-    this.body.append(this.note, this.openBtn);
+    if (go && !ask) this.acts.append(button("txt", "See the plan", () => this.seePlan()));
+    this.acts.append(this.openBtn);
+    this.body.append(this.note, this.acts);
     if (had) this.body.querySelector<HTMLElement>("h2")?.focus({ preventScroll: true });
   }
 
@@ -596,7 +614,9 @@ class Card {
       });
       this.inputs.push(own, words);
       box.append(...opts.map(([, b]) => b));
-      this.body.append(box, words, own);
+      this.body.append(box, own);
+      // Beside the way to the chat, when it can only mean this question.
+      (qs.length === 1 ? this.acts : this.body).append(words);
       syncs.push(() => {
         for (const [label, b] of opts) b.setAttribute("aria-checked", String((this.draft.picks[q.question] ?? []).includes(label)));
       });

@@ -4,10 +4,10 @@
 import { ChatView } from "./chat";
 import { ChatCards } from "./chat_cards";
 import { own, setTransport } from "./chat_transport";
-import type { Pane, Row } from "./phone_board_model";
+import { find as matching, type Pane, type Row } from "./phone_board_model";
 import { GoBar, Line, type PhoneBoard } from "./phone_board";
 import { phoneTransport } from "./phone_chat_transport";
-import { arrange, button, el, icon, say as put, sheet } from "./phone_dom";
+import { arrange, button, el, icon, say as put, sheet, type Icon } from "./phone_dom";
 import { PagesList } from "./phone_pages";
 import { PhoneTerminal } from "./phone_terminal";
 import { promptRenameWorkspace } from "./renamews";
@@ -15,7 +15,7 @@ import { say, setLevel } from "./tuck";
 import { invoke } from "@tauri-apps/api/core";
 
 type Part = "chat" | "terminal" | "pages";
-const PARTS: [Part, string][] = [["chat", "Chat"], ["terminal", "Terminal"], ["pages", "Pages"]];
+const PARTS: [Part & Icon, string][] = [["chat", "Chat"], ["terminal", "Terminal"], ["pages", "Pages"]];
 /** While a chat's lines keep coming, its charts settle this much later. */
 const SETTLE_MS = 500;
 
@@ -101,21 +101,23 @@ export class PhoneWorkspace {
     nm.append(this.flag, words);
     nm.setAttribute("aria-haspopup", "dialog");
     this.title.append(nm);
-    top.append(back, this.title, menu);
+    top.append(back, this.title, this.parts, menu);
     this.parts.setAttribute("role", "group");
     this.parts.setAttribute("aria-label", "Show");
     for (const [p, label] of PARTS) {
-      const b = button("", label, () => {
+      const b = button("", "", () => {
         this.partOf.set(this.id, p);
         this.draw();
       });
+      b.append(icon(p, 20));
+      b.setAttribute("aria-label", label);
       this.picks.set(p, b);
       this.parts.append(b);
     }
     this.chats.setAttribute("role", "group");
     this.goBar = new GoBar(board);
     this.list.go = (to) => this.go(to);
-    this.el.append(top, this.parts, this.chats, this.body, this.goBar.el);
+    this.el.append(top, this.chats, this.body, this.goBar.el);
   }
 
   /** Show workspace `id`; `again` when it is come back to from one of its pages. */
@@ -236,10 +238,25 @@ export class PhoneWorkspace {
 
   private switch(): void {
     sheet("Workspaces", (into, close) => {
+      const now = Date.now(), all: [Row, HTMLElement][] = [], find = el("input", "find"), none = el("p", "calm", "No workspace matches.");
+      find.type = "search";
+      find.placeholder = "Find a workspace";
+      find.setAttribute("aria-label", "Find a workspace");
+      find.addEventListener("input", () => {
+        const hits = new Set(matching(all.map(([r]) => r), find.value));
+        for (const [r, e] of all) e.hidden = !hits.has(r);
+        none.hidden = hits.size > 0;
+      });
+      none.hidden = true;
+      into.append(find, none);
       for (const r of this.board.order()) {
         const l = new Line();
-        l.set(r, false, r.badge || "idle", false);
-        if (r.id === this.id) l.el.setAttribute("aria-current", "page");
+        l.set(r, false, this.board.stateWords(r, now), false);
+        all.push([r, l.el]);
+        if (r.id === this.id) {
+          l.el.setAttribute("aria-current", "page");
+          requestAnimationFrame(() => l.el.scrollIntoView({ block: "nearest" }));
+        }
         l.press = () => {
           close();
           if (r.id !== this.id) this.go(`ws/${r.id}`, true);
