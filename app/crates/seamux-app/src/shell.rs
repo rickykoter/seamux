@@ -299,24 +299,27 @@ pub fn scenarios_key(slug: String) -> Result<String, String> {
 
 #[tauri::command]
 pub async fn intent_server() -> IntentServer {
-    tauri::async_runtime::spawn_blocking(|| {
-        let read = || intent_server_at(port_file().and_then(|p| std::fs::read_to_string(p).ok()));
+    tauri::async_runtime::spawn_blocking(intent_now)
+        .await
+        .unwrap_or(IntentServer { origin: None, up: false, reason: Some("check failed".into()) })
+}
+
+/// The intent server as it stands, started and waited for when it is down.
+pub fn intent_now() -> IntentServer {
+    let read = || intent_server_at(port_file().and_then(|p| std::fs::read_to_string(p).ok()));
+    let s = read();
+    if s.up || !ensure_intent() {
+        return s;
+    }
+    // Started just now: give it a moment to bind and write its port.
+    let end = std::time::Instant::now() + Duration::from_secs(4);
+    loop {
+        std::thread::sleep(Duration::from_millis(250));
         let s = read();
-        if s.up || !ensure_intent() {
+        if s.up || std::time::Instant::now() > end {
             return s;
         }
-        // Started just now: give it a moment to bind and write its port.
-        let end = std::time::Instant::now() + Duration::from_secs(4);
-        loop {
-            std::thread::sleep(Duration::from_millis(250));
-            let s = read();
-            if s.up || std::time::Instant::now() > end {
-                return s;
-            }
-        }
-    })
-    .await
-    .unwrap_or(IntentServer { origin: None, up: false, reason: Some("check failed".into()) })
+    }
 }
 
 /// Whether the intent server serves `path` (a tab asks before it frames a page

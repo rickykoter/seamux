@@ -12,7 +12,7 @@ use std::net::TcpStream;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use super::server::{read_request, respond, Sock};
+use super::server::{read_request, respond, Sock, MAX_BODY};
 use super::Inner;
 
 pub(crate) fn accept(inner: &Arc<Inner>, sock: TcpStream) {
@@ -26,7 +26,7 @@ pub(crate) fn accept(inner: &Arc<Inner>, sock: TcpStream) {
 
 fn serve(inner: &Arc<Inner>, mut sock: TcpStream) -> std::io::Result<()> {
     sock.set_write_timeout(Some(Duration::from_secs(15)))?;
-    let Some(req) = read_request(&mut Sock::new(sock.try_clone()?, Instant::now() + inner.opts.hello_wait)) else { return Ok(()) };
+    let Some(req) = read_request(&mut Sock::new(sock.try_clone()?, Instant::now() + inner.opts.hello_wait), MAX_BODY) else { return Ok(()) };
     let host = req.header("host");
     if !inner.own_host(host, inner.setup_port()) {
         return respond(&mut sock, 403, "text/plain", b"unknown host", "");

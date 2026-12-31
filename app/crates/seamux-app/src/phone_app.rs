@@ -7,8 +7,10 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::rt::AppHandle;
 use seamux_app::phone::ipc::{self, Answer, Body, Host};
+use seamux_app::phone::pages::{Kept, Local, PageHost};
 use seamux_app::phone::store::Store;
 use seamux_app::phone::{Options, Phone, View};
+use seamux_app::share::chat::VISUAL_CSP;
 use serde_json::{json, Value};
 use tauri::ipc::{CallbackFn, InvokeBody, InvokeResponse, InvokeResponseBody};
 use tauri::{Emitter, Listener, Manager};
@@ -27,7 +29,7 @@ fn options() -> Options {
 #[cfg(feature = "bridge")]
 fn options() -> Options {
     let mut o = Options::new(Store::at(crate::bridge::dir().join("phone.json")), Arc::new(seamux_app::phone::cert::MemoryBox::default()));
-    (o.port, o.setup_port) = (0, 0);
+    (o.port, o.pages_port, o.setup_port) = (0, 0, 0);
     o
 }
 
@@ -90,6 +92,45 @@ impl Host for App {
     }
 }
 
+/// Where a phone's framed pages come from (ADR 0163).
+struct Pages;
+
+impl PageHost for Pages {
+    fn crew(&self) -> Result<u16, String> {
+        let s = crate::shell::intent_now();
+        let port = s.origin.as_deref().and_then(|o| o.rsplit(':').next()).and_then(|p| p.parse().ok());
+        match port {
+            Some(p) if s.up => Ok(p),
+            _ => Err(format!("The page server on your Mac is not running: {}", s.reason.unwrap_or_default())),
+        }
+    }
+
+    fn charts(&self, room: &str) -> Result<u16, String> {
+        crate::chat_flow_app::studio_port(room)
+    }
+
+    /// As the Mac's page gets it, from the handler of the app's own scheme.
+    fn kept(&self, kind: Kept, path: &str, range: Option<&str>) -> Local {
+        if let Some(page) = (kind == Kept::File).then(|| crate::wake_app::kept_page(path)).flatten() {
+            let headers = [("content-type", "text/html; charset=utf-8"), ("content-security-policy", VISUAL_CSP)];
+            return Local { code: 200, headers: headers.map(|(k, v)| (k.into(), v.into())).into(), body: page.into_bytes() };
+        }
+        let mut req = tauri::http::Request::builder().uri(format!("regatta://localhost/{path}"));
+        if let Some(r) = range {
+            req = req.header("Range", r);
+        }
+        let Ok(req) = req.body(Vec::new()) else { return Local { code: 400, headers: Vec::new(), body: Vec::new() } };
+        let (head, body) = match kind {
+            Kept::Media => crate::links_app::linkmedia(&req),
+            Kept::File => crate::wake_app::wakefile(&req),
+            Kept::Visual => crate::chat_turns_app::visual_page(&req),
+        }
+        .into_parts();
+        let headers = head.headers.iter().filter_map(|(k, v)| Some((k.to_string(), v.to_str().ok()?.to_string()))).collect();
+        Local { code: head.status.as_u16(), headers, body }
+    }
+}
+
 /// Every message a command streams passes here first (Tauri's channel
 /// interceptor): a phone's is taken, and the Mac page's goes on to it.
 pub fn stream(id: CallbackFn, index: usize, body: &InvokeResponseBody) -> bool {
@@ -117,6 +158,7 @@ pub fn start(app: AppHandle) {
     let assets = app.clone();
     opts.assets = Some(Arc::new(move |path: &str| built_file(|p| assets.asset_resolver().get(p.to_string()).map(|a| (a.bytes, a.mime_type)), path)));
     opts.host = Some(Arc::new(App(app.clone())));
+    opts.pages = Some(Arc::new(Pages));
     for &event in ipc::EVENTS {
         app.listen_any(event, move |e| {
             if let Some(p) = PHONE.get() {

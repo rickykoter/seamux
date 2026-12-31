@@ -32,7 +32,7 @@ export function phoneMac({ handlers, chatOf, chatEmit }) {
         this.up = true;
         open.add(this);
         this.onopen?.();
-        this.say({ t: "hello" });
+        this.say({ t: "hello", pages: window.__SEAMUX_DEMO__.intentPort });
       }, 5);
     }
     say(m) {
@@ -170,7 +170,7 @@ export function phoneMac({ handlers, chatOf, chatEmit }) {
   const w = (key, more) => ({ id: byKey[key].id, name: byKey[key].title, color: byKey[key].color, branch: byKey[key].branch, kind: "quiet", badge: "idle", said: "", chips: [], ...more });
   const world = [
     w("checkout", { asks: 4, said: `${QUESTION.question} The {{plan}} leaves it open.` }),
-    w("ui", { kind: "attend", badge: "your go", chips: ["go 1", "jump"], said: "Increment 1, {{Coupon field component}}, is planned and ready to start." }),
+    w("ui", { slug: "coupons-ui", kind: "attend", badge: "your go", chips: ["go 1", "jump"], said: "Increment 1, {{Coupon field component}}, is planned and ready to start." }),
     { id: "F6B8D0EC-5A7C-4EB6-9F48-0BCDE6A8C916", name: "receipt-email", color: "#83c092", branch: "sam/receipt-email", kind: "quiet", badge: "idle", said: "", chips: [], asks: 2 },
     w("docs", { kind: "attend", badge: "asked you", said: "Which page should list the coupon codes?", terminal: 1 }),
     w("api", { kind: "running", badge: "working", said: "{{Apply the coupon at checkout}} in progress." }),
@@ -246,10 +246,27 @@ export function phoneMac({ handlers, chatOf, chatEmit }) {
     state: r.terminal || (r.asks && chatFor(r).pending.size) ? "needs_input" : "idle",
   })), ...more], error: null });
   handlers.wall_frame = wall;
+  // ---- its pages ----
+  const wake = handlers.wake_data, frame = handlers.views_frame;
+  handlers.wake_data = (a) => {
+    const id = world.find((r) => `~/code/${r.name}` === a.ws)?.id, dir = frame().pages.find((p) => p.ws === id)?.root;
+    return { ...wake(a), rows: dir ? wake({ ...a, ws: dir }).rows.map((r) => ({ ...r, ws: a.ws })) : [] };
+  };
+  const plan = handlers.flow_plan;
+  handlers.flow_plan = async (a) => {
+    const p = await plan(a), r = world.find((x) => x.slug === a.slug);
+    if (r) {
+      const first = p.increments[0], went = !r.chips.includes("go 1");
+      Object.assign(p, { phase: "implementing", quiz: [] });
+      Object.assign(first, { status: went ? "working" : "pending" });
+    }
+    return p;
+  };
   handlers.board_act = ({ action, row, extra }) => {
     const r = world.find((x) => x.id === row);
     if (action !== "go" || !r?.chips.includes(`go ${extra}`)) return { ok: false, detail: "that increment is not waiting for a go" };
     Object.assign(r, { kind: "running", badge: "working", chips: ["jump"], said: `Increment ${extra} in progress.` });
+    setTimeout(() => emit("views:frame", frame()), 200);
     return { ok: true, detail: `authorized ${extra}` };
   };
 

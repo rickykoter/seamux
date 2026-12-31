@@ -4,10 +4,11 @@
 import { ChatView } from "./chat";
 import { ChatCards } from "./chat_cards";
 import { own, setTransport } from "./chat_transport";
-import { goOf, type Pane, type Row } from "./phone_board_model";
-import { buttonWords, Line, type PhoneBoard } from "./phone_board";
+import type { Pane, Row } from "./phone_board_model";
+import { GoBar, Line, type PhoneBoard } from "./phone_board";
 import { phoneTransport } from "./phone_chat_transport";
 import { arrange, button, el, icon, say as put, sheet } from "./phone_dom";
+import { PagesList } from "./phone_pages";
 import { PhoneTerminal } from "./phone_terminal";
 import { promptRenameWorkspace } from "./renamews";
 import { say, setLevel } from "./tuck";
@@ -33,10 +34,8 @@ export class PhoneWorkspace {
   private readonly body = el("div", "body");
   private readonly none = el("p", "calm");
   private readonly make = button("txt", "Start a chat", () => void this.startChat());
-  private readonly goBar = el("div", "gobar");
-  private readonly goText = el("p");
-  private readonly goBtn = button("go", "", () => this.goBtn.getAttribute("aria-disabled") !== "true" && this.start());
-  private readonly goNote = el("p", "note");
+  private readonly goBar: GoBar;
+  private readonly list = new PagesList();
   private view: ChatView | null = null;
   private id = "";
   private away = false;
@@ -75,18 +74,18 @@ export class PhoneWorkspace {
       this.parts.append(b);
     }
     this.chats.setAttribute("role", "group");
-    this.goNote.setAttribute("role", "status");
-    this.goBar.append(this.goText, this.goBtn, this.goNote);
-    this.el.append(top, this.parts, this.chats, this.body, this.goBar);
+    this.goBar = new GoBar(board);
+    this.list.go = (to) => this.go(to);
+    this.el.append(top, this.parts, this.chats, this.body, this.goBar.el);
   }
 
-  /** Show workspace `id`. */
-  open(id: string): void {
+  /** Show workspace `id`; `again` when it is come back to from one of its pages. */
+  open(id: string, again = false): void {
     this.id = id;
     const panes = this.board.panesIn(id);
     // What asks comes first: a terminal's question is only in its terminal.
     const asks = panes.find((p) => p.asks && p.chat) ?? panes.find((p) => p.asks || p.held);
-    if (asks) {
+    if (asks && !again) {
       const part = asks.chat ? "chat" : "terminal";
       this.partOf.set(id, part);
       this.paneOf[part].set(id, asks.surface);
@@ -139,12 +138,15 @@ export class PhoneWorkspace {
       // Shown once it is on the page: a terminal is measured as it opens.
       if (v instanceof PhoneTerminal) v.show(on.surface);
       else v.show(on.surface, on.cwd);
+    } else if (part === "pages" && r) {
+      if (this.list.el.parentElement !== this.body) this.body.replaceChildren(this.list.el);
+      this.list.show(this.id, panes[0]?.cwd ?? "", this.away);
     } else {
-      put(this.none, part === "pages" ? "Pages aren't on the phone yet. Open them on your Mac." : part === "terminal" ? "No terminal is open here." : this.starting ? "Starting a chat…" : "No chat is open here.");
+      put(this.none, part === "pages" ? "It has no pages here." : part === "terminal" ? "No terminal is open here." : this.starting ? "Starting a chat…" : "No chat is open here.");
       this.make.hidden = part !== "chat" || this.starting || this.away || !panes.length;
       arrange(this.body, [this.none, this.make]);
     }
-    this.drawGo(r);
+    this.goBar.draw(r, this.away);
   }
 
   private drawChips(part: "chat" | "terminal", chats: Pane[], on: Pane): void {
@@ -162,24 +164,6 @@ export class PhoneWorkspace {
       b.setAttribute("aria-pressed", String(p === on));
       return b;
     }));
-  }
-
-  /** A plan that waits for the person: its Go, apart from the composer, so
-   *  nothing typed there is one. */
-  private drawGo(r: Row | null): void {
-    const n = r?.kind === "attend" ? goOf(r) : "", s = this.board.goState(this.id);
-    this.goBar.hidden = !n;
-    if (!n) return;
-    put(this.goText, r!.said || `Increment ${n} is ready.`);
-    this.goBtn.setAttribute("aria-disabled", String(this.away || !!s?.locked));
-    put(this.goBtn, buttonWords(this.away, s, `Go on increment ${n}`));
-    this.goNote.hidden = !s?.note;
-    put(this.goNote, s?.note ?? "");
-  }
-
-  private start(): void {
-    const r = this.row();
-    if (r) void this.board.startGo(r, goOf(r));
   }
 
   private async startChat(): Promise<void> {

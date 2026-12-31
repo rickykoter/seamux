@@ -174,9 +174,21 @@ function startIntent() {
       res.end(ag.body);
       return;
     }
+    // A picture, a video or a page the app keeps, as the phone's pages port
+    // serves them (phone/pages.rs).
+    const kept = /^\/(media|kept)\/(\d+)$/.exec(url.pathname);
+    if (kept) {
+      const page = kept[2] === "21";
+      res.writeHead(200, { "content-type": page ? "text/html" : "image/svg+xml", "content-security-policy": page ? `sandbox allow-scripts; ${VISUAL_CSP}` : "sandbox" });
+      res.end(page ? "<!doctype html><h2>Coupon totals</h2><script>document.body.append(self.origin)</script>" : `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="400"><rect width="640" height="400" fill="#2d353b"/><text x="40" y="200" fill="#d3c6aa" font-size="28">${kept[1]} ${kept[2]}</text></svg>`);
+      return;
+    }
     // 200, so the frame loads quietly; intent_page asks status() for the truth.
     res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-    res.end(placeholder(url.pathname));
+    // A review with the script crew-board puts in every page, and a link to
+    // the plan it is of.
+    const nav = url.pathname.startsWith("/review/") ? `<a href="/plan/demo-coupons">Its plan</a>${fs.readFileSync(join(REPO, "app", "crates", "crew-board", "src", "inject", "nav.js"), "utf8")}` : "";
+    res.end(placeholder(url.pathname) + nav);
   });
   srv.listen(Number(process.env.DEMO_INTENT_PORT || 0), "127.0.0.1", () => {
     intent.port = srv.address().port;

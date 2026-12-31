@@ -288,6 +288,7 @@ export class PhoneBoard {
     const terminal = this.panes.some((p) => p.workspace === r.id && p.asks && !p.chat);
     c.openWords = ask ? "Open the chat" : r.held ? "Open the workspace" : terminal ? "Answer in its terminal" : "Open the workspace";
     c.visit = () => this.go(`ws/${r.id}`);
+    c.seePlan = () => this.go(r.slug ? `plan/${encodeURIComponent(r.id)}/${r.slug}` : `ws/${r.id}`);
     c.send = (draft) => ask && void this.answer(ask, draft);
     c.start = () => void this.startGo(r, go);
     const s = ask?.asks.sent.get(ask.id);
@@ -336,6 +337,37 @@ export class PhoneBoard {
 }
 
 /** What an answer's button says. */
+/** A plan's Go, pinned under whatever shows: apart from the composer, so
+ *  nothing typed there is one. */
+export class GoBar {
+  readonly el = el("div", "gobar");
+  private readonly text = el("p");
+  private readonly btn = button("go", "", () => this.btn.getAttribute("aria-disabled") !== "true" && this.press());
+  private readonly note = el("p", "note");
+  private row: Row | null = null;
+
+  constructor(private readonly board: PhoneBoard) {
+    this.note.setAttribute("role", "status");
+    this.el.append(this.text, this.btn, this.note);
+  }
+
+  draw(r: Row | null, away: boolean): void {
+    const n = r?.kind === "attend" ? goOf(r) : "", s = r && this.board.goState(r.id);
+    this.row = r;
+    this.el.hidden = !n;
+    if (!n) return;
+    say(this.text, r!.said || `Increment ${n} is ready.`);
+    this.btn.setAttribute("aria-disabled", String(away || !!s?.locked));
+    say(this.btn, buttonWords(away, s, `Go on increment ${n}`));
+    this.note.hidden = !s?.note;
+    say(this.note, s?.note ?? "");
+  }
+
+  private press(): void {
+    if (this.row) void this.board.startGo(this.row, goOf(this.row));
+  }
+}
+
 export function buttonWords(away: boolean, s: Standing | null, words: string): string {
   return away ? "Can't send until your Mac is back" : s?.sending ? "Sending…" : s?.locked ? "Waiting for your Mac" : s?.note ? "Send again" : words;
 }
@@ -404,6 +436,7 @@ class Card {
   private now: Standing | null = null;
   openWords = "";
   visit: () => void = () => {};
+  seePlan: () => void = () => {};
   send: (d: Draft) => void = () => {};
   start: () => void = () => {};
 
@@ -440,6 +473,7 @@ class Card {
         this.submit(() => `Go on increment ${go}`, () => this.start());
       }
     }
+    if (go && !ask) this.body.append(button("txt", "See the plan", () => this.seePlan()));
     this.body.append(this.note, this.openBtn);
     if (had) this.body.querySelector<HTMLElement>("h2")?.focus({ preventScroll: true });
   }

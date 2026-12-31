@@ -323,6 +323,23 @@ fn served_type(path: &str) -> Option<&'static str> {
     show_kind(path).filter(|(k, _)| !matches!(*k, "html" | "bpmn")).map(|(_, m)| m)
 }
 
+/// Row `id`'s file as a page for a phone: HTML as it is, Markdown rendered.
+/// None for any other row, or one too big.
+pub fn kept_page(id: &str) -> Option<String> {
+    let path = match wake::resolve_artifact(id, "").ok()? {
+        Target::File(p) | Target::Editor(p) => p,
+        _ => return None,
+    };
+    let markdown = path.rsplit('.').next().is_some_and(|x| matches!(x.to_ascii_lowercase().as_str(), "md" | "markdown"));
+    let html = show_kind(&path).is_some_and(|(k, _)| k == "html");
+    if !(markdown || html) || std::fs::metadata(&path).ok()?.len() > SHOW_MAX {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&std::fs::read(&path).ok()?).into_owned();
+    let name = std::path::Path::new(&path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    Some(if markdown { crate::links_app::markdown_page(&name, &text) } else { text })
+}
+
 /// Serve a local file over a custom URI scheme with HTTP Range support, capped
 /// to `CHUNK` per ranged response and `WHOLE_MAX` for non-ranged reads.
 pub fn serve_ranged_file(

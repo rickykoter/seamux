@@ -193,3 +193,31 @@ body {
 .past { margin: 0; font: 13px/1.45 var(--ef-mono); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 /* A note over a terminal leaves the row that turns Fit to phone off. */
 :root:has(.term) .tuck-note { top: calc(env(safe-area-inset-top) + 190px); }
+
+/* A workspace's pages, a plan's steps, and one page (phone_pages.ts). */
+#app .pg { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 60px; padding: 10px 0; border-bottom: 1px solid var(--role-line); }
+.pg div { flex: 1; min-width: 0; }
+.pg b { display: block; font-weight: 600; overflow-wrap: anywhere; }
+.pg span { display: block; font-size: 14px; color: var(--role-text-quiet); overflow-wrap: anywhere; }
+.pg span.waits { color: var(--role-attend-t); font-weight: 600; }
+.pg svg { color: var(--role-text-quiet); }
+#app .pg:disabled { opacity: 0.6; }
+.note:empty { display: none; }
+.plan h2 { margin: 12px 0 4px; font-size: 20px; line-height: 1.3; font-weight: 650; overflow-wrap: anywhere; }
+.plan-about { margin: 0 0 8px; color: var(--role-text-quiet); }
+.steps, .steps ul { margin: 0; padding: 0; list-style: none; }
+.steps > li { padding: 12px 0 4px; border-bottom: 1px solid var(--role-line); }
+.steps b { display: block; font-weight: 600; overflow-wrap: anywhere; }
+.steps summary { min-height: 44px; display: flex; align-items: center; font-size: 14px; color: var(--role-text-quiet); touch-action: manipulation; }
+.steps summary::after { content: ""; width: 7px; height: 7px; margin-left: 10px; border: solid currentColor; border-width: 0 2px 2px 0; transform: translateY(-2px) rotate(45deg); }
+.steps details[open] summary::after { transform: translateY(2px) rotate(225deg); }
+.steps summary:focus-visible { outline: 3px solid var(--role-focus); outline-offset: 2px; border-radius: 8px; }
+.steps ul { padding-bottom: 10px; }
+.steps ul li { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; font-size: 15px; }
+.steps ul li > :first-child { min-width: 0; overflow-wrap: anywhere; }
+h1.nm { outline: none; }
+.framed .body { position: relative; }
+.framed .body > :is(iframe, img, video) { flex: 1; width: 100%; min-height: 0; border: 0; object-fit: contain; }
+.framed .body > iframe { background: var(--ef-bg); }
+.framed .body > .calm { position: absolute; left: 0; right: 0; top: 80px; }
+.framed .body { padding-bottom: env(safe-area-inset-bottom); }

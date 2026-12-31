@@ -85,7 +85,7 @@ impl Rig {
         let (n, e) = (self.names.clone(), self.ends.clone());
         o.names = Arc::new(move || n.lock().unwrap().clone());
         o.ends = Arc::new(move |_| Some(*e.lock().unwrap()));
-        (o.port, o.setup_port) = (0, 0);
+        (o.port, o.pages_port, o.setup_port) = (0, 0, 0);
         o.host = Some(self.app.clone());
         (o.ask_wait, o.hello_wait) = (self.ask_wait, self.hello_wait);
         o.assets = Some(Arc::new(|p: &str| match p {
@@ -195,7 +195,7 @@ fn an_unpaired_phone_gets_the_pairing_page_and_nothing_else() {
     assert!(c.get("/").head.contains("Set-Cookie"), "a visit renews the cookie");
     let (mut s, status) = c.socket(&c.origin());
     assert!(status.contains("101"), "{status}");
-    assert_eq!(ws::read_message(&mut s, false, &mut None).unwrap(), Message::Text(r#"{"t":"hello"}"#.into()));
+    assert_eq!(ws::read_message(&mut s, false, &mut None).unwrap(), Message::Text(json!({"t": "hello", "pages": p.pages_port()}).to_string()));
     soon("the Mac shows it online", || p.view().phones[0].online);
     ws::write_frame(&mut s, ws::OP_PING, b"hi", Some([1, 2, 3, 4])).unwrap();
     assert_eq!(ws::read_message(&mut s, false, &mut None).unwrap(), Message::Pong(b"hi".to_vec()));

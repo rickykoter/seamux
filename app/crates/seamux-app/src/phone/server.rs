@@ -24,7 +24,7 @@ use crate::share::ws::{self, Message};
 
 /// A request head larger than this is refused, and a body larger than that.
 const MAX_HEAD: usize = 8 * 1024;
-const MAX_BODY: usize = 4 * 1024;
+pub(crate) const MAX_BODY: usize = 4 * 1024;
 /// How long one write may block before the peer loses its connection.
 const WRITE_WAIT: Duration = Duration::from_secs(15);
 /// A phone's socket that says nothing for this long, not even a pong to the
@@ -123,7 +123,7 @@ impl Read for Sock {
 /// Records must reach the socket in the order rustls made them, so whoever
 /// takes some out holds `out` until they are written. `out` is taken before
 /// `conn`, never after; `conn` is never held across socket I/O.
-struct Tls {
+pub(crate) struct Tls {
     sock: TcpStream,
     conn: Mutex<ServerConnection>,
     out: Mutex<()>,
@@ -164,7 +164,7 @@ impl Tls {
     }
 }
 
-struct TlsReader {
+pub(crate) struct TlsReader {
     tls: Arc<Tls>,
     raw: Sock,
 }
@@ -205,7 +205,7 @@ impl Read for TlsReader {
     }
 }
 
-struct TlsWriter(Arc<Tls>);
+pub(crate) struct TlsWriter(Arc<Tls>);
 
 impl Write for TlsWriter {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
@@ -222,10 +222,11 @@ impl Write for TlsWriter {
 
 pub(crate) struct Request {
     pub(crate) method: String,
-    /// Without its query.
     pub(crate) path: String,
+    /// What followed the ?, or "".
+    pub(crate) query: String,
     headers: HashMap<String, String>,
-    body: Vec<u8>,
+    pub(crate) body: Vec<u8>,
 }
 
 impl Request {
@@ -236,7 +237,7 @@ impl Request {
 
 /// Read one request: its head, and the body its Content-Length gives (what
 /// was read past the head, when it gives none).
-pub(crate) fn read_request(r: &mut impl Read) -> Option<Request> {
+pub(crate) fn read_request(r: &mut impl Read, max_body: usize) -> Option<Request> {
     let mut buf = Vec::new();
     let mut chunk = [0u8; 2048];
     let mut more = |buf: &mut Vec<u8>| {
@@ -258,32 +259,41 @@ pub(crate) fn read_request(r: &mut impl Read) -> Option<Request> {
     let mut lines = head.split("\r\n");
     let mut first = lines.next()?.split(' ');
     let (method, target) = (first.next()?.to_string(), first.next()?);
-    let path = target.split('?').next().unwrap_or("").to_string();
+    let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    let (path, query) = (path.to_string(), query.to_string());
     let headers: HashMap<String, String> = lines.filter_map(|l| l.split_once(':')).map(|(k, v)| (k.trim().to_ascii_lowercase(), v.trim().to_string())).collect();
     if let Some(n) = headers.get("content-length") {
-        let n: usize = n.parse().ok().filter(|n| *n <= MAX_BODY)?;
+        let n: usize = n.parse().ok().filter(|n| *n <= max_body)?;
         while body.len() < n {
             more(&mut body)?;
         }
         body.truncate(n);
     }
-    Some(Request { method, path, headers, body })
+    Some(Request { method, path, query, headers, body })
 }
 
-pub(crate) fn respond(w: &mut impl Write, code: u16, ctype: &str, body: &[u8], extra: &str) -> std::io::Result<()> {
-    let reason = match code {
+pub(crate) fn reason(code: u16) -> &'static str {
+    match code {
         200 => "OK",
+        206 => "Partial Content",
+        302 => "Found",
         400 => "Bad Request",
         401 => "Unauthorized",
         403 => "Forbidden",
         404 => "Not Found",
         405 => "Method Not Allowed",
         409 => "Conflict",
+        416 => "Range Not Satisfiable",
         429 => "Too Many Requests",
+        502 => "Bad Gateway",
         _ => "Error",
-    };
+    }
+}
+
+pub(crate) fn respond(w: &mut impl Write, code: u16, ctype: &str, body: &[u8], extra: &str) -> std::io::Result<()> {
     let mut out = format!(
-        "HTTP/1.1 {code} {reason}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nCross-Origin-Resource-Policy: same-origin\r\n{extra}Connection: close\r\n\r\n",
+        "HTTP/1.1 {code} {}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nCross-Origin-Resource-Policy: same-origin\r\n{extra}Connection: close\r\n\r\n",
+        reason(code),
         body.len()
     )
     .into_bytes();
@@ -292,17 +302,20 @@ pub(crate) fn respond(w: &mut impl Write, code: u16, ctype: &str, body: &[u8], e
     w.flush()
 }
 
+/// Answers one request: this port's `answer`, or the pages port's.
+pub(crate) type Answering = fn(&Arc<Inner>, &Place, &Request, TlsReader, &mut TlsWriter) -> std::io::Result<()>;
+
 /// A new connection, on the accept thread: taken in or dropped, then served
 /// on a thread of its own.
-pub(crate) fn accept(inner: &Arc<Inner>, sock: TcpStream) {
+pub(crate) fn accept(inner: &Arc<Inner>, sock: TcpStream, max_body: usize, answer: Answering) {
     let Some(place) = inner.admit(&sock) else { return };
     let inner = inner.clone();
     let _ = std::thread::Builder::new().name("phone-conn".into()).spawn(move || {
-        let _ = serve(&inner, &place, sock);
+        let _ = serve(&inner, &place, sock, max_body, answer);
     });
 }
 
-fn serve(inner: &Arc<Inner>, place: &Place, sock: TcpStream) -> std::io::Result<()> {
+fn serve(inner: &Arc<Inner>, place: &Place, sock: TcpStream, max_body: usize, answer: Answering) -> std::io::Result<()> {
     let Some(config) = inner.config() else { return Ok(()) };
     sock.set_nodelay(true)?;
     sock.set_write_timeout(Some(WRITE_WAIT))?;
@@ -311,7 +324,7 @@ fn serve(inner: &Arc<Inner>, place: &Place, sock: TcpStream) -> std::io::Result<
     let tls = Arc::new(Tls { sock, conn: Mutex::new(conn), out: Mutex::new(()) });
     let mut rd = TlsReader { tls: tls.clone(), raw };
     let mut w = TlsWriter(tls.clone());
-    let r = match read_request(&mut rd) {
+    let r = match read_request(&mut rd, max_body) {
         Some(req) => answer(inner, place, &req, rd, &mut w),
         None => Ok(()),
     };
@@ -323,7 +336,7 @@ fn say(w: &mut impl Write, code: u16, v: Value) -> std::io::Result<()> {
     respond(w, code, "application/json", v.to_string().as_bytes(), "")
 }
 
-fn answer(inner: &Arc<Inner>, place: &Place, req: &Request, rd: TlsReader, w: &mut TlsWriter) -> std::io::Result<()> {
+pub(crate) fn answer(inner: &Arc<Inner>, place: &Place, req: &Request, rd: TlsReader, w: &mut TlsWriter) -> std::io::Result<()> {
     let host = req.header("host");
     if !inner.own_host(host, inner.port()) {
         return respond(w, 403, "text/plain", b"unknown host", "");
@@ -335,11 +348,11 @@ fn answer(inner: &Arc<Inner>, place: &Place, req: &Request, rd: TlsReader, w: &m
         return respond(w, 403, "text/plain", b"wrong origin", "");
     }
     let token = cookie(req.header("cookie"));
-    let phone = token.and_then(|t| place.identify(t));
+    let phone = phone_of(place, req);
     match (req.method.as_str(), req.path.as_str()) {
         ("GET", "/") => {
             let page = inner.opts.assets.as_ref().and_then(|a| a("phone.html")).map(|(b, _)| b).unwrap_or_else(|| PLACEHOLDER.into());
-            let mut extra = page_headers(host);
+            let mut extra = page_headers(host, inner.pages_port());
             if let (Some(_), Some(t)) = (&phone, token) {
                 extra.push_str(&set_cookie(t));
             }
@@ -365,7 +378,7 @@ fn answer(inner: &Arc<Inner>, place: &Place, req: &Request, rd: TlsReader, w: &m
             None => respond(w, 404, "text/plain", b"not found", ""),
         },
         _ if phone.is_none() => respond(w, 401, "text/plain", b"not paired", ""),
-        ("GET", "/ws") => socket(place, req, rd, w),
+        ("GET", "/ws") => socket(place, req, inner.pages_port(), rd, w),
         ("GET", _) => respond(w, 404, "text/plain", b"not found", ""),
         _ => respond(w, 405, "text/plain", b"not allowed", ""),
     }
@@ -373,6 +386,11 @@ fn answer(inner: &Arc<Inner>, place: &Place, req: &Request, rd: TlsReader, w: &m
 
 fn body(req: &Request) -> Value {
     serde_json::from_slice(&req.body).unwrap_or(Value::Null)
+}
+
+/// The paired phone a request comes from.
+pub(crate) fn phone_of(place: &Place, req: &Request) -> Option<super::store::Paired> {
+    cookie(req.header("cookie")).and_then(|t| place.identify(t))
 }
 
 /// The phone's token among its cookies.
@@ -384,9 +402,11 @@ fn set_cookie(token: &str) -> String {
     format!("Set-Cookie: {COOKIE}={token}; Path=/; Max-Age={COOKIE_LIFE}; Secure; HttpOnly; SameSite=Strict\r\n")
 }
 
-fn page_headers(host: &str) -> String {
+/// Only the pages port's pages may be framed, and its pictures shown.
+fn page_headers(host: &str, pages: u16) -> String {
+    let pages = format!("https://{}:{pages}", host.rsplit_once(':').map_or(host, |(n, _)| n));
     format!(
-        "Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' wss://{host}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'\r\nX-Frame-Options: DENY\r\n"
+        "Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: {pages}; media-src 'self' blob: {pages}; font-src 'self' data:; connect-src 'self' wss://{host}; frame-src {pages}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'\r\nX-Frame-Options: DENY\r\n"
     )
 }
 
@@ -394,7 +414,7 @@ fn page_headers(host: &str) -> String {
 const PLACEHOLDER: &str = "<!doctype html><meta charset=utf-8><title>Regatta</title><p>Regatta on this Mac. This build has no phone page.</p>";
 
 /// The paired phone's live socket.
-fn socket(place: &Place, req: &Request, mut rd: TlsReader, w: &mut TlsWriter) -> std::io::Result<()> {
+fn socket(place: &Place, req: &Request, pages: u16, mut rd: TlsReader, w: &mut TlsWriter) -> std::io::Result<()> {
     let key = req.header("sec-websocket-key");
     if !req.header("upgrade").eq_ignore_ascii_case("websocket") || req.header("sec-websocket-version") != "13" || key.is_empty() {
         return respond(w, 400, "text/plain", b"expected a websocket", "");
@@ -403,7 +423,7 @@ fn socket(place: &Place, req: &Request, mut rd: TlsReader, w: &mut TlsWriter) ->
     let (link, tls) = (place.link(), w.0.clone());
     let out = link.clone();
     std::thread::Builder::new().name("phone-write".into()).spawn(move || drain(&tls, &out))?;
-    link.send(Out::Text(json!({"t": "hello"}).to_string()));
+    link.send(Out::Text(json!({"t": "hello", "pages": pages}).to_string()));
     let _live = place.live(&link);
     // From here silence ends it, not the request's deadline.
     rd.raw.until = None;

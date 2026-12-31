@@ -7,7 +7,9 @@
 // Mac (phone_mac.mjs): each kind of ask answered, an answer that is lost on
 // the way, the Mac answering first, and the Mac away; a workspace and its
 // chat (phone_workspace.ts), the ways in and out of one, and a new one; and
-// its terminal (phone_terminal.ts): keys, width, paste and a held command.
+// its terminal (phone_terminal.ts): keys, width, paste and a held command; and
+// its pages (phone_pages.ts): a plan and its Go, a review, a chart, a file, and
+// which messages a framed page is heard for.
 //
 //   node docs/demo/app/phone_probe.mjs [--shots DIR]
 import { mkdirSync } from "node:fs";
@@ -477,11 +479,11 @@ const parts = [
   async () => {
     const b = await board(), { page } = b, chat = page.locator(".chat-view");
     await page.evaluate(() => { location.hash = `ws/${window.__seamuxDemo.handlers.board_state().rows.find((r) => r.name === "coupons-ui").id}`; });
-    const go = page.locator(".gobar .go");
-    check(await b.says(page.locator(".gobar"), /Increment 1, Coupon field component/) && /Go on increment 1/.test(await go.innerText()), "a plan that waits has its Go under the chat");
+    const go = page.locator(".work .gobar .go");
+    check(await b.says(page.locator(".work .gobar"), /Increment 1, Coupon field component/) && /Go on increment 1/.test(await go.innerText()), "a plan that waits has its Go under the chat");
     await shot(page, "390-gobar");
     await go.tap();
-    await page.locator(".gobar").waitFor({ state: "hidden", timeout: 5000 });
+    await page.locator(".work .gobar").waitFor({ state: "hidden", timeout: 5000 });
     check((await b.sent("board_act")).length === 1, "Go starts it, once");
     await page.getByRole("button", { name: "Workspace actions" }).tap();
     await shot(page, "390-menu");
@@ -497,7 +499,7 @@ const parts = [
     await page.getByRole("button", { name: /^Hide until it needs you/ }).tap();
     await page.waitForTimeout(200);
     check((await b.sent("tuck_set"))[0]?.level === "mute", "it can be hidden");
-    for (const [t, said] of [["Terminal", /No terminal is open here/], ["Pages", /on your Mac/]]) {
+    for (const [t, said] of [["Terminal", /No terminal is open here/], ["Pages", /What this branch changes/]]) {
       await page.locator(".parts button", { hasText: t }).tap();
       check(await chat.count() === 0 && said.test(await page.locator(".body").innerText()), `${t} says what is there for now`);
     }
@@ -727,6 +729,111 @@ const parts = [
     await card.waitFor({ state: "hidden", timeout: 5000 });
     const ran = await b.sent("pty_shell_run"), act = await b.sent("held_act");
     check(ran.length === 1 && /npm publish$/.test(ran[0].cmd) && act.length === 1 && act[0].act === "ran", "Run runs it once", [ran, act]);
+    check(b.errors.length === 0, "no errors in the page", b.errors);
+    await b.browser.close();
+  },
+  // A workspace's pages: its plan and Go, a page in a frame, and the ways out.
+  async () => {
+    for (const width of [390, 360]) {
+      const b = await board({ width }), { page } = b, w = String(width);
+      const at = (name) => page.evaluate((n) => { location.hash = `ws/${window.__seamuxDemo.handlers.board_state().rows.find((r) => r.name === n).id}`; }, name);
+      const pg = (name) => page.locator(".pages-list .pg", { hasText: name }).first();
+      const back = page.locator("section:not([hidden]) > .top").getByRole("button", { name: "Back", exact: true });
+      const part = (name) => page.locator(".parts").getByRole("button", { name });
+      await at("coupons-ui");
+      await part("Pages").tap();
+      check(await b.says(page.locator(".pages-list .pg"), /^Plan.*coupons-ui/) && await pg("Diff").isVisible(), `${w}: Pages lists the workspace's plan and its diff`);
+      await page.waitForTimeout(200);
+      let f = await fits(page, ".pages-list", 44);
+      check(f.small.length === 0 && f.wide <= 0, `${w}: the list fits, and a finger can press all of it`, f);
+      await shot(page, `${w}-pages`);
+      await pg("Plan").tap();
+      const plan = page.locator(".plan"), step = plan.locator(".steps > li");
+      await step.first().waitFor({ timeout: 5000 });
+      check(/ready to start/.test(await step.first().innerText()) && /not started/.test(await step.nth(1).innerText()), `${w}: a plan shows its steps and how each stands`, await step.allInnerTexts());
+      await step.first().locator("summary").tap();
+      check(/coupon unit tests/.test(await step.first().innerText()), `${w}: a step's checks unfold`);
+      const go = plan.locator(".go"), box = await go.boundingBox();
+      check(/Go on increment 1/.test(await go.innerText()) && box.y + box.height <= 844 && box.y > 600, `${w}: its Go is pinned under the steps`, box);
+      await page.waitForTimeout(200);
+      f = await fits(page, ".plan", 44);
+      check(f.small.length === 0 && f.wide <= 0, `${w}: the plan fits, and a finger can press all of it`, f);
+      await shot(page, `${w}-plan`);
+      await plan.getByRole("button", { name: "Open the whole plan" }).tap();
+      const frame = page.locator(".framed iframe");
+      check(await b.says(page.frameLocator(".framed iframe").locator("p"), /\/plan\/coupons-ui comes from/) && await frame.getAttribute("sandbox") === null, `${w}: the whole plan opens in a frame`);
+      await shot(page, `${w}-framed`);
+      await back.tap();
+      await step.first().waitFor({ timeout: 3000 });
+      await go.tap();
+      check(await b.says(step.first(), /working/) && await go.waitFor({ state: "hidden", timeout: 5000 }).then(() => true, () => false), `${w}: Go starts the step, and the plan says so`);
+      check((await b.sent("board_act")).length === 1, `${w}: one Go was sent`, await b.sent("board_act"));
+      await back.tap();
+      check(await pg("Plan").waitFor({ timeout: 3000 }).then(() => true, () => false) && (await part("Pages").getAttribute("aria-pressed")) === "true", `${w}: back leads to the workspace's pages`);
+      check(b.errors.length === 0, `${w}: no errors in the page`, b.errors);
+      await b.browser.close();
+    }
+  },
+  // Other pages: a review and its links, a chart, a picture, a kept page, and
+  // who a frame's message is taken from.
+  async () => {
+    const b = await board(), { page } = b;
+    await page.evaluate(() => { location.hash = `ws/${window.__seamuxDemo.handlers.board_state().rows.find((r) => r.name === "coupons-api").id}`; });
+    const pg = (name) => page.locator(".pages-list .pg", { hasText: name }).first(), back = page.locator("section:not([hidden]) > .top").getByRole("button", { name: "Back", exact: true });
+    const inFrame = page.frameLocator(".framed iframe"), hash = () => page.evaluate(() => decodeURIComponent(location.hash));
+    // The link in this chat is to a port that is not regatta's.
+    await page.locator(".chat-feed a", { hasText: "Stripe" }).waitFor();
+    await page.locator(".chat-feed a", { hasText: "the plan" }).tap();
+    check(await b.says(page.locator(".tuck-note"), /your Mac's own/), "a page on another local port stays on the Mac");
+    await page.locator(".parts").getByRole("button", { name: "Pages" }).tap();
+    await pg("Review").tap();
+    await inFrame.getByRole("link", { name: "Its plan" }).waitFor({ timeout: 5000 });
+    // The page asked, the app answered, and its links come here.
+    await page.waitForTimeout(200);
+    const was = await hash();
+    await page.evaluate(() => {
+      const say = (data, origin, source) => window.dispatchEvent(new MessageEvent("message", { data, origin, source }));
+      const f = document.querySelector(".framed iframe"), good = new URL(f.src).origin, url = `${good}/plan/evil`;
+      say({ seamux: "open", url }, location.origin, f.contentWindow);
+      say({ seamux: "open", url }, "https://evil.example", f.contentWindow);
+      say({ seamux: "open", url }, good, window);
+      say({ seamux: "open", url: "javascript:alert(1)" }, good, f.contentWindow);
+    });
+    await page.waitForTimeout(150);
+    check((await hash()) === was, "a message from another origin, or not from the framed page, is not heard");
+    await inFrame.getByRole("link", { name: "Its plan" }).tap();
+    check(await b.says(inFrame.locator("p"), /demo-coupons comes from/) && /\/plan\/demo-coupons$/.test(await hash()), "a link to another page opens it here");
+    // Moves inside the frame are steps of the same history.
+    await inFrame.getByRole("link", { name: "proof.md" }).evaluate((a) => { location.hash = "one"; location.hash = "two"; });
+    await back.tap();
+    await inFrame.getByRole("link", { name: "Its plan" }).waitFor({ timeout: 6000 });
+    check((await hash()) === was, "back leaves the page, however often it moved in its frame", await hash());
+    await page.waitForTimeout(600);
+    await back.tap();
+    await pg("Coupon lookup flow").tap();
+    check(await b.says(inFrame.locator("p"), /\/room\/r1\//), "a chart room opens");
+    await back.tap();
+    await pg("checkout-after.png").tap();
+    const img = page.locator(".framed img");
+    check(await img.evaluate(async (i) => { await i.decode(); return i.naturalWidth; }) === 640, "a kept picture shows");
+    await shot(page, "390-picture");
+    await back.tap();
+    await pg("totals-report.html").tap();
+    check(await b.says(inFrame.locator("body"), /Coupon totals/) && await page.locator(".framed iframe").getAttribute("sandbox") === "allow-scripts" && /null$/.test((await inFrame.locator("body").innerText()).trim()), "a page a session made has no origin of its own");
+    await back.tap();
+    await pg("Diff").tap();
+    check(await b.says(inFrame.locator("p"), /\/review\/rv-coupons-inc1/), "Diff opens the review of the branch");
+    await back.tap();
+    await pg("Plan").waitFor();
+    await shot(page, "390-pages-many");
+    // The Mac goes away on a page.
+    await pg("Review").tap();
+    await b.mac((m) => m.away(true));
+    await b.away.waitFor({ timeout: 5000 });
+    check(await page.locator(".framed iframe").count() === 1, "with the Mac away, the page that shows stays");
+    await back.tap();
+    await page.waitForTimeout(500);
+    check(await pg("Review").isDisabled(), "and no other can be opened");
     check(b.errors.length === 0, "no errors in the page", b.errors);
     await b.browser.close();
   },

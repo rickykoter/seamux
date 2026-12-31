@@ -107,6 +107,8 @@ function channels(args: unknown): number[] {
 
 export class PhoneLink {
   state: LinkState = "connecting";
+  /** The port of the Mac's framed pages (phone_pages.ts), once it said so. */
+  pages = 0;
   /** When the Mac was last heard, for "Showing 2 minutes ago". */
   heardAt = 0;
   private sock: Socket | null = null;
@@ -284,9 +286,10 @@ export class PhoneLink {
       const v = new DataView(data);
       return this.streamed(v.getUint32(0), v.getUint32(4), data.slice(8));
     }
-    const m = JSON.parse(String(data)) as { t: string; n: number; v: unknown; event: string; payload: unknown; c: number; i: number; m: unknown };
+    const m = JSON.parse(String(data)) as { t: string; n: number; v: unknown; event: string; payload: unknown; c: number; i: number; m: unknown; pages?: number };
     switch (m.t) {
       case "hello":
+        this.pages = m.pages ?? 0;
         return this.greeted();
       case "ok":
       case "err": {

@@ -14,10 +14,12 @@
 //!
 //! `Phone` owns all of it. The app's commands (phone_app.rs) call it, and
 //! server.rs answers phones from it. What a paired phone does once it is in
-//! goes through ipc.rs (ADR 0162).
+//! goes through ipc.rs (ADR 0162), and the pages it opens through pages.rs,
+//! on 7444 (ADR 0163).
 
 pub mod cert;
 pub mod ipc;
+pub mod pages;
 pub mod server;
 pub mod setup;
 pub mod store;
@@ -36,11 +38,14 @@ use crate::share::invite::clean_name;
 use crate::share::server::Assets;
 use cert::{Authority, KeyBox, Names};
 use ipc::{Host, Out, Wire};
+use pages::PageHost;
 use server::Listener;
 use store::{Paired, Saved, Store};
 
 /// The phone app's port.
 pub const PORT: u16 = 7443;
+/// The port of the pages the app frames.
+pub const PAGES_PORT: u16 = 7444;
 /// The plain-HTTP setup page's port.
 pub const SETUP_PORT: u16 = 7442;
 /// At most this many connections at once, and this many from one address, so
@@ -71,6 +76,7 @@ pub struct Options {
     pub names: Arc<dyn Fn() -> Names + Send + Sync>,
     /// 0 picks a free port, for tests.
     pub port: u16,
+    pub pages_port: u16,
     pub setup_port: u16,
     /// The built UI's files. None serves a placeholder at /.
     pub assets: Option<Assets>,
@@ -85,6 +91,8 @@ pub struct Options {
     pub ends: Arc<dyn Fn(&TcpStream) -> Option<(IpAddr, IpAddr)> + Send + Sync>,
     /// The app, which runs a paired phone's commands.
     pub host: Option<Arc<dyn Host>>,
+    /// Where the framed pages come from. None serves none.
+    pub pages: Option<Arc<dyn PageHost>>,
 }
 
 impl Options {
@@ -94,6 +102,7 @@ impl Options {
             keys,
             names: Arc::new(cert::names_now),
             port: PORT,
+            pages_port: PAGES_PORT,
             setup_port: SETUP_PORT,
             assets: None,
             ask_wait: Duration::from_secs(120),
@@ -101,6 +110,7 @@ impl Options {
             on_change: Arc::new(|| {}),
             ends: Arc::new(|s| Some((s.peer_addr().ok()?.ip(), s.local_addr().ok()?.ip()))),
             host: None,
+            pages: None,
         }
     }
 }
@@ -197,6 +207,7 @@ struct Conn {
 
 struct Running {
     listener: Listener,
+    pages: Listener,
     config: Arc<ServerConfig>,
     /// Wall-clock time: Instant stops while the Mac sleeps, and a
     /// certificate's days do not.
@@ -404,6 +415,11 @@ impl Phone {
         let st = self.inner.lock();
         (st.running.as_ref().map(|r| r.listener.port()), st.setup.as_ref().map(Listener::port))
     }
+
+    /// The port of the framed pages, or 0 while it is closed.
+    pub fn pages_port(&self) -> u16 {
+        self.inner.pages_port()
+    }
 }
 
 impl Drop for Phone {
@@ -468,8 +484,16 @@ impl Inner {
         let authority = Arc::new(Authority::load_or_make(&*self.opts.keys, names)?);
         let config = authority.server_config(names)?;
         let me = self.clone();
-        let listener = Listener::open("phone-server", self.opts.port, Arc::new(move |s| server::accept(&me, s)))?;
-        Ok(Running { listener, config, signed: SystemTime::now(), authority })
+        let listener = Listener::open("phone-server", self.opts.port, Arc::new(move |s| server::accept(&me, s, server::MAX_BODY, server::answer)))?;
+        let me = self.clone();
+        let pages = match Listener::open("phone-pages", self.opts.pages_port, Arc::new(move |s| server::accept(&me, s, pages::MAX_BODY, pages::answer))) {
+            Ok(l) => l,
+            Err(e) => {
+                listener.close();
+                return Err(e);
+            }
+        };
+        Ok(Running { listener, pages, config, signed: SystemTime::now(), authority })
     }
 
     fn stop(&self) {
@@ -487,6 +511,7 @@ impl Inner {
         // After that no new connection can be added, so this ends them all.
         if let Some(r) = r {
             r.listener.close();
+            r.pages.close();
         }
         for c in &self.lock().conns {
             let _ = c.sock.shutdown(Shutdown::Both);
@@ -656,6 +681,10 @@ impl Inner {
 
     pub(crate) fn port(&self) -> u16 {
         self.lock().running.as_ref().map(|r| r.listener.port()).unwrap_or_default()
+    }
+
+    pub(crate) fn pages_port(&self) -> u16 {
+        self.lock().running.as_ref().map(|r| r.pages.port()).unwrap_or_default()
     }
 
     pub(crate) fn setup_port(&self) -> u16 {

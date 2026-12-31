@@ -8,10 +8,17 @@ import { button, el, icon, say, type Icon } from "./phone_dom";
 import { NewWorkspace } from "./newws";
 import "./newws.css";
 import type { PhoneLink } from "./phone_ipc";
+import { PhonePage, PhonePlan, pages, placeOf, type Target } from "./phone_pages";
+import { phoneTransport } from "./phone_chat_transport";
 import { PhoneWorkspace } from "./phone_workspace";
 
 /** A connection that is back within this is not worth a banner. */
 const GRACE_MS = 1500;
+/** How long a step back may take before the next is tried. */
+const STEP_MS = 250;
+/** The workspace a place in the address belongs to: ws/<id>, plan/<id>/…, page/<id>/…. */
+const wsOf = (at: string): string => decodeURIComponent(/^(?:ws|plan|page)\/([^/]+)/.exec(at)?.[1] ?? "");
+
 /** Back within this, the phone opens on the workspace it was left in. */
 const RETURN_MS = 5 * 60_000;
 const LAST = "regatta.phone.last";
@@ -26,7 +33,7 @@ const TABS: { at: string; name: string; icon: Icon }[] = [
 export async function openApp(root: HTMLElement, link: PhoneLink, news: string): Promise<void> {
   // The app's controls at their size for a finger (density.ts).
   document.documentElement.dataset.density = "touch";
-  const board = new PhoneBoard(), work = new PhoneWorkspace(board), form = new NewWorkspace();
+  const board = new PhoneBoard(), work = new PhoneWorkspace(board), plan = new PhonePlan(board), page = new PhonePage(board), form = new NewWorkspace();
   const main = el("main", "pages"), other = el("section", "page"), tabs = el("nav", "tabs");
   tabs.setAttribute("aria-label", "Pages");
 
@@ -38,6 +45,7 @@ export async function openApp(root: HTMLElement, link: PhoneLink, news: string):
     if (away) say(offText, trying ? "Trying again." : `It may be asleep, or this phone left its network.${board.has ? ` This is ${agoWords(Date.now() - link.heardAt)}.` : ""}`);
     board.offline(away);
     work.offline(away);
+    plan.offline(away);
   };
   why.append(el("b", "", "Can't reach your Mac"), offText);
   off.append(why, button("again", "Try again", () => {
@@ -81,10 +89,28 @@ export async function openApp(root: HTMLElement, link: PhoneLink, news: string):
   // By history, so Android's own back is not left one page behind; a page
   // that was opened first has nothing to go back to.
   let deep = 0;
-  const back = () => (deep > 0 ? history.back() : go("", true));
-  board.go = work.go = go;
-  work.back = back;
-  board.onDraw = () => work.draw();
+  const back = () => {
+    const was = here();
+    if (deep === 0) return go(/^(plan|page)\//.test(was) ? `ws/${wsOf(was)}` : "", true);
+    history.back();
+    // A page moved about in its frame, and each of its moves is a step of the
+    // same history: go on until this place is left.
+    if (!was.startsWith("page/")) return;
+    let left = 40;
+    const t = setInterval(() => (here() !== was || !left-- ? clearInterval(t) : history.back()), STEP_MS);
+  };
+  board.go = work.go = plan.go = go;
+  work.back = plan.back = page.back = back;
+  page.follow = (url) => void phoneTransport.follow(url);
+  pages.open = (t) => {
+    const ws = wsOf(here());
+    if (ws) go(placeOf(ws, t));
+  };
+  board.onDraw = () => {
+    work.draw();
+    plan.draw();
+    page.draw();
+  };
   form.onMade = (ws) => {
     made = true;
     go(`ws/${ws}`, true);
@@ -96,7 +122,7 @@ export async function openApp(root: HTMLElement, link: PhoneLink, news: string):
   });
   let made = false;
   const keep = () => {
-    const ws = /^ws\/(.+)/.exec(here())?.[1];
+    const ws = wsOf(here());
     if (ws) localStorage.setItem(LAST, JSON.stringify({ ws, at: Date.now() }));
     else localStorage.removeItem(LAST);
   };
@@ -115,15 +141,27 @@ export async function openApp(root: HTMLElement, link: PhoneLink, news: string):
     at = to;
     const tab = TABS.find((t) => t.at === to);
     for (const m of marks) m.at === to ? m.b.setAttribute("aria-current", "page") : m.b.removeAttribute("aria-current");
-    const ws = /^ws\/(.+)/.exec(to)?.[1];
+    const [kind, , ...rest] = to.split("/"), of = wsOf(to), ws = kind === "ws" && of;
+    const slug = kind === "plan" && of ? rest[0] : "";
+    let shown: Target | null = null;
+    if (kind === "page" && of && rest.length === 3) {
+      const [k, title, path] = rest.map(decodeURIComponent);
+      shown = { kind: k as Target["kind"], title, path };
+    }
     // The form lies over the board.
     board.el.hidden = to !== "" && to !== "new";
     work.el.hidden = !ws;
+    slug ? main.append(plan.el) : plan.el.remove();
+    shown ? main.append(page.el) : page.el.remove();
     other.hidden = !tab || to === "";
     tabs.hidden = !tab;
     keep();
-    if (ws) return work.open(ws);
+    page.leave();
+    plan.leave();
+    if (ws) return work.open(ws, wsOf(was ?? "") === ws);
     work.leave();
+    if (slug) return plan.show(of, slug);
+    if (shown) return page.show(of, shown);
     if (to === "new") return void form.open();
     form.close();
     if (to === "") {
@@ -149,6 +187,7 @@ export async function openApp(root: HTMLElement, link: PhoneLink, news: string):
   link.watch((s) => {
     clearTimeout(grace);
     if (s === "on") {
+      if (link.pages) pages.origin = `${location.protocol}//${location.hostname}:${link.pages}`;
       away = trying = false;
       tell();
       void board.load();
