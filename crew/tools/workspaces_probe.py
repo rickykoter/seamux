@@ -46,6 +46,10 @@ What is asserted:
     another branch, or no answer; it deletes a branch that ends at that PR's
     last commit and keeps any other; and it takes regatta's own agy hooks
     file and tauri's gen/schemas for what they are;
+  - --force gets past only the guards it names and keeps what each held (a
+    stash, the moved files, the branch, the plan's log line, a manifest); a
+    guard it does not name, a copy that fails, an agent's session, and the
+    guards no name reaches all leave the worktree where it is;
   - crew-worktree opens its worktree through seamux workspace-open --command
     on the app's tmux, and says why and prints the command when that fails
     or there is no regatta app;
@@ -269,7 +273,8 @@ def family_log():
 
 
 def on_tty(argv, answers, env=None, cwd=None, timeout=90):
-    """Run argv on a pseudo-terminal, typing answers[i] at the i-th [y/N].
+    """Run argv on a pseudo-terminal, typing answers[i] (or what it
+    returns, when it is a function) at the i-th [y/N].
     -> (exit code, what showed, colours stripped)."""
     import pty
     import re
@@ -290,7 +295,8 @@ def on_tty(argv, answers, env=None, cwd=None, timeout=90):
                 break
             out += chunk
         while sent < len(answers) and out.count(b"[y/N]") > sent:
-            os.write(m, (answers[sent] + "\n").encode())
+            a = answers[sent]
+            os.write(m, ((a() if callable(a) else a) + "\n").encode())
             sent += 1
         if not r and p.poll() is not None:
             break
@@ -814,7 +820,9 @@ on_tmux()
 def renv():
     # workspaces through this branch's seamux, never whatever seamux this
     # machine has installed; the backend is the machine's tmux (on_tmux).
-    return dict(os.environ, SEAMUX_BIN=crew_impl.seamux_bin())
+    # Not an agent's session, whoever runs the probe.
+    e = {k: v for k, v in os.environ.items() if k not in ("CLAUDECODE", "CLAUDE_CODE_SESSION_ID")}
+    return dict(e, SEAMUX_BIN=crew_impl.seamux_bin(), CREW_DURABLE_DIR=os.path.join(T, "durable"))
 
 
 def reclaim(*argv, **extra):
@@ -943,10 +951,10 @@ ign = next((c for c in (rep_ or {}).get("checks", []) if c.get("id") == "ignored
 check("--json names the ignored check, lists its files and offers its fixes",
       rc == 1 and ign.get("kind") == "fail" and ign.get("items") == [".env"]
       and ign.get("fixes") == ["aside", "delete-ignored"], out)
-fix_cache = os.path.join(T, "fix-cache")
-rc, out = reclaim("--fix", "aside", WS_L, XDG_CACHE_HOME=fix_cache)
-aside = glob.glob(os.path.join(fix_cache, "cmux-crew", "reclaimed", "*", ".env"))
-check("--fix aside moves the ignored file to the cache, and closes and removes nothing",
+fix_dir = os.path.join(T, "fix-durable")
+rc, out = reclaim("--fix", "aside", WS_L, CREW_DURABLE_DIR=fix_dir)
+aside = glob.glob(os.path.join(fix_dir, "reclaimed", "*", "files", ".env"))
+check("--fix aside moves the ignored file to crew's own folder, and closes and removes nothing",
       rc == 0 and not os.path.exists(os.path.join(landed, ".env")) and len(aside) == 1
       and open(aside[0]).read() == "SECRET=1\n" and landed_open() and M.alive(PL), out)
 open(os.path.join(landed, "scratch.txt"), "w").write("draft\n")
@@ -1169,6 +1177,154 @@ for d in ("app", "web"):
 open(os.path.join(files, "app", "tauri.conf.json"), "w").write("{}")
 check("an ignored gen/schemas beside a tauri.conf.json is build output, and one without it is not",
       lost() == ["web/gen/schemas/acl.json"], str(lost()))
+
+# --- crew-reclaim --force ------------------------------------------------------
+print("crew-reclaim --force")
+KEPT = os.path.join(T, "durable", "reclaimed")
+
+
+def kept():
+    """Every folder a force kept something in, oldest first, with its manifest."""
+    return [(d, json.load(open(os.path.join(d, "manifest.json")))) for d in sorted(glob.glob(os.path.join(KEPT, "*")))]
+
+
+def stashes():
+    return git(gmain, "stash", "list")
+
+
+def held_tree(branch, n):
+    """A worktree whose PR landed, then a commit, an edit, an untracked file and two ignored ones."""
+    wt = pr(branch, n)
+    put(wt, "late", "1\n")
+    with open(os.path.join(wt, "base"), "w") as fh:
+        fh.write("edited\n")
+    os.makedirs(os.path.join(wt, "sub"))
+    for name, body in (("new file", "n\n"), (".env", "SECRET=1\n"), ("sub/.env", "SECRET=2\n")):
+        with open(os.path.join(wt, name), "w") as fh:
+            fh.write(body)
+    return wt
+
+
+with open(os.path.join(adm, "info", "exclude"), "a") as fh:
+    fh.write(".env\n")
+ALL = "dirty,ignored,merged"
+WS_F = uid(43)
+held = held_tree("dev/held", 20)
+rc, out, _ = gh_reclaim("--json", held)
+fc = {c["id"]: c["forceable"] for c in json.loads(out)["checks"] if c["kind"] == "fail"}
+check("--json says which failed guards --force can get past",
+      fc == {"merged": "merged", "dirty": "dirty", "ignored": "ignored"}, json.dumps(fc))
+rc, out, _ = gh_reclaim("--force", "dirty,merged", "--yes", held)
+check("a guard --force does not name still blocks, and nothing is stashed or moved",
+      rc == 1 and "1 blocker" in out and os.path.isfile(os.path.join(held, ".env")) and not stashes() and not kept(), out)
+rc, out, _ = gh_reclaim("--force", ALL + ",sandbox", "--yes", held)
+check("a guard that cannot be forced is refused by name", rc == 1 and "cannot get past 'sandbox'" in out, out)
+rc, out, _ = gh_reclaim("--force", ALL, "--yes", held, CLAUDECODE="1")
+check("--force is refused in an agent's session", rc == 1 and "not an agent's" in out and os.path.isdir(held), out)
+rc, out, _ = gh_reclaim("--force", ALL, "--dry-run", held, CLAUDECODE="1")
+check("…though a dry run of it says what would be kept, and changes nothing",
+      rc == 0 and "forced: stashed first" in out and "branch dev/held is kept" in out and not stashes() and not kept(), out)
+blocked = os.path.join(T, "not-a-folder")
+open(blocked, "w").close()
+rc, out, _ = gh_reclaim("--force", ALL, "--yes", held, CREW_DURABLE_DIR=blocked)
+check("with nowhere to keep the copies, nothing is changed",
+      rc == 1 and "nothing was changed" in out and not stashes() and os.path.isfile(os.path.join(held, ".env")), out)
+os.chmod(os.path.join(held, "sub"), 0o555)   # .env cannot be moved out of it
+rc, out, _ = gh_reclaim("--force", ALL, "--yes", held)
+os.chmod(os.path.join(held, "sub"), 0o755)
+check("a move that fails keeps the worktree, and the manifest says what had moved",
+      rc == 1 and "a copy failed" in out and os.path.isdir(held) and len(kept()) == 1
+      and kept()[0][1]["files"] == [".env"] and not stashes() and os.path.isfile(os.path.join(held, "new file")), out)
+shutil.move(os.path.join(kept()[0][0], "files", ".env"), os.path.join(held, ".env"))
+shutil.rmtree(kept()[0][0])
+last = git(held, "rev-parse", "HEAD")
+with open(os.path.join(held, ".gitignore"), "w") as fh:   # uncommitted: the stash takes it back
+    fh.write("*.secret\n")
+open(os.path.join(held, "a.secret"), "w").write("S\n")
+rc, out, _ = gh_reclaim("--force", ALL, "--yes", held)
+k, m = (kept() or [("", {})])[-1]
+check("--force removes the worktree and keeps the branch with the commit that did not land",
+      rc == 0 and not os.path.isdir(held) and git(gmain, "rev-parse", "dev/held") == last and "kept branch dev/held" in out, out)
+check("…the ignored files, by their paths, where only the person can read",
+      k and [open(os.path.join(k, "files", f)).read() for f in (".env", "sub/.env")] == ["SECRET=1\n", "SECRET=2\n"]
+      and os.stat(k).st_mode & 0o77 == 0, out)
+sha = (m.get("stash") or {}).get("commit", "")
+check("…the edit and the untracked file, in the stash the manifest names",
+      sha and git(gmain, "show", sha + ":base") == "edited" and git(gmain, "show", sha + "^3:new file") == "n", json.dumps(m))
+check("…and a manifest of it all", m.get("branch") == "dev/held" and m.get("head") == last and m.get("plan") is None
+      and sorted(m.get("files", [])) == [".env", "a.secret", "sub/.env"] and m.get("worktree") == os.path.realpath(held), json.dumps(m))
+# An unresolved conflict: git will not stash it.
+torn = pr("dev/torn", 24)
+theirs = put(torn, "base", "theirs\n")
+git(torn, "reset", "-q", "--hard", "HEAD~1")
+put(torn, "base", "ours\n")
+subprocess.run(["git", "-C", torn, "merge", "-q", theirs], capture_output=True)
+with open(os.path.join(torn, ".env"), "w") as fh:
+    fh.write("SECRET=4\n")
+rc, out, _ = gh_reclaim("--force", ALL, "--yes", torn)
+k = (kept() or [("", {})])[-1][0]
+check("a stash that fails keeps the worktree, and says where the files already moved are",
+      rc == 1 and "git stash failed" in out and "1 ignored file(s) from it are in %s/files" % k in out
+      and os.path.isfile(os.path.join(k, "files", ".env")) and os.path.isdir(torn), out)
+# A build folder only an uncommitted .gitignore hides: the stash takes that back, and the folder is left over.
+left = pr("dev/left", 25)
+with open(os.path.join(left, ".gitignore"), "w") as fh:
+    fh.write("dist/\n")
+os.makedirs(os.path.join(left, "dist"))
+open(os.path.join(left, "dist", "app.js"), "w").write("x\n")
+rc, out, _ = gh_reclaim("--force", ALL, "--yes", left)
+k = [d for d, m in kept() if m["branch"] == "dev/left"]
+check("files left over after the stash keep the worktree, and it says which stash has the changes",
+      rc == 1 and "still holds files that were not kept" in out and k
+      and 'are in the stash "crew-reclaim: %s"' % os.path.basename(k[0]) in out
+      and os.path.isfile(os.path.join(left, "dist", "app.js")), out)
+# Named, but with nothing to hold when it was reported: a file that turns up while it asks is not agreed to.
+sudden = pr("dev/sudden", 23)
+
+
+def appear():
+    with open(os.path.join(sudden, ".env"), "w") as fh:
+        fh.write("SECRET=3\n")
+    return "y"
+
+
+n_kept = len(kept())
+rc, out = on_tty(["bash", RECLAIM, "--force", ALL, sudden], [appear], cwd=T,
+                 env=dict(renv(), PATH=gbin + os.pathsep + os.environ["PATH"], GH_PRS=GH_PRS, GH_LOG=GH_LOG))
+check("an ignored file that turns up after a report with none is not deleted, though --force names ignored",
+      rc == 1 and "picked up ignored files" in out and os.path.isfile(os.path.join(sudden, ".env")) and len(kept()) == n_kept, out)
+# A plan, with a workspace to close.
+plan_wt = pr("dev/planned", 21)
+v = dict(verdict(plan_wt), family=None, plan="shelf", why="plan shelf is delivery")
+protect({plan_wt: v})
+M.workspace(WS_F, "planned", plan_wt)
+PF = M.pane(None, WS_F, plan_wt, jobs=["zsh", "claude"], state="working", session="s-f")
+rc, out, _ = gh_reclaim("--force", "plan:shelf", "--yes", WS_F)
+check("--force does not get past an agent mid-turn", rc == 1 and "mid-turn" in out and os.path.isdir(plan_wt) and M.alive(PF), out)
+M.pane_file(PF, WS_F, "idle", session="s-f")
+rc, out, _ = gh_reclaim("--force", "plan:other", "--yes", WS_F)
+check("a plan --force does not name still blocks", rc == 1 and "plan shelf is delivery" in out and M.alive(PF), out)
+r = subprocess.run([crew_impl.seamux_bin(), "workspaces", "close", "--plan-ok", "other", WS_F], env=renv(), capture_output=True, text=True)
+check("…and seamux workspaces close --plan-ok refuses it too", r.returncode == 1 and "plan shelf" in r.stderr and M.alive(PF), r.stderr)
+r = subprocess.run([crew_impl.seamux_bin(), "workspaces", "close", "--plan-ok", "shelf", WS_F],
+                   env=dict(renv(), CLAUDECODE="1"), capture_output=True, text=True)
+check("…as it does the right one in an agent's session", r.returncode == 1 and "not an agent's" in r.stderr and M.alive(PF), r.stderr)
+rc, out, _ = gh_reclaim("--force", "plan:shelf", "--yes", WS_F)
+lg = (family_log() or [{}])[-1]
+check("a plan it names is closed over, logged and in the manifest; the landed branch goes",
+      rc == 0 and not os.path.isdir(plan_wt) and not M.alive(PF) and lg.get("plan") == "shelf"
+      and any(l.get("by") == "crew-reclaim --force" and l["cwd"] == os.path.realpath(plan_wt) for l in family_log()) and lg.get("cwd") == plan_wt
+      and any(m["plan"] == "shelf" for _, m in kept()) and not has_branch("dev/planned"), out + json.dumps(lg))
+bare = pr("dev/bare", 22)
+protect({bare: dict(v, root=bare)})
+rc, out, _ = gh_reclaim("--force", "plan:shelf", "--yes", bare)
+lg = (family_log() or [{}])[-1]
+check("…and with no workspace to close, crew-reclaim logs it itself",
+      rc == 0 and not os.path.isdir(bare) and lg.get("cwd") == os.path.realpath(bare) and lg.get("by") == "crew-reclaim --force", out + json.dumps(lg))
+protect({})
+rc, out, _ = gh_reclaim("--json", "--force", ALL, gmain)
+check("--force does not get past the primary checkout or a detached HEAD",
+      rc == 1 and {"primary", "detached"} <= {c["id"] for c in json.loads(out)["checks"] if c["kind"] == "fail" and not c["forceable"]}, out)
 
 # --- crew-worktree (plan cmux-shell-tools) -----------------------------------
 # A temp repo with a local bare origin and a stub seamux that logs its calls.

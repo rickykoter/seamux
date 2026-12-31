@@ -2,7 +2,7 @@
 //! (the former crew/hooks/workspaces.py).
 //!
 //!   seamux workspaces lifecycle <workspace>   running | idle | none | unknown
-//!   seamux workspaces close <workspace> [--family-ok]
+//!   seamux workspaces close <workspace> [--family-ok | --plan-ok <slug>]
 //!                                             force-close and check it went; exit 1 if not
 //!   seamux workspaces archive <workspace> [--family-ok]
 //!                                             close it and remember it; exit 1 on refusal
@@ -358,12 +358,22 @@ pub fn find_live(handle: &str, live: Option<&[Ws]>) -> Option<Ws> {
 /// Force-close a workspace and check it went, refusing one whose directory
 /// holds live plan or family work unless a person overrides (guard()).
 pub fn close(handle: &str, family_ok: bool) -> (bool, String) {
+    close_if(handle, |cwd, name| guard(cwd, name, family_ok))
+}
+
+/// close() over the plan `slug`, which a person named in the app's confirm
+/// (guard_over_plan()).
+pub fn close_over_plan(handle: &str, slug: &str) -> (bool, String) {
+    close_if(handle, |cwd, name| guard_over_plan(cwd, name, slug))
+}
+
+fn close_if(handle: &str, may: impl Fn(&str, &str) -> (bool, String)) -> (bool, String) {
     let Some(live) = live_workspaces() else {
         return (false, "the regatta app's tmux did not list its workspaces — could not tell what is in it".into());
     };
     if let Some(ws) = find_live(handle, Some(&live)).filter(|w| !w.cwd.is_empty()) {
         let name = if ws.title.is_empty() { ws.r#ref.clone() } else { ws.title.clone() };
-        let (ok, why) = guard(&ws.cwd, &name, family_ok);
+        let (ok, why) = may(&ws.cwd, &name);
         if !ok {
             return (false, why);
         }
@@ -781,6 +791,28 @@ pub fn guard(cwd: &str, name: &str, family_ok: bool) -> (bool, String) {
     if !matches!(ans.trim().to_lowercase().as_str(), "y" | "yes") {
         return (false, format!("{name}: kept — nothing was closed"));
     }
+    log_override(cwd, name, &p)
+}
+
+/// guard() for a close over one plan by name: the app's confirm showed it, and
+/// that click is the person's yes. Any other plan, and a deep-plan that did
+/// not answer, still refuse. An agent's session has no person to say it.
+fn guard_over_plan(cwd: &str, name: &str, slug: &str) -> (bool, String) {
+    let p = protects(cwd);
+    if !p.protected {
+        return (true, String::new());
+    }
+    if p.error || p.plan != slug {
+        return (false, refusal(name, &p));
+    }
+    if env_or("CLAUDECODE").is_some() {
+        return (false, format!("{}; --plan-ok is a person's, not an agent's", refusal(name, &p)));
+    }
+    log_override(cwd, name, &p)
+}
+
+/// Keep an override in family-ok.log; one that cannot be kept is refused.
+fn log_override(cwd: &str, name: &str, p: &Protection) -> (bool, String) {
     let by = std::env::args().next().map(|a| Path::new(&a).file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or(a)).unwrap_or_default();
     let entry = json!({"at": pyjson::float(py::now()), "cwd": cwd, "workspace": name, "plan": p.plan,
                        "family": p.family, "why": p.why, "by": by});
@@ -1043,8 +1075,10 @@ pub fn forget(cwd: &str) -> bool {
 const DOC: &str = "crew — where workspaces are: live, archived, past or gone. One reader.
 
     workspaces.py lifecycle <workspace>   running | idle | none | unknown
-    workspaces.py close <workspace> [--family-ok]
-                                          force-close and check it went; exit 1 if not
+    workspaces.py close <workspace> [--family-ok | --plan-ok <slug>]
+                                          force-close and check it went; exit 1 if not.
+                                          --plan-ok: over that plan alone, logged, for
+                                          crew-reclaim --force; not from an agent's session
     workspaces.py archive <workspace> [--family-ok]
                                           close it and remember it; exit 1 on refusal
     workspaces.py protects <dir>          deep-plan's word on a directory, as JSON;
@@ -1060,7 +1094,16 @@ const DOC: &str = "crew — where workspaces are: live, archived, past or gone. 
 
 pub fn main(args: &[String]) -> i32 {
     let family_ok = args.iter().any(|a| a == "--family-ok");
-    let args: Vec<&String> = args.iter().filter(|a| *a != "--family-ok").collect();
+    let mut args: Vec<&String> = args.iter().filter(|a| *a != "--family-ok").collect();
+    let mut plan_ok = None;
+    if let Some(i) = args.iter().position(|a| *a == "--plan-ok") {
+        plan_ok = args.get(i + 1).map(|s| s.to_string());
+        if plan_ok.is_none() || args[0] != "close" {
+            eprintln!("--plan-ok <slug> goes with close");
+            return 2;
+        }
+        args.drain(i..i + 2);
+    }
     let cmd = args.first().map(|s| s.as_str()).unwrap_or("");
     let arg = args.get(1).map(|s| s.as_str()).unwrap_or("");
     match (cmd, arg.is_empty()) {
@@ -1074,7 +1117,10 @@ pub fn main(args: &[String]) -> i32 {
             0
         }
         ("close", false) => {
-            let (ok, why) = close(arg, family_ok);
+            let (ok, why) = match &plan_ok {
+                Some(slug) => close_over_plan(arg, slug),
+                None => close(arg, family_ok),
+            };
             if !ok {
                 eprintln!("{why}");
             }

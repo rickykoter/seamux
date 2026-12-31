@@ -644,6 +644,7 @@ crew-reclaim --dry-run <path|workspace-id>   # report only, exit 1 if blocked
 crew-reclaim <path|workspace-id>             # report, then ask
 crew-reclaim --yes <path|workspace-id>       # report, then go
 crew-reclaim --no-fetch …                    # ask nothing over the network
+crew-reclaim --force dirty,ignored …         # get past those guards, keeping a copy
 ```
 
 A squash merge puts the work on main as one new commit, so git alone cannot
@@ -654,6 +655,20 @@ at the PR's last commit, or at one before it
 (ADR 0160).
 The local branch is deleted too when it ends exactly there, because GitHub keeps
 that commit. Answers are kept in `~/.cache/cmux-crew/landed.json`.
+
+`--force` gets past only the guards it names, and keeps what each one held:
+
+| guard | what is kept |
+|---|---|
+| `dirty` | uncommitted and untracked files, in a git stash of the shared repo |
+| `ignored` | ignored files, moved to a folder of their own under `~/.claude/crew/reclaimed` |
+| `merged` | the local branch, when it has commits that did not land |
+| `plan:<slug>` | the plan's own files, which are not touched; the override is logged |
+
+`manifest.json` in that folder says what was kept and where. If a copy fails, the
+worktree stays. Nothing deletes these folders, so clear them when you no longer
+want them. No flag gets past the other guards, and an agent's session cannot use
+`--force` at all (ADR 0161).
 
 Without a tty there is nobody to ask, so it reports and proceeds — which is what
 any script or detached caller still gets.

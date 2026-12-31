@@ -47,7 +47,7 @@ const FIX: Record<string, { label: string; doing: string; ask?: (n: number) => s
     ask: (n) => `Discard ${n} uncommitted change${n === 1 ? "" : "s"}? Edits are reset and untracked files deleted. This cannot be undone.`,
     yes: (n) => `Discard ${n}`,
   },
-  aside: { label: "Move aside", doing: "Moving them to ~/.cache/cmux-crew/reclaimed" },
+  aside: { label: "Move aside", doing: "Moving them to ~/.claude/crew/reclaimed" },
   "delete-ignored": {
     label: "Delete…",
     doing: "Deleting",
