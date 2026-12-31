@@ -120,6 +120,8 @@ const fits = (page, box, tap) => page.evaluate(([box, tap]) => {
     // A checkbox is pressed by its label too.
     const r = ((e.type === "checkbox" && e.closest("label")) || e).getBoundingClientRect();
     // The switch keeps its size and reaches further with its ::before.
+    // All of a voyage's item opens it.
+    if (e.matches(".vy-item .vy-open")) return e.closest(".vy-item").getBoundingClientRect().height < tap ? [e.textContent] : [];
     const more = e.getAttribute("role") === "switch" ? -2 * parseFloat(getComputedStyle(e, "::before").top) : 0;
     return r.height + more < tap - 0.5 || r.width < 24 ? [`${e.textContent || e.className} ${Math.round(r.width)}x${Math.round(r.height + more)}`] : [];
   });
@@ -418,6 +420,41 @@ const parts = [
     await pin.locator(".chat-choice.primary").waitFor();
     const [yes, no, more] = [await at(pin.locator(".chat-choice.primary")), await at(pin.locator(".chat-choice.deny")), await at(pin.locator(".chat-choice", { hasText: "Always allow" }).first())];
     check(yes.top === no.top && yes.right < no.left && Math.min(yes.bottom - yes.top, no.bottom - no.top) >= 44 && more.top - yes.bottom >= 12, "Allow and Deny share a row, and Always allow is apart, under them", { yes, no, more });
+    await b.browser.close();
+  },
+  // What sends or approves is 44px in the app's own views too, a terminal has
+  // an Enter, and a chat's outline is in the menu.
+  async () => {
+    const b = await board({ width: 360, height: 640 }), { page } = b, go = (to) => page.evaluate((to) => (location.hash = to), to);
+    const tall = async (l, what) => {
+      await l.first().waitFor({ timeout: 8000 });
+      const h = (await l.first().boundingBox()).height;
+      check(h >= 43.5, `${what} is 44px tall`, h);
+    };
+    await b.row("coupons-api").tap();
+    await b.says(page.locator(".chat-view"), /The price now takes/);
+    // Low enough that the talk scrolls: there is no outline of less.
+    await page.setViewportSize({ width: 360, height: 400 });
+    await page.locator(".chat-map-open:not([hidden])").waitFor({ state: "attached", timeout: 8000 });
+    await page.getByRole("button", { name: "Workspace actions" }).tap();
+    await page.getByRole("dialog").getByRole("button", { name: /^Outline/ }).tap({ timeout: 8000 });
+    check(await page.getByRole("dialog", { name: "Prompts in this chat" }).isVisible(), "the menu opens the chat's outline");
+    await page.keyboard.press("Escape");
+    await page.setViewportSize({ width: 360, height: 640 });
+    await go("bosun/answers");
+    await tall(page.locator(".bosun-ob-send"), "the Bosun's Send");
+    await go("lookout");
+    await page.locator("#review .r-item", { hasText: "PR #41" }).tap();
+    await tall(page.locator(".r-land-tools .r-btn.primary"), "Approve");
+    await go("board");
+    await b.row("docs-copy").tap();
+    await b.card.getByRole("button", { name: "Answer in its terminal" }).tap();
+    const enter = page.getByRole("button", { name: "Enter", exact: true }), box = await enter.boundingBox();
+    check(box.x + box.width <= 360, "the terminal's Enter is on the screen, however narrow", box);
+    await page.getByRole("button", { name: "Back to the board" }).tap();
+    await page.getByRole("button", { name: "New workspace" }).tap();
+    await tall(page.locator(".newws-go"), "Create");
+    check(b.errors.length === 0, "no errors in the page", b.errors);
     await b.browser.close();
   },
   // Two chats of one workspace ask under the same id: what the card shows is

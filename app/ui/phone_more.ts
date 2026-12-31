@@ -13,7 +13,7 @@ import { button, el, icon, say as put, sheet } from "./phone_dom";
 import { leads, pages, type Target } from "./phone_pages";
 import type { Row as Kept } from "./wake";
 import { PhoneTerminal } from "./phone_terminal";
-import { phoneChat } from "./phone_workspace";
+import { outlineOf, phoneChat } from "./phone_workspace";
 import { say } from "./tuck";
 import type { ChatView } from "./chat";
 import type { Place, SyncSession } from "./voyages_model";
@@ -240,6 +240,14 @@ export class PhoneMore {
       act.append(el("b", "", b.textContent!), el("span", "", b.disabled ? b.title : "Its Claude restarts, on the same conversation"));
       act.disabled = this.away || b.disabled;
       into.append(act);
+      const outline = outlineOf(this.body);
+      if (!outline) return;
+      const go = button("act", "", () => {
+        close();
+        outline.click();
+      });
+      go.append(el("b", "", "Outline"), el("span", "", "Go to a place in this chat"));
+      into.append(go);
     });
   }
 

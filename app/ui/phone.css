@@ -65,6 +65,7 @@ body {
 .ask-head { display: flex; align-items: center; margin-right: -8px; }
 #app .who { display: flex; align-items: center; gap: 8px; width: 100%; }
 .ask { padding: 2px 12px 2px; border-radius: 12px; background: var(--ef-bg1); box-shadow: inset 0 0 0 2px var(--role-attend); }
+.ask:not(:has(.acts)) { padding-bottom: 10px; }
 .ask h2 { margin: 0 0 2px; font-size: 16px; line-height: 1.3; font-weight: 650; overflow-wrap: anywhere; }
 .ask div + h2, .ask textarea + h2, .ask .txt + h2 { margin-top: 12px; }
 .ask .why { margin: 0 0 6px; font-size: 14px; color: var(--role-text-quiet); overflow-wrap: anywhere; }
@@ -173,7 +174,7 @@ body {
 :root .newws-row > span:empty { display: none; }
 :root .newws :is(select, input[type="text"], textarea) { min-height: 40px; padding: 7px 10px; font-size: 15px; }
 :root .newws textarea { min-height: 64px; }
-:root .newws .newws-go { min-height: 44px; }
+:root[data-density="touch"] .newws-card .newws-foot .newws-go { min-height: 44px; }
 :root .newws input[type="checkbox"] { width: 24px; height: 24px; }
 :root .newws :is(summary, .newws-bead) { min-height: 40px; font-size: 15px; }
 :root .newws :is(.newws-source-x, .newws-beads-refresh) { width: 40px; height: 40px; }
@@ -218,8 +219,8 @@ body {
 #app .chat-md-table :is(th, td) { padding: 4px 8px; }
 #app .chat-md-table td { min-width: 9ch; }
 #app .chat-view { --chat-gutter: 14px; }
-#app .chat-map-open { border: 1px solid var(--role-line); border-radius: 10px; background: var(--ef-bg); color: var(--role-text-quiet); }
-#app .chat-map-open .chat-ico { width: 16px; height: 16px; }
+/* The outline is in the page's menu: over the talk it hid what lies there. */
+#app .chat-map-open { display: none; }
 #app .chat-send, #app :is(.chat-choice.primary, .chat-choice.deny, .chat-pin-deny) { min-height: 44px; }
 #app .chat-input::placeholder { white-space: nowrap; }
 
@@ -242,17 +243,20 @@ body {
 .term .ph-cmd, .term .ph-eff-lines { max-height: 24dvh; }
 .keys { flex: none; display: flex; gap: 3px; padding: 4px 5px; overflow-x: auto; border-top: 1px solid var(--role-line); background: var(--ef-bg-dim); }
 #app .keys button { flex: 1 0 34px; padding: 0 1px; border-radius: 8px; background: var(--ef-bg2); font: 13px var(--ef-mono); text-align: center; }
+/* Enter answers what a terminal asks: apart from the others, and never off
+   the screen's edge. */
+#app .keys button.enter { position: sticky; right: 0; flex-basis: 42px; margin-left: 8px; font-size: 17px; box-shadow: -5px 0 0 5px var(--ef-bg-dim); }
 #app .keys button:disabled { background: none; color: var(--role-text-quiet); }
 .term-line { flex: none; display: flex; gap: 4px; padding: 0 6px 4px; background: var(--ef-bg-dim); }
 #app .term-in { flex: 1; min-width: 0; min-height: 42px; padding: 0 12px; border: 1px solid var(--role-text-quiet); border-radius: 10px; background: var(--ef-bg); font-family: var(--ef-mono); }
 #app .term-send { width: 44px; min-height: 44px; background: var(--role-primary); color: var(--role-on-primary); }
 #app .term-send:disabled { background: var(--ef-bg3); color: var(--role-text-quiet); }
-.past { margin: 0; font: 13px/1.45 var(--ef-mono); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+pre.past { margin: 0; font: 13px/1.45 var(--ef-mono); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 /* A note over a terminal sits above its keys, clear of what it prints first. */
 :root:has(.term) .tuck-note { top: auto; bottom: calc(env(safe-area-inset-bottom) + 110px); }
 
 /* A workspace's pages, a plan's steps, and one page (phone_pages.ts). */
-#app .pg { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 46px; padding: 5px 0; border-bottom: 1px solid var(--role-line); }
+#app .pg { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 3px 0; border-bottom: 1px solid var(--role-line); }
 .pg div { flex: 1; min-width: 0; }
 .pg b { display: block; font-weight: 600; overflow-wrap: anywhere; }
 .pg span { display: block; font-size: 13px; color: var(--role-text-quiet); overflow-wrap: anywhere; }
@@ -313,7 +317,7 @@ h1.nm { outline: none; }
    its own. */
 #bosun .bosun-card:has(.bosun-card-top) > .bosun-card-foot { min-height: 0; padding: 0 10px 6px; }
 #bosun .bosun-card:has(.bosun-card-top) > .bosun-card-foot > .bosun-act { position: absolute; top: 0; right: 2px; border-color: transparent; color: var(--role-link); }
-#bosun .bosun-card .bosun-card-top { padding-right: 84px; }
+#bosun .bosun-card :is(.bosun-card-top, .bosun-card-top + .bosun-q) { padding-right: 84px; }
 #bosun .bosun-card-main { gap: 1px; padding-top: 6px; }
 #bosun .bosun-day-t { padding-block: 4px 2px; font-size: 13px; font-weight: 600; color: var(--role-text-quiet); }
 #app #bosun .bosun-ob-send { min-height: 44px; }
@@ -344,9 +348,9 @@ h1.nm { outline: none; }
 
 #connections[data-at="list"] .cn-side, #connections[data-at="one"] :is(.cn-head, .cn-list) { display: none; }
 #app #connections .cn-list { flex-flow: column; }
-#connections .cn-item { width: 100%; }
+#connections .cn-item { width: 100%; padding-inline: 14px; }
 #connections .cn-list { gap: 0; }
-#connections .cn-list h3 { margin: 8px 10px 0; font-size: 13px; color: var(--role-text-quiet); }
+#connections .cn-list h3 { margin: 8px 14px 0; font-size: 13px; color: var(--role-text-quiet); }
 #connections .cn-who { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
 #connections .cn-name { font-size: 15px; }
 #connections .cn-who small { font-size: 13px; }
@@ -362,11 +366,17 @@ h1.nm { outline: none; }
 #voyages .vy-sec { margin-top: 10px; }
 #voyages .vy-sh, #radar .radar-card h3, #doctor :is(.doc-body, .doc-all-head) h3 { margin: 8px 0 2px; font-size: 13px; font-weight: 600; color: var(--role-text-quiet); }
 #radar .radar-card h3.radar-hot-h { color: var(--bad-t); }
-#voyages .vy-tile { padding: 2px 12px 8px; gap: 0; }
+#voyages .vy-tile { padding: 6px 12px; gap: 0; }
 #voyages .vy-grid { gap: 6px; }
 #connections .cn-side { padding: 4px 14px 14px; }
 #voyages .vy-grid { grid-template-columns: minmax(0, 1fr); }
 #voyages .vy-meta { font-size: 13px; }
+/* The whole item opens it, but for its remove. */
+#voyages .vy-item { position: relative; }
+#voyages .vy-item .vy-open { min-height: 0; padding: 0; }
+#voyages .vy-item .vy-open::after { content: ""; position: absolute; inset: 0; }
+#voyages .vy-item .vy-rm { position: relative; z-index: 1; margin-block: -4px; }
+#voyages .vy-rows > .vy-item { padding-block: 6px; }
 #doctor .doc-head { align-items: center; gap: 6px; padding: 0 14px 6px; }
 #doctor .doc-headline { flex: 1; min-width: 0; font-size: 14px; }
 #doctor .sheet-btn { min-height: 40px; padding: 0 10px; font-size: 14px; }
@@ -396,18 +406,21 @@ h1.nm { outline: none; }
 .app-view :is(.r-pick-title, .r-item-line) { white-space: normal; overflow-wrap: anywhere; }
 #voyages .vy-open { white-space: normal; overflow-wrap: anywhere; }
 /* A workspace: name and when, then its last words and what can be done. */
-#doctor .doc-ws { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 0 8px; padding: 4px 0; }
-#doctor .doc-ws > .doc-latest { grid-area: 2 / 2; }
+#doctor .doc-ws { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 0 8px; padding: 2px 0; }
+#doctor .doc-ws:not(.gone) .doc-cwd { display: none; }
+#doctor .doc-ws .doc-name { min-width: 0; }
+#doctor .doc-ws > .doc-latest { grid-area: 2 / 2 / auto / span 2; }
 #doctor .doc-ws > .doc-when { grid-area: 1 / 3; width: auto; }
-#doctor .doc-ws > .doc-acts { grid-area: 2 / 3; }
+#doctor .doc-ws > .doc-acts { grid-area: 1 / 4 / span 2; }
 #doctor .doc-all-head { gap: 4px 8px; margin: 8px 0 4px; }
 
 /* Radar: a workspace, then who it meets and how much, on two lines. */
 .view-tools:has(> .radar-deck[data-owners="none"]) { display: none; }
 #radar .radar-card { padding: 4px 14px 14px; }
-#radar .radar-row.person { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 8px; padding: 0 0 4px 8px; }
-#radar .radar-row.person > :not(.radar-with, .radar-meta) { grid-column: 1 / -1; }
-#radar .radar-row.person > .radar-with { min-width: 0; }
+#radar .radar-row.person { flex-flow: row wrap; align-items: center; gap: 2px 8px; padding: 0 0 6px 8px; }
+#radar .radar-row.person > * { flex: 1 0 100%; }
+#radar .radar-row.person > .radar-with { flex: 1 1 auto; min-width: 0; max-width: 100%; }
+#radar .radar-row.person > .radar-meta { flex: 0 0 auto; }
 #radar .radar-row.person > .radar-meta { padding: 0; }
 #radar .radar-legend { margin-top: 6px; padding-top: 0; }
 #radar .radar-legend > summary { padding-block: 0; }

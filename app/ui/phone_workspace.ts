@@ -60,6 +60,11 @@ export function phoneChat(cwd: () => string): ChatView {
   return v;
 }
 
+/** The chat's own button for its outline, when it has one to show. */
+export function outlineOf(el: HTMLElement): HTMLButtonElement | null {
+  return el.querySelector<HTMLButtonElement>(".chat-view .chat-map-open:not([hidden])");
+}
+
 export class PhoneWorkspace {
   readonly el = el("section", "page work");
   private readonly flag = el("i", "flag");
@@ -167,7 +172,7 @@ export class PhoneWorkspace {
     this.flag.style.setProperty("--w", r?.color || "var(--role-edge)");
     put(this.name, r?.name ?? "Closed workspace");
     put(this.sub, // Most branches end in the workspace's own name, which is above it.
-      r ? [this.board.stateWords(r, Date.now()), r.branch.endsWith(r.name) ? "" : r.branch].filter(Boolean).join(" · ") : "It is no longer open on your Mac");
+      r ? [r.kind !== "attend" && panes.some((p) => p.asks) ? "waiting for you" : this.board.stateWords(r, Date.now()), r.branch.endsWith(r.name) ? "" : r.branch].filter(Boolean).join(" · ") : "It is no longer open on your Mac");
     for (const [p, b] of this.picks) b.setAttribute("aria-pressed", String(p === part));
     const on = all.find((p) => part !== "pages" && p.surface === this.paneOf[part].get(this.id)) ?? all[0];
     if (on?.chat) this.starting = false;
@@ -281,6 +286,8 @@ export class PhoneWorkspace {
         b.disabled = this.away;
         into.append(b);
       };
+      const outline = outlineOf(this.body);
+      if (outline) item("Outline", "Go to a place in this chat", () => outline.click());
       item("Rename", "The name stays when the branch changes", () => void promptRenameWorkspace(r.id, r.name));
       item("Hide until it needs you", "It comes back by itself", () => void setLevel(r.id, r.name, "mute", undefined));
       item("Hide until you bring it back", "Find it in the app under Hidden", () => void setLevel(r.id, r.name, "tuck", undefined));

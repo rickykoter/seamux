@@ -136,12 +136,14 @@ export class PhoneTerminal {
       if (this.ctrl) return `\x1b[1;5${c}`;
       return `\x1b${this.term.modes.applicationCursorKeysMode ? "O" : "["}${c}`;
     };
+    const enter = key("Enter", "⏎", () => "\r");
+    enter.className = "enter";
     this.ctrlBtn.setAttribute("aria-label", "Control, held for one key");
     this.ctrlBtn.setAttribute("aria-pressed", "false");
     this.keysEl.append(
       key("Escape", "esc", () => "\x1b"), key("Tab", "tab", () => "\t"), key("Shift Tab", "⇧tab", () => "\x1b[Z"), this.ctrlBtn,
       key("Up", "↑", arrow("A")), key("Down", "↓", arrow("B")), key("Left", "←", arrow("D")), key("Right", "→", arrow("C")),
-      key("Enter", "⏎", () => "\r"), button("", "paste", () => void this.paste()),
+      button("", "paste", () => void this.paste()), enter,
     );
     // A key pressed keeps the keyboard as it is, up or down.
     for (const x of [this.keysEl, this.send]) x.addEventListener("pointerdown", (e) => e.preventDefault());
