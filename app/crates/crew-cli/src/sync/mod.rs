@@ -614,6 +614,9 @@ pub fn main(args: &[String]) -> i32 {
                 });
             }
         });
+        // The worktrees that landed, for the Dock's merged shelf.
+        let all: Vec<String> = targets.iter().filter_map(|(ws, _, repo)| roots.get(ws).filter(|_| *repo)).cloned().collect();
+        crate::landed::refresh_list(&all, facts::env_int("CREW_LANDED_INTERVAL", 900).unwrap_or(900) as f64);
     }
 
     if !changes.is_empty() {

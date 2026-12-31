@@ -2,7 +2,7 @@
 //! (the former crew/hooks/workspaces.py).
 //!
 //!   seamux workspaces lifecycle <workspace>   running | idle | none | unknown
-//!   seamux workspaces close <workspace> [--family-ok]
+//!   seamux workspaces close <workspace> [--family-ok | --plan-ok <slug>[,<slug>]]
 //!                                             force-close and check it went; exit 1 if not
 //!   seamux workspaces archive <workspace> [--family-ok]
 //!                                             close it and remember it; exit 1 on refusal
@@ -78,7 +78,7 @@ pub fn tmux() -> crate::backend::tmux::TmuxBackend {
 }
 
 /// A live workspace, in the retired workspaces.py's field names.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Ws {
     pub id: String,
     pub r#ref: String,
@@ -358,12 +358,22 @@ pub fn find_live(handle: &str, live: Option<&[Ws]>) -> Option<Ws> {
 /// Force-close a workspace and check it went, refusing one whose directory
 /// holds live plan or family work unless a person overrides (guard()).
 pub fn close(handle: &str, family_ok: bool) -> (bool, String) {
+    close_if(handle, |cwd, name| guard(cwd, name, family_ok))
+}
+
+/// close() over the plans `slugs` (commas between), which a person named in the
+/// app's confirm (guard_over_plans()).
+pub fn close_over_plans(handle: &str, slugs: &str) -> (bool, String) {
+    close_if(handle, |cwd, name| guard_over_plans(cwd, name, slugs))
+}
+
+fn close_if(handle: &str, may: impl Fn(&str, &str) -> (bool, String)) -> (bool, String) {
     let Some(live) = live_workspaces() else {
         return (false, "the regatta app's tmux did not list its workspaces — could not tell what is in it".into());
     };
     if let Some(ws) = find_live(handle, Some(&live)).filter(|w| !w.cwd.is_empty()) {
         let name = if ws.title.is_empty() { ws.r#ref.clone() } else { ws.title.clone() };
-        let (ok, why) = guard(&ws.cwd, &name, family_ok);
+        let (ok, why) = may(&ws.cwd, &name);
         if !ok {
             return (false, why);
         }
@@ -624,6 +634,15 @@ pub fn label(s: &Value) -> String {
 const PROTECTS_TIMEOUT: Duration = Duration::from_secs(4);
 static MISSING_SAID: AtomicBool = AtomicBool::new(false);
 
+/// One live plan at a directory: its slug, its family's parent ("" when none)
+/// and deep-plan's reason.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Held {
+    pub plan: String,
+    pub family: String,
+    pub why: String,
+}
+
 /// deep-plan's word on a directory, as the retired workspaces.py's protects() returned it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Protection {
@@ -635,6 +654,8 @@ pub struct Protection {
     /// The family's parent, "" when none.
     pub family: String,
     pub phase: String,
+    /// Every live plan there; `plan`, `family` and `phase` are the first's.
+    pub plans: Vec<Held>,
     /// deep-plan was there and did not answer: protected, so refused.
     pub error: bool,
     /// There is no deep-plan: not protected.
@@ -731,11 +752,24 @@ pub fn protects(cwd: &str) -> Protection {
         Some(Value::Null) | None => String::new(),
         Some(other) => sval(Some(other)),
     };
+    let held = |v: &Value| Held {
+        plan: text(v.get("plan")),
+        family: text(v.get("family").and_then(|f| f.get("parent"))),
+        why: text(v.get("why")),
+    };
+    let first = held(&d);
+    // A deep-plan from before `plans` names one.
+    let plans = match d.get("plans").and_then(Value::as_array) {
+        Some(all) => all.iter().map(held).collect(),
+        None if protected => vec![first.clone()],
+        None => Vec::new(),
+    };
     Protection {
         protected,
-        why: text(d.get("why")),
-        plan: text(d.get("plan")),
-        family: text(d.get("family").and_then(|f| f.get("parent"))),
+        why: first.why,
+        plan: first.plan,
+        family: first.family,
+        plans,
         phase: text(d.get("phase")),
         error: false,
         missing: false,
@@ -767,12 +801,10 @@ pub fn guard(cwd: &str, name: &str, family_ok: bool) -> (bool, String) {
     if unsafe { libc::isatty(0) != 1 || libc::isatty(2) != 1 } {
         return (false, format!("{msg}; --family-ok needs a person at a terminal"));
     }
-    let what = if !p.family.is_empty() {
-        format!("The {} family is not done", p.family)
-    } else if !p.plan.is_empty() {
-        format!("Plan {} is live there", p.plan)
-    } else {
-        "Deep-plan could not say".to_string()
+    let say = |h: &Held| if h.family.is_empty() { format!("Plan {} is live there", h.plan) } else { format!("The {} family is not done", h.family) };
+    let what = match p.plans.iter().filter(|h| !h.plan.is_empty() || !h.family.is_empty()).map(say).collect::<Vec<_>>() {
+        all if all.is_empty() => "Deep-plan could not say".to_string(),
+        all => all.join(". "),
     };
     eprint!("{msg}\nClose {name} anyway? {what}. [y/N] ");
     let _ = std::io::stderr().flush();
@@ -781,13 +813,43 @@ pub fn guard(cwd: &str, name: &str, family_ok: bool) -> (bool, String) {
     if !matches!(ans.trim().to_lowercase().as_str(), "y" | "yes") {
         return (false, format!("{name}: kept — nothing was closed"));
     }
+    log_override(cwd, name, &p)
+}
+
+/// guard() for a close over plans by name (`slugs`, commas between): the app's
+/// confirm showed each, and that click is the person's yes. Any plan it does
+/// not name, and a deep-plan that did not answer, still refuse. An agent's
+/// session has no person to say it.
+fn guard_over_plans(cwd: &str, name: &str, slugs: &str) -> (bool, String) {
+    let p = protects(cwd);
+    if !p.protected {
+        return (true, String::new());
+    }
+    let named = |h: &Held| !h.plan.is_empty() && slugs.split(',').any(|s| s == h.plan);
+    if p.error || p.plans.is_empty() || !p.plans.iter().all(named) {
+        return (false, refusal(name, &p));
+    }
+    if env_or("CLAUDECODE").is_some() {
+        return (false, format!("{}; --plan-ok is a person's, not an agent's", refusal(name, &p)));
+    }
+    log_override(cwd, name, &p)
+}
+
+/// Keep an override in family-ok.log; one that cannot be kept is refused.
+fn log_override(cwd: &str, name: &str, p: &Protection) -> (bool, String) {
     let by = std::env::args().next().map(|a| Path::new(&a).file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or(a)).unwrap_or_default();
-    let entry = json!({"at": pyjson::float(py::now()), "cwd": cwd, "workspace": name, "plan": p.plan,
-                       "family": p.family, "why": p.why, "by": by});
+    // One line a plan; with none to name (deep-plan did not answer), one for the reason.
+    let unsaid = [Held { why: p.why.clone(), ..Default::default() }];
+    let plans = if p.plans.is_empty() { &unsaid[..] } else { &p.plans };
+    let lines: String = plans
+        .iter()
+        .map(|h| json!({"at": pyjson::float(py::now()), "cwd": cwd, "workspace": name, "plan": h.plan, "family": h.family, "why": h.why, "by": by}))
+        .map(|e| format!("{}\n", serde_json::to_string(&e).unwrap_or_default()))
+        .collect();
     let log = xdg_cache().join("family-ok.log");
     let wrote = std::fs::create_dir_all(xdg_cache()).and_then(|_| {
         let mut f = std::fs::OpenOptions::new().append(true).create(true).open(&log)?;
-        f.write_all(format!("{}\n", serde_json::to_string(&entry).unwrap_or_default()).as_bytes())
+        f.write_all(lines.as_bytes())
     });
     if let Err(e) = wrote {
         // An override nobody can find later is not one.
@@ -1043,8 +1105,10 @@ pub fn forget(cwd: &str) -> bool {
 const DOC: &str = "crew — where workspaces are: live, archived, past or gone. One reader.
 
     workspaces.py lifecycle <workspace>   running | idle | none | unknown
-    workspaces.py close <workspace> [--family-ok]
-                                          force-close and check it went; exit 1 if not
+    workspaces.py close <workspace> [--family-ok | --plan-ok <slug>[,<slug>]]
+                                          force-close and check it went; exit 1 if not.
+                                          --plan-ok: over that plan alone, logged, for
+                                          crew-reclaim --force; not from an agent's session
     workspaces.py archive <workspace> [--family-ok]
                                           close it and remember it; exit 1 on refusal
     workspaces.py protects <dir>          deep-plan's word on a directory, as JSON;
@@ -1060,7 +1124,16 @@ const DOC: &str = "crew — where workspaces are: live, archived, past or gone. 
 
 pub fn main(args: &[String]) -> i32 {
     let family_ok = args.iter().any(|a| a == "--family-ok");
-    let args: Vec<&String> = args.iter().filter(|a| *a != "--family-ok").collect();
+    let mut args: Vec<&String> = args.iter().filter(|a| *a != "--family-ok").collect();
+    let mut plan_ok = None;
+    if let Some(i) = args.iter().position(|a| *a == "--plan-ok") {
+        plan_ok = args.get(i + 1).map(|s| s.to_string());
+        if plan_ok.is_none() || args[0] != "close" {
+            eprintln!("--plan-ok <slug> goes with close");
+            return 2;
+        }
+        args.drain(i..i + 2);
+    }
     let cmd = args.first().map(|s| s.as_str()).unwrap_or("");
     let arg = args.get(1).map(|s| s.as_str()).unwrap_or("");
     match (cmd, arg.is_empty()) {
@@ -1074,7 +1147,10 @@ pub fn main(args: &[String]) -> i32 {
             0
         }
         ("close", false) => {
-            let (ok, why) = close(arg, family_ok);
+            let (ok, why) = match &plan_ok {
+                Some(slugs) => close_over_plans(arg, slugs),
+                None => close(arg, family_ok),
+            };
             if !ok {
                 eprintln!("{why}");
             }

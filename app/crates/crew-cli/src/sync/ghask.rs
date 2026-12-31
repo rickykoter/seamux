@@ -15,6 +15,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
+use crew_core::landed::github_repo;
 use serde_json::{json, Value};
 
 use super::facts;
@@ -30,28 +31,6 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The git config that decides where gh looks for a branch's PR.
 const CONFIG: &str = r"^(remote\..*|branch\..*\.(remote|merge|pushremote)|push\.default|url\..*\.(insteadof|pushinsteadof))$";
-
-/// "owner/repo" of a github.com remote URL, else None.
-fn github_repo(url: &str) -> Option<String> {
-    let rest = if let Some(r) = url.strip_prefix("git@github.com:") {
-        r
-    } else {
-        let (scheme, r) = url.split_once("://")?;
-        if !["https", "http", "ssh", "git"].contains(&scheme) {
-            return None;
-        }
-        let (host, path) = r.split_once('/')?;
-        let host = host.rsplit_once('@').map_or(host, |(_, h)| h);
-        if !host.eq_ignore_ascii_case("github.com") {
-            return None;
-        }
-        path
-    };
-    let rest = rest.trim_matches('/');
-    let rest = rest.strip_suffix(".git").unwrap_or(rest);
-    let (owner, repo) = rest.split_once('/')?;
-    (!owner.is_empty() && !repo.is_empty() && !repo.contains('/')).then(|| format!("{owner}/{repo}"))
-}
 
 /// `git config --null --get-regexp`'s output: the last value of each key, but
 /// the first of a remote's URLs, which is the one git and gh read from.

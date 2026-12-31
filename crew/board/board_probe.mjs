@@ -2960,6 +2960,24 @@ checks.push(["an empty board does not say the same thing twice",
       /<span class="why">merged and idle \u00b7 <span class="rcl" data-a="reclaim" title="[^"]+">reclaim<\/span><\/span>/.test(cutS("mg")) &&
       !/class="chip/.test(cutS("mg")), ["brk", "zq", "mg", "tq"].map(shape).join(" | ")]);
   }
+  // Merged: a settled row GitHub's record backs moves to a shelf of its own.
+  {
+    const R2 = rowsS.concat([R("mb", { kind: "done", badge: "merged", chips: ["reclaim"], settled: true, merged: "/w/mb" })]);
+    const draw = (merged, rs = R2) => (render({ rows: rs, quiet: "", merged }), els.rows.innerHTML);
+    const m = draw({ n: 5, none: 3 }), shelf = m.slice(m.indexOf('<div class="mrg">'), m.indexOf("hidden \u00b7"));
+    checks.push(["merged shelf: one shut section above the hidden shelf, counting every landed worktree, listing the rows it has",
+      /<div class="mrg"><details class="away"><summary class="sect">Merged \u00b7 5<\/summary>/.test(m) && /data-id="mb"/.test(shelf) && !/data-id="mg"/.test(shelf) &&
+      />hidden \u00b7 4</.test(m) && m.indexOf('data-id="mg"') > m.indexOf("hidden \u00b7"), shelf]);
+    checks.push(["merged shelf: a row is its name and reclaim, without saying merged again", /<span class="why"><span class="rcl" data-a="reclaim"/.test(shelf), shelf]);
+    checks.push(["merged shelf: it says where the rest are: no workspace, or a card still on the board",
+      shelf.includes(">3 more have no workspace<") && shelf.includes(">1 more still has its card on the board<"), shelf]);
+    const lone = draw({ n: 1, none: 1 }, [R("q", {})]);
+    checks.push(["merged shelf: with no row of its own it still shows, in the singular", />Merged \u00b7 1</.test(lone) && lone.includes(">1 has no workspace<"), lone]);
+    checks.push(["merged shelf: none, or a crew that does not say, draws no shelf and leaves settled rows on the hidden one",
+      !/class="mrg"/.test(draw({ n: 0, none: 0 })) && !/class="mrg"/.test(draw(undefined)) && />hidden \u00b7 5</.test(els.rows.innerHTML)]);
+    checks.push(["merged shelf: a plain browser gets no Reclaim button", !/data-a="reclaims"/.test(m)]);
+    render({ rows: rowsS, quiet: "" });
+  }
   // A shelf row is a plain line: no border or card ground, name left, why
   // pushed right; its header's hover ground and jump are any row's.
   {

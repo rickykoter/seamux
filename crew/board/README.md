@@ -36,6 +36,13 @@ Five tiers. The top of the list is the whole point; the bottom is deliberately n
 | **done** | finished, needs closing | `gone:merged`, a plan whose every increment is done |
 | quiet | everything else | one line each, under a `quiet · N` divider |
 
+Below the tiers sit the shelves, each shut until you open it: **merged** holds
+the worktrees whose work GitHub says landed, with one Reclaim… button for all of
+them, and **hidden** holds what you put away. The merged count covers every such
+worktree in the repos your workspaces are in, with or without a workspace. It
+leaves out any you hid, any with an agent working, any used in the last two
+hours (`settleHours`), and any whose workspace has no record of when that was. crew-sync looks for them every 15 minutes.
+
 `--screens` reads each active row's tmux pane, so a card shows what the agent
 actually last said. It costs a read per row, which is why it is opt-in.
 

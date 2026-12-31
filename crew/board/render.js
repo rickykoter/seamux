@@ -1228,8 +1228,11 @@ function __boardRender(d, env) {
   // idle" said the row's state twice.
   function whyOf(a) {
     var s = shelfOf(a);
-    if (s === "settled") return '<span class="why">merged and idle' + ((a.chips || []).indexOf("reclaim") >= 0 ?
-      ' \u00b7 <span class="rcl" data-a="reclaim" title="' + esc(TIP.reclaim) + '">reclaim</span>' : "") + "</span>";
+    // On the merged shelf the header says it, so the name gets the room.
+    if (s === "settled") {
+      var rcl = (a.chips || []).indexOf("reclaim") >= 0 ? '<span class="rcl" data-a="reclaim" title="' + esc(TIP.reclaim) + '">reclaim</span>' : "";
+      return '<span class="why">' + (d.merged && a.merged ? rcl : "merged and idle" + (rcl && " \u00b7 " + rcl)) + "</span>";
+    }
     if (s === "tucked" && a.parked === "closed") return '<span class="why">parked, resumes when you bring it back</span>';
     if (s === "tucked" && a.parked) return '<span class="why">parking when the turn ends</span>';
     if (s === "tucked") return '<span class="why">until you bring it back</span>';
@@ -1468,7 +1471,22 @@ function __boardRender(d, env) {
   // family, not under it (as families.py did), so it neither opens the quiet
   // section nor counts toward it.
   var belowDivider = function (r) { return r.kind === "quiet" && (!r.famtier || r.famtier === "quiet") && !isUn(r) && !pinNo(r.id); };
-  // One shelf for every row put away, so a missing workspace is in one
+  // Merged: work GitHub says landed whose worktree is still here, in a shelf of
+  // its own with one button for all of it. It lists the settled rows; what
+  // else is in the count has no row to show, or has its card above.
+  var onMerged = function (r) { return !!(d.merged && r.merged && shelfOf(r) === "settled"); };
+  var mrg = shelved.filter(onMerged), mrgAt = {}, mrgN = d.merged ? +d.merged.n || 0 : 0;
+  mrg.forEach(function (r) { mrgAt[r.merged] = 1; });
+  var mrgNone = mrgN ? +d.merged.none || 0 : 0, mrgCards = mrgN - mrgNone - Object.keys(mrgAt).length;
+  var mrgLine = function (n, one, many) {
+    return n > 0 ? '<p class="mrgx">' + n + (mrg.length ? " more " : " ") + (n === 1 ? one : many) + "</p>" : "";
+  };
+  var mergedSect = mrgN ? '<div class="mrg"><details class="away"' + (host.getAttribute("data-merged-open") === "1" ? " open" : "") +
+    '><summary class="sect">Merged \u00b7 ' + mrgN + "</summary>" + mrg.map(quietRow).join("") +
+    mrgLine(mrgNone, "has no workspace", "have no workspace") + mrgLine(mrgCards, "still has its card on the board", "still have their cards on the board") + "</details>" +
+    (bare ? '<button type="button" class="lg all" data-a="reclaims" title="Check them all, then choose which to remove">Reclaim\u2026</button>' : "") + "</div>" : "";
+  if (mrgN) shelved = shelved.filter(function (r) { return !onMerged(r); });
+  // One shelf for every other row put away, so a missing workspace is in one
   // place. Each row says why it is there (whyOf). It stays open or shut
   // across pushes, as a card's fold does (intent.js keeps data-hidden-open).
   var tuckSect = shelved.length ? '<details class="away"' + (host.getAttribute("data-hidden-open") === "1" ? " open" : "") +
@@ -1504,7 +1522,7 @@ function __boardRender(d, env) {
   };
   var nextUp = pinned.length ? '<div class="next"><div class="sect">Next up</div>' + pinned.map(drawGroup).join("") + "</div>" : "";
   host.innerHTML = (rows.length ? nextUp + rest.map(drawGroup).join("") + unSect :
-    '<div class="empty">Nothing needs you.<br>' + esc(d.quiet || "") + "</div>") + tuckSect;
+    '<div class="empty">Nothing needs you.<br>' + esc(d.quiet || "") + "</div>") + mergedSect + tuckSect;
   // A turning dial keeps the wall clock's stroke: its start is set back by
   // where the two-second stroke is now, so a push that redraws it does not
   // snap it back to the catch, and every working dial rows in time. Set after

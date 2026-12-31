@@ -7,6 +7,7 @@
 
 pub mod color;
 pub mod digest;
+pub mod landed;
 pub mod listen;
 pub(crate) use crew_core::md5;
 pub mod overlay;
@@ -30,4 +31,5 @@ pub const TOOLS: &[(&str, fn(&[String]) -> i32)] = &[
     ("crew-resume", resume::main),
     ("crew-sweep", sweep::main),
     ("crew-sync", sync::main),
+    ("merged", landed::main),
 ];

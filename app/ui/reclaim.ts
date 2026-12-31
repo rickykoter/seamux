@@ -11,7 +11,7 @@ import { invoke } from "@tauri-apps/api/core";
 
 /** crew-reclaim's kinds, and "info": a note that reassures (nothing to
  *  act on), drawn with an i rather than a bang. */
-type Check = {
+export type Check = {
   kind: "pass" | "fail" | "skip" | "warn" | "info";
   text: string;
   hint: string | null;
@@ -21,8 +21,10 @@ type Check = {
   items?: string[];
   /** crew-reclaim --fix actions that clear it. */
   fixes?: string[];
+  /** The name that gets crew-reclaim --force past it; null when nothing does. */
+  forceable?: string | null;
 };
-type Report = {
+export type Report = {
   worktree: string;
   branch: string | null;
   size: string | null;
@@ -34,8 +36,8 @@ type Report = {
   blockers: number;
   remove: { what: string; target: string; note: string }[];
 };
-type Step = { kind: "done" | "note" | "error"; text: string };
-type Ran = { ok: boolean; steps: Step[] };
+export type Step = { kind: "done" | "note" | "error"; text: string };
+export type Ran = { ok: boolean; steps: Step[] };
 
 /** Each fix crew-reclaim offers: its button, the busy line while it runs, and
  *  for one that loses data, the question asked first (n is how many). */
@@ -47,7 +49,7 @@ const FIX: Record<string, { label: string; doing: string; ask?: (n: number) => s
     ask: (n) => `Discard ${n} uncommitted change${n === 1 ? "" : "s"}? Edits are reset and untracked files deleted. This cannot be undone.`,
     yes: (n) => `Discard ${n}`,
   },
-  aside: { label: "Move aside", doing: "Moving them to ~/.cache/cmux-crew/reclaimed" },
+  aside: { label: "Move aside", doing: "Moving them to ~/.claude/crew/reclaimed" },
   "delete-ignored": {
     label: "Delete…",
     doing: "Deleting",
@@ -76,7 +78,7 @@ const MARKS: Record<string, string> = {
   info: "M5 1.2a3.8 3.8 0 1 1 0 7.6a3.8 3.8 0 1 1 0-7.6M5 4.7v2.2M5 3.2v.05",
   note: "M3 5h3.4M5.2 3.6 6.6 5 5.2 6.4",
 };
-function mark(kind: string): SVGSVGElement {
+export function mark(kind: string): SVGSVGElement {
   const svg = document.createElementNS(SVG, "svg");
   svg.setAttribute("viewBox", "0 0 10 10");
   svg.setAttribute("aria-hidden", "true");
@@ -87,13 +89,13 @@ function mark(kind: string): SVGSVGElement {
   return svg;
 }
 
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = "", text?: string): HTMLElementTagNameMap[K] {
+export function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = "", text?: string): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
   if (cls) e.className = cls;
   if (text !== undefined) e.textContent = text;
   return e;
 }
-function button(label: string, cls: string, on: () => void): HTMLButtonElement {
+export function button(label: string, cls: string, on: () => void): HTMLButtonElement {
   const b = el("button", `sheet-btn ${cls}`.trim(), label);
   b.type = "button";
   b.addEventListener("click", on);
@@ -111,7 +113,7 @@ function said(cls: string, text: string): HTMLSpanElement {
   return s;
 }
 /** A long path, its home shown as ~. */
-const tidy = (p: string, home: string) => (home && p.startsWith(home + "/") ? "~" + p.slice(home.length) : p);
+export const tidy = (p: string, home: string) => (home && p.startsWith(home + "/") ? "~" + p.slice(home.length) : p);
 
 type Stage = "check" | "review" | "run" | "done";
 
@@ -119,11 +121,17 @@ export class ReclaimWizard {
   el = el("div", "reclaim");
   /** After a reclaim that went through: the workspace is gone. */
   onReclaimed: (ws: string) => void = () => {};
+  /** It closed; `went`: after a reclaim that went through. */
+  onClosed: (went: boolean) => void = () => {};
   /** A Claude was started in `ws` (its pane `pane`) to clear the blockers. */
   onClaude: (ws: string, pane: string) => void = () => {};
   private card = el("div", "reclaim-card");
   private ws = "";
+  /** Its worktree, from the window for many; the only way to name one with
+   *  no workspace (ws is then ""). */
+  private path: string | undefined;
   private name = "";
+  private went = false;
   private stage: Stage = "check";
   private seq = 0;
   private home = "";
@@ -157,12 +165,15 @@ export class ReclaimWizard {
     void invoke<string>("home_dir").then((h) => (this.home = h), () => {});
   }
 
-  /** Open for workspace `ws` (named `name` on the board): check it at once. */
-  open(ws: string, name: string): void {
+  /** Open for workspace `ws` (named `name` on the board), or with none for
+   *  the worktree at `path`: check it at once. */
+  open(ws: string, name: string, path?: string): void {
     // A reclaim under way finishes, and says how it went, before another starts.
     if (!this.el.hidden && this.stage === "run") return;
-    if (this.ws !== ws) this.log = [];
+    if (this.ws !== ws || this.path !== path) this.log = [];
     this.ws = ws;
+    this.path = path;
+    this.went = false;
     this.name = name || ws;
     this.el.hidden = false;
     void this.check();
@@ -174,6 +185,7 @@ export class ReclaimWizard {
     this.stopPoll();
     this.fixing = false;
     this.el.hidden = true;
+    this.onClosed(this.went);
   }
 
   private stopPoll(): void {
@@ -221,7 +233,7 @@ export class ReclaimWizard {
     }
     let r: Report;
     try {
-      r = await invoke<Report>("reclaim_check", { ws: this.ws });
+      r = await invoke<Report>("reclaim_check", { ws: this.ws, path: this.path });
     } catch (e) {
       if (seq !== this.seq) return;
       const b = this.frame("review", `Reclaim ${this.name}`);
@@ -346,7 +358,8 @@ export class ReclaimWizard {
       const again = button("Re-check", "rc-primary", () => void this.check());
       const ask = button("Sort it out with Claude", "", () => void this.claude(r, ask));
       ask.title = "Opens Claude in this workspace, told what failed. It asks before it loses any work, and leaves the reclaim to you.";
-      this.foot(button("Close", "", () => this.cancel()), ask, again);
+      // Claude opens in the workspace, so with none there is nobody to ask.
+      this.foot(button("Close", "", () => this.cancel()), ...(this.ws ? [ask] : []), again);
       again.focus();
       // A turn ends on its own: check again until it has.
       if (r.checks.some((c) => c.kind === "fail" && c.id === "agent")) {
@@ -453,7 +466,7 @@ export class ReclaimWizard {
     acts.replaceChildren(busy);
     let out: Ran;
     try {
-      out = await invoke<Ran>("reclaim_fix", { ws: this.ws, action: f });
+      out = await invoke<Ran>("reclaim_fix", { ws: this.ws, path: this.path, action: f });
     } catch (e) {
       out = { ok: false, steps: [{ kind: "error", text: String(e) }] };
     }
@@ -494,7 +507,7 @@ export class ReclaimWizard {
     this.busy(body, "Closing the workspace and removing the worktree. crew-reclaim checks every guard once more first.");
     let out: { ok: boolean; steps: Step[] };
     try {
-      out = await invoke<{ ok: boolean; steps: Step[] }>("reclaim_run", { ws: this.ws });
+      out = await invoke<{ ok: boolean; steps: Step[] }>("reclaim_run", { ws: this.ws, path: this.path });
     } catch (e) {
       out = { ok: false, steps: [{ kind: "error", text: String(e) }] };
     }
@@ -511,10 +524,11 @@ export class ReclaimWizard {
     if (!out.steps.length) list.append(el("li", "rc-check note", out.ok ? "Done." : "crew-reclaim stopped without saying why."));
     done.append(list);
     if (out.ok) {
+      this.went = true;
       const ok = button("Done", "rc-primary", () => this.cancel());
       this.foot(ok);
       ok.focus();
-      this.onReclaimed(this.ws);
+      if (this.ws) this.onReclaimed(this.ws);
     } else {
       done.append(el("p", "rc-verdict bad", "Nothing was forced. What it kept is still there."));
       const again = button("Re-check", "rc-primary", () => void this.check());

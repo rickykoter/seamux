@@ -15,6 +15,16 @@ an entry is live after `/reload-plugins`, and crew's after `crew apply`.
   the buttons that answer it.
 - **Badges say how long.** "Needs you · 19h", "Uncommitted · 5h", "Idle · 11d",
   and of two cards that ask alike, the one waiting longer comes first.
+- **Clear out merged worktrees in one go.** A Merged shelf on the board counts
+  every worktree GitHub says landed, with a workspace or without. Its Reclaim…
+  opens a window that checks them all, ticks the ready ones and says why the
+  others wait. Force… gets past what holds one: changes go to a stash, ignored
+  files move to `~/.claude/crew/reclaimed`, unmerged branches stay, and each
+  unfinished plan it overrides is named first.
+- **Reclaim knows a squash merge.** It goes by the merged pull request, and
+  then deletes the local branch when GitHub has its last commit.
+- **`deep-plan protects` names every live plan at a folder.** A finished plan
+  no longer hides one still going.
 - **Pin up to three workspaces to the top of the board.** Pin to top is in each
   card's ⋯ menu. Drag to reorder.
 - **Long chats open much faster.** A chat shows as soon as its newest turns

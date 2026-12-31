@@ -684,10 +684,12 @@ pub fn build(o: &Opts) -> Value {
     let mut all: Vec<Value> = rows.into_iter().chain(quiet.iter().cloned()).collect();
     // The app's muted, snoozed and tucked worktrees, and merged rows gone
     // idle (fixtures stay as given). A row that needs you breaks its snooze.
+    let mut merged = Value::Null;
     if o.fixture.is_none() {
         crate::tucked::mark_live(&mut all);
         if let Some((_, files)) = &panes {
             crate::settle::mark_live(&mut all, files);
+            merged = crate::settle::shelf_live(&mut all, files);
         }
     }
     crate::tucked::break_snoozes(&mut all);
@@ -712,6 +714,9 @@ pub fn build(o: &Opts) -> Value {
     let n = plan_by_root.len();
     let mut d = Map::new();
     d.insert("rows".into(), Value::Array(all));
+    if !merged.is_null() {
+        d.insert("merged".into(), merged);
+    }
     d.insert("quietCount".into(), json!(quiet.len()));
     d.insert("quiet".into(), json!(if !quiet.is_empty() { "" }
         else if stale { "no workspaces on the app's tmux yet — plan state only" }
