@@ -188,6 +188,7 @@ export async function openApp(root: HTMLElement, link: PhoneLink, news: string):
     clearTimeout(grace);
     if (s === "on") {
       if (link.pages) pages.origin = `${location.protocol}//${location.hostname}:${link.pages}`;
+      page.arrived();
       away = trying = false;
       tell();
       void board.load();

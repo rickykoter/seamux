@@ -9,6 +9,7 @@ import { GoBar, type PhoneBoard } from "./phone_board";
 import { arrange, button, el, icon, say as put } from "./phone_dom";
 import { mediaOf } from "./wakeview";
 import type { Row as Kept } from "./wake";
+import { say } from "./tuck";
 
 /** A page to show: a path on the pages port. A visual is a session's own
  *  HTML, and gets no origin; a picture or video is drawn by itself. */
@@ -84,7 +85,11 @@ export class PagesList {
   private ws = "";
   private dir = "";
   private away = false;
-  private diffing = false;
+  /** Whose rows `kept` holds. */
+  private keptOf = "";
+  /** Read again at the next show: the list was not on the page since. */
+  private stale = true;
+  private readonly diffing = new Set<string>();
   go: (to: string) => void = () => {};
 
   constructor() {
@@ -99,8 +104,8 @@ export class PagesList {
   }
 
   show(ws: string, dir: string, away: boolean): void {
-    const other = ws !== this.ws || (this.away && !away);
-    [this.ws, this.dir, this.away] = [ws, dir, away];
+    const other = this.stale || ws !== this.ws || dir !== this.dir || (this.away && !away);
+    [this.ws, this.dir, this.away, this.stale] = [ws, dir, away, false];
     if (other) {
       if (!away) void this.load();
       put(this.note, "");
@@ -108,15 +113,21 @@ export class PagesList {
     this.draw();
   }
 
+  leave(): void {
+    this.stale = true;
+  }
+
   private async load(): Promise<void> {
     const { ws, dir } = this;
     try {
-      const [v, w] = await Promise.all([invoke<{ pages?: Now[] }>("views_frame"), dir ? invoke<{ rows: Kept[] }>("wake_data", { ws: dir, q: "", dirs: [] }) : { rows: [] }]);
-      if (ws !== this.ws) return;
-      this.kept = w.rows;
+      const [v, w] = await Promise.all([invoke<{ pages?: Now[] }>("views_frame"), dir ? invoke<{ ws: string; rows: Kept[] }>("wake_data", { ws: dir, q: "", dirs: [] }) : { ws: "", rows: [] }]);
+      if (ws !== this.ws || dir !== this.dir) return;
+      // The answer names the folder as the rows do: a pane may be in it by a link.
+      this.kept = w.rows.filter((r) => r.ws === w.ws);
+      this.keptOf = ws;
       this.heard(v.pages ?? []);
     } catch (e) {
-      if (ws === this.ws) put(this.note, `The list may not be whole: ${why(e)}`);
+      if (ws === this.ws && dir === this.dir) put(this.note, `The list may not be whole: ${why(e)}`);
     }
   }
 
@@ -135,10 +146,10 @@ export class PagesList {
     const now = this.now.filter((p) => p.ws === this.ws && KINDS[p.kind]);
     arrange(this.nowBox, [
       ...now.map((p) => this.item(p.path).set(KINDS[p.kind], [p.label, p.state].filter(Boolean).join(", "), p.waiting, () => this.open({ kind: "page", path: p.path, title: p.label }))),
-      this.item("diff").set("Diff", this.diffing ? "Your Mac is reading the changes…" : "What this branch changes, as a review", false, () => void this.diff()),
+      this.item("diff").set("Diff", this.diffing.has(this.ws) ? "Your Mac is reading the changes…" : "What this branch changes, as a review", false, () => void this.diff()),
     ]);
     const had = new Set(now.map((p) => p.path));
-    const old = this.kept.filter((r) => r.ws === this.dir || !this.dir).flatMap((r) => {
+    const old = (this.keptOf === this.ws ? this.kept : []).flatMap((r) => {
       const to = leads(r);
       return to && (to === "web" || !had.has(to.path)) ? [{ r, to }] : [];
     }).slice(0, EARLIER);
@@ -149,9 +160,9 @@ export class PagesList {
   }
 
   private async diff(): Promise<void> {
-    if (this.diffing) return;
     const ws = this.ws;
-    this.diffing = true;
+    if (this.diffing.has(ws)) return;
+    this.diffing.add(ws);
     put(this.note, "");
     this.draw();
     try {
@@ -161,7 +172,7 @@ export class PagesList {
     } catch (e) {
       if (ws === this.ws) put(this.note, `The diff did not open: ${why(e)}`);
     } finally {
-      this.diffing = false;
+      this.diffing.delete(ws);
       this.draw();
     }
   }
@@ -342,6 +353,7 @@ export class PhonePage {
     }
     if (u.origin === pages.origin) pages.open({ kind: "page", path: u.pathname + u.search + u.hash, title: titleOf(u.pathname) });
     else if (/^https?:$/.test(u.protocol)) this.follow(u.href);
+    else say("That link opens on your Mac only.");
   }
 
   show(ws: string, t: Target): void {
@@ -349,6 +361,11 @@ export class PhonePage {
     this.draw();
     this.load();
     this.head.title.focus({ preventScroll: true });
+  }
+
+  /** The Mac named the pages' port: a page that waited for it loads. */
+  arrived(): void {
+    if (this.at && !this.body.querySelector("iframe, img, video")) this.load();
   }
 
   leave(): void {
@@ -369,8 +386,11 @@ export class PhonePage {
     const t = this.at;
     if (!t) return;
     // A path only: never another host, whatever the address says.
-    if (!pages.origin || !/^\/[^/\\]/.test(t.path)) return this.body.replaceChildren(el("p", "calm", "This page can't be shown. Go back and open it again."));
-    const url = pageUrl(t.path), wait = el("p", "calm", "Loading from your Mac…");
+    if (!/^\/[^/\\]/.test(t.path)) return this.body.replaceChildren(el("p", "calm", "This page can't be shown. Go back and open it again."));
+    const wait = el("p", "calm", "Loading from your Mac…");
+    // The app opened on this page: the Mac has yet to name the port (arrived).
+    if (!pages.origin) return this.body.replaceChildren(wait);
+    const url = pageUrl(t.path);
     const lost = () => put(wait, "It did not load. It may no longer be there, or your Mac can't be reached.");
     let v: HTMLElement;
     if (t.kind === "image") {

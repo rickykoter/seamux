@@ -99,6 +99,7 @@ export class PhoneWorkspace {
     this.id = "";
     this.view?.stop();
     this.term.stop();
+    this.list.leave();
   }
 
   offline(away: boolean): void {
@@ -132,6 +133,7 @@ export class PhoneWorkspace {
     if (part !== "pages" && !this.chats.hidden) this.drawChips(part, all, on);
     if (!on?.chat) this.view?.stop();
     if (!on || on.chat) this.term.stop();
+    if (part !== "pages") this.list.leave();
     if (on) {
       const v = on.chat ? this.chat() : this.term;
       if (v.el.parentElement !== this.body) this.body.replaceChildren(v.el);

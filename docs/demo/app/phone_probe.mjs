@@ -801,6 +801,11 @@ const parts = [
     });
     await page.waitForTimeout(150);
     check((await hash()) === was, "a message from another origin, or not from the framed page, is not heard");
+    await page.evaluate(() => {
+      const f = document.querySelector(".framed iframe");
+      window.dispatchEvent(new MessageEvent("message", { data: { seamux: "open", url: "mailto:a@example.com" }, origin: new URL(f.src).origin, source: f.contentWindow }));
+    });
+    check(await b.says(page.locator(".tuck-note"), /opens on your Mac only/), "a link the phone does not open says so");
     await inFrame.getByRole("link", { name: "Its plan" }).tap();
     check(await b.says(inFrame.locator("p"), /demo-coupons comes from/) && /\/plan\/demo-coupons$/.test(await hash()), "a link to another page opens it here");
     // Moves inside the frame are steps of the same history.
@@ -826,6 +831,21 @@ const parts = [
     await back.tap();
     await pg("Plan").waitFor();
     await shot(page, "390-pages-many");
+    // Come back to, the list is read again: a session may have made more.
+    const reads = async () => (await b.sent("wake_data")).length, before = await reads(), pagesOf = await hash();
+    await page.getByRole("button", { name: "Back to the board" }).tap();
+    await page.locator(".ws").first().waitFor();
+    await page.evaluate((h) => { location.hash = h.slice(1); }, pagesOf);
+    await pg("Plan").waitFor();
+    check((await reads()) > before, "the list is read again when it is come back to");
+    // Opened anew on a page, as Android does with a tab it dropped.
+    await pg("Review").tap();
+    await inFrame.getByRole("link", { name: "Its plan" }).waitFor({ timeout: 5000 });
+    await page.reload();
+    check(await inFrame.getByRole("link", { name: "Its plan" }).waitFor({ timeout: 8000 }).then(() => true, () => false), "a page the app opens on loads once the Mac answers");
+    await back.tap();
+    await page.locator(".parts").getByRole("button", { name: "Pages" }).tap();
+    await pg("Plan").waitFor();
     // The Mac goes away on a page.
     await pg("Review").tap();
     await b.mac((m) => m.away(true));

@@ -250,7 +250,9 @@ export function phoneMac({ handlers, chatOf, chatEmit }) {
   const wake = handlers.wake_data, frame = handlers.views_frame;
   handlers.wake_data = (a) => {
     const id = world.find((r) => `~/code/${r.name}` === a.ws)?.id, dir = frame().pages.find((p) => p.ws === id)?.root;
-    return { ...wake(a), rows: dir ? wake({ ...a, ws: dir }).rows.map((r) => ({ ...r, ws: a.ws })) : [] };
+    // The Mac answers with the folder's real path, not the pane's words for it.
+    const real = a.ws.replace("~", "/Users/demo");
+    return { ...wake(a), ws: real, rows: dir ? wake({ ...a, ws: dir }).rows.map((r) => ({ ...r, ws: real })) : [] };
   };
   const plan = handlers.flow_plan;
   handlers.flow_plan = async (a) => {
