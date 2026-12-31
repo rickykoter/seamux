@@ -41,7 +41,6 @@ export class PhoneBoard {
   private away = false;
   private open = "";
   private readonly heard = new Map<string, Heard>();
-  private readonly told = new Map<string, string>();
   private readonly settled = new Map<string, number>();
   private readonly went = new Map<string, Went>();
   private readonly lines = new Map<string, Line>();
@@ -148,7 +147,7 @@ export class PhoneBoard {
       // One that still asks is heard to its end, unless its pane is gone.
       if (want.has(s) || (here.has(s) && h.asks.waiting.size)) continue;
       h.left = true;
-      this.drop(s);
+      this.heard.delete(s);
       if (h.id !== null) void invoke("chat_detach", { id: h.id }).catch(() => {});
     }
     for (const surface of want) {
@@ -159,9 +158,7 @@ export class PhoneBoard {
         if (h.left) return;
         const news = h.asks.hear(m);
         // Its relay is gone. A new one in the same pane is heard afresh.
-        if ((Array.isArray(m) ? m : [m]).some((l) => (l as { op?: string }).op === "relay_gone")) {
-          this.drop(surface);
-        }
+        if ((Array.isArray(m) ? m : [m]).some((l) => (l as { op?: string }).op === "relay_gone")) this.heard.delete(surface);
         if (news) this.draw();
       });
       invoke<number>("chat_attach", { surfaceId: surface, after: FROM_NOW, onEvent }).then((id) => {
@@ -169,16 +166,9 @@ export class PhoneBoard {
         if (h.left) void invoke("chat_detach", { id }).catch(() => {});
       }, () => {
         // Asked again when the wall is next heard.
-        if (this.heard.get(surface) === h) this.drop(surface);
+        if (this.heard.get(surface) === h) this.heard.delete(surface);
       });
     }
-  }
-
-  /** Hear a chat no more. When it is heard again it may be a new one, which
-   *  counts its asks from the start. */
-  private drop(surface: string): void {
-    this.heard.delete(surface);
-    for (const k of this.told.keys()) if (k.startsWith(`${surface} `)) this.told.delete(k);
   }
 
   private asksOf(r: Row): { surface: string; asks: Asks }[] {
@@ -242,11 +232,11 @@ export class PhoneBoard {
   /** Say at the top what became of the last ask, once. */
   private news(): void {
     for (const r of this.rows) {
-      for (const { surface, asks } of this.asksOf(r)) {
+      for (const { asks } of this.asksOf(r)) {
         for (const [id, o] of asks.over) {
-          const key = `${surface} ${id}`, words = overWords(r.name, o), was = this.told.get(key);
+          const words = overWords(r.name, o), was = asks.told.get(id);
           if (was === words) continue;
-          this.told.set(key, words);
+          asks.told.set(id, words);
           // Its line can say more than was known when it was first told.
           if (was === undefined) this.tell(r, words);
           else if (this.over.textContent === was) say(this.over.lastElementChild!, words);

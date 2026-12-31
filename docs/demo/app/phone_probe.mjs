@@ -438,6 +438,26 @@ const parts = [
     check(b.errors.length === 0, "no errors in the page", b.errors);
     await b.browser.close();
   },
+  // A chat starts again while the phone is away, and uses an id it had before.
+  async () => {
+    const b = await board(), { page } = b;
+    const q = (question) => [{ question, header: "", multiSelect: false, options: [{ label: "Yes", description: "" }] }];
+    await b.mac((m, q) => m.ask("checkout-flow", q, "later"), q("Log it too?"));
+    await b.mac((m) => m.answer("checkout-flow", "400 Bad Request"));
+    check(await b.says(b.card.locator("h2"), /Log it too/), "one ask is answered, the next is up");
+    await b.mac((m) => m.away(true));
+    await b.away.waitFor({ timeout: 5000 });
+    await b.mac((m, q) => { m.restart("checkout-flow"); m.ask("checkout-flow", q, "first"); }, q("Start over?"));
+    await b.mac((m) => m.away(false));
+    await b.away.waitFor({ state: "hidden", timeout: 12000 });
+    check(await b.says(b.card.locator("h2"), /Start over/), "back again, the card shows what the restarted chat asks");
+    await b.mac((m, q) => m.ask("checkout-flow", q, "ask-1"), q("Drop the old table?"));
+    await page.waitForTimeout(700);
+    await b.mac((m) => m.answer("checkout-flow", "Yes"));
+    check(await b.says(b.card.locator("h2"), /Drop the old table/), "an ask under an id that was answered before the restart still shows", await b.card.innerText());
+    check(b.errors.length === 0, "no errors in the page", b.errors);
+    await b.browser.close();
+  },
   // The row in use goes to another section, behind one that waited longer.
   async () => {
     const b = await board(), { page } = b, focused = (l) => l.evaluate((e) => e === document.activeElement);

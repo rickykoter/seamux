@@ -323,6 +323,12 @@ export function phoneMac({ handlers, chatOf, chatEmit }) {
       chatEmit(c, { kind: "permission", request_id: id, tool: "Bash", description: "", input: { command }, suggestions: [] });
       return { surface, ids: [chatFor(named(name)), c].map((x) => [...x.pending.keys()][0]) };
     },
+    /** A chat's relay restarts: its lines and its asks count from the start. */
+    restart(name) {
+      const c = chatFor(named(name));
+      Object.assign(c, { log: [], next: 0, started: (c.started ?? 1) + 1 });
+      c.pending.clear();
+    },
     /** docs-copy's terminal: its size, whether a phone fits it, what it got. */
     shell(name) {
       const { size, fit, got, line } = shellOf(named(name).surface);

@@ -2832,7 +2832,7 @@ const chatHandlers = {
     const send = (m) => onEvent?.onmessage?.(m);
     if (chatBand && c.band === undefined) c.band = bandNote(false);
     if (chatAsleep && c.asleep === undefined) c.asleep = Date.now() - 86_400_000;
-    send({ op: "hello", protocol: 3, model: 1, next_seq: c.next, replay_from: 0, started: 1, session_id: c.session,
+    send({ op: "hello", protocol: 3, model: 1, next_seq: c.next, replay_from: 0, started: c.started ?? 1, session_id: c.session,
            pending: [...c.pending.values()], queue: c.queue, running: c.running, effort: c.effort ?? null, band: c.band ?? null, asleep: c.asleep ?? null });
     const replay = c.log.filter((e) => after == null || e.seq > after);
     if (!chatSwap) {

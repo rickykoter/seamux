@@ -104,8 +104,12 @@ export class Asks {
   readonly waiting = new Map<string, Ev>();
   readonly sent = new Map<string, Sent>();
   readonly over = new Map<string, Over>();
+  /** What the person was told of each that is over. */
+  readonly told = new Map<string, string>();
   /** Asks that ended before the line that says who answered was read. */
   private readonly ended = new Map<string, Ev>();
+  /** When the relay heard now started: another one is another count of ids. */
+  private started: unknown;
 
   /** Hear a line (or several) of the chat's stream. True when something here changed. */
   hear(m: unknown): boolean {
@@ -122,6 +126,9 @@ export class Asks {
       return had;
     }
     if (l.op === "hello") {
+      const { started } = l as { started?: unknown };
+      if (this.started !== undefined && started !== this.started) for (const m of [this.waiting, this.sent, this.over, this.told, this.ended]) m.clear();
+      this.started = started;
       const now = new Map(((l as { pending?: Ev[] }).pending ?? []).map((e) => [text(e.request_id), e]));
       for (const [id, e] of this.waiting) {
         if (now.has(id)) continue;
