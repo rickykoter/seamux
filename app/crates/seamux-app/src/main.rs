@@ -124,6 +124,8 @@ macro_rules! handlers {
             crate::reclaim_app::reclaim_check,
             crate::reclaim_app::reclaim_run,
             crate::reclaim_app::reclaim_fix,
+            crate::reclaim_app::reclaims_list,
+            crate::reclaim_app::reclaims_fetch,
             crate::reclaim_app::reclaim_claude,
             crate::pty_app::pty_reset,
             crate::pty_app::native_session,

@@ -16,6 +16,7 @@ import { Board } from "./board";
 import { NewWorkspace } from "./newws";
 import { sprite } from "./panecat";
 import { ReclaimWizard } from "./reclaim";
+import { ReclaimMany } from "./reclaim_many";
 import { promptRenameWorkspace } from "./renamews";
 import { setDockSheet, Sheet } from "./sheet";
 import { splitter } from "./splitter";
@@ -49,6 +50,8 @@ export class DockView {
   private newws = new NewWorkspace();
   /** The board's reclaim chip, asked here rather than in a terminal. */
   private reclaim = new ReclaimWizard();
+  /** The merged shelf's Reclaim…: every landed worktree at once. */
+  private reclaims = new ReclaimMany(this.reclaim);
   /** tmux sessions that stopped with their server, asked at launch. */
   private migrate = new MigrateBanner();
   /** Full Disk Access, asked once at launch (disk_access.rs). */
@@ -154,8 +157,11 @@ export class DockView {
     setDockSheet(this.sheet);
     // A reclaimed workspace is gone: show another.
     // "Sort it out with Claude": show its new pane.
-    this.reclaim.onClaude = (ws, pane) => this.select(ws, "any", pane);
-    this.reclaim.onReclaimed = (ws) => {
+    this.reclaim.onClaude = (ws, pane) => {
+      this.reclaims.close();
+      this.select(ws, "any", pane);
+    };
+    this.reclaim.onReclaimed = this.reclaims.onReclaimed = (ws) => {
       if (this.ws !== ws) return;
       this.ws = "";
       this.fallback();
@@ -258,6 +264,8 @@ export class DockView {
       // The board's reclaim chip: what would go, and a yes, in the wizard.
       const r = d as { name?: unknown } | null;
       if (d?.crew === "reclaim" && typeof d.ws === "string" && d.ws) this.reclaim.open(d.ws, typeof r?.name === "string" ? r.name : d.ws);
+      // The merged shelf's button: all of them, in one window.
+      if (d?.crew === "reclaims") void this.reclaims.open();
       // The board's shelf: its Tray, just under the shelf's 30px.
       if (d?.crew === "sprites") {
         // Above the shelf, which sits at the foot of the board's column.
@@ -407,7 +415,7 @@ export class DockView {
    *  `peek`: ⌘. brought it here, so its card opens for the visit only. */
   private tell(): void {
     const peek = !!this.peek && this.peek === this.ws;
-    this.boardView.tell({ crew: "selected", ws: this.ws, can: ["reclaim", "sprites", "agents", "prs", "held", "letgo", "land", "diff", "color", "rename"], peek, sprite: sprite.get() });
+    this.boardView.tell({ crew: "selected", ws: this.ws, can: ["reclaim", "reclaims", "sprites", "agents", "prs", "held", "letgo", "land", "diff", "color", "rename"], peek, sprite: sprite.get() });
   }
 
   /** Clear held commands nobody answered. One that is gone or newer than the

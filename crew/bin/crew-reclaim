@@ -56,7 +56,8 @@
 # are stashed, ignored files are moved to a folder of their own under
 # ~/.claude/crew/reclaimed (CREW_DURABLE_DIR/reclaimed), a branch with commits
 # that did not land is kept, and a plan's own files are not touched (the
-# override is logged as --family-ok's are). manifest.json in that folder says
+# override is logged as --family-ok's are). A folder with several live plans
+# needs each one named. manifest.json in that folder says
 # what was kept and where. A copy that fails stops it before the worktree goes.
 # Any guard it does not name still blocks, and these can never be named: the
 # primary checkout, a detached HEAD, an agent mid-turn, a shell or terminal
@@ -66,6 +67,10 @@
 #
 # --no-fetch asks nothing over the network: a caller with many worktrees to
 # check fetches once and asks GitHub about every branch itself, first.
+#
+# --at <worktree> refuses when that is not the worktree the argument leads to: a
+# caller that listed a workspace a while ago says where it was then. --on <branch>
+# refuses when the worktree is on another branch by now.
 #
 # The branch goes too when nothing on it is only here: git's safe delete says
 # so, or its last commit is the merged PR's, which GitHub keeps. A branch that
@@ -163,6 +168,8 @@ family_ok=""
 fix=""
 force=""
 forcing=""
+at=""
+on=""
 arg=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -173,6 +180,8 @@ while [ "$#" -gt 0 ]; do
     --json)       json=1; dry=1 ;;
     --fix)        shift; fix="${1:-}"; [ -n "$fix" ] || die "--fix needs an action" ;;
     --force)      shift; force="${1:-}"; [ -n "$force" ] || die "--force needs the guards to get past (dirty, ignored, merged, plan:<slug>)" ;;
+    --at)         shift; at="${1:-}"; [ -d "$at" ] || die "no worktree at '$at'" ;;
+    --on)         shift; on="${1:-}"; [ -n "$on" ] || die "--on needs a branch" ;;
     -h|--help)    sed -n '2,/^set -uo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 0 ;;
     --)           shift; arg="${1:-}"; break ;;
     -*)           die "unknown option: $1" ;;
@@ -207,6 +216,8 @@ fi
 [ -n "$path" ] && [ -d "$path" ] || die "no directory for '${arg:-$PWD}'"
 
 top="$(git -C "$path" rev-parse --show-toplevel 2>/dev/null)" || die "not a git repo: $path"
+[ -z "$at" ] || [ "$(cd "$at" && pwd -P)" = "$(cd "$top" && pwd -P)" ] \
+  || die "$arg is in $top now, not $at — nothing was changed"
 
 # ---------------------------------------------------------------------------
 # Evaluate every guard. Nothing below this line changes anything on disk; the
@@ -218,6 +229,8 @@ blockers=0
 common="$(git -C "$path" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"
 gitdir="$(git -C "$path" rev-parse --path-format=absolute --git-dir 2>/dev/null)"
 branch="$(git -C "$top" branch --show-current 2>/dev/null)"
+[ -z "$on" ] || [ "$on" = "$branch" ] \
+  || die "$top is on ${branch:-no branch} now, not $on — nothing was changed"
 
 # origin/HEAD names the default branch; not every repo has it set, and not every
 # repo is master. Same order as crew-worktree's default_base.
@@ -402,11 +415,11 @@ new_kept() {
 
 # Move the ignored files listed on stdin into <folder>/files and write
 # <folder>/manifest.json, which is written even when a move fails, so a copy is
-# never somewhere nothing says. A second call adds to it. keep_in <folder> [<stash name> <stash sha> <plan>]
+# never somewhere nothing says. A second call adds to it. keep_in <folder> [<stash name> <stash sha> <plans>]
 keep_in() {
   python3 -c '
 import json, os, shutil, sys, time
-dest, top, branch, head, common, stash, sha, plan = sys.argv[1:9]
+dest, top, branch, head, common, stash, sha, plans = sys.argv[1:9]
 moved, bad, said = [], "", os.path.join(dest, "manifest.json")
 before = json.load(open(said))["files"] if os.path.exists(said) else []
 for rel in filter(None, sys.stdin.read().split("\n")):
@@ -421,7 +434,7 @@ for rel in filter(None, sys.stdin.read().split("\n")):
 with open(said, "w") as fh:
     json.dump({"at": time.time(), "worktree": top, "branch": branch or None, "head": head, "repo": common,
                "files": before + moved, "stash": {"name": stash, "commit": sha} if stash else None,
-               "plan": plan or None}, fh, indent=1)
+               "plans": [p for p in plans.split(",") if p]}, fh, indent=1)
 if bad:
     sys.exit("could not move %s; %d moved to %s" % (bad, len(moved), dest))
 print(len(moved))' "$1" "$top" "$branch" "$(git -C "$top" rev-parse HEAD 2>/dev/null)" "$common" "${2:-}" "${3:-}" "${4:-}"
@@ -574,7 +587,7 @@ fi
 plan_state=missing   # missing | clear | protected | error
 plan_why=""
 plan_slug=""
-plan_family=""
+plan_rows=""   # one live plan a line: slug, family, why, a \037 between
 if [ -n "${CREW_DEEP_PLAN:-}" ]; then
   read -r -a dp_argv <<< "$CREW_DEEP_PLAN"
 elif command -v deep-plan >/dev/null 2>&1; then
@@ -603,25 +616,30 @@ try:
     assert isinstance(d, dict) and isinstance(d.get("protected"), bool)
 except Exception:
     sys.exit(1)
-fam = d.get("family") if isinstance(d.get("family"), dict) else {}
 clean = lambda v: " ".join(str(v or "").split())
 print("protected" if d["protected"] else "clear")
 print(clean(d.get("why")))
-print(clean(d.get("plan")))
-print(clean(fam.get("parent")))' 2>/dev/null)"
+# A deep-plan from before `plans` names one.
+for p in d.get("plans") or [d]:
+    fam = p.get("family") if isinstance(p.get("family"), dict) else {}
+    print("\x1f".join(clean(v) for v in (p.get("plan"), fam.get("parent"), p.get("why"))))' 2>/dev/null)"
     if [ -z "$dp_rows" ]; then
       plan_state=error
       plan_why="could not ask deep-plan whether live work is here (deep-plan protects gave an answer crew could not read)"
     else
       plan_state="$(printf '%s\n' "$dp_rows" | sed -n 1p)"
       plan_why="$(printf '%s\n' "$dp_rows" | sed -n 2p)"
-      plan_slug="$(printf '%s\n' "$dp_rows" | sed -n 3p)"
-      plan_family="$(printf '%s\n' "$dp_rows" | sed -n 4p)"
+      plan_rows="$(printf '%s\n' "$dp_rows" | sed 1,2d)"
+      plan_slug="${plan_rows%%$'\037'*}"
     fi
   fi
 fi
 plan_names=""
-[ "$plan_state" = protected ] && plan_names="$plan_slug${plan_family:+ (the $plan_family family)}"
+if [ "$plan_state" = protected ]; then
+  while IFS=$'\037' read -r slug fam why; do
+    plan_names="${plan_names:+$plan_names, }$slug${fam:+ (the $fam family)}"
+  done <<< "$plan_rows"
+fi
 
 # Registry presence is the cheap host-side answer to "was this sandboxed?", so
 # the common non-sandboxed case never touches sbx and never wakes its daemon.
@@ -703,9 +721,16 @@ cid dirty
 if [ "${dirty_n:-0}" = "0" ]; then
   pass "clean tree, nothing uncommitted"
 else
-  hold dirty "$dirty_n uncommitted change(s)" "stashed first"
+  # What a stash cannot take: a merge conflict, a git repo nested in here (with
+  # -uall the one untracked thing shown as a folder), anything of a submodule's
+  # or of a nested repo that was staged (S), a file only marked to be added (.A).
+  unstash="$(git -C "$top" status --porcelain=v2 -uall 2>/dev/null | grep -E '^u |^\? .*/"?$|^[12] [^ ]+ S|^1 \.A ')"
+  if [ -n "$unstash" ]; then
+    fail "$dirty_n uncommitted change(s), and a git stash cannot take them all"
+    note "a merge conflict, a git repo inside this one, changes in a submodule, or a file marked with git add -N: sort those out by hand"
+  else hold dirty "$dirty_n uncommitted change(s)" "stashed first"; fi
   items "$(git -C "$top" status --porcelain 2>/dev/null)"
-  fixes stash discard
+  if [ -n "$unstash" ]; then fixes discard; else fixes stash discard; fi
 fi
 
 # Ignored files `git status` does not show and `git worktree remove` deletes.
@@ -734,9 +759,11 @@ cid plan
 case "$plan_state" in
   protected|error)
     if [ "$plan_state" = protected ] && [ -n "$plan_slug" ] && [ -z "$family_ok" ]; then
-      hold "plan:$plan_slug" "$plan_why" "the plan's own files are not touched, and this is logged"
-      if forced "plan:$plan_slug"; then plan_over=1
-      else note "finish it first — or, at a terminal, crew-reclaim --family-ok asks before it goes"; fi
+      while IFS=$'\037' read -r slug fam why; do
+        hold "plan:$slug" "$why" "the plan's own files are not touched, and this is logged"
+        if forced "plan:$slug"; then plan_over="${plan_over:+$plan_over,}$slug"
+        else note "finish it first — or, at a terminal, crew-reclaim --family-ok asks before it goes"; fi
+      done <<< "$plan_rows"
     elif [ -z "$family_ok" ]; then
       fail "$plan_why"
       note "finish it first — or, at a terminal, crew-reclaim --family-ok asks before it goes"
@@ -861,8 +888,12 @@ if [ -n "$ws" ]; then
   esac
 fi
 
-# One line in the log every override of the plan guard is kept in.
+# A line for each plan in the log every override of the plan guard is kept in.
 log_override() {
+  local slug fam why
+  while IFS=$'\037' read -r slug fam why; do log_one "$slug" "$fam" "${why:-$plan_why}" "$1"; done <<< "$plan_rows"
+}
+log_one() {
   python3 -c '
 import json, os, sys, time
 log, cwd, plan, family, why, by = sys.argv[1:7]
@@ -870,7 +901,7 @@ os.makedirs(os.path.dirname(log), exist_ok=True)
 with open(log, "a") as fh:
     fh.write(json.dumps({"at": time.time(), "cwd": cwd, "workspace": "", "plan": plan,
                          "family": family, "why": why, "by": by}) + "\n")
-' "$CREW_CACHE/family-ok.log" "$top" "$plan_slug" "$plan_family" "$plan_why" "$1" \
+' "$CREW_CACHE/family-ok.log" "$top" "$@" \
     || die "could not log the override — nothing was changed"
 }
 
@@ -889,9 +920,12 @@ fi
 # the close asks it (and logs the yes), so it is asked once; without one, it
 # is asked here, in the same words and the same log.
 if [ -n "$family_ask" ] && [ -z "$ws" ]; then
-  if [ -n "$plan_family" ]; then what="The $plan_family family is not done."
-  elif [ -n "$plan_slug" ]; then what="Plan $plan_slug is live there."
-  else what="Deep-plan could not say."; fi
+  what=""
+  while IFS=$'\037' read -r slug fam why; do
+    if [ -n "$fam" ]; then what="${what:+$what }The $fam family is not done."
+    elif [ -n "$slug" ]; then what="${what:+$what }Plan $slug is live there."
+    else what="Deep-plan could not say."; fi
+  done <<< "$plan_rows"
   printf '\n%s\n\033[1mReclaim %s anyway?\033[0m %s \033[2m[y/N]\033[0m ' "$plan_why" "$top" "$what"
   reply=""
   read -r reply || reply=""
@@ -914,7 +948,7 @@ if [ -n "$ws" ] && [ -n "$family_ask" ]; then
     || die "${ws_title:-$ws} was not closed (above) — nothing was removed"
   ok "closed workspace ${ws_title:-$ws}"
 elif [ -n "$ws" ]; then
-  if [ -n "$plan_over" ]; then why="$(ws_tool close --plan-ok "$plan_slug" "$ws" 2>&1 >/dev/null)"
+  if [ -n "$plan_over" ]; then why="$(ws_tool close --plan-ok "$plan_over" "$ws" 2>&1 >/dev/null)"
   else why="$(ws_tool close "$ws" 2>&1 >/dev/null)"; fi \
     || die "${ws_title:-$ws} did not close (${why:-no answer}) — nothing was removed"
   ok "closed workspace ${ws_title:-$ws}"
@@ -930,7 +964,7 @@ if [ -n "$forcing" ]; then
   # turn them into untracked ones.
   ignored_now=""
   if past ignored; then ignored_now="$(lost_ignored)" || die "git could not list the ignored files — $still"; fi
-  moved="$(printf '%s\n' "$ignored_now" | keep_in "$kept" "" "" "${plan_over:+$plan_slug}")" \
+  moved="$(printf '%s\n' "$ignored_now" | keep_in "$kept" "" "" "$plan_over")" \
     || die "a copy failed (above) — $still"
   [ "$moved" = 0 ] || still="$still, and $moved ignored file(s) from it are in $kept/files"
   if past dirty && [ -n "$(git -C "$top" status --porcelain 2>/dev/null | head -1)" ]; then
@@ -939,7 +973,7 @@ if [ -n "$forcing" ]; then
     still="$still, and its uncommitted changes are in the stash \"$stash\""
     stash_sha="$(git -C "$top" stash list --format='%H %gs' | grep -F -- "$stash" | sed -n '1s/ .*//p')"
     [ -n "$stash_sha" ] || die "git did not keep the stash — $still"
-    keep_in "$kept" "$stash" "$stash_sha" "${plan_over:+$plan_slug}" </dev/null >/dev/null \
+    keep_in "$kept" "$stash" "$stash_sha" "$plan_over" </dev/null >/dev/null \
       || die "could not write $kept/manifest.json — $still"
   fi
   [ -z "$(git -C "$top" status --porcelain 2>/dev/null | head -1)" ] && ignored_now="$(lost_ignored)" && [ -z "$ignored_now" ] \

@@ -1251,14 +1251,12 @@ check("…the ignored files, by their paths, where only the person can read",
 sha = (m.get("stash") or {}).get("commit", "")
 check("…the edit and the untracked file, in the stash the manifest names",
       sha and git(gmain, "show", sha + ":base") == "edited" and git(gmain, "show", sha + "^3:new file") == "n", json.dumps(m))
-check("…and a manifest of it all", m.get("branch") == "dev/held" and m.get("head") == last and m.get("plan") is None
+check("…and a manifest of it all", m.get("branch") == "dev/held" and m.get("head") == last and m.get("plans") == []
       and sorted(m.get("files", [])) == [".env", "a.secret", "sub/.env"] and m.get("worktree") == os.path.realpath(held), json.dumps(m))
-# An unresolved conflict: git will not stash it.
+# Another git holds the index: status still reads, a stash fails.
 torn = pr("dev/torn", 24)
-theirs = put(torn, "base", "theirs\n")
-git(torn, "reset", "-q", "--hard", "HEAD~1")
-put(torn, "base", "ours\n")
-subprocess.run(["git", "-C", torn, "merge", "-q", theirs], capture_output=True)
+open(os.path.join(torn, "base"), "w").write("mine\n")
+open(os.path.join(git(torn, "rev-parse", "--absolute-git-dir"), "index.lock"), "w").close()
 with open(os.path.join(torn, ".env"), "w") as fh:
     fh.write("SECRET=4\n")
 rc, out, _ = gh_reclaim("--force", ALL, "--yes", torn)
@@ -1314,13 +1312,88 @@ lg = (family_log() or [{}])[-1]
 check("a plan it names is closed over, logged and in the manifest; the landed branch goes",
       rc == 0 and not os.path.isdir(plan_wt) and not M.alive(PF) and lg.get("plan") == "shelf"
       and any(l.get("by") == "crew-reclaim --force" and l["cwd"] == os.path.realpath(plan_wt) for l in family_log()) and lg.get("cwd") == plan_wt
-      and any(m["plan"] == "shelf" for _, m in kept()) and not has_branch("dev/planned"), out + json.dumps(lg))
+      and any(m["plans"] == ["shelf"] for _, m in kept()) and not has_branch("dev/planned"), out + json.dumps(lg))
 bare = pr("dev/bare", 22)
 protect({bare: dict(v, root=bare)})
 rc, out, _ = gh_reclaim("--force", "plan:shelf", "--yes", bare)
 lg = (family_log() or [{}])[-1]
 check("…and with no workspace to close, crew-reclaim logs it itself",
       rc == 0 and not os.path.isdir(bare) and lg.get("cwd") == os.path.realpath(bare) and lg.get("by") == "crew-reclaim --force", out + json.dumps(lg))
+# What a stash cannot take is not offered to --force, and stops it before the close.
+odd = pr("dev/odd", 26)
+M.workspace(WS_F, "odd", odd)
+PO = M.pane(None, WS_F, odd, jobs=["zsh", "claude"], state="idle", session="s-o")
+
+
+def dirty_check():
+    _, said, _ = gh_reclaim("--json", WS_F)
+    c = next(c for c in json.loads(said)["checks"] if c["id"] == "dirty")
+    return c["kind"], c["forceable"], c["fixes"]
+
+
+subprocess.run(["git", "init", "-q", os.path.join(odd, "notes", "inner")], check=True)
+open(os.path.join(odd, "notes", "inner", "x"), "w").write("x\n")
+nested = dirty_check()
+rc, out, _ = gh_reclaim("--yes", "--force", ALL, WS_F)
+check("a git repo nested in the worktree cannot be stashed: --force is not offered, and nothing is closed",
+      nested == ("fail", None, ["discard"]) and rc == 1 and "cannot take them all" in out and M.alive(PO)
+      and os.path.isfile(os.path.join(odd, "notes", "inner", "x")), json.dumps(nested) + out)
+git(os.path.join(odd, "notes", "inner"), "add", "x")
+git(os.path.join(odd, "notes", "inner"), "commit", "-qm", "x")
+subprocess.run(["git", "-C", odd, "add", "notes/inner"], capture_output=True)
+staged = dirty_check()
+git(odd, "commit", "-qm", "as a submodule")
+clean = git(odd, "status", "--short")
+git(os.path.join(odd, "notes", "inner"), "commit", "-q", "--allow-empty", "-m", "y")
+check("…nor once it is staged, nor new commits in a submodule",
+      (staged, clean, dirty_check()) == (("fail", None, ["discard"]), "", ("fail", None, ["discard"])), json.dumps(staged) + clean)
+git(odd, "reset", "-q", "--hard", "HEAD~1")
+shutil.rmtree(os.path.join(odd, "notes"), ignore_errors=True)
+open(os.path.join(odd, "later"), "w").write("x\n")
+git(odd, "add", "-N", "later")
+check("…nor a file only marked to be added", dirty_check() == ("fail", None, ["discard"]), git(odd, "status", "--short"))
+git(odd, "rm", "-q", "--cached", "-f", "later")
+os.remove(os.path.join(odd, "later"))
+git(odd, "branch", "-q", "side", "HEAD~1")
+open(os.path.join(odd, "f26"), "w").write("mine\n")
+git(odd, "commit", "-qam", "mine")
+git(odd, "switch", "-q", "side")
+open(os.path.join(odd, "f26"), "w").write("theirs\n")
+git(odd, "commit", "-qam", "theirs")
+subprocess.run(["git", "-C", odd, "merge", "-q", "dev/odd"], capture_output=True)
+check("nor is a merge conflict", dirty_check() == ("fail", None, ["discard"]), git(odd, "status", "--short"))
+git(odd, "reset", "-q", "--hard")
+open(os.path.join(odd, "plain folder.txt"), "w").write("x\n")
+os.makedirs(os.path.join(odd, "new folder"))
+open(os.path.join(odd, "new folder", "y"), "w").write("y\n")
+check("new files and folders are", dirty_check() == ("fail", "dirty", ["stash", "discard"]))
+M.clear()
+# Two live plans at one folder: each needs its own name, here and in the close.
+both = pr("dev/both", 23)
+one, two = dict(v, root=both), dict(v, root=both, plan="second", why="plan second is implementing")
+protect({both: dict(one, why=one["why"] + "; " + two["why"], plans=[one, two])})
+M.workspace(WS_F, "both", both)
+PB = M.pane(None, WS_F, both, jobs=["zsh", "claude"], state="idle", session="s-b")
+rc, out, _ = gh_reclaim("--json", WS_F)
+held = [c for c in json.loads(out)["checks"] if c["id"] == "plan"]
+check("--json names each live plan at a folder, each with its reason and its own force",
+      [(c["text"], c["forceable"]) for c in held] == [("plan shelf is delivery", "plan:shelf"), ("plan second is implementing", "plan:second")], out)
+rc, out, _ = gh_reclaim("--force", "plan:shelf", "--yes", WS_F)
+check("…and naming one leaves the other in the way", rc == 1 and "plan second is implementing" in out and M.alive(PB), out)
+r = subprocess.run([crew_impl.seamux_bin(), "workspaces", "close", "--plan-ok", "shelf", WS_F], env=renv(), capture_output=True, text=True)
+check("…in the close too", r.returncode == 1 and "plan second" in r.stderr and M.alive(PB), r.stderr)
+rc, out, _ = gh_reclaim("--yes", "--force", "plan:shelf,plan:second", "--at", gmain, WS_F)
+check("--at refuses a workspace that is somewhere else than its caller saw", rc == 1 and "is in %s now" % os.path.realpath(both) in out and M.alive(PB), out)
+git(both, "switch", "-qc", "dev/fresh", "origin/main")
+rc, out, _ = gh_reclaim("--yes", "--force", "plan:shelf,plan:second", "--at", both, "--on", "dev/both", WS_F)
+check("--on refuses a worktree switched to another branch since, even a fresh one with nothing on it",
+      rc == 1 and "is on dev/fresh now, not dev/both" in out and M.alive(PB) and has_branch("dev/fresh"), out)
+git(both, "switch", "-q", "dev/both")
+was = len(family_log())
+rc, out, _ = gh_reclaim("--yes", "--force", "plan:shelf,plan:second", "--at", both, "--on", "dev/both", WS_F)
+check("both named, it goes: each override is logged, and the manifest has both",
+      rc == 0 and not os.path.isdir(both) and not M.alive(PB) and {l["plan"] for l in family_log()[was:]} == {"shelf", "second"}
+      and any(m["plans"] == ["shelf", "second"] for _, m in kept()), out)
 protect({})
 rc, out, _ = gh_reclaim("--json", "--force", ALL, gmain)
 check("--force does not get past the primary checkout or a detached HEAD",

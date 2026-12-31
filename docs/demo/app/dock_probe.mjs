@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // The Dock's board in the app's own page (headless Chromium, demo world):
 // the unanswered section and its dismissals, the "Also" lines, the merged
-// shelf, and Next up by menu, by drag and across a reload.
+// shelf and the window its Reclaim opens, and Next up by menu, by drag and
+// across a reload.
 //
 //   node docs/demo/app/dock_probe.mjs [--out DIR]     DIR: screenshots too
 import { mkdirSync } from "node:fs";
@@ -122,8 +123,10 @@ try {
   const mrg = board.locator(".mrg");
   check(/^merged · 151$/i.test((await mrg.locator("summary").innerText()).trim()), "the merged shelf counts every landed worktree");
   check(!(await card("m1").isVisible()), "and is shut at first");
+  const can = (has) => board.locator("#rows").evaluate((r, has) => r.setAttribute("data-app-can", r.getAttribute("data-app-can").replace(/ ?\breclaims\b/, "") + (has ? " reclaims" : "")), has);
+  await can(false);
   check(!(await mrg.locator(".lg").isVisible()), "an app with no window for it shows no Reclaim button");
-  await board.locator("#rows").evaluate((r) => r.setAttribute("data-app-can", r.getAttribute("data-app-can") + " reclaims"));
+  await can(true);
   check(await mrg.locator(".lg").isVisible(), "one that has it does");
   await shot("5-merged-shut");
   await mrg.locator("summary").focus();
@@ -143,6 +146,120 @@ try {
   await mrg.locator("summary").click();
   await push();
   check((await mrg.count()) === 0, "with none, there is no shelf");
+
+  // The window for many, from the shelf's button.
+  const runs = [];
+  await page.exposeFunction("__ran", (a) => void runs.push(a));
+  await page.evaluate(() => {
+    const real = window.__TAURI_INTERNALS__.invoke;
+    window.__live = window.__most = 0;
+    window.__TAURI_INTERNALS__.invoke = (cmd, args, o) => {
+      if (cmd === "reclaim_run") void window.__ran(args);
+      if (cmd === "reclaims_fetch" && window.__offline) return Promise.resolve(args.repos);
+      const p = real(cmd, args, o);
+      if (cmd !== "reclaim_check") return p;
+      window.__most = Math.max(window.__most, ++window.__live);
+      return Promise.resolve(p).then(async (r) => {
+        // A guard that turns up between two checks, late.
+        if (!window.__late || r.branch !== "sam/tax-rules") return r;
+        await new Promise((d) => setTimeout(d, 500));
+        window.__late = false;
+        return { ...r, blockers: r.blockers + 1, checks: [...r.checks, { kind: "fail", id: "plan", text: "plan new is implementing", hint: null, forceable: "plan:new" }] };
+      }).finally(() => window.__live--);
+    };
+  });
+  await push(landed);
+  await mrg.locator(".lg").click();
+  const win = page.locator(".reclaim.many"), foot = win.locator(".rc-foot"), wiz = page.locator(".reclaim:not(.many)").first();
+  const btn = (name) => foot.getByRole("button", { name, exact: true });
+  const wrow = (b) => win.locator(".rcm-row", { hasText: b });
+  const box = (b) => wrow(b).locator("input");
+  const focused = () => page.evaluate(() => document.activeElement?.textContent ?? "");
+  const winShot = async (name) => out && page.screenshot({ path: join(out, `${name}.png`) });
+  const fits = () => win.evaluate((w) => { const c = w.querySelector(".reclaim-card"), b = c.getBoundingClientRect(), y = c.querySelector(".rc-body");
+    return b.left >= 0 && b.right <= innerWidth && b.bottom <= innerHeight && y.scrollWidth <= y.clientWidth; });
+  await page.waitForFunction(() => document.querySelector(".many .rcm-row"));
+  check(/^Checked \d+ of 10$/.test(await win.locator(".rcm-at").innerText()), "the window fills in while it checks");
+  await winShot("8-window-checking");
+  await page.waitForFunction(() => /10 worktrees checked/.test(document.querySelector(".many .rcm-at")?.textContent ?? ""));
+  check(await page.evaluate(() => window.__most <= 6 && window.__most > 1), "at most six are checked at once");
+  check(/Ready · 6/.test(await win.innerText()) && /Needs a look · 4/.test(await win.innerText()), "ready ones and blocked ones are apart, each counted");
+  check((await win.locator(".rcm-list").first().locator("input:checked").count()) === 6 && (await win.locator(".rcm-list").nth(1).locator("input:checked").count()) === 0, "ready ones are ticked, blocked ones are not");
+  check((await wrow("env-notes").innerText()).includes("2 ignored file(s)"), "a blocked one says why");
+  check(await box("live-preview").isDisabled(), "one nothing can force cannot be ticked");
+  check((await focused()) === "Cancel" && await btn("Force…").isDisabled(), "Cancel has the focus, and Force… waits for a tick");
+  check(await fits(), "nothing passes the window's edge");
+  const lined = await win.evaluate((w) => { const x = (q) => w.querySelector(q).getBoundingClientRect(); return [x("label.rcm-sect input").left - x(".rcm-pick input").left, x("label.rcm-sect span").left - x(".rcm-name").left]; });
+  check(lined.every((d) => Math.abs(d) < 1), `Ready's box and words line up with the rows' (${lined})`);
+  await winShot("9-window");
+  await box("footer-links").uncheck();
+  check(await btn("Reclaim 5").isVisible() && await win.locator("label.rcm-sect input").evaluate((x) => x.indeterminate), "an untick changes the button's count and Ready's own box");
+  await win.locator("label.rcm-sect input").check();
+  await win.locator("label.rcm-sect input").uncheck();
+  check(await btn("Reclaim").isDisabled(), "Ready's box clears them all");
+  await box("footer-links").check();
+  await box("cart-a11y").check();
+  // A name opens the wizard over it; Esc closes only that.
+  await wrow("tax-rules").locator(".rcm-name").click();
+  await wiz.locator(".rc-verdict").waitFor();
+  check(/3 blockers/.test(await wiz.innerText()) && !(await wiz.getByRole("button", { name: "Sort it out with Claude" }).count()), "a name opens its checks in the wizard, which offers no Claude where there is no workspace");
+  await page.keyboard.press("Escape");
+  check(!(await wiz.isVisible()) && await win.isVisible() && (await focused()) === "sam/tax-rules", "Esc closes the wizard alone and gives the name its focus back");
+  await page.waitForTimeout(600);
+  // Force: the confirm, and only the ticked blocked ones.
+  await box("tax-rules").check();
+  await btn("Force…").click();
+  const asked = await win.innerText();
+  check(["3 uncommitted changes go into a git stash", "plan tax-rules is delivery", "plan tax-rates is implementing", "the taxes family"].every((t) => asked.includes(t)), "the confirm says what is kept and names each plan and family");
+  check((await focused()) === "Cancel" && /2 ready ones are not part of this/.test(asked) && runs.length === 0, "Cancel has the focus, and the ready ones are left out");
+  await winShot("10-window-confirm");
+  await page.keyboard.press("Escape");
+  check(await box("tax-rules").isChecked() && await btn("Reclaim 2").isVisible(), "Esc goes back to the list as it was");
+  // A check that ends while the confirm is open adds nothing to what it forces.
+  await page.evaluate(() => (window.__late = true));
+  await wrow("tax-rules").locator(".rcm-name").click();
+  await page.keyboard.press("Escape");
+  await btn("Force…").click();
+  await page.waitForFunction(() => !window.__late);
+  await page.waitForTimeout(100);
+  check(!(await win.innerText()).includes("plan new"), "the confirm stays what was asked");
+  await btn("Force 1").click();
+  await win.getByText("Copies kept · 1").waitFor();
+  check(runs.length === 1 && runs[0].force.join() === "dirty,plan:tax-rules,plan:tax-rates" && runs[0].ws === "" && /tax-rules$/.test(runs[0].path), `it forces exactly what the confirm named (${JSON.stringify(runs)})`);
+  check(/Reclaimed 1 worktree/.test(await win.innerText()) && /~\/\.claude\/crew\/reclaimed\/sam-tax-rules/.test(await win.innerText()) && /1\.1 GB/.test(await win.innerText()), "the end says how many, the space and where the copy is");
+  await winShot("11-window-done");
+  await page.evaluate(() => (window.__offline = true));
+  await btn("Check what is left").click();
+  await page.waitForFunction(() => /9 worktrees checked/.test(document.querySelector(".many .rcm-at")?.textContent ?? ""));
+  await box("late-fix").check();
+  await btn("Force…").click();
+  await btn("Cancel").click();
+  check(await win.getByText("Couldn't fetch from GitHub").isVisible(), "a failed fetch is said, and still is after a look at the confirm");
+  await page.evaluate(() => (window.__offline = false));
+  // Reclaim, stopped after the first.
+  await btn("Reclaim 6").click();
+  await page.keyboard.press("Escape");
+  check(await win.isVisible(), "Esc does not close it mid-run");
+  await btn("Stop after this one").click();
+  await win.getByText("You stopped it: 5 were not started.").waitFor();
+  check(runs.length === 2 && runs[1].force.length === 0 && /^sam\//.test(runs[1].branch), "Stop after this one lets the one under way finish and starts no other");
+  await btn("Check what is left").click();
+  await page.waitForFunction(() => /8 worktrees checked/.test(document.querySelector(".many .rcm-at")?.textContent ?? ""));
+  // At Touch, narrow, and light.
+  await page.evaluate(() => (document.documentElement.dataset.density = "touch"));
+  await page.setViewportSize({ width: 700, height: 800 });
+  const tiny = await win.locator(".rcm-pick, .rcm-name, label.rcm-sect, .rc-foot button").evaluateAll((els) => els.filter((e) => e.offsetParent && e.getBoundingClientRect().height < 43.5).map((e) => e.textContent));
+  check(tiny.length === 0 && await fits(), `at Touch each control is 44px, and a narrow window still fits (${tiny})`);
+  await winShot("12-window-touch");
+  await page.evaluate(() => { document.documentElement.dataset.density = ""; document.documentElement.dataset.theme = "light"; });
+  await page.emulateMedia({ colorScheme: "light" }); // as the app's window reports it
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await winShot("13-window-light");
+  await page.evaluate(() => (document.documentElement.dataset.theme = ""));
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.keyboard.press("Escape");
+  check(!(await win.isVisible()), "Esc closes the window");
+  await push();
 
   await menu(a, "Pin to top");
   await menu("q1", "Pin to top");

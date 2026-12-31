@@ -1381,6 +1381,27 @@ function reclaimReport(id) {
   };
 }
 
+// The window for many (reclaim_many.ts): worktrees whose PR merged, most with
+// no workspace. `held` is what crew-reclaim would say of the ones that wait.
+const LANDED = [
+  ["sam/price-rounding", 31, "1.4G"], ["sam/footer-links", 33, "212M"], ["sam/cart-a11y", 34, "980M"], ["sam/webhook-retries", 36, "2.2G"],
+  ["sam/search-index", 41, "184M", [], "search"], ["sam/a-long-branch-name-for-the-checkout-page-and-its-coupon-field-on-small-screens", 38, "640M"],
+  ["sam/env-notes", 29, "310M", [["ignored", "2 ignored file(s) would be deleted with it: .env.local, notes/keys.md", "ignored"]]],
+  ["sam/tax-rules", 30, "1.1G", [["dirty", "3 uncommitted change(s)", "dirty"],
+    ["plan", "plan tax-rules is delivery", "plan:tax-rules"],
+    ["plan", "plan tax-rates is implementing with increments 2, 3 not done; tax-rates is a workstream of the taxes family, which is not done", "plan:tax-rates"]]],
+  ["sam/late-fix", 35, "92M", [["merged", "1 commit(s) not in origin/main — not merged", "merged"]]],
+  ["sam/live-preview", 37, "450M", [["sandbox", "a sandbox is still running — run: crew-sandbox down", null]]],
+].map(([branch, pr, size, held = [], key]) => ({ path: `${TREES}/${branch.split("/")[1]}`, branch, pr, size, held, key }));
+const landedAt = (path) => LANDED.find((t) => t.path === path);
+const landedReport = (t) => ({
+  worktree: t.path, branch: t.branch, size: t.size, base: "origin/main", workspace: null, plan: null, sandbox: null,
+  checks: [{ kind: "pass", text: `merged: PR #${t.pr} landed it in origin/main`, hint: null },
+    ...t.held.map(([id, text, forceable]) => ({ kind: "fail", id, text, hint: null, items: [], fixes: [], forceable }))],
+  blockers: t.held.length,
+  remove: [{ what: "worktree", target: t.path, note: t.size }, { what: "branch", target: t.branch, note: `GitHub keeps its last commit, in PR #${t.pr}` }],
+});
+
 // ---------------------------------------------------------------- live changes
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -4043,8 +4064,22 @@ const handlers = {
     await wait(600);
     return "rv-coupons-inc1";
   },
-  reclaim_check: async ({ ws: id }) => {
-    await wait(900);
+  reclaims_list: async () => {
+    await wait(200);
+    return LANDED.map(({ path, branch, pr, key }) => {
+      const w = key ? ws.find((x) => x.key === key) : null;
+      return { path, branch, pr, repo: `${REPO}/.git`, ws: w?.id ?? null, name: w?.title ?? null };
+    });
+  },
+  reclaims_fetch: async () => {
+    await wait(300);
+    return [];
+  },
+  reclaim_check: async ({ ws: id, path }) => {
+    const t = landedAt(path);
+    await wait(t ? 80 + (t.pr % 7) * 60 : 900);
+    if (t) return landedReport(t);
+    if (path) throw "that worktree is gone";
     return reclaimReport(id);
   },
   reclaim_fix: async ({ ws: id, action }) => {
@@ -4064,8 +4099,19 @@ const handlers = {
     await wait(500);
     return `${id}-reclaim-claude`;
   },
-  reclaim_run: async ({ ws: id }) => {
-    await wait(1400);
+  reclaim_run: async ({ ws: id, path, force = [] }) => {
+    const t = landedAt(path);
+    await wait(t ? 350 : 1400);
+    if (t) {
+      const held = t.held.filter(([, , f]) => !force.includes(f));
+      if (held.length) return { ok: false, steps: held.map(([, text]) => ({ kind: "error", text })) };
+      LANDED.splice(LANDED.indexOf(t), 1);
+      const at = ws.findIndex((x) => x.id === id);
+      if (at >= 0) ws.splice(at, 1), push();
+      return { ok: true, steps: [
+        ...(force.length ? [{ kind: "done", text: `what was kept is listed in ${HOME}/.claude/crew/reclaimed/${t.branch.replace(/\//g, "-")}-20261111-104212/manifest.json` }] : []),
+        { kind: "done", text: `removed worktree ${t.path}` }, { kind: "done", text: `reclaimed ${t.size}` }] };
+    }
     const w = ws.find((x) => x.id === id);
     if (!w) return { ok: false, steps: [{ kind: "error", text: "that workspace is gone" }] };
     ws.splice(ws.indexOf(w), 1);

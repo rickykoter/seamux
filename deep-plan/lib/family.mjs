@@ -692,46 +692,58 @@ export function delegatedGo(call, { cwd = process.cwd(), env = process.env } = {
 // is not done: a reset or an amend can leave work open under a "done" phase.
 // A family member's root stays protected until the whole family is done, so a
 // finished child is not closed while its parent or siblings still work.
-// Matched inside a root, not only at it; when roots nest (only possible across
-// families), the deepest one names the plan.
+// Matched inside a root, not only at it. A folder can hold several: a worktree
+// used again for the next plan, or roots that nest across families. Every live
+// one is named, deepest root first, and a finished one never hides a live one.
 //
 // Returns {protected: false} when no plan and no family holds `dir`; otherwise
-// {protected, plan, root, phase, open, family, why}, where `open` lists the
-// increments not done and `family` is {parent, role, live} or null.
+// {protected, plan, root, phase, open, family, why, plans}, where `open` lists
+// the increments not done and `family` is {parent, role, live} or null. Those
+// describe the first live plan (with none, the deepest finished one); `why`
+// covers every live one, and `plans` has each of them in the same shape.
 export function protects(dir) {
   const here = canon(dir);
-  let best = null;
+  const held = [];
   for (const st of allStates()) {
     if (!st || !st.slug || !st.root || st.phase === "closed" || !fs.existsSync(st.root)) continue;
-    const r = canon(st.root);
-    if (!insideRoot(here, r)) continue;
-    if (!best || r.length > best.r.length) best = { st, r };
+    const root = canon(st.root);
+    if (!insideRoot(here, root)) continue;
+    const idx = familyOf(st.slug);
+    const me = idx && idx.members.find(m => m.slug === st.slug);
+    held.push(holding(st, st.slug, root, me ? { idx, me } : null));
   }
-  // The family is the one the named plan belongs to, so plan and family
-  // always describe the same member; only with no tracked plan here does the
-  // family index answer on its own.
-  let hit = null;
-  if (best) {
-    const idx = familyOf(best.st.slug);
-    const me = idx && idx.members.find(m => m.slug === best.st.slug);
-    if (me) hit = { idx, me };
-  } else hit = memberAt(here);
-  if (!best && !hit) return { protected: false };
-  const st = best ? best.st : readState(hit.me.slug);
+  held.sort((a, b) => b.root.length - a.root.length);
+  // A member with no plan in that list, set aside or its state gone, is still
+  // its family's.
+  for (const idx of allIndexes()) for (const me of idx.members) {
+    if (!me.root || !insideRoot(here, me.root) || held.some(h => h.plan === me.slug)) continue;
+    held.push(holding(readState(me.slug), me.slug, canon(me.root), { idx, me }));
+  }
+  if (!held.length) return { protected: false };
+  const live = held.filter(h => h.protected);
+  const { protected: _, ...first } = live[0] || held[0];
+  return {
+    protected: live.length > 0,
+    ...first,
+    why: live.map(h => h.why).join("; ") || first.why,
+    plans: live.map(({ protected: _p, ...h }) => h),
+  };
+}
+
+// What one plan, or a family member with none, says of the folder it is rooted at.
+function holding(st, slug, root, hit) {
   const open = ((st && st.increments) || []).filter(i => i.status !== "done").map(i => i.n);
   const phase = st ? st.phase || "" : "missing";
   // A closed plan is set aside, open increments or not.
   const planLive = !!st && phase !== "closed" && (phase !== "done" || open.length > 0);
   const family = hit ? { parent: hit.idx.parent, role: hit.me.role, live: !familyDone(hit.idx) } : null;
   const why = [];
-  if (planLive) why.push(`plan ${st.slug} is ${phase}` + (open.length ? ` with increment${open.length > 1 ? "s" : ""} ${open.join(", ")} not done` : ""));
-  if (family && family.live) why.push(`${hit.me.slug} is ${family.role === "parent" ? "the parent" : "a workstream"} of the ${family.parent} family, which is not done`);
+  if (planLive) why.push(`plan ${slug} is ${phase}` + (open.length ? ` with increment${open.length > 1 ? "s" : ""} ${open.join(", ")} not done` : ""));
+  if (family && family.live) why.push(`${slug} is ${family.role === "parent" ? "the parent" : "a workstream"} of the ${family.parent} family, which is not done`);
   return {
     protected: planLive || !!(family && family.live),
-    plan: st ? st.slug : hit.me.slug,
-    root: best ? best.r : canon(hit.me.root),
-    phase, open, family,
-    why: why.join("; ") || `plan ${st ? st.slug : hit.me.slug} is finished` + (family ? `, and so is the ${family.parent} family` : ""),
+    plan: slug, root, phase, open, family,
+    why: why.join("; ") || `plan ${slug} is finished` + (family ? `, and so is the ${family.parent} family` : ""),
   };
 }
 

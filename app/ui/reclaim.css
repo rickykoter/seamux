@@ -103,3 +103,42 @@
 /* What the fixes did, above the checks: quieter than a blocker. */
 .rc-log { background: none; border-style: dashed; }
 .rc-foot .rc-error { flex: 1; align-self: center; font-size: var(--fs-2); }
+
+/* The window for many (reclaim_many.ts): the wizard's card, a little wider,
+   and under the wizard when a name opens it. */
+.reclaim.many { z-index: 46; padding-top: 8vh; }
+.many .reclaim-card { width: min(640px, calc(100vw - 32px)); max-height: 84vh; }
+.rcm-at { flex: none; color: var(--muted); font-size: var(--fs-2); font-variant-numeric: tabular-nums; }
+.rcm-bar { flex: none; height: 3px; border-radius: 2px; background: var(--line2); overflow: hidden; }
+.rcm-bar[hidden], .many .rc-hint[hidden] { display: none; }
+.rcm-bar i { display: block; height: 100%; background: var(--accent); transform: scaleX(0); transform-origin: left; transition: transform 0.2s ease-out; }
+.rcm-sect { flex: none; display: flex; align-items: center; min-height: var(--tap, 24px); font-size: var(--fs-3); font-weight: 700; }
+.rcm-sect[hidden] { display: none; }
+label.rcm-sect, .rcm-pick { cursor: pointer; }
+.rcm-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.rcm-list:empty { display: none; }
+.rcm-row { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; padding: 4px 0; border-top: 1px solid var(--line2); }
+/* The whole square takes the click, not the box alone. */
+.rcm-pick, label.rcm-sect > input { flex: none; }
+.rcm-pick { display: grid; place-items: center; width: max(28px, var(--tap, 24px)); min-height: max(24px, var(--tap, 24px)); }
+.many input[type="checkbox"] { width: 15px; height: 15px; margin: 0; }
+.many label.rcm-sect > input[type="checkbox"] { margin: 0 calc((max(28px, var(--tap, 24px)) - 15px) / 2); }
+.rcm-pick:has(:disabled) { cursor: default; }
+.rcm-text { min-width: 0; font-size: var(--fs-3); }
+.rcm-top { display: flex; align-items: center; gap: 10px; }
+.rcm-name {
+  min-width: 0; min-height: max(24px, var(--tap, 24px)); padding: 0; border: 0; background: none; color: var(--fg);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; cursor: pointer;
+}
+.rcm-name:hover { text-decoration: underline; }
+.rcm-name:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: var(--r-chip); }
+.rcm-size { flex: none; margin-left: auto; color: var(--muted); font-size: var(--fs-2); font-variant-numeric: tabular-nums; }
+.rcm-why { list-style: none; margin: 2px 0 0; padding: 0; color: var(--fg); font-size: var(--fs-2); overflow-wrap: anywhere; }
+.rcm-why li + li { margin-top: 2px; }
+.rcm-ask { padding: 8px 0; border-top: 1px solid var(--line2); font-size: var(--fs-3); overflow-wrap: anywhere; }
+.rcm-copy { color: var(--muted); font-size: var(--fs-2); }
+.rcm-say, .rcm-none { margin: 0; font-size: var(--fs-3); }
+.rcm-note { flex: 1; align-self: center; min-width: 0; color: var(--muted); font-size: var(--fs-2); }
+.many .rc-foot { flex-wrap: wrap; }
+.many .rc-foot .sheet-btn { min-height: max(28px, var(--tap, 24px)); }
+@media (prefers-reduced-motion: reduce) { .rcm-bar i { transition: none; } }

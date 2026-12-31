@@ -96,6 +96,33 @@ pub fn fix_ok(action: &str) -> bool {
     FIXES.contains(&action)
 }
 
+/// A guard crew-reclaim's `--force` may be handed: one it can get past, by the
+/// name its report gave (`forceable`).
+pub fn force_ok(guard: &str) -> bool {
+    let slug = |s: &str| !s.is_empty() && s.len() <= 200 && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
+    ["dirty", "ignored", "merged"].contains(&guard) || guard.strip_prefix("plan:").is_some_and(slug)
+}
+
+/// crew-reclaim's options for a real run: `--force` with the guards the
+/// person's confirm showed, `--no-fetch` when the caller fetched for all, and
+/// `--on` the branch it showed, so one switched since is left alone.
+pub fn run_args(force: &[String], quick: bool, branch: Option<&str>) -> Result<Vec<String>, String> {
+    if let Some(g) = force.iter().find(|g| !force_ok(g)) {
+        return Err(format!("not a guard --force can get past: {g:?}"));
+    }
+    let mut args = vec!["--yes".to_string()];
+    if quick {
+        args.push("--no-fetch".into());
+    }
+    if let Some(b) = branch {
+        args.extend(["--on".into(), b.into()]);
+    }
+    if !force.is_empty() {
+        args.extend(["--force".into(), force.join(",")]);
+    }
+    Ok(args)
+}
+
 /// What a `crew-reclaim --fix` run said: every top-level ✓, → and ✗ line,
 /// on either stream (it prints no report).
 pub fn fix_steps(stdout: &str, stderr: &str) -> Vec<Step> {
@@ -208,6 +235,16 @@ mod tests {
     fn fixes_are_a_closed_list() {
         assert!(fix_ok("stash") && fix_ok("delete-ignored"));
         assert!(!fix_ok("--yes") && !fix_ok("") && !fix_ok("rm"));
+    }
+
+    #[test]
+    fn a_run_forces_only_guards_that_have_a_name() {
+        let all = ["dirty", "merged", "plan:bulk-reclaim_2.x"].map(String::from);
+        assert_eq!(run_args(&all, true, Some("dev/x")).unwrap(), ["--yes", "--no-fetch", "--on", "dev/x", "--force", "dirty,merged,plan:bulk-reclaim_2.x"]);
+        assert_eq!(run_args(&[], false, None).unwrap(), ["--yes"]);
+        for bad in ["agent", "", "plan:", "plan:a,ignored", "plan:a b", "dirty,ignored", "--yes"] {
+            assert!(run_args(&[bad.to_string()], false, None).is_err(), "{bad:?}");
+        }
     }
 
     #[test]

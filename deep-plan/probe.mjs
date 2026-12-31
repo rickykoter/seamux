@@ -6108,6 +6108,26 @@ if (want("families")) {
     solo.phase = "closed"; fs.writeFileSync(soloFile, JSON.stringify(solo));
     p = prot(SOLO);
     ok("protects: a closed plan holds nothing", JSON.stringify(p) === '{"protected":false}');
+    // Two plans at one folder: a worktree used again for the next plan.
+    r = cli("render", tmpSpec(child("example-second", ["second.txt"])), "--root", SOLO);
+    const secondFile = path.join(ENV.DEEP_PLAN_STATE_DIR, "example-second.json");
+    const put = (file, from, phase, status) => fs.writeFileSync(file, JSON.stringify({ ...from, phase, increments: from.increments.map(i => ({ ...i, status })) }));
+    const second = JSON.parse(fs.readFileSync(secondFile, "utf8"));
+    put(soloFile, solo, "implementing", "pending"); put(secondFile, second, "delivery", "done");
+    p = prot(SOLO);
+    ok("protects: every live plan at a folder is named, each with its own reason",
+      p.protected === true && p.plans.map(x => x.plan).sort().join() === "example-second,example-solo" &&
+      p.plans.every(x => p.why.includes(x.why) && x.why.includes(x.plan)), JSON.stringify(p));
+    put(soloFile, solo, "done", "done");
+    p = prot(SOLO);
+    const other = (put(soloFile, solo, "implementing", "pending"), put(secondFile, second, "done", "done"), prot(SOLO));
+    ok("protects: a finished plan does not hide a live one, whichever comes first",
+      p.protected && p.plan === "example-second" && p.plans.length === 1 && other.protected && other.plan === "example-solo" && other.plans.length === 1,
+      JSON.stringify([p, other]));
+    put(soloFile, solo, "done", "done");
+    p = prot(SOLO);
+    ok("protects: two finished ones hold nothing", p.protected === false && p.plans.length === 0 && /is finished/.test(p.why));
+    fs.rmSync(secondFile); put(soloFile, solo, "closed", "done");
     // Reached through the family index rather than the state scan, a closed
     // member with open increments is still set aside.
     const uiFile = path.join(ENV.DEEP_PLAN_STATE_DIR, "example-auth-ui.json");
