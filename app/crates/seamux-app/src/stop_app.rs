@@ -23,15 +23,15 @@ pub fn banner(p: &Pane) -> Option<Value> {
                 "next_try": l.next_try, "tries": l.tries, "gave_up": l.gave_up, "resets_at": l.resets_at, "at": l.at}))
 }
 
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn pane_stop(surface: String) -> Result<Option<Value>, String> {
-    tauri::async_runtime::spawn_blocking(move || pane_of(&surface).as_ref().and_then(banner)).await.map_err(|e| e.to_string())
+    seamux_ipc::async_runtime::spawn_blocking(move || pane_of(&surface).as_ref().and_then(banner)).await.map_err(|e| e.to_string())
 }
 
 /// Stop the app trying the pane's turn again: it waits for you.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn pane_stop_cancel(surface: String) -> Result<bool, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    seamux_ipc::async_runtime::spawn_blocking(move || {
         let p = pane_of(&surface).ok_or("no pane file")?;
         let l = p.limited.clone().ok_or("the pane is not stopped")?;
         Ok(status::update_limited(&crew_core::home::xdg_cache(), p.key(), &l, |x| x.gave_up = Some("you stopped the retries".into())))

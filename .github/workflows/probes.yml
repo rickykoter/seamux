@@ -203,6 +203,9 @@ jobs:
       - name: clippy, every crate, no warnings
         run: tools/mac_checks.sh clippy
 
+      - name: Swift/AppKit shell compiles and links
+        run: tools/mac_checks.sh swift
+
       # The tmux backend's tests run a real tmux; here a missing one fails
       # them instead of skipping.
       - name: tmux

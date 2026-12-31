@@ -15,7 +15,7 @@ use serde_json::{json, Value};
 use crate::voyage_app::err;
 
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
-    tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())?
+    seamux_ipc::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())?
 }
 
 /// Where a turn's calls are listed for the guard.
@@ -38,7 +38,7 @@ fn session() -> &'static Session {
             }),
             Box::new(|state| {
                 let Some(app) = crate::voyage_app::app() else { return };
-                use tauri::Emitter;
+                use seamux_ipc::Emitter;
                 let _ = app.emit("voyage:notion", state);
                 // One banner a run of the app; the tab's dot says the rest.
                 static TOLD: std::sync::Once = std::sync::Once::new();
@@ -117,14 +117,14 @@ fn open(id: &str) -> Result<(Hit, String), String> {
 }
 
 /// How Notion stands, as the last check left it. Starts nothing.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn notion_state() -> Result<Value, String> {
     blocking(state).await
 }
 
 /// Look now: whether Claude is signed in to Notion, and whether the page new
 /// ones go under still opens.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn notion_check() -> Result<Value, String> {
     blocking(|| {
         let r = match places::setup(NOTION).map_err(err)? {
@@ -144,7 +144,7 @@ pub async fn notion_check() -> Result<Value, String> {
 
 /// The pages a typed name or a pasted link means: [{id, title, url, kind,
 /// edited}]. A link answers with its one page.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn notion_find(text: String) -> Result<Value, String> {
     blocking(move || {
         let text = text.trim();
@@ -161,7 +161,7 @@ pub async fn notion_find(text: String) -> Result<Value, String> {
 }
 
 /// Save what goes to Notion and under which page, once that page opens.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn notion_save(parent: String, contents: Vec<String>) -> Result<Value, String> {
     blocking(move || {
         let id = notion::id_of(&parent).ok_or("Pick a page first.")?;
@@ -176,7 +176,7 @@ pub async fn notion_save(parent: String, contents: Vec<String>) -> Result<Value,
 
 /// Forget the setup and stop every voyage's sync there. Pages already in
 /// Notion stay.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn notion_disconnect() -> Result<Value, String> {
     blocking(|| {
         places::disconnect(NOTION).map_err(err)?;
@@ -296,14 +296,14 @@ fn line(slug: &str) -> Result<Value, String> {
     }))
 }
 
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn notion_voyage(slug: String) -> Result<Value, String> {
     blocking(move || line(&slug)).await
 }
 
 /// What a first send would make, sending nothing: {title, parent, line,
 /// rows: {kind: how many}}.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn notion_preview(slug: String) -> Result<Value, String> {
     blocking(move || {
         let s = setup()?;
@@ -318,7 +318,7 @@ pub async fn notion_preview(slug: String) -> Result<Value, String> {
 }
 
 /// Send to Notion, and Sync now: answers as voyage_sync_now does.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn notion_sync(slug: String) -> Result<Value, String> {
     blocking(move || crate::voyage_app::by_hand(slug, session(), &BY_HAND, |s| sync(s, true))).await
 }
@@ -326,7 +326,7 @@ pub async fn notion_sync(slug: String) -> Result<Value, String> {
 /// Make a new page for a voyage whose page is gone, or was never answered
 /// for. One that is back since (taken out of Notion's trash) is carried on
 /// with instead, so the voyage never has two.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn notion_new_page(slug: String) -> Result<Value, String> {
     blocking(move || {
         {
@@ -342,7 +342,7 @@ pub async fn notion_new_page(slug: String) -> Result<Value, String> {
 }
 
 /// Turn the page's own Keep in sync on or off; answers the voyage's line.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn notion_keep(slug: String, on: bool) -> Result<Value, String> {
     blocking(move || {
         places::keep_sync(&slug, NOTION, on).map_err(err)?;
@@ -357,13 +357,13 @@ pub async fn notion_keep(slug: String, on: bool) -> Result<Value, String> {
 }
 
 /// The Notion session's state (voyage_session::Session::state).
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn notion_session_state() -> Result<Value, String> {
     blocking(|| Ok(session().state())).await
 }
 
 /// The person's click on Notion's card, as voyage_session_answer.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn notion_session_answer(id: String, allow: bool) -> Result<Value, String> {
     blocking(move || {
         if let (true, Err(why)) = (allow, crate::voyage_app::hooks_on()) {

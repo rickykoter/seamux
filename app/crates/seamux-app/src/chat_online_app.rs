@@ -11,7 +11,8 @@ use std::time::{Duration, Instant};
 use seamux_app::online::{self, Place, Why, PLACES};
 use seamux_app::voyage_session::{Launch, Session};
 use serde_json::{json, Value};
-use tauri::Emitter;
+use crate::rt::AppHandle;
+use seamux_ipc::Emitter;
 
 /// The longest a search may take, a start of Claude included.
 const LIMIT: Duration = Duration::from_secs(20);
@@ -94,9 +95,9 @@ fn look(rows: &[crew_core::bosun::sources::Server]) -> Look {
 /// to, those that didn't connect just now, and whether a claude is up already. It asks `claude mcp list`, which uses no
 /// model and sends nothing of the person's. With `again` it asks even when it
 /// did a moment ago.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn chat_online_state(again: Option<bool>) -> Result<Value, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    seamux_ipc::async_runtime::spawn_blocking(move || {
         // Held while it looks, so two menus ask once.
         let mut kept = held(&SIGNED);
         let fresh = kept.as_ref().filter(|(at, (out, down))| again != Some(true) && out.is_empty() && down.is_empty() && at.elapsed() < SIGNED_IN_FRESH).map(|(_, l)| l.clone());
@@ -122,8 +123,8 @@ pub async fn chat_online_state(again: Option<bool>) -> Result<Value, String> {
 /// Search `place` for `q`, as search `id`: {hits} or {why, said}, with `ms`,
 /// `cost` in US dollars or null when nobody can say, `sent`, whether the
 /// words may have left, and `more`, whether it stopped short of all it has. `chat:online` {id, ms} says when they do.
-#[tauri::command]
-pub async fn chat_online(app: crate::rt::AppHandle, id: String, place: String, q: String) -> Result<Value, String> {
+#[seamux_ipc::command]
+pub async fn chat_online(app: AppHandle, id: String, place: String, q: String) -> Result<Value, String> {
     let place = Place::of(&place).ok_or("no such place")?;
     if q.trim().chars().count() < 2 {
         return Err("Type at least two letters to search for".into());
@@ -131,7 +132,7 @@ pub async fn chat_online(app: crate::rt::AppHandle, id: String, place: String, q
     if !want(&id) {
         return Ok(json!({"why": "stopped", "said": "", "ms": 0, "cost": 0.0, "sent": false}));
     }
-    tauri::async_runtime::spawn_blocking(move || {
+    seamux_ipc::async_runtime::spawn_blocking(move || {
         static N: AtomicU64 = AtomicU64::new(0);
         let n = N.fetch_add(1, Ordering::SeqCst) + 1;
         let from = Instant::now();
@@ -181,13 +182,13 @@ pub async fn chat_online(app: crate::rt::AppHandle, id: String, place: String, q
 
 /// The artifacts sessions on this Mac published, from regatta's own index:
 /// nothing is sent and no Claude runs.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn chat_artifacts() -> Result<Vec<online::Hit>, String> {
-    tauri::async_runtime::spawn_blocking(|| crew_store::read::search("", None, Some("artifact"), 1000).map(|r| online::published(&r)).map_err(|e| e.to_string())).await.map_err(|e| e.to_string())?
+    seamux_ipc::async_runtime::spawn_blocking(|| crew_store::read::search("", None, Some("artifact"), 1000).map(|r| online::published(&r)).map_err(|e| e.to_string())).await.map_err(|e| e.to_string())?
 }
 
 /// Stop search `id`: nothing more is sent for it.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn chat_online_stop(id: String) {
     unwant(&id);
 }

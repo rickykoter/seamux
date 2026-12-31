@@ -13,11 +13,11 @@ use std::path::Path;
 use serde_json::{json, Value};
 
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
-    tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())?
+    seamux_ipc::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())?
 }
 
 /// Every voyage with its item and feed counts, the most recently changed first.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn voyage_list() -> Result<Value, String> {
     blocking(|| {
         let v = crew_store::voyage::list().map_err(|e| e.to_string())?;
@@ -28,7 +28,7 @@ pub async fn voyage_list() -> Result<Value, String> {
 
 /// One voyage: its feeds' new rows brought in, then its items, each plan
 /// with its scenarios and each chart with its card.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn voyage_show(slug: String) -> Result<Value, String> {
     blocking(move || shown(&slug)).await
 }
@@ -77,7 +77,7 @@ fn publish_key(url: &str, docs: &[live::Doc]) -> String {
 /// What a publish would send, for the ask before it: the page it updates
 /// (url, empty for a new page), how many rows of each kind, and the key the
 /// publish must be given back. Sends nothing.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn voyage_publish_preview(slug: String) -> Result<Value, String> {
     blocking(move || {
         let (v, docs) = built(&slug)?;
@@ -97,7 +97,7 @@ pub async fn voyage_publish_preview(slug: String) -> Result<Value, String> {
 /// publish as a living page turns Keep in sync on. Answers {url} once the
 /// page lands; its rows follow in a sync of their own, which may wait on
 /// the person (voyage_session).
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn voyage_publish(slug: String, key: String) -> Result<Value, String> {
     blocking(move || {
         let (v, docs) = built(&slug)?;
@@ -179,7 +179,7 @@ fn session() -> &'static Session {
             }),
             Box::new(|state| {
                 if let Some(app) = APP.get() {
-                    use tauri::Emitter;
+                    use seamux_ipc::Emitter;
                     let _ = app.emit("voyage:session", state);
                     // One banner a run of the app; the tab's dot says the rest.
                     static TOLD: std::sync::Once = std::sync::Once::new();
@@ -211,14 +211,14 @@ pub fn resting() -> bool {
 }
 
 /// The sync session's state (voyage_session::Session::state).
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn voyage_session_state() -> Result<Value, String> {
     blocking(|| Ok(session().state())).await
 }
 
 /// The person's click on the card: Approve (`allow`) or Not now, to the ask
 /// `id` it showed. Only the page's buttons call this.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn voyage_session_answer(id: String, allow: bool) -> Result<Value, String> {
     blocking(move || {
         // The guard hook must still be on for what an approval lets through:
@@ -437,7 +437,7 @@ static BY_HAND: std::sync::Mutex<std::collections::BTreeSet<String>> = std::sync
 const SOON: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// Sync the voyage's page now, from the tab's Sync now (`by_hand`).
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn voyage_sync_now(slug: String) -> Result<Value, String> {
     blocking(move || by_hand(slug, session(), &BY_HAND, |s| sync(s, false, true))).await
 }
@@ -482,7 +482,7 @@ pub fn by_hand(slug: String, session: &'static Session, queue: &'static std::syn
 }
 
 /// Turn Keep in sync on or off for a voyage; answers the voyage.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn voyage_keep_sync(slug: String, on: bool) -> Result<Value, String> {
     blocking(move || {
         let v = crew_store::voyage::keep_sync(&slug, on).map_err(err)?;
@@ -508,7 +508,7 @@ fn source_ok(s: &str) -> &str {
 
 /// Make a voyage, fed from `feed_kind` (session or workspace) `feed_value`
 /// when both are given. Answers the voyage as voyage_show does.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn voyage_new(title: String, about: Option<String>, feed_kind: Option<String>, feed_value: Option<String>) -> Result<Value, String> {
     blocking(move || {
         let v = crew_store::voyage::create(&title, None, about.as_deref().unwrap_or("")).map_err(err)?;
@@ -533,14 +533,14 @@ pub async fn voyage_new(title: String, about: Option<String>, feed_kind: Option<
 
 /// Add a store row (a Wake row's id) to a voyage. Answers {item, new,
 /// restored}: what an Undo needs (voyage_unadd).
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn voyage_add(slug: String, row_id: i64, source: String) -> Result<Value, String> {
     blocking(move || Ok(crew_store::voyage::add_row(&slug, row_id, source_ok(&source)).map_err(err)?.to_json())).await
 }
 
 /// Undo an add: a new item is forgotten; one that came back from removed
 /// is removed again.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn voyage_unadd(slug: String, item_id: i64, restored: bool) -> Result<(), String> {
     blocking(move || {
         if restored {
@@ -553,20 +553,20 @@ pub async fn voyage_unadd(slug: String, item_id: i64, restored: bool) -> Result<
 }
 
 /// Take an item out of a voyage; a feed will not bring it back.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn voyage_remove(slug: String, item_id: i64) -> Result<Value, String> {
     blocking(move || Ok(crew_store::voyage::remove(&slug, item_id).map_err(err)?.to_json())).await
 }
 
 /// Undo a remove: the item is back as it was.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn voyage_restore(slug: String, item_id: i64) -> Result<Value, String> {
     blocking(move || Ok(crew_store::voyage::restore(&slug, item_id).map_err(err)?.to_json())).await
 }
 
 /// Feed a voyage from a session or a workspace. Answers {feed, new}: `new`
 /// is false when that feed was already running, so there is nothing to undo.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn voyage_feed(slug: String, kind: String, value: String) -> Result<Value, String> {
     blocking(move || {
         let was = crew_store::voyage::feeding(&slug, &kind, &value).map_err(err)?;
@@ -585,14 +585,14 @@ pub async fn voyage_feed(slug: String, kind: String, value: String) -> Result<Va
 
 /// Undo a feed started at `since` (voyage_feed's answer): the items it
 /// brought since go, and a feed that ran before goes back to stopped.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn voyage_unfeed(slug: String, kind: String, value: String, since: String, stopped: Option<String>) -> Result<(), String> {
     blocking(move || crew_store::voyage::forget_feed(&slug, &kind, &value, &since, stopped.as_deref()).map_err(err)).await
 }
 
 /// Undo a voyage just made, with the one item and the feed the making
 /// added; refused once it holds more than that.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn voyage_unmake(slug: String, item_id: Option<i64>, feed_kind: Option<String>, feed_value: Option<String>) -> Result<(), String> {
     blocking(move || {
         let feed = feed_kind.as_deref().zip(feed_value.as_deref());
@@ -602,7 +602,7 @@ pub async fn voyage_unmake(slug: String, item_id: Option<i64>, feed_kind: Option
 }
 
 /// The threads pulled from the voyage's page, the newest activity first.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn voyage_threads(slug: String) -> Result<Value, String> {
     blocking(move || {
         let ts = crew_store::voyage::threads(&slug).map_err(err)?;
@@ -686,7 +686,7 @@ fn run_claude(prompt: &str, tools: &str, allowed: &str, env: &[(&str, &str)], li
 
 /// Pull the page's comments: a guarded claude run reads every thread, and
 /// each comment new to the voyage is kept once. Answers {new, threads}.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn voyage_pull(slug: String) -> Result<Value, String> {
     blocking(move || {
         let v = crew_store::voyage::show(&slug, false).map_err(err)?.voyage;
@@ -705,7 +705,7 @@ pub async fn voyage_pull(slug: String) -> Result<Value, String> {
 /// Post the person's reply, as written, to a thread someone sent to Claude
 /// on the page. Only the person's Send calls this; the guard lets the run
 /// post nothing else.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn voyage_reply(slug: String, thread: String, text: String) -> Result<Value, String> {
     blocking(move || {
         let text = text.trim().to_string();
@@ -730,7 +730,7 @@ pub async fn voyage_reply(slug: String, thread: String, text: String) -> Result<
 
 /// The workspaces the store knows, most recent first, for New voyage's
 /// feed: each directory and its name. At most 30.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn voyage_workspaces() -> Result<Value, String> {
     blocking(|| {
         let ws = crew_store::workspaces().map_err(|e| e.to_string())?;

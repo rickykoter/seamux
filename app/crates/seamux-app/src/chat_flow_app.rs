@@ -128,9 +128,9 @@ fn plan_of(slug: &str, env: &[(&str, &str)]) -> Result<Value, String> {
 
 /// A plan as the cards show it: its phase, gate, increments with their
 /// checks, and its quiz (empty when it has none).
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn flow_plan(slug: String) -> Result<Value, String> {
-    tauri::async_runtime::spawn_blocking(move || plan_of(&slug, &[])).await.map_err(|e| e.to_string())?
+    seamux_ipc::async_runtime::spawn_blocking(move || plan_of(&slug, &[])).await.map_err(|e| e.to_string())?
 }
 
 fn open_gate_of(slug: &str, env: &[(&str, &str)]) -> Result<String, String> {
@@ -143,9 +143,9 @@ fn open_gate_of(slug: &str, env: &[(&str, &str)]) -> Result<String, String> {
 }
 
 /// The person's Open the gate, from a gate refusal's card: logged as theirs.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn flow_open_gate(slug: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || open_gate_of(&slug, &[])).await.map_err(|e| e.to_string())?
+    seamux_ipc::async_runtime::spawn_blocking(move || open_gate_of(&slug, &[])).await.map_err(|e| e.to_string())?
 }
 
 fn check_run_of(slug: &str, n: u32, env: &[(&str, &str)]) -> Result<Value, String> {
@@ -165,9 +165,9 @@ fn check_run_of(slug: &str, n: u32, env: &[(&str, &str)]) -> Result<Value, Strin
 }
 
 /// The person's Run checks, from a check card: `deep-plan check run`.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn flow_check_run(slug: String, n: u32) -> Result<Value, String> {
-    tauri::async_runtime::spawn_blocking(move || check_run_of(&slug, n, &[])).await.map_err(|e| e.to_string())?
+    seamux_ipc::async_runtime::spawn_blocking(move || check_run_of(&slug, n, &[])).await.map_err(|e| e.to_string())?
 }
 
 fn grade_of(slug: &str, answers: &[String], env: &[(&str, &str)]) -> Result<Value, String> {
@@ -203,9 +203,9 @@ fn graded(code: i32, out: &str, err: &str) -> Result<Value, String> {
 }
 
 /// The person's Grade, from the quiz cards: `deep-plan grade <slug> q1=a …`.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn flow_grade(slug: String, answers: Vec<String>) -> Result<Value, String> {
-    tauri::async_runtime::spawn_blocking(move || grade_of(&slug, &answers, &[])).await.map_err(|e| e.to_string())?
+    seamux_ipc::async_runtime::spawn_blocking(move || grade_of(&slug, &answers, &[])).await.map_err(|e| e.to_string())?
 }
 
 // ---- lookout: a review's findings, and the person's ops on them ----
@@ -247,9 +247,9 @@ fn review_in(dir: &std::path::Path, id: &str) -> Result<Value, String> {
 }
 
 /// A lookout review's findings, read from its record (no lookout process).
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn flow_review(id: String) -> Result<Value, String> {
-    tauri::async_runtime::spawn_blocking(move || review_in(&crew_board::review::reviews_dir(), &id)).await.map_err(|e| e.to_string())?
+    seamux_ipc::async_runtime::spawn_blocking(move || review_in(&crew_board::review::reviews_dir(), &id)).await.map_err(|e| e.to_string())?
 }
 
 /// lookout serve's record: LOOKOUT_SERVE_FILE, else ~/.claude/lookout/serve.json.
@@ -309,9 +309,9 @@ fn finding_op_at(port: u16, token: &str, id: &str, item: &str, op: &str, text: &
 /// The person's Reply or Close on a finding card: lookout's page op, posted
 /// to its server with its token, so lookout records it as the person's.
 /// An error means the card opens the review page at the finding instead.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn flow_finding_op(id: String, item: String, op: String, text: String) -> Result<Value, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    seamux_ipc::async_runtime::spawn_blocking(move || {
         let port = crew_board::proxy::ensure(crew_board::proxy::Plugin::Lookout)?;
         finding_op_at(port, &serve_token()?, &id, &item, &op, &text)
     })
@@ -357,7 +357,7 @@ pub fn room_serves(room: &str, cwd: &str) -> bool {
 /// A chart's card, as the Wake's Charts shelf reads it (wake::chart_card),
 /// with its Wake row's id for Open in studio (wake_open), 0 before the
 /// index has it.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn flow_chart(id: String, cwd: String) -> Result<Value, String> {
     flow_chart_in(id, cwd, false).await
 }
@@ -368,7 +368,7 @@ pub async fn flow_chart_here(id: String, cwd: String) -> Result<Value, String> {
 }
 
 async fn flow_chart_in(id: String, cwd: String, here_only: bool) -> Result<Value, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    seamux_ipc::async_runtime::spawn_blocking(move || {
         let home = crew_store::paths::Paths::from_env().chartroom;
         let folder = chart_folder_in(&home, &id, &cwd, here_only).ok_or_else(|| format!("no chart {id} in a room chartroom lists"))?;
         let mut card = crew_board::wake::chart_card_in(&home, &folder).ok_or_else(|| format!("chart {id} could not be read"))?;
@@ -387,9 +387,9 @@ fn chart_news_in(cwd: &str, env: &[(&str, &str)]) -> Result<Value, String> {
     chart_news_run(cwd, &[], env)
 }
 
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn chat_chart_news(cwd: String) -> Result<Value, String> {
-    tauri::async_runtime::spawn_blocking(move || chart_news_in(&cwd, &[]))
+    seamux_ipc::async_runtime::spawn_blocking(move || chart_news_in(&cwd, &[]))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -507,9 +507,9 @@ fn chart_op_in(home: &str, id: &str, cwd: &str, op: &Value, ensure: &dyn Fn(&str
 }
 
 /// The card's op: chart_op_in, with chartroom open --no-open to start the studio.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn flow_chart_op(id: String, cwd: String, op: Value) -> Result<Value, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    seamux_ipc::async_runtime::spawn_blocking(move || {
         let home = crew_store::paths::Paths::from_env().chartroom;
         let ensure = |top: &str| -> Result<(), String> {
             let (code, _, err) = crew_board::wake::chartroom_run(Path::new(top), &["open", &id, "--no-open", "--json"], &[], Duration::from_secs(20))?;
@@ -538,9 +538,9 @@ fn chart_news_run(cwd: &str, args: &[&str], env: &[(&str, &str)]) -> Result<Valu
 
 /// Send to Claude: the news claimed (marked heard, as the hook marks it),
 /// with the text the chat sends as the person's turn.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn chat_chart_send(cwd: String) -> Result<Value, String> {
-    tauri::async_runtime::spawn_blocking(move || chart_news_run(&cwd, &["--claim"], &[]))
+    seamux_ipc::async_runtime::spawn_blocking(move || chart_news_run(&cwd, &["--claim"], &[]))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -602,9 +602,9 @@ fn chart_keep_in(cwd: &str, html: &str, title: &str, kind: &str, session: &str, 
     kept
 }
 
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn chart_keep(cwd: String, html: String, title: String, kind: String, session: String) -> Result<Value, String> {
-    tauri::async_runtime::spawn_blocking(move || chart_keep_in(&cwd, &html, &title, &kind, &session, &[]))
+    seamux_ipc::async_runtime::spawn_blocking(move || chart_keep_in(&cwd, &html, &title, &kind, &session, &[]))
         .await
         .map_err(|e| e.to_string())?
 }

@@ -56,14 +56,14 @@ pub fn act(dir: &Path, surface: &str, at: u64, what: &str) -> Result<bool, Strin
     Ok(held::clear(dir, &key, at))
 }
 
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn pane_held(surface: String) -> Result<Option<Value>, String> {
-    tauri::async_runtime::spawn_blocking(move || view(&crew_core::home::xdg_cache(), &surface)).await.map_err(|e| e.to_string())
+    seamux_ipc::async_runtime::spawn_blocking(move || view(&crew_core::home::xdg_cache(), &surface)).await.map_err(|e| e.to_string())
 }
 
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn held_act(surface: String, at: u64, act: String) -> Result<bool, String> {
-    tauri::async_runtime::spawn_blocking(move || self::act(&crew_core::home::xdg_cache(), &surface, at, &act))
+    seamux_ipc::async_runtime::spawn_blocking(move || self::act(&crew_core::home::xdg_cache(), &surface, at, &act))
         .await
         .map_err(|e| e.to_string())?
 }

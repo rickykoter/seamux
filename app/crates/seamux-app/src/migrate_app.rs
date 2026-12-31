@@ -13,7 +13,7 @@ use crew_core::backend::Backend;
 use serde_json::Value;
 
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
-    tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())?
+    seamux_ipc::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())?
 }
 
 /// Every offer: the tmux panes lost with their server, to restart, each
@@ -35,13 +35,13 @@ fn offers() -> Result<Vec<Offer>, String> {
 }
 
 /// What the launch prompt lists; [] when nothing waits.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn migrate_offers() -> Result<Vec<Value>, String> {
     blocking(|| Ok(offers()?.iter().map(Offer::to_json).collect())).await
 }
 
 /// Carry out the offer of `kind` for `pane`. Err says why not (busy, gone).
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn migrate_apply(kind: String, pane: String) -> Result<String, String> {
     blocking(move || {
         let o = offers()?
@@ -55,7 +55,7 @@ pub async fn migrate_apply(kind: String, pane: String) -> Result<String, String>
 
 /// Forget a gone pane, offered or not: the banner's decline, or the doctor
 /// dropping one that can never restart. It is not offered again.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn migrate_forget(pane: String) -> Result<(), String> {
     blocking(move || {
         // Any gone pane, offered or not: one with no session to resume is

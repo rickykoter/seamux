@@ -20,7 +20,7 @@ static TAB: Mutex<String> = Mutex::new(String::new());
 static WRITE: Mutex<()> = Mutex::new(());
 
 /// The page selected a tab: remember it for the next line.
-#[tauri::command]
+#[seamux_ipc::command]
 pub fn focus_tab(tab: String) {
     if let Ok(mut t) = TAB.lock() {
         *t = tab;

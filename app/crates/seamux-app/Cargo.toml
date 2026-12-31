@@ -1,33 +1,27 @@
 [package]
 name = "seamux-app"
-description = "The seamux app: a Tauri window that owns the UI, with its own tmux behind it"
+description = "The seamux app core: Rust backend staticlib + bridge for the native macOS Regatta shell"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[lib]
+name = "seamux_app"
+crate-type = ["rlib", "staticlib"]
+
 [[bin]]
 name = "seamux-app"
 path = "src/main.rs"
 
-# custom-protocol serves the built pages (app/dist) instead of the Vite dev
-# server. The Tauri CLI turns it on for release builds; we build with plain
-# cargo, so it is on by default. `--no-default-features` loads devUrl, for
-# `npm run dev` with hot reload.
 [features]
-default = ["custom-protocol"]
-custom-protocol = ["tauri/custom-protocol"]
-# Dev only, never shipped: the app's commands on tauri's MockRuntime,
-# answering a browser over 127.0.0.1 (src/bridge.rs) for the scenarios
-# judge's app-real harness. Build with --no-default-features --features bridge.
-bridge = ["tauri/test"]
+default = []
+# Dev only, never shipped: serves commands and SSE events over 127.0.0.1
+# (src/bridge.rs) for the scenarios judge's app-real harness.
+bridge = []
 # Safari's Web Inspector on a release build, to profile a page in the real
-# app (./install.sh --app --inspector). Off by default: on macOS it calls
-# WebKit's private API.
-inspector = ["tauri/devtools"]
-
-[build-dependencies]
-tauri-build = { version = "2.6", features = [] }
+# app (./install.sh --app --inspector).
+inspector = []
 
 [dependencies]
 crew-core.workspace = true
@@ -37,6 +31,8 @@ crew-board = { path = "../crew-board" }
 crew-store = { path = "../crew-store" }
 # The tmux notifier wears each workspace's crew-color (color::peek).
 crew-cli = { path = "../crew-cli" }
+# Tauri-free IPC command dispatch, event bus, channels, and Tokio runtime.
+seamux-ipc = { path = "../seamux-ipc" }
 # A Wake file shown in the sheet travels as a data: URL.
 base64 = "0.23"
 # The share server's WebSocket handshake (share/ws.rs): the version crew-store
@@ -46,9 +42,6 @@ sha1_smol = "1"
 libc = "0.2"
 serde_json.workspace = true
 serde = { version = "1", features = ["derive"] }
-tauri = { version = "2.13", features = ["tray-icon"] }
-tauri-plugin-global-shortcut = "2"
-tauri-plugin-notification = "2"
 # A Markdown file a pane links to is shown in the Dock (links_app.rs).
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 # The phone server (src/phone/): TLS as crew-core's ureq already builds it
@@ -61,22 +54,11 @@ sha2 = "0.11"
 # The setup sheet's QR code: the squares only, the page draws them.
 qrcode = { version = "0.15", default-features = false, features = ["std"] }
 
-# The overlay joins other apps' full-screen Spaces (FullScreenAuxiliary),
-# which Tauri's visible-on-all-workspaces does not set. Same versions Tauri
-# already pulls in.
+# Clipboard image reading (clip_app.rs) uses NSPasteboard directly.
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", features = ["NSWindow", "NSPanel", "NSResponder", "NSWorkspace", "NSRunningApplication", "NSEvent", "NSGraphics", "NSPasteboard", "NSPasteboardItem", "block2"] }
-block2 = "0.6"
-objc2-foundation = { version = "0.3", features = ["NSGeometry", "NSString", "NSData", "NSArray", "NSURL", "NSNotification", "NSOperation", "block2"] }
-# tauri-plugin-notification's notifier, switched to UNUserNotificationCenter.
-# The default NSUserNotificationCenter path reports every banner as dismissed
-# within a second on current macOS (its deliveredNotifications check comes
-# back without it), so a click or an action never reaches the app.
-notify-rust = { version = "4.18", features = ["preview-macos-un"] }
-# The same center, asked directly for a banner with no buttons (notify_app.rs);
-# the version notify-rust pulls in, so both share its one delegate.
-mac-usernotifications = "0.3"
+objc2-app-kit = { version = "0.3", features = ["NSPasteboard", "NSPasteboardItem"] }
+objc2-foundation = { version = "0.3", features = ["NSString", "NSData", "NSArray", "NSURL"] }
 # The phone certificate authority's key lives in Keychain (phone/cert.rs), and
 # the Mac's .local name comes from SystemConfiguration (same file).
 security-framework = "3"

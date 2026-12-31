@@ -191,11 +191,11 @@ fn read(_prefer_image: bool) -> Result<Clip, String> {
 }
 
 /// The pasteboard, as a native pane or chat composer should paste it (see Clip).
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn clip_read(prefer_image: Option<bool>) -> Result<Clip, String> {
     let pref = prefer_image.unwrap_or(false);
     // AppKit's pasteboard is safe off the main thread for reading.
-    tauri::async_runtime::spawn_blocking(move || read(pref)).await.map_err(|e| e.to_string())?
+    seamux_ipc::async_runtime::spawn_blocking(move || read(pref)).await.map_err(|e| e.to_string())?
 }
 
 /// Largest decoded image Claude accepts (matches crew_core::chat::turns::IMAGE_MAX).
@@ -412,9 +412,9 @@ pub fn read_image_file(path: &Path) -> ReadImage {
 
 /// Read local image files (from a drag-and-drop or clipboard paste) as base64
 /// attachments for the chat composer.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn chat_read_images(paths: Vec<String>) -> Result<Vec<ReadImage>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    seamux_ipc::async_runtime::spawn_blocking(move || {
         paths.iter().map(|p| read_image_file(Path::new(p))).collect()
     })
     .await

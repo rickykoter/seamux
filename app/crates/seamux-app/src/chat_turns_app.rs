@@ -33,9 +33,9 @@ fn scope_of(scope: &str, before: Option<String>, after: Option<String>, commit: 
 /// (`before` and `after`, the turn's snapshots), `uncommitted`, `branch`, or
 /// `commit` (`commit`). Answers {base, head, files, patch, cut, commits},
 /// commits being HEAD's last 20 for the picker.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn chat_diff(cwd: String, scope: String, before: Option<String>, after: Option<String>, commit: Option<String>, session: Option<String>, turn: Option<String>) -> Result<Value, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    seamux_ipc::async_runtime::spawn_blocking(move || {
         let dir = folder(&cwd)?;
         // A turn claude died in has no after snapshot: it compares with the
         // worktree as it is now.
@@ -98,9 +98,9 @@ fn busy_in(h: &Value) -> Option<&'static str> {
 /// Refused while the chat in pane `surface_id` runs a turn or waits on a
 /// card, and when a file changed since (crew-core chat::turns names them).
 /// Answers {restored, removed}.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn chat_revert(surface_id: String, cwd: String, session: String, turn: String, before: String, after: String, undo: bool) -> Result<Value, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    seamux_ipc::async_runtime::spawn_blocking(move || {
         if let Some(why) = busy(&surface_id) {
             return Err(why);
         }
@@ -114,9 +114,9 @@ pub async fn chat_revert(surface_id: String, cwd: String, session: String, turn:
 
 /// The commits `base`..`head` in `cwd` as a lookout review titled `title`:
 /// its id, for the page to open as /review/<id> beside the chat.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn chat_review_turn(cwd: String, base: String, head: String, title: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    seamux_ipc::async_runtime::spawn_blocking(move || {
         let dir = folder(&cwd)?;
         crew_board::act::lookout_review_range(&dir.to_string_lossy(), "", &base, &head, &title)
     })
@@ -283,9 +283,9 @@ fn session_refs(top: &str, workspaces: &[Value]) -> Vec<Value> {
 /// lookout reviews, charts and open PRs, and the other workspaces' sessions.
 /// Each is {kind, id, title, detail, text}, text being the line a pick adds
 /// to the message.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn chat_refs(cwd: String) -> Result<Value, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    seamux_ipc::async_runtime::spawn_blocking(move || {
         let dir = folder(&cwd)?;
         let top_path = crew_core::githead::toplevel(&dir).unwrap_or(dir);
         let top = norm(&top_path.to_string_lossy());
@@ -317,9 +317,9 @@ fn five_hour(limits: Option<&Value>, now_s: u64) -> Value {
     }
 }
 
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn chat_usage() -> Result<Value, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    seamux_ipc::async_runtime::spawn_blocking(move || {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
         Ok(five_hour(crew_core::limits::read(&crew_core::home::xdg_cache()).as_ref(), now))
     })
@@ -422,8 +422,8 @@ const PANE_GONE: &str = r#"<!doctype html><p style="font:13px system-ui;color:#8
 /// path's first 16 hex digits, however what follows is spelled or encoded.
 /// regattavisual://localhost/chart/<room>/<id>/<n>/<key>: a chart pane,
 /// read from its room under the same no-network CSP.
-pub fn visual_page(req: &tauri::http::Request<Vec<u8>>) -> tauri::http::Response<Vec<u8>> {
-    use tauri::http::{header, Response, StatusCode};
+pub fn visual_page(req: &seamux_ipc::http::Request<Vec<u8>>) -> seamux_ipc::http::Response<Vec<u8>> {
+    use seamux_ipc::http::{header, Response, StatusCode};
     let path = req.uri().path().trim_start_matches('/');
     let (status, body) = if let Some(rest) = path.strip_prefix("chart/") {
         let home = crew_store::paths::Paths::from_env().chartroom;
@@ -449,7 +449,7 @@ pub fn visual_page(req: &tauri::http::Request<Vec<u8>>) -> tauri::http::Response
 }
 
 /// Keep a show call's HTML for the page's frame: its id.
-#[tauri::command]
+#[seamux_ipc::command]
 pub fn chat_visual_put(html: String) -> Result<String, String> {
     visual_put(&html)
 }
@@ -593,7 +593,7 @@ mod tests {
         let html = "<!doctype html><svg width=40 height=20></svg><script>1</script>";
         let id = visual_put(html).unwrap();
         assert_eq!(visual_put(html).unwrap(), id, "the same HTML is the same visual");
-        let req = |p: &str| tauri::http::Request::builder().uri(format!("regattavisual://localhost/{p}")).body(Vec::new()).unwrap();
+        let req = |p: &str| seamux_ipc::http::Request::builder().uri(format!("regattavisual://localhost/{p}")).body(Vec::new()).unwrap();
         let r = visual_page(&req(&id));
         assert_eq!(r.status(), 200);
         let csp = r.headers().get("Content-Security-Policy").unwrap().to_str().unwrap();

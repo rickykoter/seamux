@@ -11,9 +11,9 @@ use seamux_app::tuck::{root_of, Level, Store};
 static TREES: Mutex<BTreeMap<String, radar::Tree>> = Mutex::new(BTreeMap::new());
 
 /// Every repo's scope: a git pass per worktree, a few at a time.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn radar_frame() -> Result<Frame, String> {
-    tauri::async_runtime::spawn_blocking(build).await.map_err(|e| e.to_string())
+    seamux_ipc::async_runtime::spawn_blocking(build).await.map_err(|e| e.to_string())
 }
 
 fn build() -> Frame {

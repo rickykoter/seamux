@@ -209,7 +209,7 @@ fn parse_claude_json(stdout: &str, stderr: &str, code: i32) -> Result<String, St
 /// Rewrite and augment `prompt` with the chosen `mindset` using a small,
 /// stateless headless Claude side agent (Haiku, no tools).
 /// Answers `{ prompt: String, mindset: String }`.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn chat_prompt_engineer(prompt: String, mindset: String, cwd: Option<String>) -> Result<Value, String> {
     let raw = prompt.trim().to_string();
     if raw.is_empty() {
@@ -221,7 +221,7 @@ pub async fn chat_prompt_engineer(prompt: String, mindset: String, cwd: Option<S
     let Some(m) = mindset_by_id(mindset.trim()) else {
         return Err(format!("unknown mindset: {mindset:?}"));
     };
-    tauri::async_runtime::spawn_blocking(move || {
+    seamux_ipc::async_runtime::spawn_blocking(move || {
         let system = build_system_prompt(m);
         let user = build_user_prompt(&raw, m, cwd.as_deref());
         let dir = cwd

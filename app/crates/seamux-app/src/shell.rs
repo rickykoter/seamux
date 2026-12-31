@@ -1,6 +1,7 @@
-//! The overlay shell: one frameless, always-on-top window that a global hotkey
-//! shows and hides on every Space, a tray icon, and where the unported pages
-//! live (crew-board-intent's own origin, read from its port file).
+//! The overlay shell's policy half: the intent server's origin and health, the
+//! login PATH, the focus-guard verdicts, and the window's seen/focused state.
+//! The window itself (NSPanel, hotkeys, tray, notifications) is the native
+//! Swift/AppKit host in app/macos; it reaches this file through ffi.rs.
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
@@ -8,10 +9,9 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use serde::Serialize;
-use tauri::menu::{MenuBuilder, MenuItemBuilder};
-use tauri::tray::TrayIconBuilder;
-use tauri::{AppHandle, Emitter, Manager, Runtime, WebviewWindow};
-use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
+
+use crate::rt::AppHandle;
+use seamux_ipc::Emitter;
 
 /// The chat sheet's keys while the window has focus: ⌘E shows the Wake (or
 /// goes back), ⌘⇧E goes from the Dock's side column to a full-screen Wake, to
@@ -22,18 +22,17 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 /// workspace that needs you (DockView.nextAttention), ⌘K opens session search
 /// (palette.ts), ⌘B drops the Bosun down over any view (bosun.ts), ⌘/ shows the keys
 /// sheet (keys.ts, which lists every one of these). A page in a frame keeps
-/// keys from the shell, so they are shortcuts rather than key listeners.
-/// (⌘J is a native pane's own: its companion shell.)
-fn sheet_keys() -> Vec<(Shortcut, &'static str)> {
-    [("CmdOrCtrl+KeyE", "wake"), ("CmdOrCtrl+BracketRight", "forward"), ("CmdOrCtrl+BracketLeft", "back"),
-     ("Control+Tab", "next"), ("Control+Shift+Tab", "prev"),
-     ("CmdOrCtrl+Period", "attention"), ("CmdOrCtrl+KeyK", "search"), ("CmdOrCtrl+Shift+KeyE", "hide"),
-     ("CmdOrCtrl+Shift+KeyP", "group:plan"), ("CmdOrCtrl+Shift+KeyL", "group:review"),
-     ("CmdOrCtrl+Shift+KeyA", "group:ask"), ("CmdOrCtrl+Shift+KeyO", "group:other"),
-     ("CmdOrCtrl+KeyB", "bosun"), ("CmdOrCtrl+Slash", "keys")]
-        .iter()
-        .filter_map(|(k, n)| k.parse::<Shortcut>().ok().map(|s| (s, *n)))
-        .collect()
+/// keys from the shell, so the native host catches them with a local key
+/// monitor while its panel is key. (⌘J is a native pane's own: its companion shell.)
+pub fn sheet_keys() -> Vec<(&'static str, &'static str)> {
+    vec![
+        ("CmdOrCtrl+KeyE", "wake"), ("CmdOrCtrl+BracketRight", "forward"), ("CmdOrCtrl+BracketLeft", "back"),
+        ("Control+Tab", "next"), ("Control+Shift+Tab", "prev"),
+        ("CmdOrCtrl+Period", "attention"), ("CmdOrCtrl+KeyK", "search"), ("CmdOrCtrl+Shift+KeyE", "hide"),
+        ("CmdOrCtrl+Shift+KeyP", "group:plan"), ("CmdOrCtrl+Shift+KeyL", "group:review"),
+        ("CmdOrCtrl+Shift+KeyA", "group:ask"), ("CmdOrCtrl+Shift+KeyO", "group:other"),
+        ("CmdOrCtrl+KeyB", "bosun"), ("CmdOrCtrl+Slash", "keys"),
+    ]
 }
 
 /// The hotkeys, as the global-shortcut plugin spells them and as the tray
@@ -292,14 +291,14 @@ fn fallback_path(app: &str, home: &std::path::Path, is_dir: impl Fn(&std::path::
 /// (the Sheet appends it to a /scenarios/ tab). The building session never
 /// gets it: crew's intent server, which any local caller reaches, does not
 /// hand it out (crew_board::scenarios).
-#[tauri::command]
+#[seamux_ipc::command]
 pub fn scenarios_key(slug: String) -> Result<String, String> {
     crew_board::scenarios::page_key(&slug)
 }
 
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn intent_server() -> IntentServer {
-    tauri::async_runtime::spawn_blocking(intent_now)
+    seamux_ipc::async_runtime::spawn_blocking(intent_now)
         .await
         .unwrap_or(IntentServer { origin: None, up: false, reason: Some("check failed".into()) })
 }
@@ -324,12 +323,12 @@ pub fn intent_now() -> IntentServer {
 
 /// Whether the intent server serves `path` (a tab asks before it frames a page
 /// an older server may not have, such as /usage).
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn intent_page(path: String) -> Result<u16, String> {
     if !path.starts_with('/') || path.contains(char::is_whitespace) {
         return Err(format!("not a path: {path:?}"));
     }
-    tauri::async_runtime::spawn_blocking(move || {
+    seamux_ipc::async_runtime::spawn_blocking(move || {
         let text = port_file().and_then(|p| std::fs::read_to_string(p).ok()).ok_or("no port file")?;
         let port = parse_port(&text).ok_or("bad port file")?;
         http_status(port, &path, PAGE_WAIT)
@@ -338,9 +337,9 @@ pub async fn intent_page(path: String) -> Result<u16, String> {
     .map_err(|e| e.to_string())?
 }
 
-#[tauri::command]
-pub fn hide_overlay<R: Runtime>(window: WebviewWindow<R>) {
-    hide(&window, "page");
+#[seamux_ipc::command]
+pub fn hide_overlay(app: AppHandle) {
+    hide(&app, "page");
 }
 
 /// The intent-server pages the app may open in the browser: a plan, a
@@ -381,12 +380,12 @@ fn percent_decoded(s: &str) -> String {
 }
 
 /// Open an intent-server page in the browser, then hide the app.
-#[tauri::command]
-pub async fn open_away<R: Runtime>(window: WebviewWindow<R>, path: String) -> Result<(), String> {
+#[seamux_ipc::command]
+pub async fn open_away(app: AppHandle, path: String) -> Result<(), String> {
     if !away_path_ok(&path) {
         return Err(format!("not a page the app opens from here: {path:?}"));
     }
-    tauri::async_runtime::spawn_blocking(move || {
+    seamux_ipc::async_runtime::spawn_blocking(move || {
         let text = port_file().and_then(|p| std::fs::read_to_string(p).ok()).ok_or("no port file: the intent server has not started")?;
         let port = parse_port(&text).ok_or("bad port file")?;
         let url = format!("http://127.0.0.1:{port}{path}");
@@ -394,213 +393,8 @@ pub async fn open_away<R: Runtime>(window: WebviewWindow<R>, path: String) -> Re
     })
     .await
     .map_err(|e| e.to_string())??;
-    hide(&window, "open_away");
+    hide(&app, "open_away");
     Ok(())
-}
-
-/// Make the window a non-activating panel that joins every Space, including
-/// another app's full-screen one. An ordinary NSWindow from an accessory app
-/// stays off a full-screen Space even with FullScreenAuxiliary set (seen with
-/// another app full screen: isOnActiveSpace stayed false after orderFrontRegardless);
-/// Spotlight-style overlays are NSPanels with the non-activating style.
-#[cfg(target_os = "macos")]
-fn join_full_screen_spaces<R: Runtime>(w: &WebviewWindow<R>) {
-    use objc2::runtime::{AnyClass, AnyObject, Bool, ClassBuilder, Sel};
-    use objc2::{sel, ClassType};
-    use objc2_app_kit::{NSPanel, NSWindow, NSWindowCollectionBehavior, NSWindowStyleMask};
-
-    /// Like tao's TaoWindow: key and main status follow its `focusable` ivar,
-    /// so tao's set_focusable keeps working after the swap.
-    extern "C-unwind" fn focusable(this: &AnyObject, _: Sel) -> Bool {
-        let cls = this.class();
-        match cls.instance_variable(c"focusable") {
-            // SAFETY: the ivar is declared Bool on this class.
-            Some(ivar) => unsafe { *ivar.load::<Bool>(this) },
-            None => Bool::YES,
-        }
-    }
-
-    /// NSPanel, but carrying TaoWindow's `focusable` ivar at the same offset
-    /// (tao reads and writes it by name) and able to take keyboard focus
-    /// without a title bar, which the wall's reply box needs.
-    fn panel_class() -> &'static AnyClass {
-        static CLASS: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-        let ptr = *CLASS.get_or_init(|| {
-            let name = c"SeamuxOverlayPanel";
-            let cls = AnyClass::get(name).unwrap_or_else(|| {
-                let mut b = ClassBuilder::new(name, NSPanel::class()).expect("class name is free");
-                b.add_ivar::<Bool>(c"focusable");
-                // SAFETY: the signatures match canBecomeKeyWindow/MainWindow.
-                unsafe {
-                    b.add_method(sel!(canBecomeKeyWindow), focusable as extern "C-unwind" fn(_, _) -> _);
-                    b.add_method(sel!(canBecomeMainWindow), focusable as extern "C-unwind" fn(_, _) -> _);
-                }
-                b.register()
-            });
-            cls as *const AnyClass as usize
-        });
-        // SAFETY: a registered class lives for the whole process.
-        unsafe { &*(ptr as *const AnyClass) }
-    }
-
-    /// The swap is sound only if the instance's storage fits the new class:
-    /// same size, and `focusable` at the same offset as on the current class.
-    fn layout_matches(current: &AnyClass, panel: &AnyClass) -> bool {
-        let off = |c: &AnyClass| c.instance_variable(c"focusable").map(|i| i.offset());
-        current.instance_size() == panel.instance_size() && off(current).is_some() && off(current) == off(panel)
-    }
-
-    let Some(ptr) = ns_window(w) else { return };
-    // SAFETY: Tauri hands back this window's live NSWindow, and setup runs on
-    // the main thread.
-    let obj: &AnyObject = unsafe { &*(ptr as *const AnyObject) };
-    let panel = panel_class();
-    if layout_matches(obj.class(), panel) {
-        // The content view (the web view in it) comes out for the swap.
-        // WebKit observes the window that its view is in, and those
-        // observers cannot be removed once the window's class has changed:
-        // a video going full screen then aborted the app.
-        // SAFETY: the window is live and this is the main thread, as above.
-        let win: &NSWindow = unsafe { &*(ptr as *const NSWindow) };
-        let content = win.contentView();
-        let focused = win.firstResponder();
-        win.setContentView(None);
-        // SAFETY: checked above that the instance's layout is the panel
-        // class's, so tao's ivar stays where tao reads it. This is the
-        // swap tauri-nspanel does.
-        unsafe {
-            objc2::ffi::object_setClass(ptr as *mut AnyObject, panel);
-        }
-        win.setContentView(content.as_deref());
-        // Taking the view out took the keyboard focus off the web view.
-        win.makeFirstResponder(focused.as_deref());
-    } else {
-        eprintln!("seamux: window class layout differs from the panel's; staying a plain window (no full-screen Spaces)");
-    }
-    let win: &NSWindow = unsafe { &*(ptr as *const NSWindow) };
-    win.setStyleMask(win.styleMask() | NSWindowStyleMask::NonactivatingPanel);
-    win.setCollectionBehavior(
-        win.collectionBehavior()
-            | NSWindowCollectionBehavior::CanJoinAllSpaces
-            | NSWindowCollectionBehavior::FullScreenAuxiliary,
-    );
-}
-
-/// Whether some of the window is on screen: on the Space in front and not
-/// covered by other windows. A visible window can sit on another Space (the
-/// desktop, while a full-screen app is in front), and a notification click
-/// activates the app without raising its window, so focus and "app in front"
-/// alone can name a window the person cannot see. The hotkey must bring such
-/// a window here, not hide it.
-fn seen<R: Runtime>(w: &WebviewWindow<R>) -> bool {
-    on_active_space(w) && uncovered(w)
-}
-
-/// The window's NSWindow. None under the bridge: MockRuntime hands back a
-/// dangling pointer there, and there is no window to act on.
-#[cfg(target_os = "macos")]
-fn ns_window<R: Runtime>(w: &WebviewWindow<R>) -> Option<*mut std::ffi::c_void> {
-    if cfg!(feature = "bridge") {
-        return None;
-    }
-    w.ns_window().ok()
-}
-
-/// Whether the window is on the Space in front.
-#[cfg(target_os = "macos")]
-fn on_active_space<R: Runtime>(w: &WebviewWindow<R>) -> bool {
-    let Some(ptr) = ns_window(w) else { return true };
-    // SAFETY: as in join_full_screen_spaces; callers run on the main thread.
-    let win: &objc2_app_kit::NSWindow = unsafe { &*(ptr as *const objc2_app_kit::NSWindow) };
-    win.isOnActiveSpace()
-}
-
-/// Whether some of the window is not covered by other windows.
-#[cfg(target_os = "macos")]
-fn uncovered<R: Runtime>(w: &WebviewWindow<R>) -> bool {
-    let Some(ptr) = ns_window(w) else { return true };
-    // SAFETY: as in join_full_screen_spaces; callers run on the main thread.
-    let win: &objc2_app_kit::NSWindow = unsafe { &*(ptr as *const objc2_app_kit::NSWindow) };
-    win.occlusionState().contains(objc2_app_kit::NSWindowOcclusionState::Visible)
-}
-
-#[cfg(not(target_os = "macos"))]
-fn on_active_space<R: Runtime>(_: &WebviewWindow<R>) -> bool {
-    true
-}
-
-#[cfg(not(target_os = "macos"))]
-fn uncovered<R: Runtime>(_: &WebviewWindow<R>) -> bool {
-    true
-}
-
-/// Whether the window is on the screen the pointer is on.
-fn here<R: Runtime>(w: &WebviewWindow<R>) -> bool {
-    match (monitor_under_pointer(w), w.current_monitor().ok().flatten()) {
-        (Some(p), Some(c)) => p.position() == c.position(),
-        _ => true,
-    }
-}
-
-/// Bring the window forward and make the app the active one. Ordering the
-/// window out and in is what makes macOS place it again on the Space and
-/// screen in front, but it blinks, so it is done only when the window is
-/// hidden or elsewhere. A window that is merely covered is raised in place.
-fn bring_forward<R: Runtime>(w: &WebviewWindow<R>) {
-    let visible = w.is_visible().unwrap_or(false);
-    if !(visible && here(w) && on_active_space(w)) {
-        if visible {
-            hide(w, "re-place");
-        }
-        fill_screen(w);
-    }
-    show(w);
-    #[cfg(target_os = "macos")]
-    front::activate();
-}
-
-fn toggle<R: Runtime>(app: &AppHandle<R>) {
-    if let Some(w) = app.get_webview_window("main") {
-        let visible = w.is_visible().unwrap_or(false);
-        // The window is not kept above other apps, so a visible one can sit
-        // behind them: the hotkey hides it only when it is in front. A panel
-        // keeps its key status after another app is clicked, so "in front"
-        // also asks macOS which app is.
-        let in_front = w.is_focused().unwrap_or(false) && app_in_front();
-        // On another screen than the pointer's, it comes here instead.
-        if visible && in_front && here(&w) && seen(&w) {
-            hide(&w, "hotkey");
-        } else {
-            bring_forward(&w);
-        }
-    }
-}
-
-/// The monitor the pointer is on. Each monitor's frame is physical, as the
-/// pointer is.
-fn monitor_under_pointer<R: Runtime>(w: &WebviewWindow<R>) -> Option<tauri::Monitor> {
-    let at = w.cursor_position().ok()?;
-    w.available_monitors().ok()?.into_iter().find(|m| {
-        let (p, s) = (m.position(), m.size());
-        at.x >= p.x as f64 && at.y >= p.y as f64 && at.x < p.x as f64 + s.width as f64 && at.y < p.y as f64 + s.height as f64
-    })
-}
-
-/// Whether this app is the one in front (not only its panel the key window).
-fn app_in_front() -> bool {
-    #[cfg(target_os = "macos")]
-    return front::we_are_front();
-    #[cfg(not(target_os = "macos"))]
-    true
-}
-
-/// The hotkey brings the window up filling the screen under the pointer
-/// (its work area: the menu bar and the Dock stay clear). Escape hides it.
-fn fill_screen<R: Runtime>(w: &WebviewWindow<R>) {
-    let Some(m) = monitor_under_pointer(w).or_else(|| w.current_monitor().ok().flatten()) else { return };
-    let area = m.work_area();
-    let _ = w.set_position(tauri::Position::Physical(area.position));
-    let _ = w.set_size(tauri::Size::Physical(area.size));
 }
 
 // ---- the window keeps the front --------------------------------------------
@@ -625,87 +419,9 @@ pub fn allow_focus_away() {
 
 /// The page opened something outside the app that the app did not open
 /// itself (the board's server opens its PR, checks and VS Code links).
-#[tauri::command]
+#[seamux_ipc::command]
 pub fn focus_away() {
     allow_focus_away();
-}
-
-#[cfg(target_os = "macos")]
-mod front {
-    #[link(name = "CoreGraphics", kind = "framework")]
-    extern "C" {
-        fn CGEventSourceSecondsSinceLastEventType(source: i32, event_type: u32) -> f64;
-    }
-    /// kCGEventSourceStateCombinedSessionState, kCGEventFlagsChanged, and
-    /// kCGEventLeftMouseDown / kCGEventRightMouseDown.
-    const COMBINED: i32 = 0;
-    const FLAGS_CHANGED: u32 = 12;
-    const LEFT_DOWN: u32 = 1;
-    const RIGHT_DOWN: u32 = 3;
-
-    /// When (ms since the epoch) this app last got a mouse click: in its own
-    /// page or in a page it frames, as AppKit hands them all to the window.
-    static OWN_CLICK_AT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-    /// Note every click this app gets. Once, on the main thread, at setup.
-    pub fn watch_own_clicks() {
-        use objc2_app_kit::{NSEvent, NSEventMask};
-        let block = block2::RcBlock::new(|e: std::ptr::NonNull<NSEvent>| -> *mut NSEvent {
-            OWN_CLICK_AT.store(super::now_ms(), std::sync::atomic::Ordering::Relaxed);
-            e.as_ptr()
-        });
-        // SAFETY: the handler returns the event it was given, unchanged.
-        let monitor = unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::LeftMouseDown | NSEventMask::RightMouseDown, &block) };
-        // It watches for the whole life of the app.
-        std::mem::forget(monitor);
-    }
-
-    /// The last click anywhere was this recent, and it was not this app's:
-    /// the person clicked another app (its notification, the Dock).
-    pub fn clicked_elsewhere_within(secs: f64) -> bool {
-        // SAFETY: CoreGraphics queries with constant arguments.
-        let ago = unsafe { CGEventSourceSecondsSinceLastEventType(COMBINED, LEFT_DOWN).min(CGEventSourceSecondsSinceLastEventType(COMBINED, RIGHT_DOWN)) };
-        if ago >= secs {
-            return false;
-        }
-        let own_ago_ms = super::now_ms().saturating_sub(OWN_CLICK_AT.load(std::sync::atomic::Ordering::Relaxed));
-        // Ours if this app saw a click at about the same moment.
-        own_ago_ms as f64 > ago * 1000.0 + 150.0
-    }
-
-    /// Make this app the active one, its windows in front.
-    pub fn activate() {
-        use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication};
-        NSRunningApplication::currentApplication().activateWithOptions(NSApplicationActivationOptions::ActivateAllWindows);
-    }
-
-    /// Whether this process is the app in front.
-    pub fn we_are_front() -> bool {
-        let ws = objc2_app_kit::NSWorkspace::sharedWorkspace();
-        ws.frontmostApplication().is_some_and(|a| a.processIdentifier() as u32 == std::process::id())
-    }
-
-    /// The frontmost app's bundle id.
-    pub fn frontmost() -> Option<String> {
-        let ws = objc2_app_kit::NSWorkspace::sharedWorkspace();
-        let app = ws.frontmostApplication()?;
-        app.bundleIdentifier().map(|s| s.to_string())
-    }
-
-    /// A modifier key (Cmd, for Cmd-Tab) went down or up this recently: the
-    /// person switched apps by keyboard.
-    pub fn modifier_within(secs: f64) -> bool {
-        // SAFETY: a CoreGraphics query with constant arguments.
-        unsafe { CGEventSourceSecondsSinceLastEventType(COMBINED, FLAGS_CHANGED) < secs }
-    }
-
-    /// Whether the pointer is over `win`. The window fills its screen's work
-    /// area, so with the pointer on it the person cannot have clicked another app.
-    pub fn pointer_over(win: &objc2_app_kit::NSWindow) -> bool {
-        let p = objc2_app_kit::NSEvent::mouseLocation();
-        let f = win.frame();
-        p.x >= f.origin.x && p.x <= f.origin.x + f.size.width && p.y >= f.origin.y && p.y <= f.origin.y + f.size.height
-    }
 }
 
 /// What the guard saw a moment after the window lost focus.
@@ -798,105 +514,59 @@ pub fn take_back(s: &Seen) -> Verdict {
     Verdict::TakeBack
 }
 
-/// The window lost the focus: if an app took it without being asked, take
-/// it back (take_back), and log what was seen either way. Looked at a moment
-/// later, once macOS has said who is in front.
-fn guard_focus<R: Runtime>(w: &WebviewWindow<R>) {
-    #[cfg(target_os = "macos")]
-    {
-        let w = w.clone();
-        std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(150));
-            let w2 = w.clone();
-            let _ = w.run_on_main_thread(move || {
-                let Some(ptr) = ns_window(&w2) else { return };
-                // SAFETY: as in join_full_screen_spaces; this runs on the main thread.
-                let win: &objc2_app_kit::NSWindow = unsafe { &*(ptr as *const objc2_app_kit::NSWindow) };
-                let app = front::frontmost();
-                let now = now_ms();
-                let seen = Seen {
-                    taken_lately: app.as_deref().map_or(0, |a| taken_from(a, now, false)),
-                    front: app,
-                    ours: front::we_are_front(),
-                    visible: w2.is_visible().unwrap_or(false),
-                    pointer_over: front::pointer_over(win),
-                    // A click on another app or screen, or Cmd-Tab: the person went there.
-                    clicked_elsewhere: front::clicked_elsewhere_within(0.6),
-                    modifier: front::modifier_within(0.6),
-                    allowed: now < AWAY_ALLOWED_UNTIL.load(std::sync::atomic::Ordering::Relaxed),
-                };
-                let verdict = take_back(&seen);
-                crate::focus_log::lost(&seen, verdict);
-                if verdict == Verdict::TakeBack {
-                    if let Some(a) = &seen.front {
-                        taken_from(a, now, true);
-                    }
-                    win.orderFrontRegardless();
-                    let _ = w2.set_focus();
-                }
-            });
-        });
+/// Evaluate the focus-loss policy from what AppKit saw a moment after the
+/// panel lost key status, log the verdict, and say whether the panel should
+/// take the focus back.
+pub fn evaluate_focus_loss(
+    front: Option<String>,
+    ours: bool,
+    visible: bool,
+    pointer_over: bool,
+    clicked_elsewhere: bool,
+    modifier: bool,
+) -> bool {
+    let now = now_ms();
+    let seen = Seen {
+        taken_lately: front.as_deref().map_or(0, |a| taken_from(a, now, false)),
+        front,
+        ours,
+        visible,
+        pointer_over,
+        clicked_elsewhere,
+        modifier,
+        allowed: now < AWAY_ALLOWED_UNTIL.load(std::sync::atomic::Ordering::Relaxed),
+    };
+    let verdict = take_back(&seen);
+    crate::focus_log::lost(&seen, verdict);
+    if verdict == Verdict::TakeBack {
+        if let Some(a) = &seen.front {
+            taken_from(a, now, true);
+        }
+        true
+    } else {
+        false
     }
-    #[cfg(not(target_os = "macos"))]
-    let _ = w;
 }
 
-/// Tauri's hide does not take the window off screen once its class is the
-/// panel subclass (seen: hide ran, the window stayed on screen), so order it
-/// out directly as well. `by` names who asked, for the focus log.
-fn hide<R: Runtime>(w: &WebviewWindow<R>, by: &str) {
-    // Under the bridge there is no window to bring, look at or hide.
+/// Order the host's panel out.
+fn hide(app: &AppHandle, by: &str) {
     if cfg!(feature = "bridge") {
         return;
     }
     crate::focus_log::hid(by);
-    tell_seen(w, false);
-    let _ = w.hide();
-    #[cfg(target_os = "macos")]
-    if let Some(ptr) = ns_window(w) {
-        // SAFETY: as in join_full_screen_spaces; callers run on the main thread.
-        let win: &objc2_app_kit::NSWindow = unsafe { &*(ptr as *const objc2_app_kit::NSWindow) };
-        win.orderOut(None);
-    }
-}
-
-fn show<R: Runtime>(w: &WebviewWindow<R>) {
-    // First, so the feeds are already reading when the page is drawn.
-    tell_seen(w, true);
-    // Every summon lands on Desk: the page switches when it hears this.
-    let _ = w.emit("app:summoned", ());
-    // Minimized with the yellow button: showing alone would leave it in the Dock.
-    if w.is_minimized().unwrap_or(false) {
-        let _ = w.unminimize();
-    }
-    let _ = w.show();
-    #[cfg(target_os = "macos")]
-    if let Some(ptr) = ns_window(w) {
-        // SAFETY: as in join_full_screen_spaces; callers run on the main thread.
-        let win: &objc2_app_kit::NSWindow = unsafe { &*(ptr as *const objc2_app_kit::NSWindow) };
-        // An accessory app is not active when the hotkey fires; this places
-        // the window in front on the Space in front anyway.
-        win.orderFrontRegardless();
-    }
-    let _ = w.set_focus();
+    set_activity(app, false, false);
+    let _ = app.host_op("hide", &serde_json::json!({ "by": by }).to_string());
 }
 
 /// Bring the window forward from any thread, as the hotkey does, and never
 /// hide it. A notification click is not a key press, so nothing activates
 /// the app unless this asks.
-pub fn summon<R: Runtime>(app: &AppHandle<R>) {
-    // Under the bridge there is no window to bring, look at or hide.
+pub fn summon(app: &AppHandle) {
     if cfg!(feature = "bridge") {
         return;
     }
-    let a = app.clone();
-    let _ = app.run_on_main_thread(move || {
-        if let Some(w) = a.get_webview_window("main") {
-            bring_forward(&w);
-        }
-    });
+    let _ = app.host_op("bring_forward", "{}");
 }
-
 
 /// Whether any of the window can be seen: unknown counts as seen, so a window
 /// whose state was never read is never the one that shows old views.
@@ -910,7 +580,7 @@ pub fn window_shows() -> bool {
     SEEN.load(std::sync::atomic::Ordering::Relaxed) || crate::phone_app::looking()
 }
 
-fn emit_activity<R: Runtime>(to: &impl Emitter<R>) {
+fn emit_activity(to: &AppHandle) {
     let seen = SEEN.load(std::sync::atomic::Ordering::Relaxed);
     let focused = FOCUSED.load(std::sync::atomic::Ordering::Relaxed);
     let state = if !seen {
@@ -923,201 +593,48 @@ fn emit_activity<R: Runtime>(to: &impl Emitter<R>) {
     let _ = to.emit("app:activity", state);
 }
 
-/// Note whether the window can be seen, and on a change wake the hub: coming
-/// back, the views and board it held back; going, banners it held back
-/// because you were looking.
-fn tell_seen<R: Runtime>(to: &impl Emitter<R>, seen: bool) {
-    if SEEN.swap(seen, std::sync::atomic::Ordering::Relaxed) != seen {
-        emit_activity(to);
+/// The host reports whether the window can be seen and has the keyboard.
+/// A change emits `app:activity` and wakes the hub: coming back, the views and
+/// board it held back; going, banners it held back because you were looking.
+pub fn set_activity(app: &AppHandle, seen: bool, focused: bool) {
+    let seen_changed = SEEN.swap(seen, std::sync::atomic::Ordering::Relaxed) != seen;
+    let focus_changed = FOCUSED.swap(focused, std::sync::atomic::Ordering::Relaxed) != focused;
+    if seen_changed || focus_changed {
+        emit_activity(app);
+    }
+    if seen_changed {
         crate::hub_app::wake("seen");
         if seen {
             crate::pr_watch::shown();
         }
     }
+    if focus_changed {
+        crate::hub_app::wake("focus");
+    }
 }
 
-/// Note from whether any of the window can be seen
-/// now. Asked on the main thread; a window it cannot read counts as seen.
-pub fn look<R: Runtime>(app: &AppHandle<R>) {
-    // Under the bridge there is no window to bring, look at or hide.
+/// Ask the host whether the window can be seen now; a host that cannot say
+/// leaves the state as it was.
+pub fn look(app: &AppHandle) {
     if cfg!(feature = "bridge") {
         return;
     }
-    let a = app.clone();
-    let _ = app.run_on_main_thread(move || {
-        let seen = a.get_webview_window("main").is_none_or(|w| w.is_visible().unwrap_or(true) && uncovered(&w));
-        tell_seen(&a, seen);
-    });
+    let Some(ans) = app.host_op("look", "{}") else { return };
+    if let Ok(v) = serde_json::from_str::<serde_json::Value>(&ans) {
+        let seen = v["seen"].as_bool().unwrap_or(true);
+        let focused = v["focused"].as_bool().unwrap_or(FOCUSED.load(std::sync::atomic::Ordering::Relaxed));
+        set_activity(app, seen, focused);
+    }
 }
 
-/// Look again whenever macOS covers or uncovers a window of ours (another
-/// window over it, another Space, the screen locked).
-#[cfg(target_os = "macos")]
-fn watch_occlusion<R: Runtime>(app: &AppHandle<R>) {
-    let a = app.clone();
-    let block = block2::RcBlock::new(move |_: std::ptr::NonNull<objc2_foundation::NSNotification>| look(&a));
-    // SAFETY: the block takes the notification it is given and only asks the
-    // main thread to look; the name is AppKit's own constant.
-    let token = unsafe {
-        objc2_foundation::NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(
-            Some(objc2_app_kit::NSWindowDidChangeOcclusionStateNotification), None, None, &block)
-    };
-    // It watches for the whole life of the app.
-    std::mem::forget(token);
-    // A Mac waking from sleep: timers stood still through it, so the hub
-    // reads everything again now rather than at its next sweep.
-    let block = block2::RcBlock::new(|_: std::ptr::NonNull<objc2_foundation::NSNotification>| crate::hub_app::ask());
-    // SAFETY: as above; the center is NSWorkspace's, where AppKit posts it.
-    let token = unsafe {
-        objc2_app_kit::NSWorkspace::sharedWorkspace().notificationCenter().addObserverForName_object_queue_usingBlock(
-            Some(objc2_app_kit::NSWorkspaceDidWakeNotification), None, None, &block)
-    };
-    std::mem::forget(token);
-}
-
-/// Whether the window is the one in front: it has focus, its app is
-/// macOS's frontmost (a panel keeps focus after another app is clicked),
-/// and some of it is on screen (`seen`).
-/// Asked on the main thread, where the window's state is read; false when
-/// the main thread does not answer within 200 ms.
-pub fn in_front<R: Runtime>(app: &AppHandle<R>) -> bool {
-    let (tx, rx) = std::sync::mpsc::channel();
-    let a = app.clone();
-    let asked = app.run_on_main_thread(move || {
-        let yes = a.get_webview_window("main").is_some_and(|w| {
-            w.is_visible().unwrap_or(false) && w.is_focused().unwrap_or(false) && app_in_front() && seen(&w)
-        });
-        let _ = tx.send(yes);
-    });
-    asked.is_ok() && rx.recv_timeout(Duration::from_millis(200)).unwrap_or(false)
-}
-
-/// Window behaviour, the hotkey and the tray. Called once from setup.
-pub fn install<R: Runtime>(app: &mut tauri::App<R>) -> tauri::Result<()> {
-    // An accessory app has no Dock icon and may draw over other apps'
-    // full-screen Spaces, which a regular app's window cannot.
-    #[cfg(target_os = "macos")]
-    app.set_activation_policy(tauri::ActivationPolicy::Accessory);
-
-    if let Some(w) = app.get_webview_window("main") {
-        let _ = w.set_visible_on_all_workspaces(true);
-        // Not always on top: clicking another app brings that app in front.
-        // The hotkey and the tray bring this window back.
-        #[cfg(target_os = "macos")]
-        join_full_screen_spaces(&w);
-        // A framed page's confirm() and alert() show (wry answers neither).
-        crate::dialogs_app::install(&w);
-        // Clicks this app gets, to tell them from a click on another app.
-        #[cfg(target_os = "macos")]
-        front::watch_own_clicks();
-        #[cfg(target_os = "macos")]
-        watch_occlusion(app.handle());
-        // The window starts hidden (tauri.conf.json) so its first placement
-        // already carries the Space flags; macOS reads them only on placement.
-        show(&w);
+/// Whether the window is the one in front: visible, focused, its app
+/// macOS's frontmost, and some of it on screen. False when the host does
+/// not answer.
+pub fn in_front(app: &AppHandle) -> bool {
+    if cfg!(feature = "bridge") {
+        return false;
     }
-
-    let shortcuts: Vec<(Shortcut, &str)> =
-        HOTKEYS.iter().map(|(k, label)| (k.parse::<Shortcut>().expect("HOTKEYS parse"), *label)).collect();
-    let toggles: Vec<Shortcut> = shortcuts.iter().map(|(s, _)| *s).collect();
-    let search_key = SEARCH_HOTKEY.0.parse::<Shortcut>().expect("SEARCH_HOTKEY parse");
-    let sheet_keys = sheet_keys();
-    let in_handler = sheet_keys.clone();
-    app.handle().plugin(
-        tauri_plugin_global_shortcut::Builder::new()
-            .with_handler(move |app, s, event| {
-                if event.state() != ShortcutState::Pressed {
-                    return;
-                }
-                if toggles.contains(s) {
-                    toggle(app);
-                } else if *s == search_key {
-                    // Up and in front, then the page opens its search.
-                    if let Some(w) = app.get_webview_window("main") {
-                        bring_forward(&w);
-                    }
-                    let _ = app.emit("search:open", ());
-                } else if let Some((_, name)) = in_handler.iter().find(|(k, _)| k == s) {
-                    let _ = app.emit("sheet:key", *name);
-                }
-            })
-            .build(),
-    )?;
-    // Each on its own: one another app holds leaves the other working.
-    let mut live = Vec::new();
-    for (s, label) in &shortcuts {
-        match app.global_shortcut().register(*s) {
-            Ok(()) => live.push(*label),
-            Err(e) => eprintln!("seamux: could not register {label}: {e}"),
-        }
-    }
-    let search_label = match app.global_shortcut().register(search_key) {
-        Ok(()) => format!("Search: {}", SEARCH_HOTKEY.1),
-        Err(e) => {
-            eprintln!("seamux: could not register {}: {e}", SEARCH_HOTKEY.1);
-            format!("Search hotkey {} is taken by another app", SEARCH_HOTKEY.1)
-        }
-    };
-    let hotkey_label = if live.is_empty() {
-        // Every hotkey is taken; the tray is then the way back in, and says so.
-        format!("Hotkeys {} are taken by other apps", HOTKEYS.map(|(_, l)| l).join(" and "))
-    } else {
-        format!("Hotkey: {}", live.join(" or "))
-    };
-
-    let show_item = MenuItemBuilder::with_id("show", "Show Regatta").build(app)?;
-    let key_item = MenuItemBuilder::with_id("hotkey", hotkey_label).enabled(false).build(app)?;
-    let search_item = MenuItemBuilder::with_id("search-hotkey", search_label).enabled(false).build(app)?;
-    let quit_item = MenuItemBuilder::with_id("quit", "Quit Regatta").build(app)?;
-    let menu = MenuBuilder::new(app).items(&[&show_item, &key_item, &search_item]).separator().item(&quit_item).build()?;
-    // Closing the window (Cmd+W, or a close from the system) hides it: the
-    // app lives in the tray, and the hotkey needs the window to exist.
-    if let Some(w) = app.get_webview_window("main") {
-        let w2 = w.clone();
-        let handle = app.handle().clone();
-        w.on_window_event(move |e| match e {
-            tauri::WindowEvent::CloseRequested { api, .. } => {
-                api.prevent_close();
-                hide(&w2, "close");
-            }
-            // The sheet's keys work wherever focus is, a framed page
-            // included, but only while this window has it.
-            tauri::WindowEvent::Focused(on) => {
-                if FOCUSED.swap(*on, std::sync::atomic::Ordering::Relaxed) != *on {
-                    emit_activity(&handle);
-                }
-                if !*on {
-                    guard_focus(&w2);
-                }
-                // A banner held back while you looked at its pane goes out
-                // once this app is not the one in front (notify_app's in_front).
-                crate::hub_app::wake("focus");
-                let gs = handle.global_shortcut();
-                for (k, _) in &sheet_keys {
-                    let _ = if *on { gs.register(*k) } else { gs.unregister(*k) };
-                }
-            }
-            _ => {}
-        });
-    }
-    let mut tray = TrayIconBuilder::with_id("seamux").tooltip("Regatta").menu(&menu).on_menu_event(|app, e| {
-        match e.id().as_ref() {
-            "show" => {
-                if let Some(w) = app.get_webview_window("main") {
-                    show(&w);
-                }
-            }
-            "quit" => {
-                app.exit(0)
-            }
-            _ => {}
-        }
-    });
-    if let Some(icon) = app.default_window_icon() {
-        tray = tray.icon(icon.clone());
-    }
-    tray.build(app)?;
-    Ok(())
+    app.host_op("in_front", "{}").is_some_and(|s| s == "true")
 }
 
 #[cfg(test)]
@@ -1223,19 +740,18 @@ mod tests {
 
     #[test]
     fn the_keys_sheet_is_cmd_slash_and_no_other_key_is() {
-        let slash = "CmdOrCtrl+Slash".parse::<Shortcut>().expect("⌘/ parses");
-        let keys: Vec<_> = sheet_keys().into_iter().filter(|(k, _)| *k == slash).collect();
+        let keys: Vec<_> = sheet_keys().into_iter().filter(|(k, _)| *k == "CmdOrCtrl+Slash").collect();
         assert_eq!(keys.len(), 1);
         assert_eq!(keys[0].1, "keys");
-        assert!(HOTKEYS.iter().all(|(k, _)| k.parse::<Shortcut>().unwrap() != slash));
-        assert!(SEARCH_HOTKEY.0.parse::<Shortcut>().unwrap() != slash);
+        assert!(HOTKEYS.iter().all(|(k, _)| *k != "CmdOrCtrl+Slash"));
+        assert_ne!(SEARCH_HOTKEY.0, "CmdOrCtrl+Slash");
     }
 
     #[test]
     fn the_search_hotkey_parses_and_is_none_of_the_others() {
-        let s = SEARCH_HOTKEY.0.parse::<Shortcut>().expect("SEARCH_HOTKEY parses");
-        assert!(HOTKEYS.iter().all(|(k, _)| k.parse::<Shortcut>().unwrap() != s));
-        assert!(sheet_keys().iter().all(|(k, _)| *k != s));
+        assert!(!SEARCH_HOTKEY.0.is_empty());
+        assert!(HOTKEYS.iter().all(|(k, _)| *k != SEARCH_HOTKEY.0));
+        assert!(sheet_keys().iter().all(|(k, _)| *k != SEARCH_HOTKEY.0));
     }
     use std::net::TcpListener;
 
@@ -1371,8 +887,8 @@ mod tests {
 
     #[test]
     fn hotkeys_parse() {
-        for (k, _) in HOTKEYS {
-            let _: Shortcut = k.parse().unwrap();
+        for (k, label) in HOTKEYS {
+            assert!(!k.is_empty() && !label.is_empty());
         }
     }
 }

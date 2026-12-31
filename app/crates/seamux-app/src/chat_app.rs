@@ -23,7 +23,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use crew_core::deliver::Conn;
 use seamux_app::phone::ipc;
 use serde_json::{json, Value};
-use tauri::ipc::{Channel, InvokeResponseBody};
+use seamux_ipc::ipc::{Channel, InvokeResponseBody};
 
 /// An attached page: the handle that ends its connection, and whether the
 /// page asked for the end (then no relay_gone follows).
@@ -120,10 +120,10 @@ fn lean(v: &mut Value) {
 /// Start a chat pane in workspace `workspace_id` at `cwd`: claude -p behind
 /// its relay, on the harness and profile given (the registry's default
 /// otherwise), resuming `resume` when given. Answers the new pane's id.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn chat_start(workspace_id: String, cwd: String, harness: Option<String>, profile: Option<String>,
                         model: Option<String>, resume: Option<String>) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    seamux_ipc::async_runtime::spawn_blocking(move || {
         if let Some(id) = resume.as_deref() {
             terminal_runs(id)?;
         }
@@ -138,9 +138,9 @@ pub async fn chat_start(workspace_id: String, cwd: String, harness: Option<Strin
 /// line, resuming the session its pane file names, typed into the shell the
 /// relay left. Refused while its relay still answers or a claude still runs
 /// on its terminal.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn chat_resume(surface_id: String, cwd: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    seamux_ipc::async_runtime::spawn_blocking(move || {
         let pane = chat_pane(&crew_core::status::pane_dir(), &surface_id)?;
         if Conn::open(&socket(&surface_id)?, "app").is_ok() {
             return Err("the chat is still running".into());
@@ -328,9 +328,9 @@ fn session_of(pane: &crew_core::status::Pane, hello: Option<&Value>) -> Option<S
 /// that waits or a turn that runs is refused with CONFIRM first, unless
 /// `force`. `command`, a slash command only a terminal runs (/fast), is
 /// typed as the terminal's first prompt.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn chat_to_terminal(surface_id: String, cwd: String, force: bool, command: Option<String>) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    seamux_ipc::async_runtime::spawn_blocking(move || {
         let pane = chat_pane(&crew_core::status::pane_dir(), &surface_id)?;
         let hello = Conn::open(&socket(&surface_id)?, "app").ok().map(|c| c.hello);
         if !force {
@@ -369,9 +369,9 @@ fn with_first_command(line: &str, command: &str) -> Result<String, String> {
 
 /// Reopen terminal pane `surface_id` as a chat, in the same pane: at
 /// Claude's idle prompt only, /exit, then the chat resumes its session.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn chat_from_terminal(surface_id: String, cwd: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    seamux_ipc::async_runtime::spawn_blocking(move || {
         use crew_core::backend::tmux;
         let pane = crew_core::status::read(&crew_core::status::pane_dir(), &surface_id).ok_or("this pane has no Claude session to bring back yet")?;
         let t = seamux_app::backend::get()?.target(&surface_id)?.ok_or("that pane's tmux session is gone")?;
@@ -409,9 +409,9 @@ pub async fn chat_from_terminal(surface_id: String, cwd: String) -> Result<(), S
 /// Restart chat pane `surface_id`'s relay, as the app's version, on the
 /// same session: for a relay on an older protocol. Only while Claude is
 /// idle and no card waits.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn chat_restart(surface_id: String, cwd: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    seamux_ipc::async_runtime::spawn_blocking(move || {
         let pane = chat_pane(&crew_core::status::pane_dir(), &surface_id)?;
         let hello = Conn::open(&socket(&surface_id)?, "app")?.hello;
         if handover_warning(&hello).is_some() {
@@ -436,9 +436,9 @@ fn chat_pane(dir: &Path, surface: &str) -> Result<crew_core::status::Pane, Strin
 /// Attach the page to chat pane `surface_id`: the hello, the events after
 /// seq `after` (all kept ones without), then live ones, over `on_event`.
 /// Answers the attachment's id, for chat_detach.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn chat_attach(surface_id: String, after: Option<u64>, on_event: Channel) -> Result<u32, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    seamux_ipc::async_runtime::spawn_blocking(move || {
         let c = Conn::open_after(&socket(&surface_id)?, "app", after, false)?;
         c.follow()?;
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
@@ -464,7 +464,7 @@ pub async fn chat_attach(surface_id: String, after: Option<u64>, on_event: Chann
 }
 
 /// End attachment `id`: its connection closes, and nothing more is sent.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn chat_detach(id: u32) {
     if let Some(a) = attached().lock().unwrap().remove(&id) {
         a.detached.store(true, Ordering::SeqCst);
@@ -475,7 +475,7 @@ pub async fn chat_detach(id: u32) {
 /// End every attachment of the Mac's page: it calls this as it loads, so one
 /// a reload left behind (its page gone without a chat_detach) does not wait
 /// for the chat's next event to notice. A phone's stay.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn chat_reset() {
     end(|a| a.phone.is_none());
 }
@@ -512,12 +512,12 @@ pub(crate) fn relay_op(surface: &str, name: &str, body: Value) -> Result<Value, 
 
 /// Run `f` off the async runtime.
 async fn blocking(f: impl FnOnce() -> Result<Value, String> + Send + 'static) -> Result<Value, String> {
-    tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())?
+    seamux_ipc::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())?
 }
 
 /// When a session's prompt cache goes cold (crew's cache facts and the transcript), for the
 /// Compact button: {"asked", "stale"} in ms since the epoch, or null.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn chat_cache(session: String) -> Result<Value, String> {
     blocking(move || {
         let transcript = crew_core::bgshells::transcript_of(&crew_core::py::home(), &session);
@@ -530,7 +530,7 @@ pub async fn chat_cache(session: String) -> Result<Value, String> {
 /// A user message, with who sent it. Answers `{}` when it went, or
 /// `{"queued": id}` when it waits for the running turn. `images` (chat turns):
 /// [{media_type, data (base64), name}], which the relay checks.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn chat_send(surface_id: String, text: String, sender: Option<Value>, images: Option<Value>) -> Result<Value, String> {
     blocking(move || {
         let mut body = json!({"op": "send", "text": text});
@@ -547,7 +547,7 @@ pub async fn chat_send(surface_id: String, text: String, sender: Option<Value>, 
 
 /// chat turns: a message into the running turn, which claude takes at its next
 /// step (a steer). Refused when no turn runs.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn chat_steer(surface_id: String, text: String, sender: Option<Value>, images: Option<Value>) -> Result<Value, String> {
     blocking(move || {
         let mut body = json!({"op": "steer", "text": text});
@@ -564,26 +564,26 @@ pub async fn chat_steer(surface_id: String, text: String, sender: Option<Value>,
 
 /// Answer a waiting permission or question card. The first answer wins: a
 /// second is an error ("already answered").
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn chat_answer(surface_id: String, request_id: String, response: Value, by: Option<String>) -> Result<Value, String> {
     blocking(move || op(&surface_id, "answer", json!({"op": "answer", "request_id": request_id, "response": response, "by": by}))).await
 }
 
 /// Take queued message `id` out of the queue.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn chat_cancel(surface_id: String, id: String) -> Result<Value, String> {
     blocking(move || op(&surface_id, "cancel", json!({"op": "cancel", "id": id}))).await
 }
 
 /// Send queued message `id` now. The relay refuses while a turn runs
 /// (the message goes when it ends); a held one goes at once when idle.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn chat_send_now(surface_id: String, id: String) -> Result<Value, String> {
     blocking(move || op(&surface_id, "send_now", json!({"op": "send_now", "id": id}))).await
 }
 
 /// Stop the running turn (claude's interrupt). The queue is held.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn chat_interrupt(surface_id: String) -> Result<Value, String> {
     blocking(move || op(&surface_id, "interrupt", json!({"op": "interrupt"}))).await
 }
@@ -591,7 +591,7 @@ pub async fn chat_interrupt(surface_id: String) -> Result<Value, String> {
 /// A press or typing in the band above the prompt that a mod drew
 /// (crew-core chat::band): `action` is press or input; `plugin` and
 /// `handle` name the element as the tree did.
-#[tauri::command]
+#[seamux_ipc::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn chat_band(surface_id: String, action: String, plugin: String, handle: i64, key: Option<String>, href: Option<String>, kind: Option<String>, value: Option<String>) -> Result<Value, String> {
     blocking(move || {
@@ -608,7 +608,7 @@ pub async fn chat_band(surface_id: String, action: String, plugin: String, handl
 
 /// Change the model, the permission mode or (chat turns) the effort, for the
 /// turns that follow.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn chat_set(surface_id: String, model: Option<String>, permission_mode: Option<String>, effort: Option<String>) -> Result<Value, String> {
     blocking(move || {
         let mut body = json!({"op": "set"});
@@ -626,7 +626,7 @@ pub async fn chat_set(surface_id: String, model: Option<String>, permission_mode
 /// Remote Control on or off for chat pane `surface_id`, named as a
 /// terminal's would be (repo/branch of `cwd`). A relay from before the
 /// remote op is asked to restart first.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn chat_remote(surface_id: String, cwd: String, enabled: bool) -> Result<Value, String> {
     blocking(move || {
         let mut body = json!({"op": "remote", "enabled": enabled});
@@ -646,7 +646,7 @@ pub async fn chat_remote(surface_id: String, cwd: String, enabled: bool) -> Resu
 /// /color in a chat: the workspace at `cwd` wears palette color `name`
 /// (crew-color set), on the Dock, the board and VS Code. Answers
 /// {"hex","name"}.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn chat_color(cwd: String, name: String) -> Result<Value, String> {
     blocking(move || {
         let out = std::process::Command::new(crate::pane_app::seamux_cli())
@@ -797,7 +797,7 @@ mod tests {
         let detached = Arc::new(AtomicBool::new(false));
         attached().lock().unwrap().insert(9999, Attached { closer: c.closer().unwrap(), detached: detached.clone(), phone: None });
         let t = std::thread::spawn(move || pump(c, |_| true));
-        tauri::async_runtime::block_on(chat_reset());
+        seamux_ipc::async_runtime::block_on(chat_reset());
         assert!(t.join().unwrap(), "the pump ends");
         assert!(detached.load(Ordering::SeqCst), "marked detached, so no relay_gone is sent");
         assert!(!attached().lock().unwrap().contains_key(&9999));

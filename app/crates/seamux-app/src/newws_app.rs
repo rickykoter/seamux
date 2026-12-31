@@ -4,7 +4,7 @@
 
 use crew_core::worktree::{self, Phase, Request, SandboxMode, Settings, Step};
 use serde::{Deserialize, Serialize};
-use tauri::ipc::Channel;
+use seamux_ipc::ipc::Channel;
 
 #[derive(Serialize)]
 pub struct RepoRow {
@@ -71,9 +71,9 @@ pub fn model_rows(reg: &crew_core::harness::Registry, installed: &dyn Fn(&crew_c
 
 /// The Model row's choices for the repo at `path` (its own models file
 /// layered under yours).
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn new_ws_models(path: String) -> Result<Vec<ModelRow>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    seamux_ipc::async_runtime::spawn_blocking(move || {
         let dir = (!path.is_empty()).then(|| std::path::PathBuf::from(&path));
         let reg = crew_core::harness::Registry::load(dir.as_deref())?;
         Ok(model_rows(&reg, &crew_core::harness::installed))
@@ -83,21 +83,21 @@ pub async fn new_ws_models(path: String) -> Result<Vec<ModelRow>, String> {
 }
 
 /// What a new session opens as: "chat" or "terminal" (crew's prefs.json).
-#[tauri::command]
+#[seamux_ipc::command]
 pub fn new_session_view_get() -> String {
     crew_core::harness::new_session_view().to_string()
 }
 
 /// Set what a new session opens as, for the app and seamux workspace-open.
-#[tauri::command]
+#[seamux_ipc::command]
 pub fn new_session_view_set(view: String) -> Result<(), String> {
     crew_core::harness::set_new_session_view(&view)
 }
 
 /// The repos to offer and the defaults the form starts from.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn new_ws_options() -> Result<Options, String> {
-    tauri::async_runtime::spawn_blocking(|| {
+    seamux_ipc::async_runtime::spawn_blocking(|| {
         let s = Settings::from_env();
         let repos = worktree::repos(&s)
             .into_iter()
@@ -112,9 +112,9 @@ pub async fn new_ws_options() -> Result<Options, String> {
 /// The ready beads of the repo at `path`, for the form's "Ready in Beads"
 /// list: none unless the crew option beads is on, bd is installed and the
 /// repo has Beads.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn new_ws_beads_ready(path: String) -> Result<Option<crew_core::beads::Ready>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    seamux_ipc::async_runtime::spawn_blocking(move || {
         if path.is_empty() {
             return None;
         }
@@ -169,7 +169,7 @@ pub struct Made {
 
 /// Make the worktree and its workspace. Every step's start and end reach
 /// `on_step`; the result is what was made, or the step's error.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn new_ws_create(form: Form, on_step: Channel<StepMsg>) -> Result<Made, String> {
     let sandbox = form.sandbox.as_deref().filter(|m| !m.is_empty()).map(SandboxMode::parse).transpose()?;
     if sandbox.is_some() && form.prompt.as_deref().is_some_and(|p| !p.trim().is_empty()) {
@@ -193,7 +193,7 @@ pub async fn new_ws_create(form: Form, on_step: Channel<StepMsg>) -> Result<Made
         mode: some(form.mode),
         ..Default::default()
     };
-    tauri::async_runtime::spawn_blocking(move || {
+    seamux_ipc::async_runtime::spawn_blocking(move || {
         let s = Settings::from_env();
         let mut tell = |st: Step, ph: Phase, detail: &str| {
             let phase = match ph {
@@ -221,14 +221,14 @@ pub async fn new_ws_create(form: Form, on_step: Channel<StepMsg>) -> Result<Made
 }
 
 /// Rename a workspace (by id or folder path), making its title sticky.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn workspace_rename(ws: String, title: String) -> Result<String, String> {
     let clean = title.trim().to_string();
     if clean.is_empty() {
         return Err("workspace name cannot be empty".into());
     }
     let clean_out = clean.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    seamux_ipc::async_runtime::spawn_blocking(move || {
         let b = seamux_app::backend::get()?;
         let id = if ws.starts_with('/') {
             let canon = |p: &std::path::Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());

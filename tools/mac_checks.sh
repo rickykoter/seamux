@@ -36,9 +36,21 @@ unset SEAMUX_BACKEND SEAMUX_PANE_ID SEAMUX_WORKSPACE_ID
 step() {
   echo "== mac_checks: $1"
   case "$1" in
-    # Before cargo: compiling the Tauri crate reads app/dist.
+    # Before cargo: compiling seamux-app embeds app/dist.
     pages) (cd app && npm ci && npm run build) ;;
     clippy) rust clippy --workspace --all-targets --locked -- -D warnings ;;
+    swift)
+      MACOSX_DEPLOYMENT_TARGET=13.0 rust build -p seamux-app --lib
+      local tmp swift_target
+      tmp="$(mktemp -t seamux-app-check)"
+      swift_target="$(uname -m)-apple-macosx13.0"
+      swiftc -parse-as-library -target "$swift_target" \
+        -import-objc-header app/macos/include/seamux_ffi.h \
+        app/macos/*.swift app/target/debug/libseamux_app.a \
+        -framework AppKit -framework WebKit -framework UserNotifications \
+        -framework Security -framework SystemConfiguration -framework CoreGraphics -framework CoreFoundation \
+        -lsqlite3 -liconv -o "$tmp"
+      rm -f "$tmp" ;;
     # A missing tmux fails its tests instead of skipping them.
     test) SEAMUX_REQUIRE_TMUX=1 rust test --workspace ;;
     # crew's probes, written in Python and node, drive this build's seamux
@@ -52,13 +64,13 @@ step() {
       bash -n install.sh
       python3 tools/probes.py "$@" bash-guard-probe deep-plan-probe lookout-probe \
         chartroom-probe restack-probe crew-impl-probe install-probe ;;
-    *) echo "mac_checks: no step $1 (pages, clippy, test, crew, probes)" >&2; return 2 ;;
+    *) echo "mac_checks: no step $1 (pages, clippy, swift, test, crew, probes)" >&2; return 2 ;;
   esac
 }
 
 if [ $# -gt 0 ]; then
   step "$@"
 else
-  for s in pages clippy test crew probes; do step "$s"; done
+  for s in pages clippy swift test crew probes; do step "$s"; done
   echo "== mac_checks: all passed"
 fi

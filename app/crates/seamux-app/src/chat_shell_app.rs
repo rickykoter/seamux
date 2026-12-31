@@ -18,7 +18,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use seamux_app::chat_shell::{self, Said, Tail};
 use serde_json::{json, Value};
 use seamux_app::phone::ipc;
-use tauri::ipc::{Channel, InvokeResponseBody};
+use seamux_ipc::ipc::{Channel, InvokeResponseBody};
 
 /// A run still going: its output so far (for a page that follows it late)
 /// and the pages following it.
@@ -124,9 +124,9 @@ fn mark(surface: &str, body: Value) -> Result<bool, String> {
 /// entries, so the page does); then `on_out` hears `{t:"out",s}` as it
 /// writes, `{t:"full"}` if it takes the whole screen, and `{t:"end", code,
 /// lost, ms}`.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn chat_shell_run(surface_id: String, cwd: String, cmd: String, on_out: Channel) -> Result<Value, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    seamux_ipc::async_runtime::spawn_blocking(move || {
         let t = target(&surface_id)?;
         let at = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
         let id = format!("sh{at}-{}", NEXT.fetch_add(1, Ordering::SeqCst));
@@ -187,7 +187,7 @@ pub async fn chat_shell_run(surface_id: String, cwd: String, cmd: String, on_out
 /// Follow run `id` from a page that came back to it: `on_out` hears what
 /// it wrote so far as one `out`, then the rest as chat_shell_run's does.
 /// False when it is not running (it ended, or the app restarted since).
-#[tauri::command]
+#[seamux_ipc::command]
 pub fn chat_shell_follow(id: String, on_out: Channel) -> bool {
     let mut l = live().lock().unwrap_or_else(|e| e.into_inner());
     let Some(r) = l.get_mut(&id) else {
@@ -202,22 +202,22 @@ pub fn chat_shell_follow(id: String, on_out: Channel) -> bool {
 }
 
 /// The runs still going in chat pane `surface_id`.
-#[tauri::command]
+#[seamux_ipc::command]
 pub fn chat_shell_running(surface_id: String) -> Vec<String> {
     live().lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|(_, r)| r.surface == surface_id).map(|(k, _)| k.clone()).collect()
 }
 
 /// Stop what chat pane `surface_id`'s shell runs (Ctrl-C).
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn chat_shell_stop(surface_id: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || chat_shell::interrupt(&target(&surface_id)?)).await.map_err(|e| e.to_string())?
+    seamux_ipc::async_runtime::spawn_blocking(move || chat_shell::interrupt(&target(&surface_id)?)).await.map_err(|e| e.to_string())?
 }
 
 /// Show chat pane `surface_id`'s shell alone in its terminal (`on`), made
 /// the first time, or put the relay's pane back.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn chat_shell_show(surface_id: String, on: bool) -> Result<bool, String> {
-    tauri::async_runtime::spawn_blocking(move || chat_shell::show(&target(&surface_id)?, on)).await.map_err(|e| e.to_string())?
+    seamux_ipc::async_runtime::spawn_blocking(move || chat_shell::show(&target(&surface_id)?, on)).await.map_err(|e| e.to_string())?
 }
 
 /// The programs on the person's PATH, by name: read again after a while.
@@ -247,12 +247,12 @@ fn programs() -> HashSet<String> {
 
 /// Of `names`, which are programs on the person's PATH (or a shell
 /// builtin a suggestion starts with, like cd or export).
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn chat_shell_known(names: Vec<String>) -> Result<Vec<bool>, String> {
     if names.len() > 500 {
         return Err("too many names".into());
     }
-    tauri::async_runtime::spawn_blocking(move || {
+    seamux_ipc::async_runtime::spawn_blocking(move || {
         let set = programs();
         const BUILTINS: [&str; 8] = ["cd", "export", "source", "echo", "set", "unset", "alias", "pushd"];
         names.iter().map(|n| set.contains(n) || BUILTINS.contains(&n.as_str())).collect()

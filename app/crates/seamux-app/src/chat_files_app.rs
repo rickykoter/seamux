@@ -299,16 +299,16 @@ pub fn peek(cwd: &str, path: &str, line: Option<usize>, who: Who) -> Result<Valu
 /// (`~/…`, `/…`, `../…`) lists that folder in any of them. `picked` and
 /// `claude` are the paths to lean towards. Answers {hits, total, …}, each
 /// hit {abs, path, insert, kind, at, status?, ignored?, why?, repo?}.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn chat_files(cwd: String, q: String, scope: String, picked: Option<Vec<String>>, claude: Option<Vec<String>>) -> Result<Value, String> {
     let ask = Ask { cwd, q, scope, picked: picked.unwrap_or_default(), claude: claude.unwrap_or_default() };
-    tauri::async_runtime::spawn_blocking(move || files(ask, Who::Person)).await.map_err(|e| format!("the search did not finish: {e}"))?
+    seamux_ipc::async_runtime::spawn_blocking(move || files(ask, Who::Person)).await.map_err(|e| format!("the search did not finish: {e}"))?
 }
 
 /// A look at the file or folder `path` for the row the person is on.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn chat_file_peek(cwd: String, path: String, line: Option<usize>) -> Result<Value, String> {
-    tauri::async_runtime::spawn_blocking(move || peek(&cwd, &path, line, Who::Person)).await.map_err(|e| format!("the look did not finish: {e}"))?
+    seamux_ipc::async_runtime::spawn_blocking(move || peek(&cwd, &path, line, Who::Person)).await.map_err(|e| format!("the look did not finish: {e}"))?
 }
 
 #[cfg(test)]

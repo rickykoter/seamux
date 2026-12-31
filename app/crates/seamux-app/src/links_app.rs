@@ -48,9 +48,9 @@ pub fn dock_kind(path: &str) -> Option<&'static str> {
 }
 
 /// The file at `path` (absolute, found by pty_paths), for the Dock.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn link_file(path: String) -> Result<Shown, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    seamux_ipc::async_runtime::spawn_blocking(move || {
         let kind = dock_kind(&path).ok_or("the Dock does not show this kind of file")?;
         let meta = std::fs::metadata(&path).map_err(|e| e.to_string())?;
         if meta.len() > SHOW_MAX {
@@ -119,9 +119,9 @@ fn register_media(path: PathBuf) -> String {
 }
 
 /// Register a local image or video path so the Sheet can stream it over `linkmedia:`.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn link_media(path: String) -> Result<MediaRef, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    seamux_ipc::async_runtime::spawn_blocking(move || {
         let p = PathBuf::from(&path);
         if !p.is_absolute() || !p.is_file() {
             return Err(format!("not a file here: {path:?}"));
@@ -138,8 +138,8 @@ pub async fn link_media(path: String) -> Result<MediaRef, String> {
 }
 
 /// Answer a `linkmedia:` request: streams a registered local image or video with Range support.
-pub fn linkmedia(req: &tauri::http::Request<Vec<u8>>) -> tauri::http::Response<Vec<u8>> {
-    use tauri::http::{header, Response, StatusCode};
+pub fn linkmedia(req: &seamux_ipc::http::Request<Vec<u8>>) -> seamux_ipc::http::Response<Vec<u8>> {
+    use seamux_ipc::http::{header, Response, StatusCode};
     let fail = |code: StatusCode, why: String| {
         Response::builder().status(code).header(header::CONTENT_TYPE, "text/plain").body(why.into_bytes()).unwrap_or_default()
     };

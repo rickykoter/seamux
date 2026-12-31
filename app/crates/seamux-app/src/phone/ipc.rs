@@ -423,10 +423,10 @@ pub fn take(link: &Arc<Wire>, host: Option<&Arc<dyn Host>>, text: &str) -> bool 
 mod tests {
     use super::*;
 
-    /// The names in main.rs's handler list.
+    /// The names in lib.rs's canonical dispatch handler list.
     fn commands() -> Vec<String> {
-        let src = include_str!("../main.rs");
-        let list = src.split("generate_handler![").nth(1).unwrap().split(']').next().unwrap();
+        let src = include_str!("../lib.rs");
+        let list = src.split("dispatch_handlers![").nth(1).unwrap().split(']').next().unwrap();
         list.split(',').map(|c| c.trim().rsplit("::").next().unwrap().to_string()).filter(|c| !c.is_empty()).collect()
     }
 

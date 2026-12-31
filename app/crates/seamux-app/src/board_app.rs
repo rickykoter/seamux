@@ -8,7 +8,8 @@ use std::sync::{Mutex, OnceLock};
 
 use crew_core::pyjson;
 use serde_json::{json, Value};
-use tauri::{AppHandle, Emitter, Runtime};
+use crate::rt::AppHandle;
+use seamux_ipc::Emitter;
 
 /// The last board sent, and what a viewer would see change in it.
 static LAST: Mutex<Option<(String, Value)>> = Mutex::new(None);
@@ -25,7 +26,7 @@ pub fn wanted() {
 }
 
 /// Start the builder.
-pub fn start<R: Runtime>(app: AppHandle<R>) {
+pub fn start(app: AppHandle) {
     let (tx, rx) = channel::<()>();
     if ASK.set(Mutex::new(tx)).is_err() {
         return;
@@ -43,7 +44,7 @@ pub fn start<R: Runtime>(app: AppHandle<R>) {
 
 /// Build the board, write its click table, and send it if its rows or
 /// notifications changed (the clock alone changes nothing a viewer sees).
-fn build<R: Runtime>(app: &AppHandle<R>) {
+fn build(app: &AppHandle) {
     let built = std::panic::catch_unwind(|| {
         crew_board::state::build(&crew_board::state::Opts { screens: false, fast: false, selected: None, fixture: None, fixture_panes: None })
     });
@@ -61,19 +62,19 @@ fn build<R: Runtime>(app: &AppHandle<R>) {
 }
 
 /// The last board, for a page that loads after it was sent.
-#[tauri::command]
+#[seamux_ipc::command]
 pub fn board_state() -> Option<Value> {
     LAST.lock().unwrap_or_else(|p| p.into_inner()).as_ref().map(|(_, d)| d.clone())
 }
 
 /// A click on the board: `action` on row `row` (its id in the click table the
 /// last build wrote), with `extra` as the chip gave it. -> {ok, detail}.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn board_act(action: String, row: String, extra: String) -> Value {
     if !crew_board::act::ACTIONS.contains(&action.as_str()) {
         return json!({"ok": false, "detail": "unknown action"});
     }
-    let done = tauri::async_runtime::spawn_blocking(move || {
+    let done = seamux_ipc::async_runtime::spawn_blocking(move || {
         let r = crew_board::act::targets().get(&row).and_then(Value::as_object).cloned().unwrap_or_default();
         if r.is_empty() && action != "sync" {
             return (false, "unknown row".to_string());

@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use crate::rt::AppHandle;
-use tauri::Emitter;
+use seamux_ipc::Emitter;
 
 use seamux_app::review::{
     branch_ok, depth_guide, gh_summary, panel_phase, panel_prompt, panel_tools, parse_target,
@@ -509,9 +509,9 @@ fn verified_orphan(j: &Job) -> Option<(i32, String)> {
 
 /// Stop the agent a crashed app left running in a review's worktree, which
 /// orphan() otherwise refuses every action over. Async: it waits on the stop.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn review_stop_orphan(id: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || stop_orphan(&id))
+    seamux_ipc::async_runtime::spawn_blocking(move || stop_orphan(&id))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -1150,9 +1150,9 @@ fn profile_env(name: &str, wt: &Path) -> Result<Vec<(String, String)>, String> {
 /// person's models file (a repo's is read once the review has a worktree).
 /// Err when the file is refused (a key in it, a bad shape), so the form
 /// says why it offers no profiles instead of quietly offering none.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn review_profiles() -> Result<Vec<String>, String> {
-    tauri::async_runtime::spawn_blocking(|| {
+    seamux_ipc::async_runtime::spawn_blocking(|| {
         crew_core::harness::Registry::load(None).map(|r| r.profiles.iter().filter(|p| p.harness == "claude").map(|p| p.name.clone()).collect())
     })
     .await
@@ -1466,16 +1466,16 @@ fn findings_of(j: &Job) -> Result<Vec<Value>, String> {
 
 // ----------------------------------------------------------------- commands
 
-#[tauri::command]
+#[seamux_ipc::command]
 pub fn review_jobs() -> Vec<Job> {
     snapshot()
 }
 
 /// Async: it reads and deletes worktrees, which is too slow for the main thread.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn review_start(input: String, depth: String, model: String, reviewer: Option<String>) -> Result<String, String> {
     let reviewer = reviewer.unwrap_or_else(|| "agent".into());
-    tauri::async_runtime::spawn_blocking(move || start_review(input, depth, model, reviewer))
+    seamux_ipc::async_runtime::spawn_blocking(move || start_review(input, depth, model, reviewer))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -1554,9 +1554,9 @@ fn start_review(input: String, depth: String, model: String, reviewer: String) -
 }
 
 /// The review's findings, as lookout stores them.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn review_findings(id: String) -> Result<Vec<Value>, String> {
-    tauri::async_runtime::spawn_blocking(move || findings_of(&get(&id)?))
+    seamux_ipc::async_runtime::spawn_blocking(move || findings_of(&get(&id)?))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -1564,7 +1564,7 @@ pub async fn review_findings(id: String) -> Result<Vec<Value>, String> {
 /// Have the reviewer's session fix findings (`ids`, or every open blocker and
 /// major when empty): left as edits in the worktree, or, with `commit`, as
 /// commits. Nothing is pushed.
-#[tauri::command]
+#[seamux_ipc::command]
 pub fn review_fix(id: String, ids: Vec<String>, commit: bool) -> Result<(), String> {
     if ids
         .iter()
@@ -1623,7 +1623,7 @@ pub fn review_fix(id: String, ids: Vec<String>, commit: bool) -> Result<(), Stri
 /// GitHub won't take folded into one body, and each comment's id kept on its
 /// item so the review page shows GitHub's replies under it. Optional `intro`
 /// and per-item `notes` carry the reviewer's own commentary.
-#[tauri::command]
+#[seamux_ipc::command]
 pub fn review_post(
     id: String,
     ids: Vec<String>,
@@ -1708,7 +1708,7 @@ fn post_via_lookout(
 
 /// Push the fix commits to the branch they came from. Never forced: a branch
 /// that moved since the review refuses it and says so.
-#[tauri::command]
+#[seamux_ipc::command]
 pub fn review_push(id: String) -> Result<(), String> {
     let j = get(&id)?;
     if j.cross {
@@ -1754,14 +1754,14 @@ pub fn review_push(id: String) -> Result<(), String> {
 /// `unreadable`, that they confirmed deleting a worktree git couldn't read.
 /// If git now finds more than they confirmed, nothing is removed and the card
 /// is updated so they can confirm again with it named.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn review_remove(
     id: String,
     files: u32,
     commits: u32,
     unreadable: bool,
 ) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || remove_review(&id, files, commits, unreadable))
+    seamux_ipc::async_runtime::spawn_blocking(move || remove_review(&id, files, commits, unreadable))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -1961,9 +1961,9 @@ fn github_repo(remotes: &str, remote: &str) -> Option<String> {
     })
 }
 
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn review_suggest() -> Picks {
-    tauri::async_runtime::spawn_blocking(|| {
+    seamux_ipc::async_runtime::spawn_blocking(|| {
         let mut p = Picks::default();
         match search_prs("--review-requested=@me") {
             Ok(v) => p.requested = v,
@@ -1996,9 +1996,9 @@ pub struct Other {
 }
 
 /// The newest terminal reviews. Each record is re-read only when it changes.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn review_others() -> Vec<Other> {
-    tauri::async_runtime::spawn_blocking(others)
+    seamux_ipc::async_runtime::spawn_blocking(others)
         .await
         .unwrap_or_default()
 }
@@ -2088,9 +2088,9 @@ fn other_record(id: &str) -> Result<Value, String> {
 }
 
 /// A terminal review's findings, as lookout stores them.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn review_other_findings(id: String) -> Result<Vec<Value>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    seamux_ipc::async_runtime::spawn_blocking(move || {
         let d = other_record(&id)?;
         Ok(d.get("findings").and_then(Value::as_array).cloned().unwrap_or_default())
     })
@@ -2101,14 +2101,14 @@ pub async fn review_other_findings(id: String) -> Result<Vec<Value>, String> {
 /// Post a terminal review's findings or comments `ids` to its pull request,
 /// from the checkout it was opened in. Returns `{ url, posted }` with the
 /// GitHub review URL and the count actually posted.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn review_other_post(
     id: String,
     ids: Vec<String>,
     intro: Option<String>,
     notes: Option<std::collections::BTreeMap<String, String>>,
 ) -> Result<Value, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    seamux_ipc::async_runtime::spawn_blocking(move || {
         if ids.is_empty() {
             return Err("pick at least one finding or comment".to_string());
         }
