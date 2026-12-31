@@ -225,7 +225,7 @@ fn take(which: impl Fn(&Live) -> bool) -> Vec<Arc<Live>> {
 }
 
 /// A phone lets go of a window's size. The phones' clients on that window go
-/// back first: with the Mac's own window shut, tmux sizes it by them, and a
+/// back first: with no window of the Mac's open, tmux sizes it by them, and a
 /// phone in a pocket does not ask for the size again.
 fn give_back(t: &Target, fit: Option<Fit>) {
     let Some(fit) = fit else { return };
@@ -269,14 +269,7 @@ pub fn end_phone(link: u64) {
 /// The app is quitting: every window a phone set the width of has its own
 /// back, which tmux would otherwise keep past the app.
 pub fn quit() {
-    for l in take(|l| l.phone.is_some()) {
-        // SAFETY: kill(2) on our own child's pid; it goes with the app.
-        unsafe {
-            libc::kill(l.pid as libc::pid_t, libc::SIGKILL);
-        }
-        let fit = l.fit.lock().unwrap_or_else(|p| p.into_inner()).take();
-        give_back(&l.target, fit);
-    }
+    end(take(|l| l.phone.is_some()));
 }
 
 #[tauri::command]

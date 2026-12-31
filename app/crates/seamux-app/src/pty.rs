@@ -493,8 +493,9 @@ fn unfit(t: &Target) {
 const SETTLE: std::time::Duration = std::time::Duration::from_millis(2500);
 
 /// Whether tmux, left to size the window by its clients, would not make it a
-/// phone's. tmux skips an `ignore-size` client only while another shows the
-/// window: with none, the phones' have to be at `was` or gone.
+/// phone's. tmux skips an `ignore-size` client only while its server has one
+/// without the flag. One that shows this window settles it. Otherwise the
+/// phones' have to be at `was` or gone, which is enough whatever else is on.
 fn settled(t: &Target, was: (u16, u16)) -> bool {
     let Ok((_, _, status)) = window_size(t) else { return true };
     let Ok(out) = tmux_out(&t.socket, &["list-clients", "-t", &format!("={}", t.session), "-F", "#{client_flags}|#{client_width}|#{client_height}"]) else { return true };
@@ -553,9 +554,10 @@ impl Pty {
         Self::spawn(&tmux_bin(), &["-T", features, "-S", &t.socket, "attach-session", "-t", &format!("={}", t.session)], cols, rows)
     }
 
-    /// Attach a share's guest to `t`: a tmux client of its own that never
-    /// sizes the window (`ignore-size`, so the host's pane keeps its size
-    /// whatever the guest's browser is), and, for a read-only invite, one
+    /// Attach a share's guest to `t`: a tmux client of its own that does not
+    /// size the window (`ignore-size`, so the host's pane keeps its size
+    /// whatever the guest's browser is; tmux heeds it while any client
+    /// without the flag is on its server), and, for a read-only invite, one
     /// tmux refuses keys from (`read-only`). Always `sync`, for the share
     /// server's FrameGate. The session-wide setup `attach` does is the
     /// host's: a guest changes no option.
@@ -565,8 +567,8 @@ impl Pty {
     }
 
     /// Attach a phone to `t`, as a guest that types. It starts at the size the
-    /// window has: with no other client tmux sizes the window by this one,
-    /// `ignore-size` or not.
+    /// window has: when every client on the tmux server is `ignore-size`, tmux
+    /// sizes windows by them after all.
     pub fn attach_phone(t: &Target) -> Result<Pty, String> {
         let (cols, rows, status) = window_size(t)?;
         Self::attach_guest(t, cols, rows + status, false)

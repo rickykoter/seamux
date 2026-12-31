@@ -675,6 +675,12 @@ const parts = [
     await copy("git status");
     await paste.tap();
     check(await b.got("git status") && await page.locator(".sheet").count() === 0, "one line is pasted at once, and not run", await b.shell());
+    await key("Control, held for one key").tap();
+    await line.focus();
+    await page.keyboard.press("ControlOrMeta+v");
+    await page.waitForTimeout(200);
+    check((await line.inputValue()) === "git status" && (await b.shell()).got === "git status", "pasted into the line while ctrl is held, it stays there", [await line.inputValue(), await b.shell()]);
+    await line.fill("");
     await copy("cd /tmp\nnpm run build\n");
     await paste.tap();
     const ask = page.getByRole("dialog", { name: "Paste 2 lines?" });

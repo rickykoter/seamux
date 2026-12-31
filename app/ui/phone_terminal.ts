@@ -157,6 +157,8 @@ export class PhoneTerminal {
     // ctrl then a letter is a key, wherever the letter is typed.
     this.line.addEventListener("beforeinput", (e) => {
       if (!this.ctrl || !e.data || !e.cancelable) return;
+      // More than a letter is a paste or a word picked: text, not a key.
+      if ([...e.data].length > 1) return this.setCtrl(false);
       e.preventDefault();
       this.typed(e.data);
     });
@@ -168,7 +170,6 @@ export class PhoneTerminal {
       if (!this.ctrl) return;
       const { text, at } = this.was, c = added(text, this.line.value);
       if (!c) return;
-      // More than a letter is a paste or a word picked: text, not a key.
       if ([...c].length > 1) return this.setCtrl(false);
       this.line.value = text;
       this.line.setSelectionRange(at, at);
