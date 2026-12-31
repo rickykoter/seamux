@@ -3,7 +3,8 @@
 //! client of its own; invites (invite.rs) are two tokens, read-write and
 //! read-only, and every join also needs the host's Allow; ws.rs is the
 //! WebSocket codec the server speaks; tunnel.rs runs the Cloudflare quick
-//! tunnel that carries guests from other networks to it; pages.rs serves the
+//! tunnel that carries guests from other networks to it, and tunnel_dns.rs
+//! waits until its name can be looked up; pages.rs serves the
 //! workspace's plan and review pages, read from disk, to admitted guests;
 //! chat.rs is what a shared chat pane's guests see and may do (plan chat-share).
 
@@ -15,6 +16,7 @@ pub mod extras;
 pub mod server;
 pub mod transcript;
 pub mod tunnel;
+pub mod tunnel_dns;
 pub mod ws;
 
 pub use invite::Level;

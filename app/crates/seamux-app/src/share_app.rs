@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use seamux_app::share::prompts::PromptView;
 use seamux_app::share::server::{GuestView, KnockView};
-use seamux_app::share::{tunnel, Options, Share, Tunnel};
+use seamux_app::share::{tunnel, tunnel_dns, Options, Share, Tunnel};
 use serde::Serialize;
 use crate::rt::AppHandle;
 use tauri::Emitter;
@@ -353,13 +353,15 @@ fn pages_of(surface: &str) -> Vec<seamux_app::share::pages::PageRef> {
     out
 }
 
-/// Start the tunnel for `share`, then watch it: the share ending stops the
-/// tunnel, and the tunnel dropping ends the share.
+/// Start the tunnel for `share`, wait until its name can be looked up, then
+/// watch it: the share ending stops the tunnel, and the tunnel dropping ends
+/// the share. The links show only after the wait (tunnel_dns.rs).
 fn bring_up(share: Arc<Share>, port: u16) {
     let ours = |s: &Slot| s.live.as_ref().is_some_and(|l| Arc::ptr_eq(&l.share, &share));
     match Tunnel::start(port) {
         Ok(t) => {
             share.allow_host(t.host());
+            tunnel_dns::wait(t.host(), || t.running() && ours(&lock()));
             let t = Arc::new(t);
             {
                 let mut s = lock();
