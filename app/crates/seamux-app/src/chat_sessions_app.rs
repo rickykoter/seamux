@@ -282,9 +282,9 @@ fn me(pane: &str, top: String) -> Me {
 /// The sessions `q` finds from the chat in `cwd`, pane `pane`: {open, past, total}, each
 /// one an @ menu entry (chat_refs) with its state, when it last changed and
 /// the end of Claude's last reply.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn chat_sessions(cwd: String, pane: String, q: String) -> Result<Value, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    seamux_ipc::async_runtime::spawn_blocking(move || {
         let dir = canon(Path::new(&cwd));
         let top = crew_core::githead::toplevel(&dir).unwrap_or(dir);
         let (now, before) = std::thread::scope(|s| {

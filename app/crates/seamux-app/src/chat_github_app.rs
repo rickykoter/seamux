@@ -49,10 +49,10 @@ fn repos(cwd: &str) -> Vec<Repo> {
 
 /// What is listed as the person types: `note` says why GitHub's own part, or
 /// some of it, is missing.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn chat_github(cwd: String) -> Result<Value, String> {
     static KEPT: Mutex<Option<(Instant, String, Value)>> = Mutex::new(None);
-    tauri::async_runtime::spawn_blocking(move || {
+    seamux_ipc::async_runtime::spawn_blocking(move || {
         // Held while it reads: two asks at once make one read.
         let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((_, _, v)) = kept.as_ref().filter(|(at, c, v)| at.elapsed() < if v["note"] == "" { FRESH } else { RETRY } && *c == cwd) {
@@ -73,7 +73,7 @@ pub async fn chat_github(cwd: String) -> Result<Value, String> {
 }
 
 /// Search GitHub for `q`: only ever from a press.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn chat_github_search(cwd: String, q: String) -> Result<Vec<Hit>, String> {
-    tauri::async_runtime::spawn_blocking(move || github::search(&q, &repos(&cwd), &gh)).await.map_err(|e| e.to_string())?
+    seamux_ipc::async_runtime::spawn_blocking(move || github::search(&q, &repos(&cwd), &gh)).await.map_err(|e| e.to_string())?
 }

@@ -47,7 +47,7 @@ pub fn workspace(t: &Target) -> Option<String> {
 }
 
 /// Open `path` (absolute, existing) in VS Code at `line` and `col`.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn open_in_editor(path: String, line: Option<u32>, col: Option<u32>) -> Result<(), String> {
     let p = Path::new(&path);
     if !p.is_absolute() || !p.exists() {
@@ -56,7 +56,7 @@ pub async fn open_in_editor(path: String, line: Option<u32>, col: Option<u32>) -
     // VS Code comes forward and keeps the focus (shell.rs take_back).
     crate::shell::allow_focus_away();
     let url = vscode_url(p, line, col);
-    tauri::async_runtime::spawn_blocking(move || {
+    seamux_ipc::async_runtime::spawn_blocking(move || {
         let st = Command::new("/usr/bin/open").arg(&url).status().map_err(|e| e.to_string())?;
         if st.success() { Ok(()) } else { Err("VS Code did not open (is it installed?)".into()) }
     })
@@ -79,10 +79,10 @@ pub(crate) fn gh_bin() -> String {
 
 /// A GitHub pull request or issue link as a hover card, from gh. None for
 /// a link that is neither.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn gh_card(url: String) -> Result<Option<Card>, String> {
     let Some((kind, url)) = gh_ref(&url) else { return Ok(None) };
-    tauri::async_runtime::spawn_blocking(move || {
+    seamux_ipc::async_runtime::spawn_blocking(move || {
         let view = |kind: &str, url: &str| -> Result<Value, String> {
             let (sub, fields) = if kind == "pr" { ("pr", PR_FIELDS) } else { ("issue", ISSUE_FIELDS) };
             let o = Command::new(gh_bin()).args([sub, "view", url, "--json", fields]).stdin(Stdio::null()).output().map_err(|e| format!("gh: {e}"))?;
@@ -106,9 +106,9 @@ pub async fn gh_card(url: String) -> Result<Option<Card>, String> {
 /// Where a chat's ticket and pull request refs go (chat_refchip.ts): the
 /// GitHub repo of `cwd`'s origin ("" for none, or no `cwd`), and the Jira
 /// site and Shortcut workspace from integrations.json.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn chat_ticket_refs(cwd: String) -> Result<Value, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    seamux_ipc::async_runtime::spawn_blocking(move || {
         let repo = if cwd.is_empty() {
             String::new()
         } else {
@@ -154,12 +154,12 @@ pub struct ChatPath {
 /// Resolve path-like text in a chat message against `cwd` and `~`: only
 /// existing directories, images, and videos become clickable chips, and any
 /// file named with `@`.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn chat_resolve_paths(cwd: String, paths: Vec<String>) -> Result<Vec<Option<ChatPath>>, String> {
     if paths.len() > 200 {
         return Err("too many paths".into());
     }
-    tauri::async_runtime::spawn_blocking(move || {
+    seamux_ipc::async_runtime::spawn_blocking(move || {
         let home = crew_core::py::home();
         let cwd_path = PathBuf::from(&cwd);
         // Cache git repo info by canonicalized git top-level so multiple dirs
@@ -234,7 +234,7 @@ fn is_macos_bundle(p: &Path) -> bool {
 }
 
 /// Open a directory in Finder (or reveal a file or macOS bundle in Finder).
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn open_in_finder(path: String) -> Result<(), String> {
     let p = Path::new(&path);
     if !p.is_absolute() || !p.exists() {
@@ -242,7 +242,7 @@ pub async fn open_in_finder(path: String) -> Result<(), String> {
     }
     crate::shell::allow_focus_away();
     let reveal = !p.is_dir() || is_macos_bundle(p);
-    tauri::async_runtime::spawn_blocking(move || {
+    seamux_ipc::async_runtime::spawn_blocking(move || {
         let mut cmd = Command::new("/usr/bin/open");
         if reveal {
             cmd.arg("-R");
@@ -270,14 +270,14 @@ pub fn url_ok(url: &str) -> bool {
 }
 
 /// Open a link found in a pane in the default browser (macOS `open`, no shell).
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn open_url(url: String) -> Result<(), String> {
     if !url_ok(&url) {
         return Err(format!("not a link the app opens: {url:?}"));
     }
     // The browser comes forward and keeps the focus (shell.rs take_back).
     crate::shell::allow_focus_away();
-    tauri::async_runtime::spawn_blocking(move || {
+    seamux_ipc::async_runtime::spawn_blocking(move || {
         let st = std::process::Command::new("/usr/bin/open").arg(&url).status().map_err(|e| e.to_string())?;
         if st.success() { Ok(()) } else { Err(format!("open {url} exited {st}")) }
     })
@@ -288,12 +288,12 @@ pub async fn open_url(url: String) -> Result<(), String> {
 /// Put `text` on the clipboard (macOS `pbcopy`, no shell): a terminal's copy,
 /// which tmux hands over after the mouse is let go, too late for the page's
 /// own clipboard (WebKit wants a click in progress).
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn copy_text(text: String) -> Result<(), String> {
     if text.len() > 8 << 20 {
         return Err("too much to copy".into());
     }
-    tauri::async_runtime::spawn_blocking(move || {
+    seamux_ipc::async_runtime::spawn_blocking(move || {
         use std::io::Write;
         let mut c = std::process::Command::new("/usr/bin/pbcopy").stdin(std::process::Stdio::piped()).spawn().map_err(|e| e.to_string())?;
         c.stdin.take().ok_or("pbcopy has no stdin")?.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
@@ -403,13 +403,13 @@ pub struct Opened {
 
 /// Open the worktree a pane works in, in VS Code (by its bundle id, so it
 /// needs no `code` on the app's PATH), wearing the worktree's color first.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn open_in_vscode(dir: String) -> Result<Opened, String> {
     if !dir.starts_with('/') || !std::path::Path::new(&dir).is_dir() {
         return Err(format!("not a folder: {dir:?}"));
     }
     crate::shell::allow_focus_away();
-    tauri::async_runtime::spawn_blocking(move || {
+    seamux_ipc::async_runtime::spawn_blocking(move || {
         let root = worktree_of(&dir);
         // Colored before it opens, so VS Code reads the colors as it starts.
         let note = paint(&root).err();
@@ -451,9 +451,9 @@ mod url_tests {
 
 /// The terminal font a Ghostty config names, if any: the one thing
 /// the native terminal takes from it (its colours are seamux's own).
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn term_look() -> seamux_app::ghostty::Look {
-    tauri::async_runtime::spawn_blocking(seamux_app::ghostty::look).await.unwrap_or_default()
+    seamux_ipc::async_runtime::spawn_blocking(seamux_app::ghostty::look).await.unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -519,7 +519,7 @@ mod tests {
         std::fs::create_dir_all(d.join("src")).unwrap();
         std::fs::write(d.join("src/a.rs"), "").unwrap();
         let ask = |p: &str| {
-            let r = tauri::async_runtime::block_on(chat_resolve_paths(d.to_string_lossy().into_owned(), vec![p.into()])).unwrap();
+            let r = seamux_ipc::async_runtime::block_on(chat_resolve_paths(d.to_string_lossy().into_owned(), vec![p.into()])).unwrap();
             r[0].clone().map(|c| (c.kind, c.line))
         };
         assert_eq!(ask("@src/a.rs#L3"), Some(("file", Some(3))));

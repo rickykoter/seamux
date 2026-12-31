@@ -8,12 +8,12 @@
 /// A lookout review of workspace `ws`'s worktree: its id, for the Dock to
 /// open as /review/<id>. The folder is the workspace's own, from the
 /// backend, never a pane's current directory (a pane may have cd'd away).
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn board_diff(ws: String) -> Result<String, String> {
     if !seamux_app::reclaim::ws_ok(&ws) {
         return Err(format!("not a workspace: {ws:?}"));
     }
-    tauri::async_runtime::spawn_blocking(move || {
+    seamux_ipc::async_runtime::spawn_blocking(move || {
         let rows = seamux_app::backend::get()?.workspaces()?;
         let cwd = rows
             .iter()

@@ -30,9 +30,9 @@ fn shells(surface: &str) -> Vec<Shell> {
 
 /// The pane's background shells, newest first; with `tails`, each one's
 /// last output too.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn bg_shells(surface: String, tails: bool) -> Result<Vec<Value>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    seamux_ipc::async_runtime::spawn_blocking(move || {
         let mut list = shells(&surface);
         list.reverse();
         list.iter()
@@ -52,9 +52,9 @@ pub async fn bg_shells(surface: String, tails: bool) -> Result<Vec<Value>, Strin
 
 /// Stop a running background shell of the pane's: what writes its output
 /// is sent SIGTERM. Claude Code hears it end, as if it stopped it itself.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn bg_stop(surface: String, id: String) -> Result<usize, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    seamux_ipc::async_runtime::spawn_blocking(move || {
         let s = shells(&surface).into_iter().find(|s| s.id == id).ok_or("no such background shell")?;
         if s.status != "running" {
             return Err("it has already ended".into());

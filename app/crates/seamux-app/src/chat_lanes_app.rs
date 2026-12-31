@@ -75,9 +75,9 @@ pub fn run_steps(runs: &Value, task: &str, name: &str) -> Value {
 /// A chat Workflow call's run, read from disk: `session` is the chat's
 /// session id, `task` the call's background task id, `name` its workflow's
 /// name (for a live run, whose run file does not name its task yet).
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn chat_run(session: String, task: String, name: Option<String>) -> Result<Value, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    seamux_ipc::async_runtime::spawn_blocking(move || {
         let ctx = context_for(&session, "").ok_or_else(|| format!("no session folder for {session:?}"))?;
         Ok(run_steps(&claude_workflow::adapter(&ctx), &task, name.as_deref().unwrap_or("")))
     })

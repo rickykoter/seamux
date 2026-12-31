@@ -9,7 +9,8 @@ use std::time::{Duration, Instant};
 
 use seamux_app::pty::PaneSignals;
 use seamux_app::wall::{Frame, Source, Wall};
-use tauri::{AppHandle, Emitter, Runtime};
+use crate::rt::AppHandle;
+use seamux_ipc::Emitter;
 
 static WALL: OnceLock<Arc<Wall>> = OnceLock::new();
 /// Whether pane signals (bell, companion shell command, topic) should be
@@ -56,7 +57,7 @@ pub fn tmux_wall() -> Result<Arc<Wall>, String> {
 
 /// One look at the panes: a changed frame goes to the page, and to the gap
 /// filler. A frame the page did not get goes again next time.
-pub fn tick<R: Runtime>(app: &AppHandle<R>, wall: &Wall) {
+pub fn tick(app: &AppHandle, wall: &Wall) {
     let frame = wall.tick();
     // Poke update_watch (only while idle) on the first wall frame or whenever
     // the set of panes showing a Claude update notice changes — even if
@@ -95,7 +96,7 @@ fn wall() -> Result<&'static Arc<Wall>, String> {
 }
 
 /// The person went to `workspace`: its commands that ended are seen.
-#[tauri::command]
+#[seamux_ipc::command]
 pub fn wall_heard(workspace: String) {
     if WALL.get().is_some_and(|w| w.heard(&workspace)) {
         crate::hub_app::wake("signals");
@@ -103,24 +104,24 @@ pub fn wall_heard(workspace: String) {
 }
 
 /// The last frame, for a page that loads after it was sent.
-#[tauri::command]
+#[seamux_ipc::command]
 pub fn wall_frame() -> Option<Frame> {
     WALL.get().and_then(|w| w.last())
 }
 
 /// The Claude sessions of a workspace, for the picker.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn workspace_sessions(workspace: String) -> Result<Vec<seamux_app::sessions::SessionRow>, String> {
-    tauri::async_runtime::spawn_blocking(move || tmux_sessions(&workspace))
+    seamux_ipc::async_runtime::spawn_blocking(move || tmux_sessions(&workspace))
     .await
     .map_err(|e| e.to_string())?
 }
 
 /// The last prompt and reply of a workspace's active (else newest) Claude
 /// session, for the session search's preview of the selected row only.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn session_last_exchange(workspace: String) -> Result<Option<seamux_app::sessions::LastExchange>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    seamux_ipc::async_runtime::spawn_blocking(move || {
         let (records, id) = tmux_records(&workspace)?;
         Ok(seamux_app::sessions::last_exchange(&records, &id))
     })
@@ -150,10 +151,10 @@ fn tmux_records(workspace: &str) -> Result<(Vec<serde_json::Value>, String), Str
 }
 
 /// The dead sessions Desk's cleanup would bring back, one per terminal.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn desk_cleanup_plan() -> Result<Vec<seamux_app::sessions::Revival>, String> {
     let w = wall()?.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    seamux_ipc::async_runtime::spawn_blocking(move || {
         let records = crew_core::workspaces::agent_sessions().ok_or("the sessions could not be listed")?;
         let panes: Vec<(String, String)> = w
             .last()
@@ -172,10 +173,10 @@ pub async fn desk_cleanup_plan() -> Result<Vec<seamux_app::sessions::Revival>, S
 /// dozen Claudes at once would stall the machine. One line per session: Ok
 /// when it was typed, else why not. Each is checked fresh against the
 /// session records, so a pane whose Claude came back meanwhile is left alone.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn desk_cleanup_run(picks: Vec<(String, String, String)>) -> Result<Vec<Result<(), String>>, String> {
     let w = wall()?.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    seamux_ipc::async_runtime::spawn_blocking(move || {
         let mut out = Vec::new();
         for (surface, session, cwd) in picks {
             let records = crew_core::workspaces::agent_sessions().ok_or("the sessions could not be listed")?;
@@ -193,10 +194,10 @@ pub async fn desk_cleanup_run(picks: Vec<(String, String, String)>) -> Result<Ve
 }
 
 /// Resume (in a shell) or swap to (in an idle Claude) a session in a pane.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn session_resume(surface_id: String, session_id: String, cwd: String) -> Result<(), String> {
     let w = wall()?.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    seamux_ipc::async_runtime::spawn_blocking(move || {
         // Asked fresh: the answer decides whether `/resume` or a shell command
         // is typed. On tmux, the pane's terminal says whether Claude runs.
         let t = seamux_app::backend::get()?.target(&surface_id)?.ok_or("that pane's tmux session is gone")?;

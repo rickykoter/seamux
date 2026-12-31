@@ -7,24 +7,24 @@ use crew_core::doctor::{Doctor, Done};
 use serde_json::Value;
 
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
-    tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())?
+    seamux_ipc::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())?
 }
 
 /// What is broken: the scan, {tmux, registry, findings}.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn doctor_scan() -> Result<Value, String> {
     blocking(|| Ok(Doctor::default().scan().to_json()))
     .await
 }
 
 /// Carry out fix `verb` on finding `id`: what it did, or why not.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn doctor_fix(id: String, verb: String) -> Result<String, String> {
     blocking(move || Doctor::default().fix(&id, &verb, false)).await
 }
 
 /// Every safe finding's fix, each one's outcome.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn doctor_fix_safe() -> Result<Vec<Value>, String> {
     blocking(|| Ok(Doctor::default().fix_safe(false)?.iter().map(Done::to_json).collect())).await
 }
@@ -44,14 +44,14 @@ fn row_in(cwd: &str, state: &str) -> Result<Value, String> {
 }
 
 /// Every workspace directory, live, archived, past or gone.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn doctor_rows() -> Result<Value, String> {
     blocking(|| Ok(crew_cli::resume::app_rows())).await
 }
 
 /// Archive the live workspace at `cwd`: closed and remembered. deep-plan's
 /// guard is asked and not overridden; a mid-turn Claude is refused.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn doctor_archive(cwd: String) -> Result<String, String> {
     blocking(move || {
         let row = row_in(&cwd, "live")?;
@@ -65,7 +65,7 @@ pub async fn doctor_archive(cwd: String) -> Result<String, String> {
 /// Reopen the archived workspace at `cwd`, resuming its Claude. One a park
 /// closed comes back with the rest of its park (park::bring_back), so its
 /// worktree is never left half hidden.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn doctor_restore(cwd: String) -> Result<String, String> {
     let out = blocking(move || {
         row_in(&cwd, "archived")?;
@@ -86,7 +86,7 @@ pub async fn doctor_restore(cwd: String) -> Result<String, String> {
 }
 
 /// Drop the archive record at `cwd`.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn doctor_forget(cwd: String) -> Result<String, String> {
     blocking(move || {
         row_in(&cwd, "archived")?;
@@ -96,7 +96,7 @@ pub async fn doctor_forget(cwd: String) -> Result<String, String> {
 }
 
 /// Resume the past workspace at `cwd`'s latest session in a new workspace.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn doctor_resume(cwd: String) -> Result<String, String> {
     blocking(move || {
         row_in(&cwd, "past")?;

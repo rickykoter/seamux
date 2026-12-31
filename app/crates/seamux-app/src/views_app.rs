@@ -8,7 +8,8 @@ use std::time::Instant;
 use crew_core::{history, notifications};
 use seamux_app::views::{Feed, GapFill, Inputs, ViewsFrame};
 use seamux_app::wall::Frame;
-use tauri::{AppHandle, Emitter, Runtime};
+use crate::rt::AppHandle;
+use seamux_ipc::Emitter;
 
 static LAST: Mutex<Option<ViewsFrame>> = Mutex::new(None);
 
@@ -54,7 +55,7 @@ impl Views {
     }
 
     /// Build and send the frame if it changed.
-    pub fn pass<R: Runtime>(&mut self, app: &AppHandle<R>) {
+    pub fn pass(&mut self, app: &AppHandle) {
         let now = history::now_ms();
         if self.pruned.elapsed() >= std::time::Duration::from_secs(3600) {
             let _ = history::prune(self.feed.history_dir(), now, history::KEEP_DAYS);
@@ -85,7 +86,7 @@ impl Views {
 }
 
 /// The last views frame, for a page that loads after it was sent.
-#[tauri::command]
+#[seamux_ipc::command]
 pub fn views_frame() -> Option<ViewsFrame> {
     LAST.lock().unwrap().clone()
 }

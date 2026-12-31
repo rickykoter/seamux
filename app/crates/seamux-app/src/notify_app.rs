@@ -28,14 +28,32 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Mutex, OnceLock};
-use std::time::Duration;
 
 use crew_core::backend::tmux::TmuxBackend;
 use crew_core::backend::Backend;
 use serde_json::Value;
 use crate::rt::AppHandle;
-use tauri::Emitter;
-use tauri_plugin_notification::{Action, ActionType, NotificationExt};
+use seamux_ipc::Emitter;
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct Action {
+    id: String,
+    title: String,
+}
+
+impl Action {
+    pub fn new(id: impl Into<String>, title: impl Into<String>) -> Self {
+        Self { id: id.into(), title: title.into() }
+    }
+    #[cfg(test)]
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+    #[cfg(test)]
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+}
 
 /// A finished turn waits this long for a question to replace it, and for
 /// other panes finishing with it to share one banner.
@@ -489,10 +507,10 @@ pub fn picked(action: &str) -> Option<u32> {
 /// on the Options menu's own button reports the first action, and that must
 /// never answer the question.
 pub fn actions_of(n: &Note) -> Vec<Action> {
-    let mut v = vec![Action::builder("open", "Open").build()];
+    let mut v = vec![Action::new("open", "Open")];
     for (i, l) in n.options.iter().enumerate() {
         let id = (i + 1).to_string();
-        v.push(Action::builder(id.clone(), format!("{id}. {}", clip(l, 60))).build());
+        v.push(Action::new(id.clone(), format!("{id}. {}", clip(l, 60))));
     }
     v
 }
@@ -541,7 +559,7 @@ fn looking() -> &'static Mutex<Option<String>> {
 }
 
 /// The page says which pane's terminal has focus (None when none does).
-#[tauri::command]
+#[seamux_ipc::command]
 pub fn notify_looking(pane: Option<String>) {
     let pane = pane.filter(|p| !p.is_empty());
     let mut l = looking().lock().unwrap_or_else(|p| p.into_inner());
@@ -582,72 +600,32 @@ fn post(app: &AppHandle, n: &Note) {
     if crate::rt::bridged_banner(n.kind.key(), &n.title, &n.body, extra) {
         return;
     }
-    #[cfg(target_os = "macos")]
-    if n.options.is_empty() {
-        return show_plain(app, id, n);
-    }
-    let mut b = app.notification().builder().id(id).title(&n.title).body(&n.body).sound(n.kind.sound());
-    if !n.options.is_empty() {
-        // One type per pane, replaced each time: a banner reads its type's
-        // actions when it is shown, and the plugin never forgets a type.
-        let ty = format!("ask-{}", n.pane);
-        let _ = app.notification().register_action_types(vec![ActionType::builder(ty.clone()).actions(actions_of(n)).build()]);
-        b = b.action_type_id(ty);
-    }
-    let _ = b.show();
-}
-
-/// How long a banner with no buttons can be clicked. The library takes it out
-/// of Notification Center after this, so it is long.
-#[cfg(target_os = "macos")]
-const PLAIN_KEEP: Duration = Duration::from_secs(24 * 3600);
-
-/// Post a banner with no buttons and wait for its click, without the plugin
-/// (ADR 0055). The plugin sets no timeout, and for such a banner the library
-/// then asks for every delivered notification twice a second, on a thread of
-/// the banner's own, until the banner leaves Notification Center. With a
-/// timeout it only waits for the click.
-#[cfg(target_os = "macos")]
-fn show_plain(app: &AppHandle, id: i32, n: &Note) {
-    let banner = mac_usernotifications::Notification::new().title(&n.title).message(&n.body).sound(n.kind.sound()).timeout(PLAIN_KEEP);
-    let app = app.clone();
-    tauri::async_runtime::spawn(async move {
-        let handle = match banner.send().await {
-            Ok(h) => h,
-            Err(e) => return eprintln!("seamux: banner not posted: {e}"),
-        };
-        if handle.response().await.is_ok_and(|r| r.is_default_action()) {
-            // Off the runtime, as the plugin's actions are.
-            std::thread::spawn(move || on_action(&app, Some(id), "tap"));
-        }
+    let category = (!n.options.is_empty()).then(|| format!("ask-{}", n.pane));
+    let actions = if n.options.is_empty() { Vec::new() } else { actions_of(n) };
+    let payload = serde_json::json!({
+        "id": id,
+        "title": n.title,
+        "body": n.body,
+        "sound": n.kind.sound(),
+        "category": category,
+        "actions": actions,
     });
+    let _ = app.host_op("notify", &payload.to_string());
 }
 
 /// Post a plain banner with no buttons or click target (park_watch,
-/// resume_watch), using a bounded timeout on macOS so `mac-usernotifications`
-/// does not spawn a 2 Hz delivered-notifications polling thread.
+/// resume_watch) directly through the host's UNUserNotificationCenter.
 pub fn post_simple(app: &AppHandle, title: &str, body: &str, sound: Option<&str>) {
-    #[cfg(target_os = "macos")]
-    {
-        let _ = app;
-        let mut banner = mac_usernotifications::Notification::new().title(title).message(body).timeout(PLAIN_KEEP);
-        if let Some(s) = sound {
-            banner = banner.sound(s);
-        }
-        tauri::async_runtime::spawn(async move {
-            if let Ok(h) = banner.send().await {
-                let _ = h.response().await;
-            }
-        });
+    if crate::rt::bridged_banner("simple", title, body, serde_json::json!({})) {
+        return;
     }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let mut b = app.notification().builder().title(title).body(body);
-        if let Some(s) = sound {
-            b = b.sound(s);
-        }
-        let _ = b.show();
-    }
+    let payload = serde_json::json!({
+        "title": title,
+        "body": body,
+        "sound": sound,
+        "actions": [],
+    });
+    let _ = app.host_op("notify", &payload.to_string());
 }
 
 /// The join requests posted as banners, by notification id: the share's
@@ -662,9 +640,9 @@ fn knocks() -> &'static Mutex<HashMap<i32, u64>> {
 /// that must never let anyone in.
 pub fn knock_actions() -> Vec<Action> {
     vec![
-        Action::builder("open", "Open").build(),
-        Action::builder("share-allow", "Allow").build(),
-        Action::builder("share-deny", "Deny").build(),
+        Action::new("open", "Open"),
+        Action::new("share-allow", "Allow"),
+        Action::new("share-deny", "Deny"),
     ]
 }
 
@@ -700,8 +678,18 @@ pub fn post_knock(app: &AppHandle, knock: u64, name: &str, writes: bool) {
         k.insert(id, knock);
     }
     posted().lock().unwrap_or_else(|p| p.into_inner()).insert(id, n);
-    let _ = app.notification().register_action_types(vec![ActionType::builder("share-knock").actions(knock_actions()).build()]);
-    let _ = app.notification().builder().id(id).title(&title).body(&body).sound(NoteKind::Waiting.sound()).action_type_id("share-knock").show();
+    if crate::rt::bridged_banner("share-knock", &title, &body, serde_json::json!({"id": id, "knock": knock})) {
+        return;
+    }
+    let payload = serde_json::json!({
+        "id": id,
+        "title": title,
+        "body": body,
+        "sound": NoteKind::Waiting.sound(),
+        "category": "share-knock",
+        "actions": knock_actions(),
+    });
+    let _ = app.host_op("notify", &payload.to_string());
 }
 
 /// Bring the app forward on the note's pane, or on its review in the Lookout tab.
@@ -753,7 +741,7 @@ fn pending_link() -> &'static Mutex<Option<(u64, String, String)>> {
 
 /// The focus link the app was opened with, once, when it is still fresh:
 /// the page asks as soon as it listens for notify:jump.
-#[tauri::command]
+#[seamux_ipc::command]
 pub fn notify_take_link() -> Option<serde_json::Value> {
     let taken = pending_link().lock().unwrap_or_else(|p| p.into_inner()).take()?;
     fresh_link(taken, crew_core::history::now_ms()).map(|(ws, pane)| serde_json::json!({"ws": ws, "pane": pane}))
@@ -771,7 +759,7 @@ fn review_looking() -> &'static Mutex<Option<String>> {
 }
 
 /// The Lookout tab says which review it shows (None when another tab is in view).
-#[tauri::command]
+#[seamux_ipc::command]
 pub fn notify_review_looking(review: Option<String>) {
     *review_looking().lock().unwrap_or_else(|p| p.into_inner()) = review.filter(|r| !r.is_empty());
 }
@@ -872,25 +860,18 @@ fn dot_for(cwd: &str) -> String {
     dot(&hex).to_string()
 }
 
-/// Ask for leave to post, and answer a banner's buttons: once, at launch, on
-/// the tmux backend. Under the bridge no banner is shown, so none is asked
-/// for or heard.
+/// Entry point called by the host's UNUserNotificationCenter delegate when the
+/// user clicks a banner or one of its action buttons.
+pub fn handle_action(app: &AppHandle, id: Option<i32>, action: &str) {
+    on_action(app, id, action);
+}
+
+/// Ask for notification authorization once at launch via the native host.
 pub fn setup(app: &AppHandle) {
     if cfg!(feature = "bridge") {
         return;
     }
-    // UNUserNotificationCenter posts nothing until the person allows it:
-    // the first launch asks once; later launches return the saved answer.
-    #[cfg(target_os = "macos")]
-    if let Err(e) = notify_rust::request_auth_blocking() {
-        eprintln!("seamux: notifications not authorized: {e}");
-    }
-    let handle = app.clone();
-    let _ = app.notification().on_action(move |a| {
-        let (h, id, action) = (handle.clone(), a.notification().map(|n| n.id()), a.action_id().to_string());
-        // Off the plugin's thread: an answer reads the screen and waits.
-        std::thread::spawn(move || on_action(&h, id, &action));
-    });
+    let _ = app.host_op("notify_setup", "{}");
 }
 
 /// The Bosun's pane as the notifier looks at it, from its pane file in `dir`.

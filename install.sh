@@ -416,7 +416,7 @@ install_app() {
     features=" --features seamux-app/inspector"
   fi
   # An exported commit has no .git: name it, so the build stamps the commit.
-  run "${FROM_SHA:+SEAMUX_BUILD_SHA=$(q "$FROM_SHA") }CARGO_TARGET_DIR=$(q "$target") cargo build --release --quiet --manifest-path $(q "$SRC/app/Cargo.toml") -p seamux-app -p seamux-cli$features" \
+  run "${FROM_SHA:+SEAMUX_BUILD_SHA=$(q "$FROM_SHA") }MACOSX_DEPLOYMENT_TARGET=13.0 CARGO_TARGET_DIR=$(q "$target") cargo build --release --quiet --manifest-path $(q "$SRC/app/Cargo.toml") -p seamux-app -p seamux-cli$features" \
     || die "the app did not build (cargo build in $SRC/app); the installed app is unchanged"
   did "seamux-app and seamux built ($built)"
   # Assemble the bundle in a fresh folder under the build output.
@@ -427,7 +427,15 @@ install_app() {
   fi
   bundle="$stage/Regatta.app"
   run "mkdir -p $(q "$bundle/Contents/MacOS") $(q "$bundle/Contents/Resources/bin")"
-  run "cp $(q "$build/seamux-app") $(q "$bundle/Contents/MacOS/seamux-app")"
+  if [ -f "$SRC/app/macos/AppMain.swift" ]; then
+    local swift_target
+    swift_target="$(uname -m)-apple-macosx13.0"
+    run "swiftc -O -parse-as-library -target $(q "$swift_target") -import-objc-header $(q "$SRC/app/macos/include/seamux_ffi.h") $(q "$SRC/app/macos")/*.swift $(q "$build/libseamux_app.a") -framework AppKit -framework WebKit -framework UserNotifications -framework Security -framework CoreGraphics -framework CoreFoundation -lsqlite3 -liconv -o $(q "$bundle/Contents/MacOS/seamux-app")" \
+      || die "the macOS Swift shell did not build (swiftc in $SRC/app/macos); the installed app is unchanged"
+    did "Swift/AppKit shell linked ($built)"
+  else
+    run "cp $(q "$build/seamux-app") $(q "$bundle/Contents/MacOS/seamux-app")"
+  fi
   run "cp $(q "$build/seamux") $(q "$bundle/Contents/Resources/bin/seamux")"
   if [ "$DRY" = 1 ]; then
     say "would write: Info.plist ($APP_BUNDLE_ID $v, URL scheme seamux://) and AppIcon.icns from the crate's icon"

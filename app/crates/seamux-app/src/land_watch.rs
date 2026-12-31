@@ -861,19 +861,19 @@ pub fn log_of(cwd: &str, merge: &str, recipe: &str) -> Result<String, String> {
     Ok(lines[lines.len().saturating_sub(300)..].join("\n"))
 }
 
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn landing_prs() -> Result<Vec<Value>, String> {
-    tauri::async_runtime::spawn_blocking(workspace_prs).await.map_err(|e| e.to_string())
+    seamux_ipc::async_runtime::spawn_blocking(workspace_prs).await.map_err(|e| e.to_string())
 }
 
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn landing_log(cwd: String, merge: String, recipe: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || log_of(&cwd, &merge, &recipe)).await.map_err(|e| e.to_string())?
+    seamux_ipc::async_runtime::spawn_blocking(move || log_of(&cwd, &merge, &recipe)).await.map_err(|e| e.to_string())?
 }
 
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn landing_get(cwd: String, merge: String) -> Result<Option<Value>, String> {
-    tauri::async_runtime::spawn_blocking(move || landing_of(&cwd, &merge)).await.map_err(|e| e.to_string())
+    seamux_ipc::async_runtime::spawn_blocking(move || landing_of(&cwd, &merge)).await.map_err(|e| e.to_string())
 }
 
 /// What `deep-plan ship` would do for the worktree at `cwd`: the change's
@@ -891,9 +891,9 @@ fn ship_of(cwd: &str) -> Result<Value, String> {
     serde_json::from_str(out.trim()).map_err(|e| format!("deep-plan ship's verdict was not JSON: {e}"))
 }
 
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn ship_view(cwd: String) -> Result<Value, String> {
-    tauri::async_runtime::spawn_blocking(move || ship_of(&cwd)).await.map_err(|e| e.to_string())?
+    seamux_ipc::async_runtime::spawn_blocking(move || ship_of(&cwd)).await.map_err(|e| e.to_string())?
 }
 
 /// The person's Ship it: `deep-plan ship --at <cwd> --merge --json`, run as
@@ -916,9 +916,9 @@ fn ship_merge_of(cwd: &str) -> Result<Value, String> {
     }
 }
 
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn ship_merge(cwd: String) -> Result<Value, String> {
-    tauri::async_runtime::spawn_blocking(move || ship_merge_of(&cwd)).await.map_err(|e| e.to_string())?
+    seamux_ipc::async_runtime::spawn_blocking(move || ship_merge_of(&cwd)).await.map_err(|e| e.to_string())?
 }
 
 /// Whether the Lookout tab lists a PR for the worktree at `cwd` in one of
@@ -950,14 +950,14 @@ fn ship_watch_stop_of(cwd: &str) -> Result<Value, String> {
     }
 }
 
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn ship_watch_stop(cwd: String) -> Result<Value, String> {
-    tauri::async_runtime::spawn_blocking(move || ship_watch_stop_of(&cwd)).await.map_err(|e| e.to_string())?
+    seamux_ipc::async_runtime::spawn_blocking(move || ship_watch_stop_of(&cwd)).await.map_err(|e| e.to_string())?
 }
 
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn land_act(cwd: String, merge: String, recipe: String, act: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || self::act(&cwd, &merge, &recipe, &act)).await.map_err(|e| e.to_string())?
+    seamux_ipc::async_runtime::spawn_blocking(move || self::act(&cwd, &merge, &recipe, &act)).await.map_err(|e| e.to_string())?
 }
 
 #[cfg(test)]

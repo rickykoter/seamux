@@ -1,0 +1,18 @@
+[package]
+name = "seamux-ipc-macro"
+description = "Proc macros for seamux-ipc command dispatch (Tauri-free)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+proc-macro = true
+
+[dependencies]
+proc-macro2 = "1"
+quote = "1"
+syn = { version = "2", features = ["full", "extra-traits"] }
+
+[lints]
+workspace = true

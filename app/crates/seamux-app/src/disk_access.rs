@@ -25,6 +25,7 @@ const PANE: &str = "x-apple.systempreferences:com.apple.preference.security?Priv
 
 /// A file only Full Disk Access may read. Opening it without access fails
 /// with "operation not permitted" and shows no prompt.
+#[cfg(not(feature = "bridge"))]
 fn probe() -> PathBuf {
     crew_core::py::home().join("Library/Application Support/com.apple.TCC/TCC.db")
 }
@@ -94,7 +95,7 @@ pub struct State {
 
 /// The card's state. Asked again while the settings pane is open: a grant
 /// seen here starts the held work at once.
-#[tauri::command]
+#[seamux_ipc::command]
 pub fn disk_access() -> State {
     let g = granted();
     if g {
@@ -104,14 +105,14 @@ pub fn disk_access() -> State {
 }
 
 /// Open the Full Disk Access pane in System Settings.
-#[tauri::command]
+#[seamux_ipc::command]
 pub fn disk_access_open() -> Result<(), String> {
     let ok = std::process::Command::new("/usr/bin/open").arg(PANE).status().map_err(|e| e.to_string())?.success();
     if ok { Ok(()) } else { Err("System Settings did not open".into()) }
 }
 
 /// "Not now": kept, so the card does not come back, and the held work starts.
-#[tauri::command]
+#[seamux_ipc::command]
 pub fn disk_access_later() -> Result<(), String> {
     let f = later_file();
     if let Some(d) = f.parent() {

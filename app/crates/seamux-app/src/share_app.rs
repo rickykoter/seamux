@@ -16,7 +16,7 @@ use seamux_app::share::server::{GuestView, KnockView};
 use seamux_app::share::{tunnel, tunnel_dns, Options, Share, Tunnel};
 use serde::Serialize;
 use crate::rt::AppHandle;
-use tauri::Emitter;
+use seamux_ipc::Emitter;
 
 /// What the page draws: the share's status and everything the popover shows.
 #[derive(Clone, Debug, Default, Serialize, PartialEq)]
@@ -165,9 +165,9 @@ fn changed() {
 /// Start sharing `surface_id`'s session. The server is up when this
 /// returns ("starting"); the tunnel follows, and `share:state` says when it
 /// is live or why it failed.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn share_start(surface_id: String) -> Result<ShareView, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    seamux_ipc::async_runtime::spawn_blocking(move || {
         {
             let s = lock();
             if let Some(l) = &s.live {
@@ -234,7 +234,7 @@ pub async fn share_start(surface_id: String) -> Result<ShareView, String> {
                             return None;
                         }
                     }
-                    let req = tauri::http::Request::builder().uri(format!("regattavisual://localhost/{path}")).body(Vec::new()).ok()?;
+                    let req = seamux_ipc::http::Request::builder().uri(format!("regattavisual://localhost/{path}")).body(Vec::new()).ok()?;
                     let r = crate::chat_turns_app::visual_page(&req);
                     r.status().is_success().then(|| (r.body().clone(), "text/html; charset=utf-8".to_string()))
                 })),
@@ -244,13 +244,12 @@ pub async fn share_start(surface_id: String) -> Result<ShareView, String> {
         if let Some(app) = app().get() {
             let app = app.clone();
             opts.assets = Some(Arc::new(move |path: &str| {
-                let a = app.asset_resolver().get(path.to_string())?;
-                // For a missing file the resolver answers with the app's own
-                // index.html: only guest.html may be HTML, so that is a 404.
-                if path != "guest.html" && a.mime_type.starts_with("text/html") {
+                let (mime, bytes) = app.asset(path).or_else(|| crate::rt::assets::get(path))?;
+                // Only guest.html may be HTML; any other HTML file is a 404.
+                if path != "guest.html" && mime.starts_with("text/html") {
                     return None;
                 }
-                Some((a.bytes, a.mime_type))
+                Some((bytes.to_vec(), mime.to_string()))
             }));
         }
         let share = Arc::new(Share::start(opts)?);
@@ -418,15 +417,15 @@ fn bring_up(share: Arc<Share>, port: u16) {
     changed();
 }
 
-#[tauri::command]
+#[seamux_ipc::command]
 pub fn share_state() -> ShareView {
     view_of(&lock())
 }
 
 /// Stop the share (if any) and clear its last message.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn share_stop() -> Result<ShareView, String> {
-    tauri::async_runtime::spawn_blocking(|| {
+    seamux_ipc::async_runtime::spawn_blocking(|| {
         let live = {
             let mut s = lock();
             s.starting = false;
@@ -452,7 +451,7 @@ fn with_share<T>(f: impl FnOnce(&Share) -> Result<T, String>) -> Result<T, Strin
 }
 
 /// Allow or deny join request `id`.
-#[tauri::command]
+#[seamux_ipc::command]
 pub fn share_answer(id: u64, allow: bool) -> Result<(), String> {
     with_share(|s| s.answer(id, allow))
 }
@@ -474,9 +473,9 @@ const EXIT_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
 /// Code's development-channels warning in the terminal; the share server
 /// counts the channel live once its probe comes back. The page asks the
 /// host first.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn share_channel_restart() -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(|| {
+    seamux_ipc::async_runtime::spawn_blocking(|| {
         let surface = lock().live.as_ref().map(|l| l.surface.clone()).ok_or("Nothing is shared.")?;
         let t = seamux_app::pty::target_for(&surface)?.ok_or("This pane is not a local tmux session.")?;
         let dir = crew_core::status::pane_dir();
@@ -521,7 +520,7 @@ pub async fn share_channel_restart() -> Result<(), String> {
 }
 
 /// Take the turn for raw keys back from the guest holding it.
-#[tauri::command]
+#[seamux_ipc::command]
 pub fn share_turn_clear() -> Result<(), String> {
     with_share(|s| {
         s.clear_turn();
@@ -530,19 +529,19 @@ pub fn share_turn_clear() -> Result<(), String> {
 }
 
 /// Drop guest prompt `id` before it reaches the pane.
-#[tauri::command]
+#[seamux_ipc::command]
 pub fn share_drop(id: u64) -> Result<(), String> {
     with_share(|s| s.drop_prompt(id))
 }
 
-#[tauri::command]
+#[seamux_ipc::command]
 pub fn share_kick(id: u64) -> Result<(), String> {
     with_share(|s| s.kick(id))
 }
 
 /// The host's switch for the pages behind it: charts, pictures and
 /// recordings, evidence, scenarios and artifact links. Off for each share.
-#[tauri::command]
+#[seamux_ipc::command]
 pub fn share_extras(on: bool) -> Result<ShareView, String> {
     with_share(|s| {
         s.set_extras(on);
@@ -593,7 +592,7 @@ fn extra_pages_of(surface: &str) -> Vec<seamux_app::share::pages::PageRef> {
 }
 
 /// New invite links: the old ones stop working; guests already in stay.
-#[tauri::command]
+#[seamux_ipc::command]
 pub fn share_new_links() -> Result<ShareView, String> {
     with_share(|s| {
         s.new_links();
@@ -613,7 +612,7 @@ fn chat_pane(dir: &std::path::Path, surface: &str) -> Option<std::path::PathBuf>
 /// share::chat already stamped (the pane, its folder, who). Only the
 /// commands share::chat::route sends here.
 fn chat_app_op(cmd: &str, a: serde_json::Value) -> Result<serde_json::Value, String> {
-    use tauri::async_runtime::block_on;
+    use seamux_ipc::async_runtime::block_on;
     let s = |k: &str| a.get(k).and_then(serde_json::Value::as_str).map(str::to_string);
     let need = |k: &str| s(k).ok_or_else(|| format!("{cmd} wants {k}"));
     match cmd {

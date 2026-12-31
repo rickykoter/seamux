@@ -54,13 +54,13 @@ fn from_targets(text: &str, workspace: &str) -> Option<(String, String)> {
 /// it back (a parked one reopens, resumed). A snooze takes `until` (ms
 /// since the epoch), which must be in the future. -> for park and none, the
 /// note to show; else the worktree root.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn tuck_set(workspace: String, level: String, until: Option<u64>) -> Result<String, String> {
     let lvl = match level.as_str() {
         "none" | "park" => None,
         other => Some(Level::parse(other).ok_or(format!("not a level: {other:?}"))?),
     };
-    let out = tauri::async_runtime::spawn_blocking(move || {
+    let out = seamux_ipc::async_runtime::spawn_blocking(move || {
         let (root, name) = root_and_name(&workspace)?;
         let store = Store::live();
         match level.as_str() {
@@ -79,9 +79,9 @@ pub async fn tuck_set(workspace: String, level: String, until: Option<u64>) -> R
 /// Bring back the worktree at `path` (a palette row, live or not): a
 /// parked one, or a tucked one with nothing open, reopens resumed. -> the
 /// note to show.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn tuck_restore(path: String) -> Result<String, String> {
-    let said = tauri::async_runtime::spawn_blocking(move || park::bring_back(&Store::live(), &path))
+    let said = seamux_ipc::async_runtime::spawn_blocking(move || park::bring_back(&Store::live(), &path))
         .await
         .map_err(|e| e.to_string())?;
     crate::views_app::nudge();
@@ -89,9 +89,9 @@ pub async fn tuck_restore(path: String) -> Result<String, String> {
 }
 
 /// Unmute every muted worktree; tucked ones stay. Returns how many.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn tuck_unmute_all() -> Result<usize, String> {
-    let n = tauri::async_runtime::spawn_blocking(|| Store::live().unmute_all()).await.map_err(|e| e.to_string())??;
+    let n = seamux_ipc::async_runtime::spawn_blocking(|| Store::live().unmute_all()).await.map_err(|e| e.to_string())??;
     crate::views_app::nudge();
     Ok(n)
 }

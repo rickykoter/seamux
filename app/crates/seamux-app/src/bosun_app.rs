@@ -72,11 +72,11 @@ fn status_now() -> Result<Value, String> {
 }
 
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
-    tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())?
+    seamux_ipc::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())?
 }
 
 /// Where the Bosun is and what it is doing.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn bosun_status() -> Result<Value, String> {
     blocking(status_now).await
 }
@@ -84,7 +84,7 @@ pub async fn bosun_status() -> Result<Value, String> {
 /// Run the Bosun as a chat or in a terminal (`view`): bosun.json keeps it,
 /// and a running Bosun's Claude is restarted on the same conversation to
 /// match, only while it is idle. Its status after.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn bosun_view_set(view: String) -> Result<Value, String> {
     blocking(move || {
         let dir = bosun::config::dir();
@@ -104,7 +104,7 @@ pub async fn bosun_view_set(view: String) -> Result<Value, String> {
 }
 
 /// Start the Bosun if it is not running, then its status.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn bosun_ensure() -> Result<Value, String> {
     blocking(|| {
         bosun::ensure()?;
@@ -114,33 +114,33 @@ pub async fn bosun_ensure() -> Result<Value, String> {
 }
 
 /// A day of the answer log (today when `day` is absent).
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn bosun_log(day: Option<String>) -> Result<Value, String> {
     blocking(move || log_in(&bosun::config::dir(), day.as_deref())).await
 }
 
 /// Queue `text` for the Bosun; the supervisor types it at its next idle
 /// turn. Returns the queue item's id.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn bosun_send(text: String) -> Result<String, String> {
     blocking(move || send_in(&bosun::config::dir(), &text)).await
 }
 
 /// Run report `id` now (a report card's Run again): the run's id.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn bosun_report_run(id: String) -> Result<String, String> {
     blocking(move || report_run_in(&bosun::config::dir(), &id)).await
 }
 
 /// The Bosun's waiting dispatches, for the rail's pinned group.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn bosun_outbox() -> Result<Value, String> {
     blocking(|| Ok(outbox_in(&bosun::config::dir()))).await
 }
 
 /// Send a waiting dispatch from its card: refused when the file changed
 /// after the card read it (`sha`).
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn bosun_outbox_send(id: String, sha: String) -> Result<Value, String> {
     blocking(move || {
         outbox_send_in(&bosun::config::dir(), &id, &sha, outbox::dispatch)
@@ -149,7 +149,7 @@ pub async fn bosun_outbox_send(id: String, sha: String) -> Result<Value, String>
 }
 
 /// Drop a waiting dispatch from its card, as the card showed it (`sha`).
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn bosun_outbox_drop(id: String, sha: String) -> Result<(), String> {
     blocking(move || outbox::drop(&bosun::config::dir(), &id, &sha)).await
 }

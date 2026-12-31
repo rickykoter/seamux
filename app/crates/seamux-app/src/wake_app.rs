@@ -7,7 +7,7 @@ use serde_json::{json, Map, Value};
 use crew_board::wake::{self, Target};
 
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
-    tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())?
+    seamux_ipc::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())?
 }
 
 /// The intent server's port, when it has written one (pages open from it).
@@ -20,7 +20,7 @@ fn port() -> Option<u16> {
 /// Rows, workspaces and the truncation flag for `ws` (a worktree path, or
 /// "" for every workspace), matching `q`. `dirs` adds directories read
 /// together with `ws`: the sheet passes its workspace's page roots.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn wake_data(ws: String, q: String, dirs: Option<Vec<String>>) -> Result<Value, String> {
     blocking(move || wake::wake_data_in(&ws, &dirs.unwrap_or_default(), &q, "")).await
 }
@@ -28,7 +28,7 @@ pub async fn wake_data(ws: String, q: String, dirs: Option<Vec<String>>) -> Resu
 /// The pull requests worktree `dir`'s sessions made, with their state and
 /// checks, as crew-sync last read them (crew_core::prs): the Wake's
 /// Pull requests block. Empty when there is no list yet.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn wake_prs(dir: String) -> Result<Value, String> {
     blocking(move || Ok(Value::Array(if dir.is_empty() { Vec::new() } else { crew_core::prs::list(&dir) }))).await
 }
@@ -39,7 +39,7 @@ pub async fn wake_prs(dir: String) -> Result<Value, String> {
 /// person can close a finding, and past. The Wake's Reviews shelf. The
 /// answer is kept until a review file changes, so a refresh with nothing new
 /// costs a directory listing, not a node start.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn wake_reviews(dir: String) -> Result<Value, String> {
     blocking(move || {
         if dir.is_empty() {
@@ -101,7 +101,7 @@ fn is_review_file(name: &str) -> bool {
 /// The plans rooted at worktree `dir`, as `deep-plan status --json` gives
 /// them (each with its title and every increment's go and done times): the
 /// Wake names a turn after the increment whose window holds it.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn wake_plans(dir: String) -> Result<Value, String> {
     blocking(move || {
         if dir.is_empty() {
@@ -143,7 +143,7 @@ pub struct Opened {
 /// Open row `id` (`sub` picks a plan's surface). With `here`, a page comes
 /// back for the sheet; anything else, and every row without `here`, opens
 /// outside the app as /artifacts opens it.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn wake_open(id: i64, sub: String, here: bool) -> Result<Opened, String> {
     blocking(move || {
         let t = wake::resolve_artifact(&id.to_string(), &sub).map_err(|(_, e)| e)?;
@@ -179,13 +179,13 @@ pub async fn wake_open(id: i64, sub: String, here: bool) -> Result<Opened, Strin
 /// The chart cards for the chart folders `paths` (the Wake's chart rows):
 /// each read live from chartroom's files, so a pick or a comment shows at the
 /// next refresh. A folder in no room chartroom lists is left out.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn wake_charts(paths: Vec<String>) -> Result<Value, String> {
     blocking(move || Ok(Value::Array(paths.iter().take(500).filter_map(|p| wake::chart_card(p)).collect()))).await
 }
 
 /// Keep one at-risk row's file (copy it into ~/.claude/crew/kept).
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn wake_keep(id: i64) -> Result<Value, String> {
     blocking(move || {
         let mut body = Map::new();
@@ -200,7 +200,7 @@ pub async fn wake_keep(id: i64) -> Result<Value, String> {
 
 /// Publish row `id`'s file to claude.ai through a tools-limited claude in a
 /// terminal. The page confirms first: this sends a file off the machine.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn wake_publish(id: i64) -> Result<String, String> {
     blocking(move || match wake::publish_artifact(id) {
         (true, d) => Ok(d),
@@ -210,7 +210,7 @@ pub async fn wake_publish(id: i64) -> Result<String, String> {
 }
 
 /// The home directory, so the page can show paths as ~/...
-#[tauri::command]
+#[seamux_ipc::command]
 pub fn home_dir() -> String {
     crew_core::py::home().to_string_lossy().into_owned()
 }
@@ -251,7 +251,7 @@ pub fn show_kind(path: &str) -> Option<(&'static str, &'static str)> {
 
 /// Row `id`'s file, when it is one the Wake views (the row names the path;
 /// the page never does).
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn wake_file(id: i64) -> Result<Shown, String> {
     use base64::Engine;
     blocking(move || {
@@ -343,13 +343,13 @@ pub fn kept_page(id: &str) -> Option<String> {
 /// Serve a local file over a custom URI scheme with HTTP Range support, capped
 /// to `CHUNK` per ranged response and `WHOLE_MAX` for non-ranged reads.
 pub fn serve_ranged_file(
-    req: &tauri::http::Request<Vec<u8>>,
+    req: &seamux_ipc::http::Request<Vec<u8>>,
     path: &std::path::Path,
     mime: &str,
     thumb_max: Option<u64>,
-) -> tauri::http::Response<Vec<u8>> {
+) -> seamux_ipc::http::Response<Vec<u8>> {
     use std::io::{Read, Seek, SeekFrom};
-    use tauri::http::{header, Response, StatusCode};
+    use seamux_ipc::http::{header, Response, StatusCode};
     let fail = |code: StatusCode, why: String| {
         Response::builder().status(code).header(header::CONTENT_TYPE, "text/plain").body(why.into_bytes()).unwrap_or_default()
     };
@@ -395,8 +395,8 @@ pub fn serve_ranged_file(
 
 /// Answer a `wakefile:` request: the file of the row its path names, when
 /// that row is a file the Wake shows. The page names a row, never a path.
-pub fn wakefile(req: &tauri::http::Request<Vec<u8>>) -> tauri::http::Response<Vec<u8>> {
-    use tauri::http::{header, Response, StatusCode};
+pub fn wakefile(req: &seamux_ipc::http::Request<Vec<u8>>) -> seamux_ipc::http::Response<Vec<u8>> {
+    use seamux_ipc::http::{header, Response, StatusCode};
     let fail = |code: StatusCode, why: String| {
         Response::builder().status(code).header(header::CONTENT_TYPE, "text/plain").body(why.into_bytes()).unwrap_or_default()
     };

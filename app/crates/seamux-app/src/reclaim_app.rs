@@ -70,9 +70,9 @@ fn run(args: &[&str], ws: &str, path: Option<&str>) -> Result<std::process::Outp
 /// What reclaiming `ws` would do: crew-reclaim's report, every guard checked,
 /// nothing changed. Its JSON as is (see crew-reclaim --json). `quick`: the
 /// caller has fetched.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn reclaim_check(ws: String, path: Option<String>, quick: Option<bool>) -> Result<Value, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    seamux_ipc::async_runtime::spawn_blocking(move || {
         let args: &[&str] = if quick == Some(true) { &["--json", "--no-fetch"] } else { &["--json"] };
         let o = run(args, &ws, path.as_deref())?;
         serde_json::from_slice::<Value>(&o.stdout).map_err(|_| {
@@ -96,10 +96,10 @@ pub struct Reclaimed {
 /// fails; `steps` says what it did, or what stopped it. `force`: the guards
 /// the person's confirm showed for this one, each by name; `branch`: the one it
 /// was listed on.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn reclaim_run(ws: String, path: Option<String>, branch: Option<String>, force: Option<Vec<String>>, quick: Option<bool>) -> Result<Reclaimed, String> {
     let args = run_args(&force.unwrap_or_default(), quick == Some(true), branch.as_deref())?;
-    tauri::async_runtime::spawn_blocking(move || {
+    seamux_ipc::async_runtime::spawn_blocking(move || {
         let o = run(&args.iter().map(String::as_str).collect::<Vec<_>>(), &ws, path.as_deref())?;
         let s = steps(&String::from_utf8_lossy(&o.stdout), &String::from_utf8_lossy(&o.stderr));
         Ok(Reclaimed { ok: o.status.success(), steps: s })
@@ -112,12 +112,12 @@ pub async fn reclaim_run(ws: String, path: Option<String>, branch: Option<String
 /// the uncommitted changes, move aside or delete the ignored files, stop the
 /// sandbox, close the other workspaces. It changes only that; the wizard
 /// checks every guard again after it.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn reclaim_fix(ws: String, path: Option<String>, action: String) -> Result<Reclaimed, String> {
     if !fix_ok(&action) {
         return Err(format!("not a reclaim fix: {action:?}"));
     }
-    tauri::async_runtime::spawn_blocking(move || {
+    seamux_ipc::async_runtime::spawn_blocking(move || {
         let o = run(&["--fix", &action], &ws, path.as_deref())?;
         let s = fix_steps(&String::from_utf8_lossy(&o.stdout), &String::from_utf8_lossy(&o.stderr));
         Ok(Reclaimed { ok: o.status.success(), steps: s })
@@ -127,9 +127,9 @@ pub async fn reclaim_fix(ws: String, path: Option<String>, action: String) -> Re
 }
 
 /// The worktrees the merged shelf counts, each with its repo and workspace.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn reclaims_list() -> Result<Vec<Value>, String> {
-    let rows = tauri::async_runtime::spawn_blocking(crew_board::settle::landed).await.map_err(|e| e.to_string())??;
+    let rows = seamux_ipc::async_runtime::spawn_blocking(crew_board::settle::landed).await.map_err(|e| e.to_string())??;
     if let Ok(mut l) = LISTED.lock() {
         l.extend(rows.iter().flat_map(|r| ["path", "repo"].map(|k| (k, r[k].as_str().unwrap_or_default().to_string()))));
     }
@@ -138,9 +138,9 @@ pub async fn reclaims_list() -> Result<Vec<Value>, String> {
 
 /// Fetch origin once in each of `repos` (git folders from reclaims_list), at
 /// the same time. Returns the ones that did not answer in a minute, or failed.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn reclaims_fetch(repos: Vec<String>) -> Result<Vec<String>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    seamux_ipc::async_runtime::spawn_blocking(move || {
         let fetch = |repo: &String| {
             let argv = ["GIT_TERMINAL_PROMPT=0", "git", "-C", repo, "fetch", "--quiet", "origin"];
             listed("repo", repo) && crew_core::py::run("env", &argv, Duration::from_secs(60)).is_some_and(|(rc, ..)| rc == 0)
@@ -158,7 +158,7 @@ pub async fn reclaims_fetch(repos: Vec<String>) -> Result<Vec<String>, String> {
 /// A Claude in `ws`, at its worktree, told what blocks reclaiming it: the
 /// new pane's id. It looks into each guard and asks before it loses work;
 /// the reclaim itself stays the wizard's.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn reclaim_claude(ws: String, worktree: String, branch: Option<String>, blockers: Vec<Blocker>) -> Result<String, String> {
     if !ws_ok(&ws) {
         return Err(format!("not a workspace: {ws:?}"));
@@ -166,7 +166,7 @@ pub async fn reclaim_claude(ws: String, worktree: String, branch: Option<String>
     if !std::path::Path::new(&worktree).is_dir() {
         return Err(format!("no worktree at {worktree}"));
     }
-    tauri::async_runtime::spawn_blocking(move || {
+    seamux_ipc::async_runtime::spawn_blocking(move || {
         let prompt = claude_prompt(branch.as_deref(), &worktree, &blockers);
         let cmd = crew_core::worktree::claude_command(None, Some(&prompt));
         seamux_app::backend::get()?.start_session(&ws, &worktree, &cmd)

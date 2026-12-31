@@ -16,9 +16,9 @@ fn root_and_name(workspace: &str) -> Result<(String, String), String> {
 
 /// Arm `workspace`'s worktree to resume when its limit resets (`on`), or
 /// disarm it. Returns the worktree root.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn resume_set(workspace: String, on: bool) -> Result<String, String> {
-    let out = tauri::async_runtime::spawn_blocking(move || {
+    let out = seamux_ipc::async_runtime::spawn_blocking(move || {
         let (root, name) = root_and_name(&workspace)?;
         Store::live().set(&root, on, &name, crew_core::history::now_ms())?;
         Ok::<String, String>(root)
@@ -30,9 +30,9 @@ pub async fn resume_set(workspace: String, on: bool) -> Result<String, String> {
 }
 
 /// The live workspaces whose worktree is armed, by id.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn resume_list() -> Result<Vec<String>, String> {
-    tauri::async_runtime::spawn_blocking(|| {
+    seamux_ipc::async_runtime::spawn_blocking(|| {
         let armed: std::collections::HashSet<String> = Store::live().load().into_iter().map(|e| e.path).collect();
         if armed.is_empty() {
             return Vec::new();

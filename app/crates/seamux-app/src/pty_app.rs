@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use seamux_app::phone::ipc;
 use seamux_app::pty::{bell_seen, leave_scroll, scroll_state, send_line_key, target_for, toggle_shell, window_size, Fit, Pty, Target};
-use tauri::ipc::{Channel, InvokeResponseBody};
+use seamux_ipc::ipc::{Channel, InvokeResponseBody};
 
 /// A terminal: its PTY (locked for resizes and closing), its client's pid
 /// outside that lock (a detach never waits), and the queue its writer thread
@@ -40,10 +40,10 @@ fn get(id: u32) -> Result<Arc<Live>, String> {
 
 /// Whether `surface_id` is a pane with a tmux session, so the page can draw
 /// it natively.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn pty_native(surface_id: String) -> Result<bool, String> {
     // No backend yet is no native pane, not an error.
-    tauri::async_runtime::spawn_blocking(move || Ok(target_for(&surface_id).ok().flatten().is_some()))
+    seamux_ipc::async_runtime::spawn_blocking(move || Ok(target_for(&surface_id).ok().flatten().is_some()))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -54,10 +54,10 @@ pub async fn pty_native(surface_id: String) -> Result<bool, String> {
 /// the client ends, one last JSON message `{"exit": true}` says so. Returns
 /// the terminal's id. A phone's never sizes the window: the Mac's copy keeps
 /// its width.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn pty_attach(surface_id: String, cols: u16, rows: u16, frames: Option<String>, on_data: Channel) -> Result<u32, String> {
     let whole = frames.as_deref() != Some("raw");
-    tauri::async_runtime::spawn_blocking(move || {
+    seamux_ipc::async_runtime::spawn_blocking(move || {
         let t = target_for(&surface_id)?.ok_or("this pane is not a local-tmux session")?;
         let phone = ipc::attach(on_data.id());
         let pty = if phone.is_some() { Pty::attach_phone(&t)? } else { Pty::attach(&t, cols, rows, whole)? };
@@ -133,7 +133,7 @@ pub fn is_typing(b: &[u8]) -> bool {
 /// Keys: text as xterm.js gives it, or raw bytes (mouse reports in X10 form).
 /// A sync command (they run one after another, in the order they came) that
 /// only queues them: the terminal's writer thread writes them, in order.
-#[tauri::command]
+#[seamux_ipc::command]
 pub fn pty_write(id: u32, data: Option<String>, raw: Option<Vec<u8>>) -> Result<(), String> {
     let live = get(id)?;
     let mut b = data.map(String::into_bytes).unwrap_or_default();
@@ -147,41 +147,41 @@ pub fn pty_write(id: u32, data: Option<String>, raw: Option<Vec<u8>>) -> Result<
 
 /// Out of tmux's copy mode, before the first key after a wheel scroll: in
 /// that mode tmux would take the keys instead of Claude.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn pty_leave_scroll(id: u32) -> Result<(), String> {
     let live = get(id)?;
-    tauri::async_runtime::spawn_blocking(move || leave_scroll(&live.target)).await.map_err(|e| e.to_string())?
+    seamux_ipc::async_runtime::spawn_blocking(move || leave_scroll(&live.target)).await.map_err(|e| e.to_string())?
 }
 
 /// A line-editing key (C-a, C-e, C-u) for the pane, past any tmux prefix.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn pty_line_key(id: u32, key: String) -> Result<(), String> {
     let live = get(id)?;
     // The host editing their line: a guest's prompt waits, as for any key.
     stamp_host_key(&live.target.session);
-    tauri::async_runtime::spawn_blocking(move || send_line_key(&live.target, &key)).await.map_err(|e| e.to_string())?
+    seamux_ipc::async_runtime::spawn_blocking(move || send_line_key(&live.target, &key)).await.map_err(|e| e.to_string())?
 }
 
 /// Show or hide the companion shell under Claude. Returns whether it shows.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn pty_shell(id: u32) -> Result<bool, String> {
     let live = get(id)?;
-    tauri::async_runtime::spawn_blocking(move || toggle_shell(&live.target)).await.map_err(|e| e.to_string())?
+    seamux_ipc::async_runtime::spawn_blocking(move || toggle_shell(&live.target)).await.map_err(|e| e.to_string())?
 }
 
 /// Run a one-line command in the companion shell, shown (a `!` command the
 /// pane offers to run there).
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn pty_shell_run(id: u32, cmd: String) -> Result<(), String> {
     let live = get(id)?;
-    tauri::async_runtime::spawn_blocking(move || seamux_app::pty::run_in_shell(&live.target, &cmd)).await.map_err(|e| e.to_string())?
+    seamux_ipc::async_runtime::spawn_blocking(move || seamux_app::pty::run_in_shell(&live.target, &cmd)).await.map_err(|e| e.to_string())?
 }
 
 /// The pane was looked at (attached on screen, or focused): its bell is heard.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn pty_seen(id: u32) -> Result<(), String> {
     let live = get(id)?;
-    let rang = tauri::async_runtime::spawn_blocking(move || bell_seen(&live.target)).await.map_err(|e| e.to_string())??;
+    let rang = seamux_ipc::async_runtime::spawn_blocking(move || bell_seen(&live.target)).await.map_err(|e| e.to_string())??;
     if rang {
         crate::hub_app::wake("signals");
     }
@@ -190,10 +190,10 @@ pub async fn pty_seen(id: u32) -> Result<(), String> {
 
 /// How far tmux's copy mode has the pane scrolled back:
 /// `{"scrolled": bool, "up": lines, "history": lines}`.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn pty_scroll(id: u32) -> Result<serde_json::Value, String> {
     let live = get(id)?;
-    tauri::async_runtime::spawn_blocking(move || {
+    seamux_ipc::async_runtime::spawn_blocking(move || {
         let (on, up, history) = scroll_state(&live.target).unwrap_or((false, 0, 0));
         serde_json::json!({ "scrolled": on, "up": up, "history": history })
     })
@@ -203,20 +203,20 @@ pub async fn pty_scroll(id: u32) -> Result<serde_json::Value, String> {
 
 /// Of `paths` (path-like text in the pane), each as the existing absolute
 /// path it names from the pane's folder, or null.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn pty_paths(id: u32, paths: Vec<String>) -> Result<Vec<Option<String>>, String> {
     if paths.len() > 200 {
         return Err("too many paths".into());
     }
     let live = get(id)?;
-    tauri::async_runtime::spawn_blocking(move || crate::pane_app::existing(&live.target, &paths)).await.map_err(|e| e.to_string())
+    seamux_ipc::async_runtime::spawn_blocking(move || crate::pane_app::existing(&live.target, &paths)).await.map_err(|e| e.to_string())
 }
 
 /// The workspace the terminal's session belongs to, if the registry says.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn pty_workspace(id: u32) -> Result<Option<String>, String> {
     let live = get(id)?;
-    tauri::async_runtime::spawn_blocking(move || crate::pane_app::workspace(&live.target)).await.map_err(|e| e.to_string())
+    seamux_ipc::async_runtime::spawn_blocking(move || crate::pane_app::workspace(&live.target)).await.map_err(|e| e.to_string())
 }
 
 /// Take the terminals `which` picks off the list.
@@ -255,10 +255,10 @@ fn end(all: Vec<Arc<Live>>) {
 /// Every terminal the Mac's page left behind: called when it starts, so a
 /// reloaded window does not keep its old tmux clients (and their sizes). A
 /// phone's stay.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn pty_reset() {
     let all = take(|l| l.phone.is_none());
-    let _ = tauri::async_runtime::spawn_blocking(move || end(all)).await;
+    let _ = seamux_ipc::async_runtime::spawn_blocking(move || end(all)).await;
 }
 
 /// A phone's socket closed: its terminals end.
@@ -272,10 +272,10 @@ pub fn quit() {
     end(take(|l| l.phone.is_some()));
 }
 
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn pty_resize(id: u32, cols: u16, rows: u16) -> Result<(), String> {
     let live = get(id)?;
-    tauri::async_runtime::spawn_blocking(move || live.pty.lock().unwrap().resize(cols, rows))
+    seamux_ipc::async_runtime::spawn_blocking(move || live.pty.lock().unwrap().resize(cols, rows))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -329,17 +329,17 @@ pub async fn pty_history(id: u32, lines: u64) -> Result<String, String> {
 /// write stuck under the PTY's lock fails instead of holding this up. (At
 /// quit nothing is needed: the PTYs close with the process and each client
 /// hangs up.)
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn pty_detach(id: u32) {
     let Some(live) = ptys().lock().unwrap().remove(&id) else { return };
-    let _ = tauri::async_runtime::spawn_blocking(move || end(vec![live])).await;
+    let _ = seamux_ipc::async_runtime::spawn_blocking(move || end(vec![live])).await;
 }
 
 /// Start Claude as a native session in a workspace (resuming `resume` when
 /// given), on the app's backend: returns the new pane's id.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn native_session(workspace_id: String, cwd: String, resume: Option<String>) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    seamux_ipc::async_runtime::spawn_blocking(move || {
         // On the harness the session's pane file names; plain Claude otherwise.
         let claude = crew_core::harness::resume_session(resume.as_deref(), Some(std::path::Path::new(&cwd)))?;
         seamux_app::backend::get()?.start_session(&workspace_id, &cwd, &claude)

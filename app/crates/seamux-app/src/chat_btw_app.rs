@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use crew_core::bosun::{self, launch, log, queue};
 use serde_json::{json, Value};
 use seamux_app::phone::ipc;
-use tauri::ipc::{Channel, InvokeResponseBody};
+use seamux_ipc::ipc::{Channel, InvokeResponseBody};
 
 /// How long an ask waits for the Bosun's answer.
 const WAIT: Duration = Duration::from_secs(30 * 60);
@@ -196,9 +196,9 @@ fn follow(surface: String, id: String, question: String, kept: bool, page: Optio
 /// not running. Answers `{id, local}` once it is queued (`local`: the relay
 /// does not keep asides, so the page does); `on_end` then hears `{t:"end",
 /// state, answer, sources, why}`.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn chat_btw(surface_id: String, cwd: String, question: String, workspace: Option<String>, on_end: Channel) -> Result<Value, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    seamux_ipc::async_runtime::spawn_blocking(move || {
         let question = question.trim().to_string();
         if question.is_empty() {
             return Err("/btw needs a question after it".into());
@@ -231,7 +231,7 @@ pub async fn chat_btw(surface_id: String, cwd: String, question: String, workspa
 /// Follow ask `id` from a page that came back to a card still asking:
 /// `on_end` hears how it ends. When the app restarted since it was asked,
 /// waiting starts again here (the answer may be in already).
-#[tauri::command]
+#[seamux_ipc::command]
 pub fn chat_btw_follow(surface_id: String, id: String, question: String, on_end: Channel) -> Result<(), String> {
     if !queue::valid_id(&id) {
         return Err(format!("not an ask id: {id:?}"));

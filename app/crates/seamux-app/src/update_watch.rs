@@ -28,7 +28,7 @@ use crew_core::claude_update::{self as cu, Env, Record, Restart};
 use crew_core::status::Pane;
 use seamux_app::wall::Tile;
 use serde::Serialize;
-use tauri::Emitter;
+use seamux_ipc::Emitter;
 
 use crate::rt::AppHandle;
 
@@ -276,25 +276,25 @@ pub fn start(app: AppHandle) {
 }
 
 /// The card as the last look left it.
-#[tauri::command]
+#[seamux_ipc::command]
 pub fn claude_update_card() -> Card {
     card().lock().unwrap_or_else(|p| p.into_inner()).clone()
 }
 
 /// Run the upgrade the person approved: `brew upgrade claude-code@latest`,
 /// once. Returns the version installed.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn claude_update_go(app: AppHandle) -> Result<String, String> {
     if UPGRADING.swap(true, Ordering::SeqCst) {
         return Err("the upgrade is already running".into());
     }
     let a = app.clone();
     std::thread::spawn(move || tick(&a));
-    let out = tauri::async_runtime::spawn_blocking(cu::upgrade).await.map_err(|e| e.to_string());
+    let out = seamux_ipc::async_runtime::spawn_blocking(cu::upgrade).await.map_err(|e| e.to_string());
     let out = match out {
         Ok(Ok((exe, version))) => {
             let r = Record { at: crew_core::history::now_ms(), version: version.clone(), exe: exe.to_string_lossy().into_owned(), ..Default::default() };
-            let saved = tauri::async_runtime::spawn_blocking(move || {
+            let saved = seamux_ipc::async_runtime::spawn_blocking(move || {
                 let _l = ticking().lock().unwrap_or_else(|p| p.into_inner());
                 cu::save(&crew_core::home::xdg_cache(), &r)
             })
@@ -317,7 +317,7 @@ pub async fn claude_update_go(app: AppHandle) -> Result<String, String> {
 }
 
 /// Not now: the card stops offering the upgrade until the app restarts.
-#[tauri::command]
+#[seamux_ipc::command]
 pub fn claude_update_later(app: AppHandle) {
     LATER.store(true, Ordering::Relaxed);
     std::thread::spawn(move || tick(&app));
@@ -325,7 +325,7 @@ pub fn claude_update_later(app: AppHandle) {
 
 /// Stop restarting sessions onto the approved upgrade: the record goes,
 /// and the sessions still on the old build stay as they are.
-#[tauri::command]
+#[seamux_ipc::command]
 pub fn claude_update_stop(app: AppHandle) {
     cu::clear(&crew_core::home::xdg_cache());
     *error().lock().unwrap_or_else(|p| p.into_inner()) = None;
