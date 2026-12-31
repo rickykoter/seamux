@@ -4,6 +4,8 @@
 .lanes {
   --lanes-wave: var(--ws, var(--role-working));
   position: relative;
+  isolation: isolate;
+  contain: layout style;
   margin: 6px 0;
   border: 1px solid var(--ef-line2);
   border-radius: var(--wave-r);

@@ -507,6 +507,9 @@ PLIST
     die "copying the bundle to $APPDIR failed; the partial copy is removed"
   fi
   did "installed $APPDIR"
+  # Clean up the staging folder so LaunchServices/Spotlight don't keep
+  # registering dozens of stale Regatta.app bundles in target/release/.
+  [ "$DRY" != 1 ] && [ -n "$stage" ] && rm -rf -- "$stage"
   if [ "$DRY" != 1 ] && [ -d "$keep" ]; then
     local old
     # Names carry a timestamp after .replaced., so sorting on it is oldest

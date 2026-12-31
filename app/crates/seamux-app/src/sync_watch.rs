@@ -12,13 +12,29 @@
 
 use std::collections::BTreeSet;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::sync::{Condvar, Mutex};
 use std::time::{Duration, SystemTime};
 
 use serde_json::Value;
 
-/// How often a pass looks at the registry and the clock.
-const PASS: Duration = Duration::from_secs(2);
+/// Retry interval when a due sync was refused by the shared sync-stamp.
+const RETRY: Duration = Duration::from_secs(5);
+
+static WAKE: (Mutex<bool>, Condvar) = (Mutex::new(false), Condvar::new());
+
+/// Wake the sync watcher (registry or window visibility changed).
+pub fn poke() {
+    let (m, cv) = &WAKE;
+    *m.lock().unwrap_or_else(|p| p.into_inner()) = true;
+    cv.notify_all();
+}
+
+fn nap(d: Duration) {
+    let (m, cv) = &WAKE;
+    let g = m.lock().unwrap_or_else(|p| p.into_inner());
+    let (mut g, _) = cv.wait_timeout_while(g, d, |woke| !*woke).unwrap_or_else(|p| p.into_inner());
+    *g = false;
+}
 
 /// The least time between ticks while the window cannot be seen: a sync asks
 /// GitHub, and nobody is looking (a workspace opened or closed still syncs at
@@ -112,30 +128,25 @@ fn secs(name: &str, default: i64) -> i64 {
     std::env::var(name).ok().and_then(|v| v.trim().parse::<i64>().ok()).unwrap_or(default)
 }
 
-/// Start `seamux crew-sync` in the background, with the login shell's PATH
-/// so it finds gh.
+/// Start `seamux crew-sync` in the background, disclaimed from Regatta.app's
+/// macOS process responsibility, with the login shell's PATH so it finds gh.
 fn spawn_sync(why: &str) {
-    let child = Command::new(crate::pane_app::seamux_cli())
-        .arg("crew-sync")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
+    let mut cmd = crew_core::macos::DisclaimCmd::new(crate::pane_app::seamux_cli());
+    cmd.arg("crew-sync")
+        .stdin_null()
+        .stdout_null()
+        .stderr_null()
         .env_remove("CLAUDECODE")
-        .env("PATH", crate::shell::login_path())
-        .spawn();
-    match child {
-        Ok(mut c) => {
-            std::thread::spawn(move || {
-                let _ = c.wait();
-            });
-        }
-        Err(e) => eprintln!("seamux: crew-sync ({why}) did not start: {e}"),
+        .env("PATH", crate::shell::login_path());
+    if let Err(e) = cmd.spawn_reaped() {
+        eprintln!("seamux: crew-sync ({why}) did not start: {e}");
     }
 }
 
 /// The watcher.
 pub fn start() {
     std::thread::spawn(|| {
+        crew_core::macos::set_background_qos();
         let state = crew_core::home::xdg_cache();
         let registry = crew_core::backend::tmux::state_dir().join("workspaces.json");
         let interval = secs("CREW_SYNC_INTERVAL", 120);
@@ -147,14 +158,19 @@ pub fn start() {
             if let Some(ids) = read_if_changed(&registry, &mut seen) {
                 w.saw(ids);
             }
-            if let Some(why) = w.reason(now(), tick_for(tick, crate::shell::window_shows())) {
+            let cur_tick = tick_for(tick, crate::shell::window_shows());
+            let mut wait = Duration::from_secs((cur_tick - (now() - w.synced)).max(1) as u64);
+            if let Some(why) = w.reason(now(), cur_tick) {
                 let claimed = crew_cli::listen::claim(&state, interval);
                 if claimed {
                     spawn_sync(why);
+                    wait = Duration::from_secs(cur_tick.max(1) as u64);
+                } else {
+                    wait = RETRY;
                 }
                 w.tried(now(), claimed);
             }
-            std::thread::sleep(PASS);
+            nap(wait);
         }
     });
 }

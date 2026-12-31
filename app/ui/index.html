@@ -744,6 +744,13 @@
       @media (prefers-reduced-motion: reduce) {
         *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
       }
+      /* Pause every animation when the window is hidden, behind another app, or
+         inside a hidden tab/panel so WebKit drops CVDisplayLink to 0 Hz. */
+      :root[data-app-state="hidden"] *, :root[data-app-state="hidden"] *::before, :root[data-app-state="hidden"] *::after,
+      :root[data-app-state="inactive"] *, :root[data-app-state="inactive"] *::before, :root[data-app-state="inactive"] *::after,
+      [hidden] *, [hidden] *::before, [hidden] *::after {
+        animation-play-state: paused !important;
+      }
     </style>
   </head>
   <body>

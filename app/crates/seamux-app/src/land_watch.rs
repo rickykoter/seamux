@@ -27,7 +27,6 @@
 //! runs in the repo.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -351,24 +350,18 @@ pub fn spawn_runs(repo: &str, merge: &str, pr: u64, recipes: &[String]) -> Optio
         })
         .collect::<Vec<_>>()
         .join("; ");
-    let mut child = Command::new("sh")
-        .args(["-c", &line])
+    let mut cmd = crew_core::macos::DisclaimCmd::new("sh");
+    cmd.args(["-c", &line])
         .current_dir(repo)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        // A landing is the person's, run as them, never as a Claude session.
+        .stdin_null()
+        .stdout_null()
+        .stderr_null()
+        // A landing is the person's, run as them, never as a Claude session,
+        // and disclaimed so its builds/tools are not attributed to Regatta.app.
         .env_remove("CLAUDECODE")
         .env("PATH", crate::shell::login_path())
-        .process_group(0)
-        .spawn()
-        .ok()?;
-    let pid = child.id();
-    // Reaped while the app runs; after it quits, launchd adopts it.
-    std::thread::spawn(move || {
-        let _ = child.wait();
-    });
-    Some(pid)
+        .pgroup();
+    cmd.spawn_reaped().ok()
 }
 
 /// Fetch and plan one landing: the recipes, or why not. Run outside the
@@ -729,6 +722,7 @@ fn fail(e: &mut Entry, why: &str, now: i64) -> Option<notify_app::Note> {
 
 pub fn start_watch(app: AppHandle) {
     std::thread::spawn(move || {
+        crew_core::macos::set_background_qos();
         std::thread::sleep(Duration::from_secs(25));
         let mut keys = HashMap::new();
         loop {

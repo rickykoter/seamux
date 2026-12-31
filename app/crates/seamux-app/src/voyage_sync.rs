@@ -169,6 +169,7 @@ pub fn start() {
 
 fn keep(place: &'static Place, rx: Receiver<()>) {
     std::thread::spawn(move || {
+        crew_core::macos::set_background_qos();
         let mut states: HashMap<String, State> = HashMap::new();
         let mut next: Option<Instant> = Some(Instant::now());
         loop {

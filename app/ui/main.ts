@@ -158,6 +158,36 @@ tabs.select(DEFAULT_TAB);
 // Every summon (the hotkey, the tray) lands on the Dock view.
 void listen("app:summoned", () => tabs.select(DEFAULT_TAB));
 
+// Window activity state ("active" | "inactive" | "hidden") from the host shell
+// (shell.rs in Tauri, or a native Swift NSPanel host): pauses CSS animations
+// and drops GPU surfaces whenever the window is hidden or behind another app.
+let hostState: "active" | "inactive" | "hidden" | null = null;
+const setAppState = (state: "active" | "inactive" | "hidden") => {
+  if (document.documentElement.dataset.appState === state) return;
+  document.documentElement.dataset.appState = state;
+  window.dispatchEvent(new CustomEvent("seamux:app-activity", { detail: state }));
+};
+const syncAppState = () => {
+  if (document.hidden || hostState === "hidden") setAppState("hidden");
+  else if (hostState !== null) setAppState(hostState);
+  else setAppState(document.hasFocus() ? "active" : "inactive");
+};
+syncAppState();
+void listen<string>("app:activity", (e) => {
+  if (e.payload === "active" || e.payload === "inactive" || e.payload === "hidden") {
+    hostState = e.payload;
+    syncAppState();
+  }
+});
+document.addEventListener("visibilitychange", syncAppState);
+window.addEventListener("focus", () => {
+  if (hostState === null) syncAppState();
+});
+window.addEventListener("blur", () => {
+  if (hostState !== null || document.activeElement?.tagName === "IFRAME") return;
+  syncAppState();
+});
+
 // A click on a notification (crates/seamux-app/src/notify_app.rs) lands on
 // its pane in the Dock.
 // A seamux://focus link (ADR 0086) arrives the same way; one that launched

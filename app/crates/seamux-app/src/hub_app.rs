@@ -180,9 +180,10 @@ fn quiet_due(dir: &Path, now: u64) -> Option<u64> {
 /// Start the hub, on the app's tmux.
 pub fn start(app: AppHandle) {
     std::thread::spawn(move || {
+        crew_core::macos::set_utility_qos();
         crate::notify_app::setup(&app);
         crate::board_app::start(app.clone());
-        let (w, rx) = match Watch::start() {
+        let (w, rx) = match Watch::start_with_burst(crew_core::watch::SWEEP, Duration::from_millis(250)) {
             Ok(x) => x,
             Err(e) => return eprintln!("seamux: no watcher, so nothing in the app will update: {e}"),
         };
@@ -199,6 +200,8 @@ pub fn start(app: AppHandle) {
         let tmux = TmuxBackend::default();
         tmux.follow(&w, "reg");
         tmux.follow_bells(&w, "bells");
+        TmuxBackend::enable_live_cache(tmux.dir().to_path_buf());
+        crew_core::githead::enable_live_cache();
         let mut server = tmux.server_pid();
         folders(&w);
         let mut banners = crate::notify_app::Banners::new();
@@ -207,6 +210,7 @@ pub fn start(app: AppHandle) {
         let made: std::sync::Arc<std::sync::Mutex<Option<crate::views_app::Views>>> = Default::default();
         let m = made.clone();
         std::thread::spawn(move || {
+            crew_core::macos::set_utility_qos();
             *m.lock().unwrap_or_else(|p| p.into_inner()) = Some(crate::views_app::Views::new());
             wake("views");
         });
@@ -229,8 +233,18 @@ pub fn start(app: AppHandle) {
             if wake.full.is_some() || ["plans", "charts", "reviews", "prs"].iter().any(|k| wake.keys.contains(*k)) {
                 crate::voyage_sync::poke();
             }
+            if wake.full.is_some() || wake.keys.contains("reg") || wake.keys.contains("seen") {
+                crate::sync_watch::poke();
+            }
+            if wake.full.is_some() || wake.keys.contains("tuck") {
+                crate::park_watch::poke();
+            }
+            if wake.full.is_some() || wake.keys.contains("crew") || wake.keys.contains("resume") {
+                crate::resume_watch::poke();
+            }
             if wake.keys.contains("signals") {
                 look = None;
+                crate::wall_app::invalidate_signals();
             }
             if wake.keys.contains("jobs") || wake.keys.contains("bells") {
                 // The first moment stands: a pane that keeps ringing must not
@@ -250,6 +264,8 @@ pub fn start(app: AppHandle) {
             let due_now = wake.keys.contains("due");
             // The server ended, or one started: follow the one there now.
             if wake.keys.contains("reg") || wake.full.is_some() {
+                TmuxBackend::invalidate_cache();
+                crate::wall_app::invalidate_signals();
                 let pid = tmux.server_pid();
                 if pid != server {
                     server = pid;

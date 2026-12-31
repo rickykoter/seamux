@@ -81,6 +81,7 @@ fn tick(store: &Store) {
 /// The watcher's loop, started at launch.
 pub fn start() {
     std::thread::spawn(|| {
+        crew_core::macos::set_background_qos();
         let store = Store::live();
         loop {
             std::thread::sleep(TICK);

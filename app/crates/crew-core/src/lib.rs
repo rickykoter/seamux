@@ -33,6 +33,7 @@ pub mod history;
 pub mod home;
 pub mod ident;
 pub mod limits;
+pub mod macos;
 pub mod md5;
 pub mod notifications;
 pub mod plan_rows;

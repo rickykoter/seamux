@@ -713,25 +713,39 @@ pub fn serves(exe: &std::path::Path) -> bool {
     exe.file_name().and_then(|n| n.to_str()).is_some_and(|n| !n.starts_with("seamux-app"))
 }
 
-/// spawn_server_on, running `exe crew-board-intent`. Refuses an app binary.
-pub fn spawn_server_with(exe: &std::path::Path, takeover: Option<u32>, backend: Option<&str>) -> std::io::Result<std::process::Child> {
-    use std::os::unix::process::CommandExt;
+struct ServerSpawnSpec {
+    args: [&'static str; 1],
+    cwd: PathBuf,
+    err_file: Option<std::fs::File>,
+    envs: Vec<(&'static str, Option<String>)>,
+}
+
+fn server_spawn_spec(exe: &std::path::Path, takeover: Option<u32>, backend: Option<&str>) -> std::io::Result<ServerSpawnSpec> {
     if !serves(exe) {
         return Err(std::io::Error::other(format!("{} is the app, not the seamux CLI", exe.display())));
     }
     let _ = std::fs::create_dir_all(state_dir());
-    let err = std::fs::OpenOptions::new().append(true).create(true).open(log_file())
-        .map(std::process::Stdio::from).unwrap_or_else(|_| std::process::Stdio::null());
-    let mut cmd = std::process::Command::new(exe);
-    cmd.arg("crew-board-intent").current_dir(py::home())
-        .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(err);
-    if let Some(pid) = takeover {
-        cmd.env("CREW_INTENT_TAKEOVER", pid.to_string());
-    } else {
-        cmd.env_remove("CREW_INTENT_TAKEOVER");
-    }
+    let err_file = std::fs::OpenOptions::new().append(true).create(true).open(log_file()).ok();
+    let mut envs = vec![("CREW_INTENT_TAKEOVER", takeover.map(|p| p.to_string()))];
     if let Some(b) = backend {
-        cmd.env("SEAMUX_BACKEND", b);
+        envs.push(("SEAMUX_BACKEND", Some(b.to_string())));
+    }
+    Ok(ServerSpawnSpec { args: ["crew-board-intent"], cwd: py::home(), err_file, envs })
+}
+
+/// spawn_server_on, running `exe crew-board-intent`. Refuses an app binary.
+pub fn spawn_server_with(exe: &std::path::Path, takeover: Option<u32>, backend: Option<&str>) -> std::io::Result<std::process::Child> {
+    use std::os::unix::process::CommandExt;
+    let spec = server_spawn_spec(exe, takeover, backend)?;
+    let err = spec.err_file.map(std::process::Stdio::from).unwrap_or_else(std::process::Stdio::null);
+    let mut cmd = std::process::Command::new(exe);
+    cmd.args(spec.args).current_dir(spec.cwd)
+        .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(err);
+    for (k, v) in spec.envs {
+        match v {
+            Some(val) => { cmd.env(k, val); }
+            None => { cmd.env_remove(k); }
+        }
     }
     // SAFETY: setsid is async-signal-safe and touches only the child.
     unsafe {
@@ -741,6 +755,28 @@ pub fn spawn_server_with(exe: &std::path::Path, takeover: Option<u32>, backend: 
         });
     }
     cmd.spawn()
+}
+
+/// Like `spawn_server_with`, but disclaims macOS process responsibility so the
+/// board server (and its child adapters/git commands) are not attributed to
+/// Regatta.app. Reaps the child on a background thread if it ever exits.
+pub fn spawn_server_disclaimed(exe: &std::path::Path, takeover: Option<u32>, backend: Option<&str>) -> std::io::Result<u32> {
+    use std::os::fd::AsRawFd;
+    let spec = server_spawn_spec(exe, takeover, backend)?;
+    let mut cmd = crew_core::macos::DisclaimCmd::new(exe);
+    cmd.args(spec.args).current_dir(spec.cwd).stdin_null().stdout_null().setsid();
+    if let Some(ref f) = spec.err_file {
+        cmd.stderr_fd(f.as_raw_fd());
+    } else {
+        cmd.stderr_null();
+    }
+    for (k, v) in spec.envs {
+        match v {
+            Some(val) => { cmd.env(k, val); }
+            None => { cmd.env_remove(k); }
+        }
+    }
+    cmd.spawn_reaped()
 }
 
 fn takeover_file() -> PathBuf {

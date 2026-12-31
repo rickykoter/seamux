@@ -237,6 +237,7 @@ fn tick(app: &AppHandle) {
 
 pub fn start(app: AppHandle) {
     std::thread::spawn(move || {
+        crew_core::macos::set_background_qos();
         std::thread::sleep(Duration::from_secs(20));
         loop {
             tick(&app);
