@@ -53,8 +53,9 @@ export function icon(name: Icon, size = 22): SVGSVGElement {
 export function arrange(box: HTMLElement, want: HTMLElement[]): void {
   const keep = new Set<Element>(want);
   for (const c of [...box.children]) if (!keep.has(c)) c.remove();
-  // The one in use stays, and the others move around it.
-  const mine = want.findIndex((e) => e.contains(document.activeElement));
+  // The one in use stays, and the others move around it. One that comes from
+  // another box has to move.
+  const mine = want.findIndex((e) => e.parentElement === box && e.contains(document.activeElement));
   for (let i = mine < 0 ? want.length - 1 : mine - 1, next: Element | null = mine < 0 ? null : want[mine]; i >= 0; next = want[i--]) {
     if (want[i].nextElementSibling !== next || want[i].parentElement !== box) box.insertBefore(want[i], next);
   }

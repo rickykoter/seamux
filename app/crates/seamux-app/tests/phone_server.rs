@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use seamux_app::phone::cert::{MemoryBox, Names};
+use seamux_app::phone::cert::{KeyBox, MemoryBox, Names};
 use seamux_app::phone::ipc::{self, Answer, Body, Host};
 use seamux_app::phone::store::Store;
 use seamux_app::phone::{Options, Phone, ASKS_PER_WINDOW, MAX_CONNS_EACH, MAX_PHONES};
@@ -427,6 +427,19 @@ fn a_new_address_is_served_and_a_rename_asks_for_a_new_certificate() {
     let v = p.view();
     assert!(!v.outdated && v.url.starts_with("https://studio-2.local:"), "{v:?}");
     assert_ne!(v.fingerprint, first.fingerprint);
+}
+
+#[test]
+fn a_certificate_that_cannot_be_read_can_be_made_again() {
+    let rig = Rig::new();
+    rig.keys.write(b"nonsense").unwrap();
+    let p = rig.phone();
+    let _ = p.set_on(true);
+    let v = p.view();
+    assert!(v.status == "error" && v.outdated && v.message.contains("Make a new one"), "{v:?}");
+    p.new_certificate().unwrap();
+    let v = p.view();
+    assert!(v.status == "on" && !v.outdated && v.message.is_empty(), "{v:?}");
 }
 
 #[test]

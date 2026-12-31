@@ -159,7 +159,11 @@ export class PhoneBoard {
         if (h.left) return;
         const news = h.asks.hear(m);
         // Its relay is gone. A new one in the same pane is heard afresh.
-        if ((Array.isArray(m) ? m : [m]).some((l) => (l as { op?: string }).op === "relay_gone")) this.heard.delete(surface);
+        if ((Array.isArray(m) ? m : [m]).some((l) => (l as { op?: string }).op === "relay_gone")) {
+          this.heard.delete(surface);
+          // The new one counts its asks from the start again.
+          for (const k of this.told.keys()) if (k.startsWith(`${surface} `)) this.told.delete(k);
+        }
         if (news) this.draw();
       });
       invoke<number>("chat_attach", { surfaceId: surface, after: FROM_NOW, onEvent }).then((id) => {
@@ -214,12 +218,15 @@ export class PhoneBoard {
     // The open one stays open until it is over: a newer or older ask never
     // takes its place under a finger.
     if (!all.need.some((r) => r.id === this.open)) this.open = all.need[0]?.id ?? "";
+    const held = document.activeElement;
     arrange(this.needBox, s.need.map((r) => (r.id === this.open ? this.card(r, now) : this.line(r, now, true))));
     for (const [i, rows] of [s.broken, s.working, s.rest].entries()) {
       this.secs[i].s.hidden = !rows.length;
       arrange(this.secs[i].rows, rows.map((r) => this.line(r, now, false)));
     }
     const ids = new Set(this.rows.map((r) => r.id));
+    // A row that went to another section keeps the focus it had.
+    if (held instanceof HTMLElement && held !== document.activeElement && this.scroll.contains(held)) held.focus({ preventScroll: true });
     for (const m of [this.lines, this.cards]) for (const id of m.keys()) if (!ids.has(id)) m.delete(id);
     this.onDraw();
   }
@@ -284,7 +291,7 @@ export class PhoneBoard {
     let c = this.cards.get(r.id);
     if (!c) this.cards.set(r.id, (c = new Card()));
     const ask = this.askOf(r), go = goOf(r);
-    c.set(r, this.stateWords(r, now), this.away, ask ? { id: ask.id, ev: ask.ev } : null, go);
+    c.set(r, this.stateWords(r, now), this.away, ask ? { of: ask.surface, id: ask.id, ev: ask.ev } : null, go);
     const terminal = this.panes.some((p) => p.workspace === r.id && p.asks && !p.chat);
     c.openWords = ask ? "Open the chat" : r.held ? "Open the workspace" : terminal ? "Answer in its terminal" : "Open the workspace";
     c.visit = () => this.go(`ws/${r.id}`);
@@ -336,7 +343,6 @@ export class PhoneBoard {
   }
 }
 
-/** What an answer's button says. */
 /** A plan's Go, pinned under whatever shows: apart from the composer, so
  *  nothing typed there is one. */
 export class GoBar {
@@ -368,6 +374,7 @@ export class GoBar {
   }
 }
 
+/** What an answer's button says. */
 export function buttonWords(away: boolean, s: Standing | null, words: string): string {
   return away ? "Can't send until your Mac is back" : s?.sending ? "Sending…" : s?.locked ? "Waiting for your Mac" : s?.note ? "Send again" : words;
 }
@@ -447,14 +454,16 @@ class Card {
     this.el.append(who, this.body);
   }
 
-  set(r: Row, state: string, away: boolean, ask: { id: string; ev: Ev } | null, go: string): void {
+  set(r: Row, state: string, away: boolean, ask: { of: string; id: string; ev: Ev } | null, go: string): void {
     this.flag.style.setProperty("--w", r.color || "var(--role-edge)");
     say(this.name, r.name);
     say(this.st, state);
     this.st.dataset.kind = r.kind;
     this.away = away;
     // Its own words can change under an ask that is only told, not answered here.
-    const key = ask ? `ask ${ask.id}` : go ? `go ${go} ${r.said}` : `told ${r.said} ${r.held?.command ?? ""}`;
+    // An ask's id is its chat's own: two chats, or one that started again, can
+    // use the same. What shows is always what the button answers.
+    const key = ask ? `ask ${ask.of} ${ask.id} ${JSON.stringify([ask.ev.kind, ask.ev.tool, ask.ev.input])}` : go ? `go ${go} ${r.said}` : `told ${r.said} ${r.held?.command ?? ""}`;
     if (key === this.built) return;
     const had = this.body.contains(document.activeElement);
     this.built = key;

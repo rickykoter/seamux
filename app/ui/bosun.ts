@@ -119,7 +119,6 @@ const SEND_MS = 15000;
 /** After an answer lands and the rail moves, how long a click on it is held back (it may have been aimed at the card that moved). */
 const SETTLE_MS = 600;
 
-/** The ⌘5 tab and the ⌘B drop-down: one Bosun, two places to see it. */
 /** Where the Bosun's own chat or terminal shows (native.ts's TermSlot on the
  *  Mac, the phone's in phone_more.ts). */
 export interface BosunPane {
@@ -134,6 +133,7 @@ export interface BosunPane {
   agentState(state: string, since: number): void;
 }
 
+/** The ⌘5 tab and the ⌘B drop-down: one Bosun, two places to see it. */
 export class BosunView {
   /** Told when the drop-down opens or closes (main.ts keeps no state of its own). */
   onDrop: (open: boolean) => void = () => {};

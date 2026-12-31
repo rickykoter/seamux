@@ -217,6 +217,10 @@ const parts = [
     await m.set({ on: true, status: "error", message: "Port 7443 is in use by another program." });
     check(/7443/.test(await sheet.locator(".phone-note").innerText()) && /not running/.test(await page.locator("#phone").getAttribute("aria-label")), "a failed start says why, on the button too");
     await shot(page, "mac-error");
+    check(await sheet.locator(".phone-outdated").isHidden(), "a new certificate is not offered where it would not help");
+    await m.set({ on: true, status: "error", outdated: true, message: "The phone certificate saved in Keychain can't be read. Make a new one." });
+    check(await m.btn("Make a new certificate").isVisible() && !/name changed/.test(await sheet.locator(".phone-outdated").innerText()), "one that can't be read can be made again");
+    await m.set({ outdated: false });
     await m.toggle.click();
     await m.toggle.click();
     await m.set({ outdated: true });
@@ -373,6 +377,43 @@ const parts = [
     await own.fill("Only the first");
     await b.send.tap();
     check(await b.says(b.over, /answered Only the first/), "an answer in one's own words is sent");
+    await b.browser.close();
+  },
+  // Two chats of one workspace ask under the same id: what the card shows is
+  // what its button answers.
+  async () => {
+    const b = await board(), { page } = b;
+    await b.row("receipt-email").tap();
+    await b.says(b.card.locator(".cmd"), /send-receipt/);
+    const rival = await b.mac((m) => m.rival("receipt-email", "rm -rf fixtures/old", "ask-2"));
+    await page.waitForTimeout(900);
+    check(/send-receipt/.test(await b.card.innerText()), "a second chat's ask waits behind the first");
+    await b.opt("Allow").first().tap();
+    await b.mac((m) => m.answer("receipt-email"));
+    check(await b.says(b.card, /rm -rf fixtures\/old/) && !/send-receipt/.test(await b.card.innerText()), "answered on the Mac, the card shows the other chat's command, though its id is the same", await b.card.innerText());
+    check((await b.opt("Allow").first().getAttribute("aria-checked")) === "false" && (await b.send.getAttribute("aria-disabled")) === "true", "with nothing picked for it yet");
+    await page.waitForTimeout(400);
+    await b.opt("Deny").tap();
+    await b.send.tap();
+    await b.says(b.over, /Denied/);
+    const s = await b.sent("chat_answer");
+    check(s.length === 1 && s[0].surfaceId === rival && s[0].response.behavior === "deny", "and the answer goes to that chat", s);
+    check(b.errors.length === 0, "no errors in the page", b.errors);
+    await b.browser.close();
+  },
+  // The row in use goes to another section, behind one that waited longer.
+  async () => {
+    const b = await board(), { page } = b, focused = (l) => l.evaluate((e) => e === document.activeElement);
+    await b.row("coupons-api").tap();
+    await b.title("coupons-api");
+    await page.locator(".work").getByRole("button", { name: "Back to the board" }).tap();
+    check(await b.title("4 need you") && await focused(b.row("coupons-api")), "back on the board, the row that was left has the focus");
+    await b.mac((m) => m.set("coupons-api", { kind: "attend", badge: "asked you", said: "Ship it?", since: Date.now() }));
+    check(await b.title("5 need you") && await b.says(b.row("coupons-api"), /asked you/), "it asks, and moves up to what needs you");
+    check(await focused(b.row("coupons-api")), "and keeps the focus");
+    await b.mac((m) => m.set("nightly-reindex", { kind: "running", badge: "rerunning" }));
+    check(await b.says(b.row("nightly-reindex"), /rerunning/), "the board goes on drawing");
+    check(b.errors.length === 0, "no errors in the page", b.errors);
     await b.browser.close();
   },
   // The connection goes: before the answer ran, after it ran, and for long.

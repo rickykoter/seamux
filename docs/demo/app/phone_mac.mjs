@@ -216,7 +216,8 @@ export function phoneMac({ handlers, chatOf, chatEmit }) {
   named("receipt-email").said = "Wants to run a command: npm run build";
 
   // A chat that asks needs the person; one that was answered works on.
-  const state = (r) => (!r.asks ? r : chatFor(r).pending.size ? { ...r, kind: "attend", badge: "asked you" } : { ...r, kind: "running", badge: "working", said: "" });
+  const asking = (r) => chatFor(r).pending.size + more.filter((p) => p.asks && p.workspace === r.id && chatOf(p.surface).pending.size).length;
+  const state = (r) => (!r.asks ? r : asking(r) ? { ...r, kind: "attend", badge: "asked you" } : { ...r, kind: "running", badge: "working", said: "" });
   handlers.board_state = () => ({ rows: world.map((x) => {
     const { asks: _a, terminal: _t, surface: _s, since, ...r } = state(x);
     return r.badge === "asked you" ? { ...r, since } : r;
@@ -253,7 +254,7 @@ export function phoneMac({ handlers, chatOf, chatEmit }) {
   const wall = () => ({ tiles: [...world.map((r) => ({
     surface: r.surface, workspace: r.id, workspace_title: r.name, label: "", cwd: `~/code/${r.name}`, agent: "claude", since: r.since, view: r.terminal ? null : "chat",
     state: r.terminal || (r.asks && chatFor(r).pending.size) ? "needs_input" : "idle",
-  })), ...more], error: null });
+  })), ...more.map(({ asks, ...p }) => (asks && chatOf(p.surface).pending.size ? { ...p, state: "needs_input" } : p))], error: null });
   handlers.wall_frame = wall;
   // ---- its pages ----
   const wake = handlers.wake_data, frame = handlers.views_frame;
@@ -311,6 +312,14 @@ export function phoneMac({ handlers, chatOf, chatEmit }) {
     set: (name, part) => void Object.assign(named(name), part),
     /** Another pane in a workspace: a chat, or a shell. */
     beside,
+    /** A second chat in a workspace asks to run a command, under an id that
+     *  its first chat uses too: an id is a chat's own. */
+    rival(name, command, id) {
+      const surface = beside(name, "Chat", true);
+      more.at(-1).asks = true;
+      chatEmit(chatOf(surface, `5e55f00e-0000-4000-B000-00000000000${more.length}`), { kind: "permission", request_id: id, tool: "Bash", description: "", input: { command }, suggestions: [] });
+      return surface;
+    },
     /** docs-copy's terminal: its size, whether a phone fits it, what it got. */
     shell(name) {
       const { size, fit, got, line } = shellOf(named(name).surface);

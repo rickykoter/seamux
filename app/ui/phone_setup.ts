@@ -88,6 +88,7 @@ class PhoneSheet {
   private readonly phones = el("ul", "phone-list");
   private readonly paired = el("section");
   private readonly outdated = el("section", "phone-outdated");
+  private readonly outdatedWhy = el("p");
   private readonly add = el("details", "phone-add");
   private readonly addTitle = el("summary");
   private readonly code = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -120,7 +121,7 @@ class PhoneSheet {
 
     this.paired.append(el("h3", "", "Your phones"), this.phones);
     this.outdated.append(
-      el("p", "", "This Mac's name changed, or its certificate is about to end. Make a new certificate, then install it on each phone again."),
+      this.outdatedWhy,
       this.button("", "Make a new certificate", () => void this.act("phone_new_certificate")),
     );
 
@@ -245,7 +246,8 @@ class PhoneSheet {
     );
     this.note.classList.toggle("bad", v.status === "error");
     this.drawError();
-    this.outdated.hidden = !live || !v.outdated;
+    this.outdated.hidden = !v.outdated;
+    put(this.outdatedWhy, `${live ? "This Mac's name changed, or its certificate is about to end. " : ""}Make a new certificate, then install it on each phone again.`);
     this.paired.hidden = !v.phones.length;
     this.add.hidden = !live;
     this.addTitle.hidden = !v.phones.length;

@@ -179,13 +179,16 @@ pub struct Authority {
     cert: Vec<u8>,
 }
 
+/// Why the server did not start, when only a new certificate helps.
+pub const UNREADABLE: &str = "The phone certificate saved in Keychain can't be read. Make a new one.";
+
 impl Authority {
     /// The saved authority, or a new one when none was ever saved.
     pub fn load_or_make(keys: &dyn KeyBox, names: &Names) -> Result<Authority, String> {
         let Some(bytes) = keys.read()? else {
             return Authority::make(keys, names);
         };
-        let bad = |_| "The phone certificate saved in Keychain can't be read. Make a new one.".to_string();
+        let bad = |_| UNREADABLE.to_string();
         let s: Saved = serde_json::from_slice(&bytes).map_err(|_| bad(()))?;
         Ok(Authority {
             name: s.name,

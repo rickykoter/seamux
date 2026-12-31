@@ -161,7 +161,8 @@ pub struct View {
     /// The certificate's SHA-256, to hold against Android's settings.
     pub fingerprint: String,
     /// The Mac was renamed since the certificate was made (or it is about to
-    /// end): phones reach it only by address until a new one is made.
+    /// end): phones reach it only by address until a new one is made. Or the
+    /// saved one can't be read, and nothing runs until then.
     pub outdated: bool,
     pub asks: Vec<AskView>,
     pub phones: Vec<PhoneRow>,
@@ -630,7 +631,7 @@ impl Inner {
             url: r.zip(hosts.first()).map(|(r, h)| format!("https://{h}:{}/", r.listener.port())).unwrap_or_default(),
             setup: st.setup.as_ref().map(|l| hosts.iter().take(2).map(|h| link(&format!("http://{h}:{}/", l.port()))).collect()).unwrap_or_default(),
             fingerprint: r.map(|r| r.authority.fingerprint()).unwrap_or_default(),
-            outdated: !fits,
+            outdated: !fits || st.message == cert::UNREADABLE,
             asks: st
                 .asks
                 .iter()
