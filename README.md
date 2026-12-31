@@ -679,6 +679,7 @@ same conversation.
 **Share a pane** with people on other machines, as tmate did. Share this
 pane… in a pane's ⋯ menu (or the person icon in the Bosun's header) starts a
 share and a Cloudflare quick tunnel, then gives you two links: one that can type and one that can only watch.
+The links take a few seconds to appear: the app holds them until the tunnel's name can be looked up.
 Guests open a link in any browser, give a name, and wait. Each join asks you
 first, as a banner in the pane (or a notification with Allow and Deny when
 the app is in the background), because a guest who can type runs commands as

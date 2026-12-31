@@ -11,6 +11,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use seamux_app::share::tunnel::{self, find_url, locate, Tunnel};
+use seamux_app::share::tunnel_dns::{self, wait_on, Waited};
 
 /// What cloudflared 2024.x prints on stderr for a quick tunnel.
 const SAMPLE_OK: &str = r#"2026-12-04T10:00:00Z INF Thank you for trying Cloudflare Tunnel. Doing so, without a Cloudflare account, is a quick way to experiment and try it out. However, be aware that these account-less Tunnels have no uptime guarantee, are subject to the Cloudflare Online Services Terms of Use (https://www.cloudflare.com/website-terms/), and Cloudflare reserves the right to investigate your use of Tunnels for violations of such terms. If you intend to use Tunnels in production you should use a pre-created named tunnel by following: https://developers.cloudflare.com/cloudflare-one/connections/connect-apps
@@ -252,6 +253,59 @@ fn the_watch_stops_the_tunnel_when_the_share_ends_and_reports_a_drop() {
     assert!(dropped.load(Ordering::SeqCst), "a dropped tunnel is reported");
 }
 
+/// A nameserver on loopback. It answers for the zone, and for any other name
+/// from the `after`th time it is asked; `authority` false is a resolver's
+/// reply. Returns its address and how often another name was asked for.
+fn nameserver(authority: bool, after: usize) -> (std::net::SocketAddr, Arc<AtomicUsize>) {
+    let s = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let at = s.local_addr().unwrap();
+    let asked = Arc::new(AtomicUsize::new(0));
+    let n = asked.clone();
+    std::thread::spawn(move || {
+        let mut b = [0u8; 512];
+        while let Ok((len, from)) = s.recv_from(&mut b) {
+            let zone = b[12..len].starts_with(b"\x0dtrycloudflare\x03com\0");
+            let found = zone || n.fetch_add(1, Ordering::SeqCst) + 1 >= after;
+            let mut r = b[..len].to_vec();
+            r[2] = if authority { 0x84 } else { 0x80 };
+            r[3] = if found { 0 } else { 3 };
+            r[7] = found as u8;
+            let _ = s.send_to(&r, from);
+        }
+    });
+    (at, asked)
+}
+
+const NAME: &str = "two-words.trycloudflare.com";
+const LONG: Duration = Duration::from_secs(20);
+const SHORT: Duration = Duration::from_millis(300);
+
+#[test]
+fn a_link_waits_until_every_nameserver_has_its_record() {
+    let ((a, asked_a), (b, asked_b)) = (nameserver(true, 1), nameserver(true, 3));
+    assert_eq!(wait_on(&[a, b], NAME, LONG, LONG, || true), Waited::Live);
+    assert_eq!(asked_a.load(Ordering::SeqCst), 1, "one that has it is not asked again");
+    assert_eq!(asked_b.load(Ordering::SeqCst), 3);
+}
+
+#[test]
+fn a_resolver_answering_in_a_nameservers_place_is_never_asked_for_the_new_name() {
+    let (r, asked) = nameserver(false, 1);
+    assert_eq!(wait_on(&[r], NAME, LONG, SHORT, || true), Waited::Blind);
+    assert_eq!(asked.load(Ordering::SeqCst), 0, "asking would make it keep the miss");
+}
+
+#[test]
+fn a_link_is_not_held_for_ever_nor_after_a_stop() {
+    let (never, _) = nameserver(true, usize::MAX);
+    assert_eq!(wait_on(&[never], NAME, SHORT, LONG, || true), Waited::TimedOut);
+    assert_eq!(wait_on(&[never], NAME, LONG, LONG, || false), Waited::Stopped);
+    let t0 = Instant::now();
+    assert_eq!(wait_on(&[], NAME, LONG, SHORT, || true), Waited::Blind);
+    assert!(t0.elapsed() >= SHORT, "with none to ask it waits the fixed time");
+    assert_eq!(wait_on(&[], NAME, LONG, LONG, || false), Waited::Stopped);
+}
+
 /// The manual check's tool, never run by the suite: a real cloudflared
 /// tunnel to a share server (its tmux target is never attached: /health
 /// needs none), held open for SEAMUX_TUNNEL_HOLD_S seconds (default 300).
@@ -270,6 +324,12 @@ fn real_tunnel_reaches_health() {
     let share = Share::start(Options::new(Target { socket: sock.clone(), session: "s".into() })).unwrap();
     let t = Tunnel::start(share.port()).unwrap();
     share.allow_host(t.host());
+    // As the app does; then this machine's own first lookup must succeed.
+    let t0 = Instant::now();
+    let waited = tunnel_dns::wait(t.host(), || t.running());
+    println!("\n  {waited:?} after {:?} for {}", t0.elapsed(), t.host());
+    let looked = std::net::ToSocketAddrs::to_socket_addrs(&(t.host(), 443)).map(|mut a| a.next());
+    assert!(matches!(looked, Ok(Some(_))), "the first lookup failed after the wait: {looked:?}");
     let hold: u64 = std::env::var("SEAMUX_TUNNEL_HOLD_S").ok().and_then(|v| v.parse().ok()).unwrap_or(300);
     println!("\n  open {}/health from another network (held {hold}s)\n", t.url());
     let until = Instant::now() + Duration::from_secs(hold);
