@@ -49,9 +49,10 @@ final class HotkeyManager {
     private static let signatureRGTA: UInt32 = 0x52475441 // 'RGTA'
 
     private static let kVKSpace: UInt32 = 0x31
+    private static let cmdMod: UInt32 = 0x0100
+    private static let shiftMod: UInt32 = 0x0200
     private static let optionMod: UInt32 = 0x0800
     private static let controlMod: UInt32 = 0x1000
-    private static let shiftMod: UInt32 = 0x0200
 
     private static var getEventParamFn: GetEventParameterFn?
     private static weak var activeManager: HotkeyManager?
@@ -67,9 +68,11 @@ final class HotkeyManager {
     private let sheetBindings: [SheetBinding]
     private var localKeyMonitor: Any?
     private var hotKeyRefs: [UnsafeMutableRawPointer?] = []
+    private var searchHotKeyId: UInt32 = 0
     private var handlerRef: UnsafeMutableRawPointer?
 
     init(
+        hotkeys: RustBridge.HotkeyConfig,
         sheetKeys: [(String, String)],
         onToggle: @escaping () -> Void,
         onSearch: @escaping () -> Void
@@ -78,7 +81,7 @@ final class HotkeyManager {
         self.onSearch = onSearch
         self.sheetBindings = sheetKeys.compactMap { Self.parseSheetBinding(accel: $0.0, name: $0.1) }
         Self.activeManager = self
-        registerGlobalHotkeys()
+        registerGlobalHotkeys(config: hotkeys)
         installLocalKeyMonitor()
     }
 
@@ -90,7 +93,7 @@ final class HotkeyManager {
 
     // MARK: - Global Hotkeys (dynamic HIToolbox, zero Carbon.framework link)
 
-    private func registerGlobalHotkeys() {
+    private func registerGlobalHotkeys(config: RustBridge.HotkeyConfig) {
         let hitoolboxPath = "/System/Library/Frameworks/Carbon.framework/Versions/A/Frameworks/HIToolbox.framework/HIToolbox"
         guard let handle = dlopen(hitoolboxPath, RTLD_LAZY) else {
             fputs("seamux-app: failed to dlopen HIToolbox for global hotkeys\n", stderr)
@@ -130,7 +133,7 @@ final class HotkeyManager {
                 let id = hkId.id
                 DispatchQueue.main.async {
                     guard let mgr = HotkeyManager.activeManager else { return }
-                    if id == 3 {
+                    if id == mgr.searchHotKeyId {
                         mgr.onSearch()
                     } else {
                         mgr.onToggle()
@@ -142,19 +145,50 @@ final class HotkeyManager {
 
         _ = installHandler(target, callback, 1, &spec, nil, &handlerRef)
 
-        // 1: Alt+Space, 2: Ctrl+Alt+Space (both toggle), 3: Alt+Shift+Space (search)
-        let specs: [(UInt32, UInt32)] = [
-            (1, Self.optionMod),
-            (2, Self.controlMod | Self.optionMod),
-            (3, Self.optionMod | Self.shiftMod),
-        ]
-        for (id, mods) in specs {
+        var nextId: UInt32 = 1
+        for entry in config.toggle {
+            guard let (keyCode, mods) = Self.parseGlobalAccel(entry.accel) else { continue }
             var ref: UnsafeMutableRawPointer?
-            let hk = SeamuxEventHotKeyID(signature: Self.signatureRGTA, id: id)
-            if registerHotKey(Self.kVKSpace, mods, hk, target, 0, &ref) == 0 {
+            let hk = SeamuxEventHotKeyID(signature: Self.signatureRGTA, id: nextId)
+            if registerHotKey(keyCode, mods, hk, target, 0, &ref) == 0 {
+                hotKeyRefs.append(ref)
+            }
+            nextId += 1
+        }
+        if let (keyCode, mods) = Self.parseGlobalAccel(config.search.accel) {
+            searchHotKeyId = nextId
+            var ref: UnsafeMutableRawPointer?
+            let hk = SeamuxEventHotKeyID(signature: Self.signatureRGTA, id: nextId)
+            if registerHotKey(keyCode, mods, hk, target, 0, &ref) == 0 {
                 hotKeyRefs.append(ref)
             }
         }
+    }
+
+    private static func parseGlobalAccel(_ accel: String) -> (UInt32, UInt32)? {
+        let parts = accel.split(separator: "+").map { String($0) }
+        guard let rawKey = parts.last else { return nil }
+        var mods: UInt32 = 0
+        for token in parts.dropLast() {
+            switch token.lowercased() {
+            case "cmd", "command", "super", "commandorcontrol", "cmdorctrl":
+                mods |= cmdMod
+            case "shift":
+                mods |= shiftMod
+            case "alt", "option":
+                mods |= optionMod
+            case "ctrl", "control":
+                mods |= controlMod
+            default:
+                break
+            }
+        }
+        let keyCode: UInt32
+        switch rawKey.lowercased() {
+        case "space": keyCode = kVKSpace
+        default: return nil
+        }
+        return (keyCode, mods)
     }
 
     // MARK: - In-Window Sheet Shortcuts (NSEvent local monitor)

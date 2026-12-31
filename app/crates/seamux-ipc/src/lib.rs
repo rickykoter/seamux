@@ -36,6 +36,9 @@ pub trait Host: Send + Sync + 'static {
     /// consumer has detached or gone away.
     fn send_channel(&self, id: u64, body: InvokeResponseBody) -> bool;
 
+    /// Notify the host that the last Rust sender for channel `id` was dropped.
+    fn close_channel(&self, _id: u64) {}
+
     /// Invoke a synchronous host-shell operation (`show`, `hide`, `toggle`,
     /// `bring_forward`, `focus_away`, `open_away`, `is_front`, `notify`, ...).
     fn host_op(&self, _op: &str, _arg_json: &str) -> Option<String> {
@@ -81,6 +84,10 @@ impl AppHandle {
         self.host.send_channel(id, body)
     }
 
+    pub fn close_channel(&self, id: u64) {
+        self.host.close_channel(id);
+    }
+
     pub fn host_op(&self, op: &str, arg_json: &str) -> Option<String> {
         self.host.host_op(op, arg_json)
     }
@@ -109,31 +116,41 @@ pub mod ipc {
 
     pub use super::InvokeResponseBody;
 
-    pub struct Channel<T = InvokeResponseBody> {
+    struct ChannelInner {
         id: u64,
         app: AppHandle,
+    }
+
+    impl Drop for ChannelInner {
+        fn drop(&mut self) {
+            self.app.close_channel(self.id);
+        }
+    }
+
+    pub struct Channel<T = InvokeResponseBody> {
+        inner: Arc<ChannelInner>,
         _marker: PhantomData<fn(T)>,
     }
 
     impl<T> Clone for Channel<T> {
         fn clone(&self) -> Self {
-            Self { id: self.id, app: self.app.clone(), _marker: PhantomData }
+            Self { inner: Arc::clone(&self.inner), _marker: PhantomData }
         }
     }
 
     impl<T> Channel<T> {
         pub fn new(id: u64, app: AppHandle) -> Self {
-            Self { id, app, _marker: PhantomData }
+            Self { inner: Arc::new(ChannelInner { id, app }), _marker: PhantomData }
         }
 
         pub fn id(&self) -> u64 {
-            self.id
+            self.inner.id
         }
     }
 
     impl Channel<InvokeResponseBody> {
         pub fn send(&self, body: InvokeResponseBody) -> Result<(), String> {
-            if self.app.send_channel(self.id, body) {
+            if self.inner.app.send_channel(self.inner.id, body) {
                 Ok(())
             } else {
                 Err("channel closed".into())
@@ -144,7 +161,7 @@ pub mod ipc {
     impl<T: Serialize> Channel<T> {
         pub fn send(&self, value: T) -> Result<(), String> {
             let json = serde_json::to_string(&value).map_err(|e| e.to_string())?;
-            if self.app.send_channel(self.id, InvokeResponseBody::Json(json)) {
+            if self.inner.app.send_channel(self.inner.id, InvokeResponseBody::Json(json)) {
                 Ok(())
             } else {
                 Err("channel closed".into())
@@ -186,6 +203,10 @@ pub mod async_runtime {
         R: Send + 'static,
     {
         rt().spawn_blocking(func)
+    }
+
+    pub fn enter() -> tokio::runtime::EnterGuard<'static> {
+        rt().enter()
     }
 
     pub fn block_on<F: Future>(future: F) -> F::Output {

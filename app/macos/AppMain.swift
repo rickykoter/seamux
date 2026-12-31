@@ -37,8 +37,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         RustBridge.shared.start()
+        controller.start()
 
+        let hotkeys = RustBridge.shared.hotkeys()
         hotkeyManager = HotkeyManager(
+            hotkeys: hotkeys,
             sheetKeys: RustBridge.shared.sheetKeys(),
             onToggle: { [weak controller] in
                 controller?.toggle(openSearch: false)
@@ -48,7 +51,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         )
 
-        installStatusItem()
+        installStatusItem(hotkeys: hotkeys)
         controller.show(emitSummoned: true, openSearch: false)
 
         NSWorkspace.shared.notificationCenter.addObserver(
@@ -86,7 +89,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 by = b
             }
             DispatchQueue.main.async { [weak self] in
-                self?.panelController?.hide(by: by)
+                self?.panelController?.hide(by: by, logFocus: false)
             }
             return nil
 
@@ -121,7 +124,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: - Menu bar & Edit menu
 
-    private func installStatusItem() {
+    private func installStatusItem(hotkeys: RustBridge.HotkeyConfig) {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let btn = item.button {
             if let img = NSImage(systemSymbolName: "sailboat.fill", accessibilityDescription: "Regatta") {
@@ -132,11 +135,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         let menu = NSMenu()
-        let showItem = NSMenuItem(title: "Show Regatta (⌥Space)", action: #selector(menuShow), keyEquivalent: "")
+        let toggleLabel = hotkeys.toggle.first?.label ?? "⌥Space"
+        let showItem = NSMenuItem(title: "Show Regatta (\(toggleLabel))", action: #selector(menuShow), keyEquivalent: "")
         showItem.target = self
         menu.addItem(showItem)
 
-        let findItem = NSMenuItem(title: "Find (⌥⇧Space)", action: #selector(menuFind), keyEquivalent: "")
+        let findItem = NSMenuItem(title: "Find (\(hotkeys.search.label))", action: #selector(menuFind), keyEquivalent: "")
         findItem.target = self
         menu.addItem(findItem)
 

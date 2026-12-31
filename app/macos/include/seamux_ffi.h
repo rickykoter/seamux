@@ -18,6 +18,10 @@ typedef struct {
     // Returns true if the channel is still open.
     bool (*on_channel)(uint64_t channel_id, bool is_binary, const uint8_t *data, size_t len);
 
+    // Notify the host that the last Rust sender for channel_id was dropped so
+    // the JS Channel can clean up its callback and sequence state.
+    void (*on_channel_end)(uint64_t channel_id);
+
     // Resolve or reject an async seamux_invoke call.
     void (*on_invoke_reply)(uint64_t req_id, bool ok, const char *json);
 
@@ -73,6 +77,9 @@ bool seamux_focus_check(
 
 // Record a hide event in focus_log.
 void seamux_focus_log_hid(const char *by);
+
+// Allow focus to move to another app briefly (e.g. before opening an external URL).
+void seamux_allow_focus_away(void);
 
 // Return JSON array of [accelerator, name] pairs for sheet_keys(). Caller frees with seamux_free_string.
 char *seamux_sheet_keys_json(void);

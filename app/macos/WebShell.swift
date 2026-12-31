@@ -148,6 +148,10 @@ final class WebShell: NSObject, WKURLSchemeHandler, WKScriptMessageHandler, WKUI
             self.deliverChannel(id: id, isBinary: isBinary, data: data)
             return true
         }
+
+        RustBridge.shared.setChannelEndHandler { [weak self] id in
+            self?.deliverChannelEnd(id: id)
+        }
     }
 
     deinit {
@@ -203,6 +207,13 @@ final class WebShell: NSObject, WKURLSchemeHandler, WKScriptMessageHandler, WKUI
         }
     }
 
+    private func deliverChannelEnd(id: UInt64) {
+        let js = "window.__REGATTA_CHANNEL_END__&&window.__REGATTA_CHANNEL_END__(\(id));"
+        DispatchQueue.main.async { [weak self] in
+            self?.webView.evaluateJavaScript(js, completionHandler: nil)
+        }
+    }
+
     private func resolveInvoke(jsId: Int64, ok: Bool, json: String) {
         let js = "window.__REGATTA_REPLY__&&window.__REGATTA_REPLY__(\(jsId),\(ok ? "true" : "false"),\(json));"
         DispatchQueue.main.async { [weak self] in
@@ -213,6 +224,16 @@ final class WebShell: NSObject, WKURLSchemeHandler, WKScriptMessageHandler, WKUI
     // MARK: - WKScriptMessageHandler (JS -> Swift/Rust)
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        // Security boundary: only the trusted main app frame on tauri://localhost
+        // (or regatta://localhost) may invoke privileged Rust commands; sandboxed
+        // visual/plan/review iframes are strictly rejected.
+        guard message.frameInfo.isMainFrame,
+              let frameUrl = message.frameInfo.request.url,
+              let scheme = frameUrl.scheme?.lowercased(),
+              (scheme == "tauri" || scheme == "regatta"),
+              frameUrl.host?.lowercased() == "localhost" else {
+            return
+        }
         guard let body = message.body as? [String: Any],
               let cmd = body["cmd"] as? String else {
             return
@@ -378,6 +399,17 @@ final class WebShell: NSObject, WKURLSchemeHandler, WKScriptMessageHandler, WKUI
         }
     }
 
+    /// Open an external http/https URL in the user's browser while granting a
+    /// brief focus-away window so the focus guard does not pull focus back.
+    private func openExternalURL(_ url: URL) {
+        guard let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https" else {
+            return
+        }
+        RustBridge.shared.allowFocusAway()
+        NSWorkspace.shared.open(url)
+    }
+
     func webView(
         _ webView: WKWebView,
         createWebViewWith configuration: WKWebViewConfiguration,
@@ -385,7 +417,7 @@ final class WebShell: NSObject, WKURLSchemeHandler, WKScriptMessageHandler, WKUI
         windowFeatures: WKWindowFeatures
     ) -> WKWebView? {
         if let url = navigationAction.request.url {
-            NSWorkspace.shared.open(url)
+            openExternalURL(url)
         }
         return nil
     }
@@ -417,7 +449,7 @@ final class WebShell: NSObject, WKURLSchemeHandler, WKScriptMessageHandler, WKUI
             decisionHandler(.allow)
             return
         }
-        NSWorkspace.shared.open(url)
+        openExternalURL(url)
         decisionHandler(.cancel)
     }
 
@@ -505,6 +537,12 @@ final class WebShell: NSObject, WKURLSchemeHandler, WKScriptMessageHandler, WKUI
         channelSeq.set(channelId, idx + 1);
         const msg = isBinary ? b64ToArrayBuffer(payload) : payload;
         runCallback(channelId, { index: idx, message: msg });
+      };
+
+      window.__REGATTA_CHANNEL_END__ = function(channelId) {
+        const idx = channelSeq.get(channelId) || 0;
+        channelSeq.delete(channelId);
+        runCallback(channelId, { index: idx, end: true });
       };
 
       function invoke(cmd, args) {

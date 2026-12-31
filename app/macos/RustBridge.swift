@@ -15,12 +15,23 @@ final class RustBridge: @unchecked Sendable {
         let body: Data
     }
 
+    struct HotkeyEntry {
+        let accel: String
+        let label: String
+    }
+
+    struct HotkeyConfig {
+        let toggle: [HotkeyEntry]
+        let search: HotkeyEntry
+    }
+
     private let lock = NSLock()
     private var nextReqId: UInt64 = 1
     private var pendingInvokes: [UInt64: (Bool, String) -> Void] = [:]
     private var pendingSchemes: [UInt64: (SchemeReply) -> Void] = [:]
     private var eventSubscribers: [UUID: (String, String) -> Void] = [:]
     private var channelHandler: ((UInt64, Bool, Data) -> Bool)?
+    private var channelEndHandler: ((UInt64) -> Void)?
     private var hostOpHandler: ((String, String) -> String?)?
     private var started = false
 
@@ -29,6 +40,12 @@ final class RustBridge: @unchecked Sendable {
     func setChannelHandler(_ handler: @escaping (UInt64, Bool, Data) -> Bool) {
         lock.lock()
         channelHandler = handler
+        lock.unlock()
+    }
+
+    func setChannelEndHandler(_ handler: @escaping (UInt64) -> Void) {
+        lock.lock()
+        channelEndHandler = handler
         lock.unlock()
     }
 
@@ -76,6 +93,9 @@ final class RustBridge: @unchecked Sendable {
                     data = Data()
                 }
                 return RustBridge.shared.dispatchChannel(id: channelId, isBinary: isBinary, data: data)
+            },
+            on_channel_end: { channelId in
+                RustBridge.shared.dispatchChannelEnd(id: channelId)
             },
             on_invoke_reply: { reqId, ok, jsonPtr in
                 let json = jsonPtr.map { String(cString: $0) } ?? "null"
@@ -183,6 +203,35 @@ final class RustBridge: @unchecked Sendable {
         by.withCString { seamux_focus_log_hid($0) }
     }
 
+    func allowFocusAway() {
+        seamux_allow_focus_away()
+    }
+
+    func hotkeys() -> HotkeyConfig {
+        let fallback = HotkeyConfig(
+            toggle: [
+                HotkeyEntry(accel: "Alt+Space", label: "⌥Space"),
+                HotkeyEntry(accel: "Control+Alt+Space", label: "⌃⌥Space"),
+            ],
+            search: HotkeyEntry(accel: "Alt+Shift+Space", label: "⌥⇧Space")
+        )
+        guard let ptr = seamux_hotkeys_json() else { return fallback }
+        defer { seamux_free_string(ptr) }
+        let json = String(cString: ptr)
+        guard let data = json.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return fallback
+        }
+        let toggles: [HotkeyEntry] = (obj["toggle"] as? [[String]] ?? []).compactMap { pair in
+            pair.count >= 2 ? HotkeyEntry(accel: pair[0], label: pair[1]) : nil
+        }
+        let searchArr = obj["search"] as? [String] ?? []
+        let search = searchArr.count >= 2
+            ? HotkeyEntry(accel: searchArr[0], label: searchArr[1])
+            : fallback.search
+        return HotkeyConfig(toggle: toggles.isEmpty ? fallback.toggle : toggles, search: search)
+    }
+
     func sheetKeys() -> [(String, String)] {
         guard let ptr = seamux_sheet_keys_json() else { return [] }
         defer { seamux_free_string(ptr) }
@@ -224,6 +273,13 @@ final class RustBridge: @unchecked Sendable {
         let handler = channelHandler
         lock.unlock()
         return handler?(id, isBinary, data) ?? false
+    }
+
+    private func dispatchChannelEnd(id: UInt64) {
+        lock.lock()
+        let handler = channelEndHandler
+        lock.unlock()
+        handler?(id)
     }
 
     private func completeInvoke(reqId: UInt64, ok: Bool, json: String) {

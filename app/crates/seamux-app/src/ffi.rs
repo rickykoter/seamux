@@ -9,7 +9,8 @@
 
 use std::ffi::{CStr, CString};
 use std::os::raw::c_char;
-use std::sync::{Arc, OnceLock};
+use std::sync::{mpsc, Arc, OnceLock};
+use std::task::{Context, Poll, Waker};
 
 use seamux_ipc::{AppHandle, Host, InvokeResponseBody};
 use serde_json::{json, Value};
@@ -19,6 +20,7 @@ use serde_json::{json, Value};
 pub struct SeamuxCallbacks {
     pub on_event: Option<extern "C" fn(*const c_char, *const c_char)>,
     pub on_channel: Option<extern "C" fn(u64, bool, *const u8, usize) -> bool>,
+    pub on_channel_end: Option<extern "C" fn(u64)>,
     pub on_invoke_reply: Option<extern "C" fn(u64, bool, *const c_char)>,
     pub on_scheme_reply: Option<extern "C" fn(u64, u16, *const c_char, *const c_char, *const u8, usize)>,
     pub on_host_op: Option<extern "C" fn(*const c_char, *const c_char) -> *mut c_char>,
@@ -48,6 +50,12 @@ impl Host for SwiftHost {
         }
     }
 
+    fn close_channel(&self, id: u64) {
+        if let Some(f) = self.cb.on_channel_end {
+            f(id);
+        }
+    }
+
     fn host_op(&self, op: &str, arg_json: &str) -> Option<String> {
         let f = self.cb.on_host_op?;
         let op_c = CString::new(op).ok()?;
@@ -70,12 +78,24 @@ impl Host for SwiftHost {
 struct RuntimeState {
     app: AppHandle,
     cb: SeamuxCallbacks,
+    invoke_tx: mpsc::Sender<(u64, String, Value)>,
 }
 
 static STATE: OnceLock<RuntimeState> = OnceLock::new();
 
 fn state() -> Option<&'static RuntimeState> {
     STATE.get()
+}
+
+fn reply_invoke(cb: SeamuxCallbacks, req_id: u64, res: Result<Value, Value>) {
+    let Some(reply) = cb.on_invoke_reply else { return };
+    let (ok, text) = match res {
+        Ok(v) => (true, serde_json::to_string(&v).unwrap_or_else(|_| "null".into())),
+        Err(e) => (false, serde_json::to_string(&e).unwrap_or_else(|_| "\"error\"".into())),
+    };
+    if let Ok(c) = CString::new(text) {
+        reply(req_id, ok, c.as_ptr());
+    }
 }
 
 fn cstr_to_str<'a>(p: *const c_char) -> &'a str {
@@ -92,9 +112,33 @@ pub extern "C" fn seamux_start(callbacks: SeamuxCallbacks) {
     crate::adopt_utf8_locale();
     let host = Arc::new(SwiftHost { cb: callbacks });
     let app = AppHandle::new(host);
-    if STATE.set(RuntimeState { app: app.clone(), cb: callbacks }).is_err() {
+    let (invoke_tx, invoke_rx) = mpsc::channel::<(u64, String, Value)>();
+    if STATE.set(RuntimeState { app: app.clone(), cb: callbacks, invoke_tx }).is_err() {
         return;
     }
+    // Serial FIFO dispatcher: synchronous commands (such as pty_write) finish
+    // on their first poll in strict arrival order, while async commands that
+    // yield (Poll::Pending) are handed off to the multi-threaded Tokio pool.
+    let disp_app = app.clone();
+    std::thread::Builder::new()
+        .name("seamux-ipc-dispatch".into())
+        .spawn(move || {
+            let _guard = seamux_ipc::async_runtime::enter();
+            let mut cx = Context::from_waker(Waker::noop());
+            while let Ok((req_id, cmd, args)) = invoke_rx.recv() {
+                let mut fut = crate::dispatch_command(disp_app.clone(), &cmd, args);
+                match fut.as_mut().poll(&mut cx) {
+                    Poll::Ready(res) => reply_invoke(callbacks, req_id, res),
+                    Poll::Pending => {
+                        seamux_ipc::async_runtime::spawn(async move {
+                            let res = fut.await;
+                            reply_invoke(callbacks, req_id, res);
+                        });
+                    }
+                }
+            }
+        })
+        .expect("spawn seamux-ipc-dispatch");
     crate::build_stamp::write(&crew_core::home::xdg_cache());
     let handle = app.clone();
     crate::disk_access::start_or_hold(move || {
@@ -113,19 +157,7 @@ pub extern "C" fn seamux_invoke(req_id: u64, cmd: *const c_char, args_json: *con
     } else {
         serde_json::from_str(args_str).unwrap_or_else(|_| json!({}))
     };
-    let app = st.app.clone();
-    let cb = st.cb;
-    seamux_ipc::async_runtime::spawn(async move {
-        let res = crate::dispatch_command(app, &cmd, args).await;
-        let Some(reply) = cb.on_invoke_reply else { return };
-        let (ok, text) = match res {
-            Ok(v) => (true, serde_json::to_string(&v).unwrap_or_else(|_| "null".into())),
-            Err(e) => (false, serde_json::to_string(&e).unwrap_or_else(|_| "\"error\"".into())),
-        };
-        if let Ok(c) = CString::new(text) {
-            reply(req_id, ok, c.as_ptr());
-        }
-    });
+    let _ = st.invoke_tx.send((req_id, cmd, args));
 }
 
 fn respond_scheme(cb: SeamuxCallbacks, req_id: u64, resp: seamux_ipc::http::Response<Vec<u8>>) {
@@ -262,6 +294,11 @@ pub extern "C" fn seamux_focus_log_hid(by: *const c_char) {
     if !s.is_empty() {
         crate::focus_log::hid(s);
     }
+}
+
+#[no_mangle]
+pub extern "C" fn seamux_allow_focus_away() {
+    crate::shell::allow_focus_away();
 }
 
 fn into_c_string(s: String) -> *mut c_char {

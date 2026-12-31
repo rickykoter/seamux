@@ -96,6 +96,8 @@ final class PanelController: NSObject, NSWindowDelegate {
     private var lastOutsideClickTime: CFAbsoluteTime = 0
     private var focusCheckWork: DispatchWorkItem?
     private var hasPositionedOnce = false
+    private var lastEmittedSeen: Bool?
+    private var lastEmittedFocused: Bool?
 
     override init() {
         let initialRect = NSRect(x: 0, y: 0, width: 1100, height: 720)
@@ -123,7 +125,11 @@ final class PanelController: NSObject, NSWindowDelegate {
             name: NSApplication.didResignActiveNotification,
             object: nil
         )
+    }
 
+    /// Load the UI and emit initial activity after `RustBridge.shared.start()`
+    /// has initialized Rust's runtime state.
+    func start() {
         webShell.loadApp()
         syncActivity(forceEmit: true)
     }
@@ -173,13 +179,17 @@ final class PanelController: NSObject, NSWindowDelegate {
         }
     }
 
-    func hide(by reason: String) {
+    func hide(by reason: String, logFocus: Bool = true) {
         focusCheckWork?.cancel()
         focusCheckWork = nil
-        RustBridge.shared.focusLogHid(by: reason)
+        if logFocus {
+            RustBridge.shared.focusLogHid(by: reason)
+        }
         panel.orderOut(nil)
         webShell.setSuspended(true)
         snapshot.update(seen: false, focused: false, inFront: false)
+        lastEmittedSeen = false
+        lastEmittedFocused = false
         RustBridge.shared.setActivity(seen: false, focused: false)
     }
 
@@ -280,7 +290,9 @@ final class PanelController: NSObject, NSWindowDelegate {
         let focused = visible && panel.isKeyWindow && NSApp.isActive
         let inFront = focused
         snapshot.update(seen: visible, focused: focused, inFront: inFront)
-        if forceEmit || true {
+        if forceEmit || lastEmittedSeen != visible || lastEmittedFocused != focused {
+            lastEmittedSeen = visible
+            lastEmittedFocused = focused
             RustBridge.shared.setActivity(seen: visible, focused: focused)
         }
     }
@@ -347,7 +359,10 @@ final class PanelController: NSObject, NSWindowDelegate {
     }
 
     func windowDidMove(_ notification: Notification) {
-        webShell.deliverEvent(name: "tauri://move", payloadJson: "null")
+        let scale = panel.backingScaleFactor
+        let x = Int((panel.frame.origin.x * scale).rounded())
+        let y = Int((panel.frame.origin.y * scale).rounded())
+        webShell.deliverEvent(name: "tauri://move", payloadJson: "{\"x\":\(x),\"y\":\(y)}")
     }
 
     func windowDidResize(_ notification: Notification) {
@@ -355,7 +370,11 @@ final class PanelController: NSObject, NSWindowDelegate {
     }
 
     func windowDidChangeBackingProperties(_ notification: Notification) {
-        webShell.deliverEvent(name: "tauri://scale-change", payloadJson: "null")
+        let scale = panel.backingScaleFactor
+        let w = Int((panel.frame.size.width * scale).rounded())
+        let h = Int((panel.frame.size.height * scale).rounded())
+        let payload = "{\"scaleFactor\":\(Double(scale)),\"size\":{\"width\":\(w),\"height\":\(h)}}"
+        webShell.deliverEvent(name: "tauri://scale-change", payloadJson: payload)
     }
 
     @objc private func appDidBecomeActive() {
