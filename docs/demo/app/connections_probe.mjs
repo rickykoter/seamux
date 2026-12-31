@@ -63,7 +63,7 @@ const parts = [
     const { page } = c;
     check((await c.focus()) === "notion:item", "opening the page gives the keys to the chosen connection", await c.focus());
     check((await page.locator(".cn-headline").innerText()) === "", "nothing needs a look");
-    check((await page.locator(".cn-item").evaluateAll((all) => all.map((e) => e.dataset.conn).join())) === "claude,notion,drive,jira,shortcut,github_issues,beads", "seven connections, places first");
+    check((await page.locator(".cn-item").evaluateAll((all) => all.map((e) => e.dataset.conn).join())) === "claude,notion,drive,slack,jira,shortcut,github_issues,beads", "eight connections, places first");
     await c.pick("claude");
     check(/Ready Built in/.test(await c.said("claude")) && (await c.side("claude").getByRole("button").count()) === 0, "claude.ai is built in, with nothing to press", await c.said("claude"));
     await c.pick("jira");
@@ -110,12 +110,11 @@ const parts = [
     const c = await open();
     const { page } = c;
     const press = (k) => page.keyboard.press(k);
-    await press("ArrowDown");
-    await press("ArrowDown");
+    for (let i = 0; i < 3; i++) await press("ArrowDown");
     check((await c.focus()) === "jira:item" && (await c.side("jira").isVisible()), "keys: arrows move down the list and show each one", await c.focus());
-    for (let i = 0; i < 4; i++) await press("ArrowUp");
+    for (let i = 0; i < 5; i++) await press("ArrowUp");
     check((await c.focus()) === "claude:item", "keys: and stop at its end", await c.focus());
-    for (let i = 0; i < 3; i++) await press("Tab");
+    for (let i = 0; i < 4; i++) await press("Tab");
     await press("Enter");
     check((await c.side("jira").isVisible()) && (await c.focus()) === "jira:item", "keys: Tab and Enter choose too", await c.focus());
     const stops = [];
@@ -206,7 +205,7 @@ const parts = [
     check(/^Off/.test(await c.said("notion")) && (await page.locator("#cn-in-notion").isVisible()), "keys: not set up shows the finder at once");
     check((await c.side("notion").getByRole("button", { name: /Disconnect|Check|Cancel/ }).count()) === 0, "keys: and no button that does nothing");
     await c.shot("light-new");
-    for (let i = 0; i < 6; i++) await press("Tab");
+    for (let i = 0; i < 7; i++) await press("Tab");
     check((await c.focus()) === "notion:cn-in-notion", "keys: Tab goes from the list to the finder", await c.focus());
     await page.keyboard.type("nothing like it");
     await press("Enter");
@@ -316,6 +315,9 @@ const parts = [
     await page.evaluate(() => { window.__online = {}; window.dispatchEvent(new Event("focus")); });
     check(await c.says("drive", "^Ready"), "coming back from Sign in checks by itself", await c.said("drive"));
     check((await c.focus()) === "drive:Check", "with the keys still there", await c.focus());
+    await c.pick("slack");
+    check((await c.says("slack", "^Ready")) && /direct messages are searched only when you press/.test(await c.side("slack").innerText()), "Slack stands beside it, and says what is searched when", await c.said("slack"));
+    await c.shot("dark-slack");
     await c.pick("notion");
     check(/type @ and pick Notion/.test(await c.side("notion").innerText()), "Notion says chats can search it");
     check(c.errors.length === 0, "no page errors", c.errors);

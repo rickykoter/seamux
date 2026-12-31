@@ -1,4 +1,4 @@
-//! A search in Notion, Google Drive or the person's claude.ai artifacts from
+//! A search in Notion, Google Drive, Slack or the person's artifacts from
 //! the chat's @ menu, made by a held claude through their own connectors. Each search is one the person
 //! pressed: it sends their words and nothing else. The app writes the
 //! call out in full and the guard (crew_store::places::guard_search) refuses
@@ -8,7 +8,7 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use crew_store::places::{SEARCH_ARTIFACTS, SEARCH_DRIVE, SEARCH_NOTION};
+use crew_store::places::{SEARCHES, SEARCH_ARTIFACTS, SEARCH_DRIVE, SEARCH_NOTION, SEARCH_SLACK, SEARCH_SLACK_ALL};
 use serde_json::{json, Value};
 
 use crate::voyage_notion::{Call, Got};
@@ -32,10 +32,14 @@ pub const SHED_AT: u64 = 60_000;
 pub enum Place {
     Notion,
     Drive,
+    /// Its public channels.
+    Slack,
+    /// Its private channels and direct messages too.
+    SlackAll,
     Artifact,
 }
 
-pub const PLACES: [Place; 3] = [Place::Notion, Place::Drive, Place::Artifact];
+pub const PLACES: [Place; 5] = [Place::Notion, Place::Drive, Place::Slack, Place::SlackAll, Place::Artifact];
 
 impl Place {
     pub fn of(id: &str) -> Option<Place> {
@@ -45,6 +49,8 @@ impl Place {
         match self {
             Place::Notion => "notion",
             Place::Drive => "drive",
+            Place::Slack => "slack",
+            Place::SlackAll => "slack-all",
             Place::Artifact => "artifact",
         }
     }
@@ -52,6 +58,7 @@ impl Place {
         match self {
             Place::Notion => "Notion",
             Place::Drive => "Google Drive",
+            Place::Slack | Place::SlackAll => "Slack",
             Place::Artifact => "claude.ai",
         }
     }
@@ -60,11 +67,16 @@ impl Place {
     pub fn connector(self) -> bool {
         self != Place::Artifact
     }
+    /// The place whose sign-in this one has: its own, but for a wider search.
+    pub fn signs_in_as(self) -> Place {
+        if self == Place::SlackAll { Place::Slack } else { self }
+    }
     /// Its MCP server, as Claude Code names it.
     pub fn server(self) -> &'static str {
         match self {
             Place::Notion => crate::voyage_notion::SERVER,
             Place::Drive => "claude.ai Google Drive",
+            Place::Slack | Place::SlackAll => "claude.ai Slack",
             Place::Artifact => "claude-artifacts",
         }
     }
@@ -90,8 +102,42 @@ pub fn call(place: Place, q: &str) -> Call {
             let q = q.replace('\\', "\\\\").replace('\'', "\\'");
             Call { tool: SEARCH_DRIVE.into(), input: json!({"query": format!("fullText contains '{q}'"), "pageSize": HITS_MAX, "snippetVerbosity": "BRIEF"}) }
         }
+        Place::Slack | Place::SlackAll => {
+            let (keywords, filters) = slack_words(&q);
+            let tool = if place == Place::Slack { SEARCH_SLACK } else { SEARCH_SLACK_ALL };
+            let mut input = json!({"keywords": keywords, "limit": HITS_MAX, "content_types": "messages", "include_context": false});
+            if !filters.is_empty() {
+                input["filters"] = json!(filters);
+            }
+            Call { tool: tool.into(), input }
+        }
         Place::Artifact => Call { tool: SEARCH_ARTIFACTS.into(), input: json!({"query": q, "limit": ARTIFACTS_LOOK}) },
     }
+}
+
+/// `q` as Slack's search takes it: each word, or quoted phrase, and apart from
+/// them its own filters (`from:sam`, `in:#checkout`, `after:2026-12-01`).
+fn slack_words(q: &str) -> (Vec<String>, String) {
+    const FILTERS: [&str; 9] = ["from:", "in:", "with:", "before:", "after:", "on:", "during:", "has:", "is:"];
+    let (mut words, mut filters) = (Vec::new(), Vec::new());
+    for (i, piece) in q.split('"').enumerate() {
+        // Between a pair of quotes; one left open is not a phrase yet.
+        if i % 2 == 1 && q.matches('"').count() > i {
+            let p = piece.trim();
+            if !p.is_empty() {
+                words.push(if p.contains(' ') { format!("\"{p}\"") } else { p.to_string() });
+            }
+            continue;
+        }
+        for w in piece.split_whitespace() {
+            match FILTERS.iter().find(|f| w.to_lowercase().starts_with(**f) && w.len() > f.len()) {
+                // Slack names a channel in a filter without its #.
+                Some(f) => filters.push(format!("{f}{}", w[f.len()..].trim_start_matches(['#', '@']))),
+                None => words.push(w.to_string()),
+            }
+        }
+    }
+    (words, filters.join(" "))
 }
 
 /// Every call a search makes. claude.ai finds an artifact only by words in the
@@ -108,15 +154,16 @@ fn calls(place: Place, q: &str) -> Vec<Call> {
 }
 
 /// How the search's claude starts: the smallest model, since it only copies a
-/// call out, with the three tools that search and no other allowed. Connectors
+/// call out, with the tools that search and no other allowed. Connectors
 /// load only without --strict-mcp-config, and the artifacts' server only when
 /// the Artifact tool is among --tools.
 pub fn args(settings: &str) -> Vec<String> {
     [
         "-p", "--model", "haiku", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-        "--permission-prompt-tool", "stdio", "--no-session-persistence", "--settings", settings, "--tools", "ToolSearch", "Artifact", "--allowedTools", "ToolSearch", SEARCH_NOTION, SEARCH_DRIVE, SEARCH_ARTIFACTS,
+        "--permission-prompt-tool", "stdio", "--no-session-persistence", "--settings", settings, "--tools", "ToolSearch", "Artifact", "--allowedTools", "ToolSearch",
     ]
     .iter()
+    .chain(&SEARCHES)
     .map(|s| s.to_string())
     .collect()
 }
@@ -158,6 +205,7 @@ fn link(place: Place, url: &str) -> Option<String> {
     match place {
         Place::Notion if ["notion.so", "notion.com", "notion.site"].iter().any(|d| on(d)) => Some(url.split('?').next()?.to_string()),
         Place::Drive if on("google.com") => Some(url.to_string()),
+        Place::Slack | Place::SlackAll if on("slack.com") => Some(url.to_string()).filter(|u| u.contains(".slack.com/archives/")),
         Place::Artifact if host == "claude.ai" => Some(url.split(['?', '#']).next()?.to_string()).filter(|u| artifact_id(u).is_some()),
         _ => None,
     }
@@ -207,6 +255,71 @@ pub fn published(rows: &[crew_store::read::Row]) -> Vec<Hit> {
     out
 }
 
+/// Slack's own marks in a message as plain words: links by their labels,
+/// people and channels by name where it gives one.
+fn slack_plain(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(i) = rest.find('<') {
+        out.push_str(&rest[..i]);
+        rest = &rest[i + 1..];
+        let Some(end) = rest.find(['>', '\n']).filter(|e| rest.as_bytes()[*e] == b'>') else {
+            out.push('<');
+            continue;
+        };
+        let (what, label) = rest[..end].split_once('|').unwrap_or((&rest[..end], ""));
+        match (what.chars().next(), label) {
+            (Some('@'), "") => out.push_str("@someone"),
+            (Some('#'), "") => out.push_str("#a channel"),
+            (Some('!'), "") => out.push_str(&format!("@{}", what[1..].split('^').next().unwrap_or(""))),
+            (Some(c @ ('@' | '#')), l) => out.push_str(&format!("{c}{}", l.trim_start_matches(c))),
+            (_, "") => out.push_str(what),
+            (_, l) => out.push_str(l),
+        }
+        rest = &rest[end + 1..];
+    }
+    out.push_str(rest);
+    out.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+}
+
+/// The messages in Slack's answer, which is Markdown: a `### Result` heading
+/// for each, its facts a line each, then its text, quoted. None when it is no
+/// search's answer, or not one this can read: when none of its results are, or
+/// it has more or fewer headings than it says, since one may then be a line
+/// somebody wrote in a message.
+fn slack_hits(said: &str) -> Option<Vec<Hit>> {
+    if !said.trim_start().starts_with("# Search Results") {
+        return None;
+    }
+    let one = |block: &str| {
+        // What a person wrote comes last, so no line of theirs is read as a fact.
+        let (facts, text) = block.split_once("\nText:")?;
+        let fact = |k: &str| facts.lines().find_map(|l| l.strip_prefix(k)).map(str::trim).unwrap_or("");
+        let named = |s: &str| s.split(" (ID:").next().unwrap_or("").trim().to_string();
+        let link = link(Place::Slack, fact("Permalink:").split_once("](")?.1.strip_suffix(')')?)?;
+        let stamp = |s: &str| !s.is_empty() && s.len() <= 24 && s.chars().all(|c| c.is_ascii_digit() || c == '.');
+        let ts = Some(fact("Message_ts:")).filter(|t| stamp(t))?;
+        let channel = link.split("/archives/").nth(1)?.split('/').next().filter(|c| !c.is_empty() && c.chars().all(|c| c.is_ascii_alphanumeric()))?.to_string();
+        // A reply's thread is read by the message it began with.
+        let thread = link.split(['?', '&']).find_map(|p| p.strip_prefix("thread_ts=")).filter(|t| stamp(t)).unwrap_or(ts).to_string();
+        let text = text.lines().map(|l| l.strip_prefix("> ").or(l.strip_prefix('>')).unwrap_or(l)).filter(|l| l.trim() != "---").collect::<Vec<_>>().join(" ");
+        let text = line(&slack_plain(&text), SNIPPET_MAX);
+        let (who, place) = (line(&named(fact("From:")), 60), line(&named(fact("Channel:")), 60));
+        let title = Some(line(&text, 80)).filter(|t| !t.is_empty()).unwrap_or_else(|| "A message with no text".into());
+        let detail = [place.as_str(), who.as_str()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" \u{b7} ");
+        let says = format!("The Slack message [{}]({link}) ({}): read its thread with Claude's Slack connector (slack_read_thread, channel_id {channel}, message_ts {thread}).", words(&title), words(&detail));
+        Some(Hit { kind: "slack", id: format!("{channel}-{ts}"), slug: String::new(), title, url: link, detail, edited: crew_store::iso(ts.parse().ok()?), snippet: text, text: says })
+    };
+    let blocks: Vec<&str> = said.split("\n### Result ").skip(1).collect();
+    let count = said.lines().find_map(|l| l.strip_prefix("## Messages (")?.split(' ').next()?.parse::<usize>().ok());
+    let hits: Vec<Hit> = blocks.iter().filter_map(|b| one(b)).take(HITS_MAX).collect();
+    match count {
+        Some(n) => (blocks.len() == n && (n == 0 || !hits.is_empty())).then_some(hits),
+        // Only its own words for nothing mean nothing.
+        None => (blocks.is_empty() && said.contains("No results found")).then_some(hits),
+    }
+}
+
 fn drive_kind(mime: &str) -> &'static str {
     match mime {
         "application/vnd.google-apps.document" => "Doc",
@@ -228,6 +341,7 @@ pub fn hits(place: Place, v: &Value) -> Option<Vec<Hit>> {
         // Drive leaves the list out when it is empty.
         Place::Drive if v["files"].is_null() && v.as_object()?.keys().all(|k| k == "nextPageToken") => return Some(vec![]),
         Place::Drive => &v["files"],
+        Place::Slack | Place::SlackAll => return slack_hits(v["results"].as_str()?),
         Place::Artifact => &v["artifacts"],
     };
     let one = |r: &Value| {
@@ -235,6 +349,7 @@ pub fn hits(place: Place, v: &Value) -> Option<Vec<Hit>> {
         let said = words(&title);
         let id = || Some(s(r, "id")).filter(|i| !i.is_empty() && i.len() <= 200 && i.chars().all(|c| c.is_ascii_alphanumeric() || "-_".contains(c)));
         match place {
+            Place::Slack | Place::SlackAll => None,
             // One the person deleted is still in their list.
             Place::Artifact if r["soft_deleted"] == Value::Bool(true) => None,
             Place::Artifact => {

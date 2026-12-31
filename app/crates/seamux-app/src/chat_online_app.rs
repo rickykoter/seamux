@@ -1,4 +1,4 @@
-//! The online places of a chat's @ menu, Notion, Google Drive and artifacts
+//! The online places of a chat's @ menu: Notion, Google Drive, Slack and artifacts
 //! (seamux_app::online): whether Claude is signed in to each, one search the
 //! person pressed, and its stop. The person's app only: a shared chat's guest
 //! has no route here, since a search spends the person's usage and reads
@@ -84,7 +84,7 @@ static SIGNED: Mutex<Option<(Instant, Look)>> = Mutex::new(None);
 /// in to. One that failed to connect may answer a search yet.
 fn look(rows: &[crew_core::bosun::sources::Server]) -> Look {
     let row = |p: &Place| rows.iter().find(|r| r.name == p.server());
-    let asked = || PLACES.into_iter().filter(|p| p.connector());
+    let asked = || PLACES.into_iter().filter(|p| p.connector() && p.signs_in_as() == *p);
     let out: Vec<Place> = asked().filter(|p| row(p).is_none_or(|r| r.status.to_lowercase().contains("auth"))).collect();
     let down = asked().filter(|p| !out.contains(p) && row(p).is_some_and(|r| !r.up())).collect();
     (out, down)
@@ -160,8 +160,8 @@ pub async fn chat_online(app: tauri::AppHandle, id: String, place: String, q: St
                     // Looked at again next time, and known then to have changed.
                     let mut kept = held(&SIGNED);
                     let (mut out, down) = kept.take().map_or_else(Look::default, |(_, l)| l);
-                    if !out.contains(&place) {
-                        out.push(place);
+                    if !out.contains(&place.signs_in_as()) {
+                        out.push(place.signs_in_as());
                     }
                     *kept = Some((Instant::now(), (out, down)));
                 }
@@ -204,8 +204,8 @@ mod tests {
     #[test]
     fn the_listing_says_which_places_need_a_sign_in() {
         let rows = |t: &str| look(&crew_core::bosun::sources::parse_mcp_list(t));
-        assert_eq!(rows("claude.ai Notion: https://x - \u{2714} Connected\nclaude.ai Google Drive: https://x - ! Needs authentication\n"), (vec![Place::Drive], vec![]));
-        assert_eq!(rows("claude.ai Notion: https://x - \u{2717} Failed to connect\n"), (vec![Place::Drive], vec![Place::Notion]), "one that failed is signed in; one not listed is not");
+        assert_eq!(rows("claude.ai Notion: https://x - \u{2714} Connected\nclaude.ai Google Drive: https://x - ! Needs authentication\nclaude.ai Slack: https://x - \u{2714} Connected\n"), (vec![Place::Drive], vec![]));
+        assert_eq!(rows("claude.ai Notion: https://x - \u{2717} Failed to connect\n"), (vec![Place::Drive, Place::Slack], vec![Place::Notion]), "one that failed is signed in; one not listed is not");
     }
 
     #[test]

@@ -2,7 +2,7 @@
 // (chat_files_model.ts): where it searches, what an @ word asks for, how a
 // pick is written, and what the menu lists.
 import {
-  addPicked, artifactSections, centsText, claudeFiles, countText, failText, fileIcon, intoDir, isOnline, isPath, localMatches, mention, ONLINE_Q_MAX, pageSays, paidText, PLACES, putAt, readPicked, runs, sections, sessionSays, sessionSections, sessionWord, step, unfound, whenText, wordOf, wordRuns, FILES_ALONE, FILES_WITH, PICKED_DIRS, PICKED_EACH,
+  addPicked, artifactSections, centsText, claudeFiles, countText, failText, fileIcon, intoDir, isOnline, isPath, localMatches, mention, ONLINE_Q_MAX, pageSays, paidText, PLACES, putAt, readPicked, runs, sections, sessionSays, sessionSections, sessionWord, SLACK_WIDE, slackSections, step, stillWords, unfound, whenText, wordOf, wordRuns, FILES_ALONE, FILES_WITH, PICKED_DIRS, PICKED_EACH,
   type FileHit, type PageRef, type SessRef,
 } from "./chat_files_model.ts";
 import { pathSplit } from "./chat_paths.ts";
@@ -79,9 +79,9 @@ eq("sections: a bare @ has both, and no count of more", said(sections("", "workt
 eq("sections: looked wider", sections("zed", "worktree", { hits: [hit("zed")], total: 1 }, [], true)[0].title, "Not in this worktree. In your other repos");
 eq("sections: a folder by its name", sections("~/c", "worktree", { hits: [hit("code", { kind: "dir" })], total: 1, dir: "~" }, [], false)[0].title, "~");
 eq("sections: no files, the rest still lists", said(sections("", "worktree", null, [pr], false)), ["Plans, reviews, charts, PRs, sessions: 1+0"]);
-eq("place: on, round", (["worktree", "repos", "mac", "sessions", "notion", "drive", "artifact"] as const).map((p) => step(p, 1)), ["repos", "mac", "sessions", "notion", "drive", "artifact", "worktree"]);
+eq("place: on, round", (["worktree", "repos", "mac", "sessions", "notion", "drive", "slack", "artifact"] as const).map((p) => step(p, 1)), ["repos", "mac", "sessions", "notion", "drive", "slack", "artifact", "worktree"]);
 eq("place: back, round", (["worktree", "sessions"] as const).map((p) => step(p, -1)), ["artifact", "mac"]);
-eq("place: only the online ones cost", PLACES.filter((p) => isOnline(p.id)).map((p) => p.id), ["notion", "drive", "artifact"]);
+eq("place: only the online ones cost", PLACES.filter((p) => isOnline(p.id)).map((p) => p.id), ["notion", "drive", "slack", "artifact"]);
 
 // ---- online ----
 eq("cost: cents", [0.0072, 0.0016, 0.0001, 0, 0.123, null].map(centsText), ["0.7¢", "0.2¢", "under 0.1¢", "nothing", "12¢", ""]);
@@ -106,6 +106,18 @@ eq("artifacts: one with an old link is still one", unfound(mine, [{ ...art("new"
 eq("artifacts: a search that stopped short does not say none", arts("launch", mine, { ...found([]), more: true }, "ready")[0].includes("None found for “launch” · 2.1 s · used 0.4¢. This search may not"), true);
 eq("artifacts: a failure waits for a press", arts("coupon", mine, { why: "said", said: "It broke", ms: 9, cost: 0.004, sent: true }, "ready"), ["Published from this Mac: a", "It broke: [Try again] / The search stopped. It used 0.4¢. It will not try again by itself."]);
 eq("artifacts: while one is out, none to press", [arts("coupon", mine, null, "out"), arts("coupon", mine, null, "ready", "Notion")], [["Published from this Mac: a"], ["Published from this Mac: a / Notion is still being searched. One search runs at a time."]]);
+
+// ---- Slack: public channels, then the private ones when pressed ----
+const slack = (wide: boolean, hits: PageRef[]) => slackSections({ ...found(hits), wide }).map((s) => `${s.title}: ${s.rows.map((r) => (r.k === "ask" ? `[${r.title}]${r.wide ? " wide" : ""}` : r.k)).join()}`);
+eq("slack: the private ones are a press of their own", slack(false, [page()]), ["1 result from Slack’s public channels · 2.1 s · used 0.4¢: page", `Not searched yet: [${SLACK_WIDE}] wide`]);
+eq("slack: once they were searched, no more to press", slack(true, [page(), page()]), ["2 results from all of your Slack · 2.1 s · used 0.4¢: page,page"]);
+eq("slack: nothing found, or nothing asked, is the pane's to say", [slack(false, []), slackSections(null)], [[], []]);
+
+// ---- words with spaces, or the sentence going on ----
+eq("words: a few may still be a search", ["coupon", "coupon field", "coupon ", "chat files model probe ts", "launch notes.md"].map((q) => stillWords(q, true)), [true, true, true, true, true]);
+eq("words: a long one, or one past a clause, is a sentence", ["a b c d e f", "coupon, and then", "coupon. Then", "is it coupon? yes"].map((q) => stillWords(q, false)), [false, false, false, false]);
+eq("words: a typed path, or a line, ends at its space", ["~/code/x ", "../a b", "chat.ts:12 ", "chat.ts#L4 and"].map((q) => stillWords(q, true)), [false, false, false, false]);
+eq("words: a line still being typed does not", [stillWords("coupon chat.ts:12", true), stillWords("~/code notes", false)], [true, true]);
 
 // ---- the sessions ----
 eq("session word: spaces stay", sessionWord("ask @stack coupons", 4, 18), "stack coupons");

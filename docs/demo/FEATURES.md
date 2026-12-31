@@ -154,7 +154,7 @@ code. Each row names the shot that covers it: a screenshot in
 | Open as chat in the New workspace form, with the work already filed in Beads | newws.ts | S-app-newws-chat |
 | A session as a Claude Code terminal with a Chat tab beside it | dock.ts | S-app-terminal-pair |
 | Chat pane: gate and bash-guard refusals as cards, the checks card, the plan page beside it | chat.ts, chat_cards.ts | S-app-chat-plan |
-| Chat's `@` menu: files, wider searches, a look at the picked file, plans and PRs below, open and past sessions, Notion, Google Drive and artifacts | chat_files.ts | docs/demo/app/files_probe.mjs |
+| Chat's `@` menu: files, wider searches, a look at the picked file, plans and PRs below, open and past sessions, Notion, Google Drive, Slack and artifacts, words with spaces | chat_files.ts | docs/demo/app/files_probe.mjs |
 | Chat at Review: a peer session's message, the Bosun's answer with sources | chat_cards.ts | S-app-chat-peer |
 | Chat at Ship: a turn's diff with Review in Lookout and Revert, a PR chip, the Ship panel | chat_phase.ts, chat_rail.ts | S-app-chat-ship |
 | Subagent and Workflow lanes | chat_lanes.ts | S-app-chat-lanes |

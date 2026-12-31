@@ -3,6 +3,8 @@
    the box like the slash menu, so opening it never moves the feed. */
 .at-menu { position: absolute; left: 0; right: 0; bottom: calc(100% + 4px); z-index: 6; display: flex; flex-direction: column; max-height: min(460px, 62vh); border: 1px solid var(--ef-line2); border-radius: var(--r-ctl); background: var(--ef-bg1); box-shadow: 0 8px 24px var(--shade, rgb(0 0 0 / 0.4)); font-size: var(--fs-2); overflow: hidden; }
 .at-menu[hidden] { display: none; }
+/* No match for words with spaces: the places in a row, and the keys. */
+.at-menu.idle .at-body, .at-menu.idle .at-head { display: none; }
 
 .at-head { flex: none; display: flex; align-items: center; min-height: 30px; padding: 4px 10px; border-bottom: 1px solid var(--ef-line); }
 .at-head[hidden], .at-rail[hidden] { display: none; }
@@ -96,7 +98,7 @@
 .at-menu:not(.beside) .at-list { flex: 0 1 auto; }
 .at-menu.places:not(.beside, .row) .at-list { flex: 1 1 auto; }
 .at-menu:not(.beside) .at-look { flex: 0 0 128px; border-top: 1px solid var(--ef-line); }
-.at-menu:not(.beside) .at-tip { display: none; }
+.at-menu:not(.beside):not(.idle) .at-tip { display: none; }
 .at-look-h { position: sticky; top: 0; left: 0; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 10px; font-size: var(--fs-1); color: var(--ef-text-faint); background: var(--ef-bg); border-bottom: 1px solid var(--ef-line); }
 .at-look-h b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--ef-text-dim); }
 .at-look-h span { flex: none; }

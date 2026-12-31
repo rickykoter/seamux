@@ -2555,7 +2555,7 @@ async function chatSessions({ q }) {
   const [open, past] = [SESSIONS.open.filter(hit), SESSIONS.past.filter(hit)];
   return { open, past, total: open.length + past.length };
 }
-// Notion, Google Drive and artifacts from the @ menu. A walk may set window.__online:
+// Notion, Google Drive, Slack and artifacts from the @ menu. A walk may set window.__online:
 // {signin: ["drive"], down: ["drive"], ms, fail: "slow" or words}.
 const ONLINE = (() => {
   const ago = (days) => new Date(Date.now() - days * 86_400_000).toISOString();
@@ -2566,6 +2566,10 @@ const ONLINE = (() => {
   const file = (id, title, detail, days, snippet) => {
     const url = `https://docs.google.com/document/d/${id}/edit`;
     return { kind: "drive", id, title, url, detail, edited: ago(days), snippet, text: `In Google Drive, [${title}](${url}), file id ${id}: read it with Claude's Google Drive connector (read_file_content).` };
+  };
+  const said = (n, where, who, days, text, extra = {}) => {
+    const url = `https://shop.slack.com/archives/C0${n}CHECKOUT/p179${n}000000000000`;
+    return { kind: "slack", id: `C0${n}CHECKOUT-179${n}000000.000000`, title: text.slice(0, 80), url, detail: `${where} · ${who}`, edited: ago(days), snippet: text, text: `The Slack message [${text.slice(0, 80)}](${url}) (${where} · ${who}): read its thread with Claude's Slack connector (slack_read_thread, channel_id C0${n}CHECKOUT, message_ts 179${n}000000.000000).`, ...extra };
   };
   const art = (id, title, detail, days, extra = {}) => {
     const url = `https://claude.ai/artifact/${id}`;
@@ -2591,6 +2595,12 @@ const ONLINE = (() => {
       file("1AbC", "Coupon launch brief", "Doc", 6, "Goals of the coupon launch, who it is for, and what we measure."),
       file("2AbC", "Coupon launch budget", "Sheet", 12, "Launch discounts by week"),
     ],
+    slack: [
+      said(1, "#checkout", "Mina Park", 1, "Coupon launch moved to March 3. The sale price fix has to land first, it still stacks twice on the cart page."),
+      said(2, "#support", "Theo Grant", 2, "For the coupon launch: what do we tell people whose code expired while the cart was open?"),
+      said(3, "#eng-deploys", "deploy bot", 6, "coupons-api 2.14 is on staging, launch flag off"),
+      said(4, "#launch-core", "Mina Park", 1, "Coupon launch budget is signed off, keep it here until Monday", { private: true }),
+    ],
     up: false, stopped: new Set(), asked: [],
   };
 })();
@@ -2609,14 +2619,21 @@ async function chatOnline({ id, place, q }) {
   if (gone()) return gone();
   const cost = up ? 0.0016 : 0.0072;
   ONLINE.up = true;
-  if (set.signin?.includes(place)) return { why: "signin", said: "", ms: Date.now() - from, cost, sent: false };
+  if (set.signin?.includes(place.replace("-all", ""))) return { why: "signin", said: "", ms: Date.now() - from, cost, sent: false };
   if (set.fail) return { why: set.fail === "slow" ? "slow" : "said", said: set.fail, ms: set.fail === "slow" ? 20_000 : ms * 2, cost: set.fail === "slow" ? null : cost, sent: true };
   const words = q.toLowerCase().split(/\s+/);
-  return { hits: ONLINE[place].filter((h) => words.every((w) => `${h.title} ${h.snippet}`.toLowerCase().includes(w))), ms: set.says ?? Date.now() - from, cost, sent: true };
+  return { hits: ONLINE[place.replace("-all", "")].filter((h) => (!h.private || place === "slack-all") && words.every((w) => `${h.title} ${h.snippet}`.toLowerCase().includes(w))), ms: set.says ?? Date.now() - from, cost, sent: true };
 }
 const chatArtifacts = () => ONLINE.artifact.filter((a) => a.local);
 const fileDirs = (list) => [...new Set(list.flatMap((p) => p.split("/").slice(0, -1).map((_, i, a) => a.slice(0, i + 1).join("/"))))];
 function fileMatch(q, path) {
+  const words = q.trim().split(/\s+/);
+  if (words.length > 1 && !path.toLowerCase().includes(q.trim().toLowerCase())) {
+    // Each whole in the path, in any order; a short one starts a word.
+    const each = words.map((w) => (w.length > 2 || new RegExp(`(?:^|[^a-z0-9])${w.replace(/[^a-z0-9]/gi, "\\$&")}`, "i").test(path)) && path.toLowerCase().includes(w.toLowerCase()) && fileMatch(w, path));
+    return each.every(Boolean) ? { score: each.reduce((n, m) => n + m.score, 0) / each.length, at: [...new Set(each.flatMap((m) => m.at))].sort((a, b) => a - b) } : null;
+  }
+  q = q.trim();
   const [l, p, from] = [q.toLowerCase(), path.toLowerCase(), path.lastIndexOf("/") + 1];
   const inName = p.indexOf(l, from);
   const i = inName >= 0 ? inName : p.indexOf(l);

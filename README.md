@@ -728,8 +728,10 @@ a profile keeps its own model.
   files you picked, files Claude used and files that changed, and shows the
   picked one by the list. The places to search are down the side: ⇥ moves on
   to every repo in your code folder, then to your whole Mac. If this worktree
-  has no match, the other repos are searched for you. → opens a folder, and
-  `@~/` and `@../` walk any folder.
+  has no match, the other repos are searched for you. Type several words in any
+  order: `@field coupon` finds `CouponField.js`. If they match nothing, the menu
+  folds to the row of places and Enter sends your message. → opens a folder,
+  and `@~/` and `@../` walk any folder.
   `@chat.ts:12-40` sends just those lines, ⌘↵ adds a file and picks another,
   and ⌥↵ opens it. The path goes into your sentence, so Claude knows which
   file each word is about. Plans, reviews, charts, PRs and other sessions are
@@ -752,6 +754,14 @@ a profile keeps its own model.
   once you pick it. Claude gets the link and reads the page itself ([ADR 0157](docs/adr/0157-an-online-place-in-the-at-menu-is-searched-by-claude-only-when-pressed.md)).
 
   ![the @ menu's Notion place: four results for "coupon launch" with the time and cost of the search, and the picked page's text with an Open in Notion button](docs/demo/media/app-chat-online.png)
+- **`@` searches Slack.** It works as the Notion search does. Enter searches
+  public channels. Your private channels and direct messages are searched only
+  when you press ⌘↵ or the button for them. `from:sam`, `in:checkout`,
+  `after:2026-12-01` and quoted phrases work as they do in Slack. A picked
+  message goes to Claude as a link, and Claude reads its thread
+  ([ADR 0163](docs/adr/0163-slack-is-searched-in-public-channels-first-and-at-words-may-have-spaces.md)).
+
+  ![the @ menu's Slack place: three messages from public channels for "coupon launch", then a row that searches private channels and direct messages too, with its cost](docs/demo/media/app-chat-slack.png)
 - **`@` finds your artifacts.** **Artifacts** lists the ones sessions
   published from this Mac as you type, for free. The last row searches
   claude.ai for the rest, by title and description: yours, and those shared
@@ -866,14 +876,14 @@ one on the left to see it in full on the right.
   to paste. If Claude isn't signed in to Notion yet, **Sign in** opens the
   right page on claude.ai. Then find the page that new ones go under and tick
   which kinds of rows go. The pages regatta has made are listed there.
-- **Google Drive** is only searched, from a chat's `@` menu. The page says
-  whether Claude is signed in to it, and **Sign in** opens the right page on
-  claude.ai. `@` searches Notion too, with none of the setup above.
+- **Google Drive** and **Slack** are only searched, from a chat's `@` menu. The
+  page says whether Claude is signed in to each, and **Sign in** opens the
+  right page on claude.ai. `@` searches Notion too, with none of the setup above.
 - **Ticket links** (Jira, Shortcut, GitHub Issues and Beads) are the crew
   plugin's options, the same ones `/plugin` shows. Turn one on here and its
   tickets become chips on the board.
 
-![the Connections page: claude.ai, Notion, Google Drive and four ticket trackers listed on the left, and on the right Notion set up under Engineering / Voyages with the two pages regatta made](docs/demo/media/app-connections.png)
+![the Connections page: claude.ai, Notion, Google Drive, Slack and four ticket trackers listed on the left, and on the right Notion set up under Engineering / Voyages with the two pages regatta made](docs/demo/media/app-connections.png)
 
 ## Other vendors' agents
 

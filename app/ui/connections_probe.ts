@@ -1,6 +1,6 @@
 // node app/ui/connections_probe.ts — what the Connections page says and
 // offers (connections_model.ts), a pure module, which Node runs as TypeScript.
-import { CONTENTS, driveWords, headline, needs, notionError, notionShows, notionWords, pageWords, saved, TICKETS, words, type Conn, type Notion, type Page } from "./connections_model.ts";
+import { CONTENTS, headline, needs, notionError, notionShows, notionWords, pageWords, saved, searchedWords, TICKETS, words, type Conn, type Notion, type Page } from "./connections_model.ts";
 
 let pass = 0;
 let fail = 0;
@@ -51,7 +51,8 @@ ok("a page says when it synced", p({}).text === "Synced (t1)" && p({ synced_at: 
 ok("or that it doesn't", p({ keep_sync: false }).text === "Keep in sync is off");
 ok("or what went wrong, the worst first", p({ sync_error: "slow", keep_sync: false }).tone === "ask" && p({ gone: true, sync_error: "slow" }).tone === "bad");
 
-ok("Drive says how it stands, and signed out is no trouble", (["", "in", "out", "down", "error"] as const).map((is) => `${driveWords({ is }).state}/${driveWords({ is }).tone}`).join() === "Checking…/quiet,Ready/good,Not signed in/quiet,Didn't connect/ask,Couldn't check/ask");
+ok("a searched place says how it stands, and signed out is no trouble", (["", "in", "out", "down", "error"] as const).map((is) => `${searchedWords("Google Drive", { is }).state}/${searchedWords("Google Drive", { is }).tone}`).join() === "Checking…/quiet,Ready/good,Not signed in/quiet,Didn't connect/ask,Couldn't check/ask");
+ok("and by its own name", (["out", "down"] as const).every((is) => /\bSlack\b/.test(searchedWords("Slack", { is }).rest) && !/Drive/.test(searchedWords("Slack", { is }).rest)));
 ok("nothing to look at says nothing", headline([jira, sc], notion()) === "" && headline([], null) === "");
 ok("one", headline([jira, noBd], notion()) === "1 needs a look");
 ok("two, Notion's too", headline([noBd], gone) === "2 need a look");

@@ -246,6 +246,31 @@ fn rank(q: &[u8], path: &str, places: bool) -> Option<(i32, Vec<usize>)> {
     in_name().or_else(in_path).map(|(v, at)| (short(v), at))
 }
 
+/// `rank` for one or more words: each must be somewhere in the path, in any
+/// order. Beside another, a word's letters stay together, and one of one or
+/// two letters starts a word, so a sentence typed on after the @ soon matches
+/// nothing.
+fn rank_all(words: &[&[u8]], path: &str, places: bool) -> Option<(i32, Vec<usize>)> {
+    let [first, rest @ ..] = words else { return None };
+    if rest.is_empty() {
+        return rank(first, path, places);
+    }
+    let mut sum = 0;
+    let mut at = Vec::new();
+    for w in words {
+        let (_, word) = part(w, path.as_bytes())?;
+        if !word && w.len() < 3 {
+            return None;
+        }
+        let (v, a) = rank(w, path, places)?;
+        sum += v;
+        at.extend(a);
+    }
+    at.sort_unstable();
+    at.dedup();
+    Some((sum / words.len() as i32, at))
+}
+
 /// Byte offsets into `s` as UTF-16 ones, as the page counts.
 fn utf16(s: &str, at: &[usize]) -> Vec<usize> {
     if s.is_ascii() {
@@ -286,12 +311,18 @@ impl Near {
 
 /// The best `limit` entries for `q` over `lists`, and how many matched. The
 /// first list is the chat's own: its files lean up a little, and `near`
-/// names files there.
+/// names files there. Words with spaces between them may come in any order;
+/// a name that has the whole of `q`, its spaces too, leads.
 pub fn search(lists: &[Arc<Index>], q: &str, near: &Near, limit: usize) -> (Vec<Hit>, usize) {
     let ql = q.trim_end_matches('/').to_ascii_lowercase().into_bytes();
     if ql.is_empty() {
         return (Vec::new(), 0);
     }
+    let words: Vec<&[u8]> = ql.split(|b| b.is_ascii_whitespace()).filter(|w| !w.is_empty()).collect();
+    let ranked = |path: &str, places: bool| {
+        let whole = words.len() > 1 && part(&ql, path.as_bytes()).is_some();
+        if whole { rank(&ql, path, places) } else { rank_all(&words, path, places) }
+    };
     let dirs_only = q.ends_with('/');
     let why = near.why();
     let mut found: Vec<(i32, usize, usize)> = Vec::new();
@@ -300,7 +331,7 @@ pub fn search(lists: &[Arc<Index>], q: &str, near: &Near, limit: usize) -> (Vec<
             if dirs_only && entry.kind != Kind::Dir {
                 continue;
             }
-            let Some((mut v, _)) = rank(&ql, &entry.path, false) else { continue };
+            let Some((mut v, _)) = ranked(&entry.path, false) else { continue };
             if l == 0 {
                 v += 15 + why.get(&*entry.path).map_or(0, |w| w.0) + if entry.status.is_some() { 25 } else { 0 };
             }
@@ -329,7 +360,7 @@ pub fn search(lists: &[Arc<Index>], q: &str, near: &Near, limit: usize) -> (Vec<
         .take(limit)
         .map(|(score, l, e)| {
             let entry = lists[l].entries[e].clone();
-            let at = rank(&ql, &entry.path, true).map(|r| utf16(&entry.path, &r.1)).unwrap_or_default();
+            let at = ranked(&entry.path, true).map(|r| utf16(&entry.path, &r.1)).unwrap_or_default();
             let why = if l == 0 { why.get(&*entry.path).map(|w| w.1) } else { None };
             Hit { root: lists[l].root.clone(), entry, score, at, why }
         })
@@ -675,18 +706,24 @@ pub fn browse(q: &str, cwd: &Path, home: &Path, limit: usize) -> Result<(PathBuf
 
 // ---- the whole Mac ----
 
-/// Spotlight's query for a name holding `word`: quotes, stars and
-/// backslashes in it are the letters they are. With `dirs`, only folders.
-fn spotlight_query(word: &str, dirs: bool) -> String {
-    let mut w = String::new();
-    for c in word.chars() {
-        if matches!(c, '"' | '\\' | '*' | '\'') {
-            w.push('\\');
+/// Spotlight's query for a name holding each of `words`, or with `any` one of
+/// them: quotes, stars and backslashes in one are the letters they are. With
+/// `dirs`, only folders.
+fn spotlight_query(words: &str, dirs: bool, any: bool) -> String {
+    let one = |word: &str| {
+        let mut w = String::new();
+        for c in word.chars() {
+            if matches!(c, '"' | '\\' | '*' | '\'') {
+                w.push('\\');
+            }
+            w.push(c);
         }
-        w.push(c);
-    }
+        format!("kMDItemFSName == \"*{w}*\"cd")
+    };
+    let all = words.split_whitespace().map(one).collect::<Vec<_>>().join(if any { " || " } else { " && " });
+    let all = if any { format!("({all})") } else { all };
     let only = if dirs { " && kMDItemContentTypeTree == \"public.folder\"" } else { "" };
-    format!("kMDItemFSName == \"*{w}*\"cd{only}")
+    format!("{all}{only}")
 }
 
 /// Whether a Spotlight answer (relative to home) is one to offer: not the
@@ -698,16 +735,38 @@ fn worth(rel: &str) -> bool {
 /// The files and folders under `home` whose name holds `q`'s last part, by
 /// Spotlight, as one list to search. The second answer is whether Spotlight
 /// had more than was read.
+///
+/// Of several words, some may be in a folder's name, which Spotlight cannot be
+/// asked for: names with one of them are read too, and `search` keeps the paths
+/// with the rest. Those with every word come first, so a limit cuts them last.
 pub fn spotlight(q: &str, home: &Path) -> Result<(Index, bool), String> {
+    let (mut list, cut) = spotlit(q, home, false)?;
+    if cut || last_part(q).split_whitespace().count() < 2 {
+        return Ok((list, cut));
+    }
+    let (wider, cut) = spotlit(q, home, true)?;
+    let have: std::collections::HashSet<_> = list.entries.iter().map(|e| e.path.clone()).collect();
+    list.entries.extend(wider.entries.into_iter().filter(|e| !have.contains(&e.path)));
+    list.took += wider.took;
+    Ok((list, cut))
+}
+
+/// The part of `q` that names what is looked for: after its last slash, or the
+/// folder it ends with.
+fn last_part(q: &str) -> &str {
+    q.trim_end_matches('/').rsplit('/').next().unwrap_or("")
+}
+
+fn spotlit(q: &str, home: &Path, any: bool) -> Result<(Index, bool), String> {
     // `invoices/` asks for a folder of that name, as in `search`.
     let dirs = q.ends_with('/');
-    let word = q.trim_end_matches('/').rsplit('/').next().unwrap_or("");
+    let word = last_part(q);
     let t = Instant::now();
     let mut child = Command::new("/usr/bin/mdfind")
         .arg("-0")
         .arg("-onlyin")
         .arg(home)
-        .arg(spotlight_query(word, dirs))
+        .arg(spotlight_query(word, dirs, any))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -915,6 +974,19 @@ mod tests {
     }
 
     #[test]
+    fn words_with_spaces_match_in_any_order() {
+        let l = list(&[&TREE[..], &["docs/chat notes.md"]].concat());
+        assert_eq!(found(&l, "model chat"), ["app/ui/chat_turns_model.ts"]);
+        assert_eq!(found(&l, "ui pal "), ["app/ui/palette.ts"], "a folder's word and a name's, and a space at the end");
+        assert_eq!(found(&l, "chat notes")[0], "docs/chat notes.md");
+        // A sentence goes on: scattered letters and bits inside words are no match.
+        assert!(found(&l, "chat ctm").is_empty() && found(&l, "chat at").is_empty() && found(&l, "chat and then").is_empty());
+        let one = |q: &str| search(&[list(&["app/chat_model.ts"])], q, &Near::default(), 1).0[0].at.clone();
+        assert_eq!(one("mod app"), [0, 1, 2, 9, 10, 11]);
+        assert!(found(&l, "   ").is_empty());
+    }
+
+    #[test]
     fn the_matched_letters_are_marked_in_the_pages_units() {
         let one = |p: &str, q: &str| search(&[list(&[p])], q, &Near::default(), 1).0[0].at.clone();
         assert_eq!(one("app/ui/chat.ts", "chat"), [7, 8, 9, 10]);
@@ -1069,8 +1141,10 @@ mod tests {
 
     #[test]
     fn spotlight_is_asked_for_the_letters_typed_and_its_noise_left_out() {
-        assert_eq!(spotlight_query("a*b\"c", false), "kMDItemFSName == \"*a\\*b\\\"c*\"cd");
-        assert_eq!(spotlight_query("bills", true), "kMDItemFSName == \"*bills*\"cd && kMDItemContentTypeTree == \"public.folder\"");
+        assert_eq!(spotlight_query("a*b\"c", false, false), "kMDItemFSName == \"*a\\*b\\\"c*\"cd");
+        assert_eq!(spotlight_query("bills", true, false), "kMDItemFSName == \"*bills*\"cd && kMDItemContentTypeTree == \"public.folder\"");
+        assert_eq!(spotlight_query("tax  2025", false, false), "kMDItemFSName == \"*tax*\"cd && kMDItemFSName == \"*2025*\"cd");
+        assert_eq!(spotlight_query("tax 2025", true, true), "(kMDItemFSName == \"*tax*\"cd || kMDItemFSName == \"*2025*\"cd) && kMDItemContentTypeTree == \"public.folder\"");
         assert!(worth("Documents/plan.pdf"));
         assert!(!worth("Library/Caches/x") && !worth("code/x/node_modules/y.js") && !worth("code/.git/config"));
     }

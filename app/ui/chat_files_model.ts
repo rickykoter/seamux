@@ -13,8 +13,8 @@ export const FILE_SCOPES: { id: Scope; name: string; title: string }[] = [
 
 /** A place that is off this machine: Claude searches it, which costs usage,
  *  so only a press sends anything there. By the name of what answers. */
-export type Online = "notion" | "drive" | "artifact";
-export const ONLINE: Record<Online, string> = { notion: "Notion", drive: "Google Drive", artifact: "claude.ai" };
+export type Online = "notion" | "drive" | "slack" | "artifact";
+export const ONLINE: Record<Online, string> = { notion: "Notion", drive: "Google Drive", slack: "Slack", artifact: "claude.ai" };
 export const isOnline = (p: Place): p is Online => p in ONLINE;
 
 /** Every place the menu lists down its side: the files', the sessions, then
@@ -25,6 +25,7 @@ export const PLACES: { id: Place; name: string; title: string }[] = [
   { id: "sessions", name: "Sessions", title: "Sessions open in other workspaces, and past ones by their titles and prompts" },
   { id: "notion", name: ONLINE.notion, title: "Searches online through Claude" },
   { id: "drive", name: ONLINE.drive, title: "Searches online through Claude" },
+  { id: "slack", name: ONLINE.slack, title: "Searches Slack messages through Claude: public channels, and the private ones when you ask" },
   { id: "artifact", name: "Artifacts", title: "Artifacts published from this Mac, and the rest of yours on claude.ai, searched through Claude" },
 ];
 /** Whether a search in `p` reads the words after the @, spaces and all. */
@@ -40,6 +41,18 @@ export function step(p: Place, by: 1 | -1): Place {
 const SESSION_Q_MAX = 80;
 /** The same for an online one: online.rs sends no more. */
 export const ONLINE_Q_MAX = 200;
+
+/** The most words a search of files or sessions has: more is a sentence. */
+export const WORDS_MAX = 5;
+
+/** Whether `q`, with its spaces, may still be words to search files or
+ *  sessions for, and not the sentence going on: a few words, with no mark that
+ *  ends a clause, and no finished path or line number before a space. */
+export function stillWords(q: string, files: boolean): boolean {
+  const words = q.trim().split(/\s+/);
+  if (words.length > WORDS_MAX || /[.,;:!?)]\s/.test(q)) return false;
+  return !files || (!isPath(q) && !(/\s$/.test(q) ? words : words.slice(0, -1)).some((w) => wordOf(w).lines));
+}
 
 /** What a sessions or online search asks for: all from the @ at `from` to
  *  the caret, spaces too, since a session's name has them. Null once the caret is
@@ -117,11 +130,13 @@ export type SessAnswer = { open: SessRef[]; past: SessRef[]; total: number };
 export type PageRef = Ref & { url: string; edited: string; snippet: string; slug?: string };
 /** How an online search ended: what it found, or why not. `cost` is in US
  *  dollars, null when nobody can say; `sent`, whether the words may have left;
- *  `more`, whether the place has more than was looked through. */
-export type OnlineAnswer = { hits?: PageRef[]; why?: "signin" | "slow" | "stopped" | "said"; said?: string; ms: number; cost: number | null; sent: boolean; more?: boolean };
+ *  `more`, whether the place has more than was looked through; `wide`, that
+ *  Slack's private channels and direct messages were searched too. */
+export type OnlineAnswer = { hits?: PageRef[]; why?: "signin" | "slow" | "stopped" | "said"; said?: string; ms: number; cost: number | null; sent: boolean; more?: boolean; wide?: boolean };
 
-/** `ask` is the row that sends an online search, below what was found here. */
-export type Row = { k: "file"; f: FileHit } | { k: "ref"; r: Ref } | { k: "session"; r: SessRef } | { k: "page"; r: PageRef } | { k: "ask"; title: string };
+/** `ask` is the row that sends an online search, below what was found here;
+ *  `wide` is Slack's search of private messages too. */
+export type Row = { k: "file"; f: FileHit } | { k: "ref"; r: Ref } | { k: "session"; r: SessRef } | { k: "page"; r: PageRef } | { k: "ask"; title: string; wide?: boolean };
 /** `paid` is what an online search found, `note` a line under the rows. */
 export type Section = { title: string; rows: Row[]; more: number; paid?: boolean; note?: string };
 
@@ -223,11 +238,21 @@ export function artifactSections(q: string, all: PageRef[], a: OnlineAnswer | nu
   return out;
 }
 
+/** Slack's sections: what was found, then, when only the public channels were
+ *  searched, the row that searches the private ones too. */
+export function slackSections(a: OnlineAnswer | null): Section[] {
+  if (!a?.hits?.length) return [];
+  const found: Section = { title: paidText("slack", a), rows: a.hits.map((r) => ({ k: "page", r })), more: 0, paid: true };
+  return a.wide ? [found] : [found, { title: "Not searched yet", rows: [{ k: "ask", title: SLACK_WIDE, wide: true }], more: 0 }];
+}
+export const SLACK_WIDE = "Search private channels and DMs too";
+
 /** What an online search came to, for the line over its results. */
 export function paidText(p: Online, a: OnlineAnswer): string {
   const n = a.hits?.length ?? 0;
   const used = a.cost === null ? "" : `used ${centsText(a.cost)}`;
-  return [`${n} result${n === 1 ? "" : "s"} from ${ONLINE[p]}`, secsText(a.ms), used].filter(Boolean).join(" · ");
+  const where = p !== "slack" ? ONLINE[p] : a.wide ? "all of your Slack" : "Slack’s public channels";
+  return [`${n} result${n === 1 ? "" : "s"} from ${where}`, secsText(a.ms), used].filter(Boolean).join(" · ");
 }
 
 /** A failed online search in words: what happened, then what it means. */

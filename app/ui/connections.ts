@@ -7,8 +7,8 @@
 // settings changes words, never a field someone changed or the focus.
 import { invoke } from "@tauri-apps/api/core";
 import {
-  CONTENTS, driveWords, headline, notionError, notionShows, notionWords, pageWords, saved, TICKETS, untitled, words,
-  type Conn, type Drive, type Hit, type Kind, type Notion, type Words,
+  CONTENTS, headline, notionError, notionShows, notionWords, pageWords, saved, searchedWords, TICKETS, untitled, words,
+  type Conn, type Hit, type Kind, type Notion, type Searched, type Words,
 } from "./connections_model";
 import { onShown } from "./seen";
 import { ago } from "./voyages_model";
@@ -48,6 +48,7 @@ const MARKS: Record<string, string> = {
   claude: "M17.5 10a7.5 7.5 0 1 1-15 0a7.5 7.5 0 0 1 15 0M10 5v10M5.7 7.5l8.6 5M14.3 7.5l-8.6 5",
   notion: "M4.5 3h11a1.5 1.5 0 0 1 1.5 1.5v11a1.5 1.5 0 0 1-1.5 1.5h-11a1.5 1.5 0 0 1-1.5-1.5v-11a1.5 1.5 0 0 1 1.5-1.5M7.5 13.5v-7l5 7v-7",
   drive: "M7.5 3h5L18 12.5 15.5 17h-11L2 12.5zM7.5 3 13 12.5M12.5 3 4.5 17M2 12.5h16",
+  slack: "M3 4h14v9.5H9.5L5.5 17v-3.5H3zM6.5 7.5h7M6.5 10.2h4.5",
   jira: "M10 2.5l7.5 7.5-7.5 7.5L2.5 10zM10 7.5l2.5 2.5-2.5 2.5L7.5 10z",
   shortcut: "M5 3h10v14l-5-4-5 4z",
   github_issues: "M17.5 10a7.5 7.5 0 1 1-15 0a7.5 7.5 0 0 1 15 0M11.6 10a1.6 1.6 0 1 1-3.2 0a1.6 1.6 0 0 1 3.2 0",
@@ -227,10 +228,10 @@ class TicketSide extends Side {
 /** Where a person signs Claude in to a connector. */
 const SIGN_IN = "https://claude.ai/settings/connectors";
 
-/** Google Drive: only searched, from a chat's @ menu, so there is nothing to
- *  set up but Claude's own sign-in. */
-class DriveSide extends Side {
-  private drive: Drive = { is: "" };
+/** Google Drive or Slack: only searched, from a chat's @ menu, so there is
+ *  nothing to set up but Claude's own sign-in. */
+class SearchedSide extends Side {
+  private how: Searched = { is: "" };
   /** Sign in was pressed: coming back to the app checks again. */
   private signing = false;
   private signBtn = button("Sign in", () => {
@@ -239,30 +240,29 @@ class DriveSide extends Side {
   }, "primary");
   private checkBtn = button("Check", () => void this.check());
 
-  constructor(private page: ConnectionsView) {
-    super("drive", "Google Drive");
+  constructor(id: "drive" | "slack", private place: string, private page: ConnectionsView, about: string[]) {
+    super(id, place);
     const foot = el("div", "cn-foot");
     foot.append(this.checkBtn, this.signBtn);
     this.root.append(
-      el("p", "cn-about", "Type @ in a chat and pick Google Drive to find a file. Nothing is sent until you press Enter, and each search uses a little of your Claude usage."),
-      el("p", "cn-about", "Regatta stores no Google password or token, and changes nothing in your Drive."),
+      ...about.map((t) => el("p", "cn-about", t)),
       this.error, foot,
     );
-    this.draw(this.drive);
+    this.draw(this.how);
   }
 
-  private draw(d: Drive): void {
-    this.drive = d;
-    this.say(driveWords(d));
+  private draw(d: Searched): void {
+    this.how = d;
+    this.say(searchedWords(this.place, d));
     const had = document.activeElement === this.signBtn;
     this.signBtn.hidden = d.is !== "out";
     if (had && this.signBtn.hidden) this.checkBtn.focus();
   }
 
-  /** Look now, or take what was found a few minutes ago. */
-  async look(again = false): Promise<void> {
+  /** Draw what a look found, for each of `sides`: one look answers for all. */
+  static async look(sides: SearchedSide[], again = false): Promise<void> {
     const s = await invoke<{ signin: string[]; down: string[] }>("chat_online_state", { again }).then((v) => v, (e) => String(e));
-    this.draw(typeof s === "string" ? { is: "error", why: s } : { is: s.signin.includes("drive") ? "out" : s.down.includes("drive") ? "down" : "in" });
+    for (const x of sides) x.draw(typeof s === "string" ? { is: "error", why: s } : { is: s.signin.includes(x.id) ? "out" : s.down.includes(x.id) ? "down" : "in" });
   }
 
   back(): void {
@@ -271,8 +271,8 @@ class DriveSide extends Side {
 
   private async check(): Promise<void> {
     this.signing = false;
-    await this.hold(this.checkBtn, "Checking…", () => this.look(true));
-    this.page.tell(`Google Drive: ${driveWords(this.drive).state}.`);
+    await this.hold(this.checkBtn, "Checking…", () => SearchedSide.look(this.page.searched, true));
+    this.page.tell(`${this.place}: ${searchedWords(this.place, this.how).state}.`);
   }
 }
 
@@ -549,9 +549,20 @@ export class ConnectionsView {
   private trouble = el("div", "cn-trouble");
   private split = el("div", "cn-split");
   private notionSide = new NotionSide(this);
-  private driveSide = new DriveSide(this);
+  /** The places only a chat's @ menu searches. */
+  readonly searched = [
+    new SearchedSide("drive", "Google Drive", this, [
+      "Type @ in a chat and pick Google Drive to find a file. Nothing is sent until you press Enter, and each search uses a little of your Claude usage.",
+      "Regatta stores no Google password or token, and changes nothing in your Drive.",
+    ]),
+    new SearchedSide("slack", "Slack", this, [
+      "Type @ in a chat and pick Slack to find a message. Nothing is sent until you press Enter, and each search uses a little of your Claude usage.",
+      "Enter searches public channels. Your private channels and direct messages are searched only when you press the button for them.",
+      "Regatta stores no Slack password or token, and posts nothing.",
+    ]),
+  ];
   private ticketSides = TICKETS.map((k) => new TicketSide(k, this));
-  private sides: Side[] = [new ClaudeSide(), this.notionSide, this.driveSide, ...this.ticketSides];
+  private sides: Side[] = [new ClaudeSide(), this.notionSide, ...this.searched, ...this.ticketSides];
   private chosen: Side = this.notionSide;
   private state: Conn[] = [];
   private notion: Notion | null = null;
@@ -567,8 +578,8 @@ export class ConnectionsView {
     this.trouble.setAttribute("role", "alert");
     const list = el("nav", "cn-list");
     list.setAttribute("aria-label", "Connections");
-    const [claude, notion, drive, ...tickets] = this.sides.map((s) => s.item);
-    list.append(el("h3", "", "Where voyages can go"), claude, notion, el("h3", "", "Searched from chats"), drive, el("h3", "", "Ticket links"), ...tickets);
+    const [claude, notion, drive, slack, ...tickets] = this.sides.map((s) => s.item);
+    list.append(el("h3", "", "Where voyages can go"), claude, notion, el("h3", "", "Searched from chats"), drive, slack, el("h3", "", "Ticket links"), ...tickets);
     for (const s of this.sides) s.item.addEventListener("click", () => this.choose(s));
     list.addEventListener("keydown", (e) => {
       const by = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
@@ -594,7 +605,7 @@ export class ConnectionsView {
     window.addEventListener("focus", () => {
       if (this.root.hidden) return;
       this.notionSide.back();
-      this.driveSide.back();
+      for (const s of this.searched) s.back();
     });
   }
 
@@ -613,9 +624,9 @@ export class ConnectionsView {
   /** The page was selected, or the window shows again: read them afresh. */
   shown(): void {
     this.notionSide.back();
-    this.driveSide.back();
+    for (const s of this.searched) s.back();
     // Apart from the rest: it takes a few seconds.
-    void this.driveSide.look();
+    void SearchedSide.look(this.searched);
     void this.load().then(
       () => {
         const held = this.trouble.contains(document.activeElement);

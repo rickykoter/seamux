@@ -381,14 +381,18 @@ pub(crate) fn guard_notion(tool: &str, inp: &Value, dir: &str) -> std::result::R
 /// The tools a search from the chat's @ menu may use: each only looks.
 pub const SEARCH_NOTION: &str = "mcp__claude_ai_Notion__notion-search";
 pub const SEARCH_DRIVE: &str = "mcp__claude_ai_Google_Drive__search_files";
+pub const SEARCH_SLACK: &str = "mcp__claude_ai_Slack__slack_search_public";
+/// Private channels and direct messages too: a press of its own.
+pub const SEARCH_SLACK_ALL: &str = "mcp__claude_ai_Slack__slack_search_public_and_private";
 /// Claude Code's own, beside tools that publish and delete artifacts.
 pub const SEARCH_ARTIFACTS: &str = "mcp__claude-artifacts__list_artifacts";
+pub const SEARCHES: [&str; 5] = [SEARCH_NOTION, SEARCH_DRIVE, SEARCH_SLACK, SEARCH_SLACK_ALL, SEARCH_ARTIFACTS];
 
 /// A search the person pressed (guard mode "search") may make only the calls
 /// listed in `dir`, in the same file and by the same rules as a Notion run,
-/// and only of the three tools that search.
+/// and only of the tools that search.
 pub(crate) fn guard_search(tool: &str, inp: &Value, dir: &str) -> std::result::Result<(), String> {
-    guard_listed(tool, inp, dir, |t| [SEARCH_NOTION, SEARCH_DRIVE, SEARCH_ARTIFACTS].contains(&t).then_some(false))
+    guard_listed(tool, inp, dir, |t| SEARCHES.contains(&t).then_some(false))
 }
 
 /// `known` says whether a tool the run may use at all writes.
