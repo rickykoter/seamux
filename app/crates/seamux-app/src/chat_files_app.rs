@@ -127,7 +127,7 @@ fn from_top(paths: Vec<String>, sent: &str, at: &Place) -> Vec<String> {
 
 /// The checkouts a wider search covers after the chat's own: every repo in
 /// the code folder, then the open workspaces' worktrees.
-fn checkouts(top: &Path) -> Vec<PathBuf> {
+pub(crate) fn checkouts(top: &Path) -> Vec<PathBuf> {
     static KEPT: Mutex<Option<(Instant, Vec<PathBuf>)>> = Mutex::new(None);
     let mut kept = KEPT.lock().unwrap_or_else(|p| p.into_inner());
     if kept.as_ref().is_none_or(|(at, _)| at.elapsed() > REPOS_FRESH) {

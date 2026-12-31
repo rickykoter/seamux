@@ -66,9 +66,9 @@ try {
     await page.screenshot({ path: join(shots, `${name}.png`), clip: { x: b.x, y, width: b.width, height: b.y + b.height - y } });
   };
 
-  /** ⇧⇥ from the first place, over Artifacts, Slack, Google Drive and Notion. */
+  /** ⇧⇥ from the first place, over Artifacts, Slack, Google Drive, Notion and GitHub. */
   const sessions = async () => {
-    for (let i = 0; i < 5; i++) await press("Shift+Tab");
+    for (let i = 0; i < 6; i++) await press("Shift+Tab");
   };
 
   /** The end of the chat and the composer, with no menu open. */
@@ -215,6 +215,18 @@ try {
   await page.waitForTimeout(60);
   await still();
   check((await place()) === "All repos", "a typed path leaves the place as it was", await place());
+
+  // GitHub's first read is slow: letters and Enter meanwhile wait for it.
+  await page.evaluate(() => { window.__github = { ms: 700 }; });
+  await type("see @");
+  await menu.locator(".at-place", { hasText: "GitHub" }).click();
+  await box.pressSequentially("zebra");
+  await box.press("Enter");
+  await still();
+  const hubDid = await page.evaluate(() => [window.__githubReads, (window.__githubAsked ?? []).length]);
+  check(hubDid.join() === "1,0" && (await names()).join() === "Search GitHub for “zebra”", "letters and Enter before GitHub's list is here make one read, and send nothing", [hubDid, await names()]);
+  await box.press("Escape");
+  await page.evaluate(() => { window.__github = {}; });
 
   // Sessions: by any of their words, spaces and all; a pick is a chip.
   await type("ask @coupon");
@@ -393,6 +405,53 @@ try {
   await told.getByText("Is this still right?").waitFor({ timeout: 5000 });
   check((await told.locator('a[href^="https://app.notion.com/p/"]').count()) === 1, "a sent page is a link in the message", await told.innerHTML());
   await shoot2("online-sent");
+
+  // GitHub: the recent ones for free, and a search of the rest by a press.
+  while (await view.locator(".turn-chip-x").count()) await view.locator(".turn-chip-x").first().click();
+  const hubAsked = () => page.evaluate(() => window.__githubAsked ?? []);
+  await type("see @");
+  await online("GitHub");
+  await still();
+  check((await names()).length === 7 && (await names())[0] === "#412 Coupons stack with sales" && (await names()).at(-1) === "ana/yellow", "GitHub lists recent PRs and issues, then branches", await names());
+  await shoot("github");
+  await box.pressSequentially("coupon shop");
+  await page.waitForTimeout(80);
+  check((await names()).join() === "#412 Coupons stack with sales,#88 Coupon table forgets its month,dev/coupon-stacking,Search GitHub for “coupon shop”" && (await n("GitHub")) === "3", "words match titles, repos and branches", [await names(), await n("GitHub")]);
+  await box.press("Backspace");
+  for (let i = 0; i < 4; i++) await box.press("Backspace");
+  await page.waitForTimeout(80);
+  await shoot("github-typed");
+  await box.press("Enter");
+  check((await v()) === "see " && (await chips.innerText()).includes("#412") && !(await hubAsked()).length, "Enter takes the match and searches nothing", await hubAsked());
+  check((await chips.first().locator(".turn-chip-l").getAttribute("title")) === "Open in GitHub", "its chip opens it in GitHub");
+  await view.locator(".turn-chip-x").first().click();
+  await type("see @");
+  await online("GitHub");
+  await still();
+  await box.pressSequentially("coupon");
+  await page.waitForTimeout(80);
+  await box.press("ArrowUp");
+  check(/costs nothing/.test(await menu.locator(".at-look").innerText()) && !(await hubAsked()).length, "the last row says a search is free", await menu.locator(".at-look").innerText());
+  await box.press("Enter");
+  await page.waitForTimeout(450);
+  check((await hubAsked()).join() === "coupon" && /^4 found by searching GitHub/.test(await menu.locator(".at-h").first().innerText()) && (await names()).includes("#7 Coupon codes are case sensitive"), "Enter on it finds older ones, and repos not here", [await hubAsked(), await names()]);
+  check((await names()).filter((x) => x.startsWith("#412")).length === 1, "each once", await names());
+  await shoot("github-found");
+  await box.press("Alt+Enter");
+  check(/^https:\/\/github\.com\/acme\//.test((await opened()).at(-1)), "⌥↵ opens it", (await opened()).at(-1));
+  await box.press("Escape");
+  await page.evaluate(() => { window.__github = { fail: "API rate limit exceeded" }; });
+  await type("see @");
+  await online("GitHub");
+  await still();
+  await box.pressSequentially("zebra");
+  await page.waitForTimeout(80);
+  await box.press("Enter");
+  await page.waitForTimeout(450);
+  check(/rate limit exceeded/.test(await menu.locator(".at-list").innerText()) && (await names()).join() === "Try again", "a search that failed says why, and waits", await names());
+  await box.press("Escape");
+  await page.evaluate(() => { window.__github = {}; });
+  await box.fill("");
 
   // Slack: public channels by Enter, the private ones by a press of their own.
   while (await view.locator(".turn-chip-x").count()) await view.locator(".turn-chip-x").first().click();

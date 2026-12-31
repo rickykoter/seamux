@@ -2,7 +2,7 @@
 // (chat_files_model.ts): where it searches, what an @ word asks for, how a
 // pick is written, and what the menu lists.
 import {
-  addPicked, artifactSections, centsText, claudeFiles, countText, failText, fileIcon, intoDir, isOnline, isPath, localMatches, mention, ONLINE_Q_MAX, pageSays, paidText, PLACES, putAt, readPicked, runs, sections, sessionSays, sessionSections, sessionWord, SLACK_WIDE, slackSections, step, stillWords, unfound, whenText, wordOf, wordRuns, FILES_ALONE, FILES_WITH, PICKED_DIRS, PICKED_EACH,
+  addPicked, artifactSections, centsText, claudeFiles, countText, failText, fileIcon, githubMatches, githubSections, homeOf, intoDir, isOnline, isPath, localMatches, mention, ONLINE_Q_MAX, pageSays, paidText, PLACES, putAt, readPicked, runs, sections, sessionSays, sessionSections, sessionWord, SLACK_WIDE, slackSections, step, stillWords, unfound, whenText, wordOf, wordRuns, FILES_ALONE, FILES_WITH, PICKED_DIRS, PICKED_EACH,
   type FileHit, type PageRef, type SessRef,
 } from "./chat_files_model.ts";
 import { pathSplit } from "./chat_paths.ts";
@@ -79,7 +79,7 @@ eq("sections: a bare @ has both, and no count of more", said(sections("", "workt
 eq("sections: looked wider", sections("zed", "worktree", { hits: [hit("zed")], total: 1 }, [], true)[0].title, "Not in this worktree. In your other repos");
 eq("sections: a folder by its name", sections("~/c", "worktree", { hits: [hit("code", { kind: "dir" })], total: 1, dir: "~" }, [], false)[0].title, "~");
 eq("sections: no files, the rest still lists", said(sections("", "worktree", null, [pr], false)), ["Plans, reviews, charts, PRs, sessions: 1+0"]);
-eq("place: on, round", (["worktree", "repos", "mac", "sessions", "notion", "drive", "slack", "artifact"] as const).map((p) => step(p, 1)), ["repos", "mac", "sessions", "notion", "drive", "slack", "artifact", "worktree"]);
+eq("place: on, round", (["worktree", "repos", "mac", "sessions", "github", "notion", "drive", "slack", "artifact"] as const).map((p) => step(p, 1)), ["repos", "mac", "sessions", "github", "notion", "drive", "slack", "artifact", "worktree"]);
 eq("place: back, round", (["worktree", "sessions"] as const).map((p) => step(p, -1)), ["artifact", "mac"]);
 eq("place: only the online ones cost", PLACES.filter((p) => isOnline(p.id)).map((p) => p.id), ["notion", "drive", "slack", "artifact"]);
 
@@ -112,6 +112,23 @@ const slack = (wide: boolean, hits: PageRef[]) => slackSections({ ...found(hits)
 eq("slack: the private ones are a press of their own", slack(false, [page()]), ["1 result from Slack’s public channels · 2.1 s · used 0.4¢: page", `Not searched yet: [${SLACK_WIDE}] wide`]);
 eq("slack: once they were searched, no more to press", slack(true, [page(), page()]), ["2 results from all of your Slack · 2.1 s · used 0.4¢: page,page"]);
 eq("slack: nothing found, or nothing asked, is the pane's to say", [slack(false, []), slackSections(null)], [[], []]);
+
+// ---- GitHub: the recent ones, then the search ----
+const hubItem = (id: string, title: string, detail = "shop · PR · open · mina", snippet = ""): PageRef => ({ kind: "github", id, title, detail, text: "", url: "", edited: "", snippet });
+const hubList = { items: [hubItem("o/shop#4120", "#4120 Coupon copy"), hubItem("o/shop#412", "#412 Coupons stack", "shop · PR · draft · mina", "dev/stack"), hubItem("o/api#9", "#9 Expired codes", "api · issue · open · theo")], branches: [hubItem("o/shop@dev/stack", "dev/stack", "shop · branch · Mina")], repos: 2, note: "" };
+const hubSecs = (...a: Parameters<typeof githubSections>) => githubSections(...a).map((s) => `${s.title}: ${s.rows.map((r) => (r.k === "page" ? r.r.id : r.k === "ask" ? `[${r.title}]${r.free ? " free" : ""}` : "?")).join()}`);
+eq("github: a number is that one first", [githubMatches(hubList.items, "412"), githubMatches(hubList.items, "#412")].map((l) => l.map((r) => r.id)), [["o/shop#412", "o/shop#4120"], ["o/shop#412", "o/shop#4120"]]);
+eq("github: by repo, state, author or branch", ["shop draft", "theo", "dev/stack", "issue api"].map((q) => githubMatches(hubList.items, q).map((r) => r.id).join()), ["o/shop#412", "o/api#9", "o/shop#412", "o/api#9"]);
+eq("github: nothing typed lists them, with no search", hubSecs("", hubList, null, false), ["Recent pull requests and issues: o/shop#4120,o/shop#412,o/api#9", "Branches, as last fetched: o/shop@dev/stack"]);
+eq("github: the search is the last row", hubSecs("stack", hubList, null, false), ["Recent pull requests and issues: o/shop#412", "Branches, as last fetched: o/shop@dev/stack", "Older ones, and your other repos: [Search GitHub for “stack”] free"]);
+eq("github: what it found is first, each once", hubSecs("stack", hubList, { hits: [hubItem("o/old#1", "#1 Stack"), hubItem("o/shop#412", "x")] }, false), ["2 found by searching GitHub: o/old#1,o/shop#412", "Branches, as last fetched: o/shop@dev/stack"]);
+eq("github: none, out, and failed", [hubSecs("zq", hubList, { hits: [] }, false), hubSecs("zq", hubList, null, true), hubSecs("zq", hubList, { hits: [], error: "rate limited" }, false)], [["GitHub's search found nothing for “zq”: "], ["Searching GitHub for “zq”…: "], ["rate limited: [Try again] free"]]);
+eq("github: with no gh the branches still list", hubSecs("", { ...hubList, items: [], note: "not signed in" }, null, false), ["Only branches are listed: ", "Branches, as last fetched: o/shop@dev/stack"]);
+eq("github: some repos not read says so", hubSecs("theo", { ...hubList, note: "timed out" }, null, false)[0], "Some repos’ pull requests and issues are missing: ");
+eq("github: with no repo there, no search to press", hubSecs("coupon", { items: [], branches: [], repos: 0, note: "" }, null, false), []);
+eq("github: gh's reason is a line of its own", githubSections("", { ...hubList, note: "timed out" }, null, false)[0].note, "gh said: timed out");
+eq("github: but words that name one can be searched", hubSecs("x repo:o/n", { items: [], branches: [], repos: 0, note: "" }, null, false), ["Older ones, and your other repos: [Search GitHub for “x repo:o/n”] free"]);
+eq("a page's home", ["github", "slack", "artifact"].map(homeOf), ["GitHub", "Slack", "claude.ai"]);
 
 // ---- words with spaces, or the sentence going on ----
 eq("words: a few may still be a search", ["coupon", "coupon field", "coupon ", "chat files model probe ts", "launch notes.md"].map((q) => stillWords(q, true)), [true, true, true, true, true]);

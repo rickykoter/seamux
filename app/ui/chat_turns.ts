@@ -15,7 +15,7 @@ import {
   type Usage, type Chip, type Commit, type DiffAnswer, type FilePatch, type Scope, type Snap, type Stashed,
 } from "./chat_turns_model";
 import { atMenu } from "./chat_files";
-import { ONLINE, type Online } from "./chat_files_model";
+import { homeOf } from "./chat_files_model";
 import { piePart } from "./chat_glyphs";
 import "./chat_turns.css";
 
@@ -659,7 +659,7 @@ export function chatTurns(host: ChatHost): ChatExt {
         chip.append(icon(ico), label);
         const url = ch.k === "ref" ? ch.r.url : undefined;
         if (url) {
-          const open = button("turn-chip-l link", chipLabel(ch), `turn-chip-l:${ch.id}`, `Open in ${ONLINE[(ch.k === "ref" ? ch.r.kind : "notion") as Online]}`);
+          const open = button("turn-chip-l link", chipLabel(ch), `turn-chip-l:${ch.id}`, `Open in ${homeOf(ch.k === "ref" ? ch.r.kind : "")}`);
           open.addEventListener("click", () => void invoke("open_url", { url }).catch((e) => say(`Couldn't open it: ${e}`)));
           label.replaceWith(open);
         }

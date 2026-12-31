@@ -746,6 +746,14 @@ a profile keeps its own model.
   open one ([ADR 0156](docs/adr/0156-the-at-menu-lists-places-and-a-session-goes-to-claude-as-a-pointer.md)).
 
   ![the @ menu's Sessions place: an open session waiting for you and three past ones that match "coupon", with what the picked one last said](docs/demo/media/app-chat-sessions.png)
+- **`@` finds pull requests, issues and branches.** **GitHub** lists the recent
+  ones from every repo in your code folder. Type a number, or words from a
+  title, repo, author or branch. The last row searches GitHub for older ones,
+  and for repos you haven't cloned. All of it goes through your own `gh`, so no
+  Claude runs and it costs nothing. ⌥↵ opens one in your browser
+  ([ADR 0164](docs/adr/0164-the-github-place-goes-through-gh-and-is-free.md)).
+
+  ![the @ menu's GitHub place: a draft pull request and an issue from two repos that match "coupon", a branch, and a row that searches GitHub for free](docs/demo/media/app-chat-github.png)
 - **`@` searches Notion and Google Drive.** Claude does it, through the
   connectors you signed in to on claude.ai, so it uses a little of your Claude
   usage: about 1¢ for the first search, less after. Nothing is sent as you
