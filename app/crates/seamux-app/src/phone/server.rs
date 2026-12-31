@@ -3,13 +3,13 @@
 //! order: the peer is on the local network (Inner::admit, before a byte is
 //! read), the Host is this Mac's, a POST or a socket comes from this origin,
 //! and then the phone's token. Without a token there is the page, its
-//! static files, and the pairing calls. Everything else is refused.
+//! static files, and the pairing calls. Everything else is refused. A paired
+//! phone's socket carries the app's commands (ipc.rs).
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, Shutdown, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{sync_channel, Receiver};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 use rustls::ServerConnection;
 use serde_json::{json, Value};
 
+use super::ipc::{self, Out, Wire};
 use super::{Inner, Place, Verdict};
 use crate::share::server::asset_name;
 use crate::share::ws::{self, Message};
@@ -29,20 +30,11 @@ const WRITE_WAIT: Duration = Duration::from_secs(15);
 /// A phone's socket that says nothing for this long, not even a pong to the
 /// ping every 30 seconds, is gone.
 const SILENT_FOR: Duration = Duration::from_secs(75);
-/// A phone's outgoing queue: this many messages behind, and it is ended.
-const QUEUE: usize = 256;
 /// The token's cookie. The __Host- prefix makes the browser hold it to this
 /// host, over HTTPS only.
 const COOKIE: &str = "__Host-regatta-phone";
 /// The longest a browser keeps a cookie (400 days); each visit renews it.
 const COOKIE_LIFE: u64 = 400 * 24 * 3600;
-
-/// What is sent down a phone's socket.
-pub(crate) enum Out {
-    Text(String),
-    Ping,
-    Pong(Vec<u8>),
-}
 
 type OnConn = Arc<dyn Fn(TcpStream) + Send + Sync>;
 
@@ -408,40 +400,46 @@ fn socket(place: &Place, req: &Request, mut rd: TlsReader, w: &mut TlsWriter) ->
         return respond(w, 400, "text/plain", b"expected a websocket", "");
     }
     w.write_all(format!("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {}\r\n\r\n", ws::accept_key(key)).as_bytes())?;
-    let (tx, rx) = sync_channel::<Out>(QUEUE);
-    let tls = w.0.clone();
-    std::thread::Builder::new().name("phone-write".into()).spawn(move || drain(&tls, rx))?;
-    let _ = tx.try_send(Out::Text(json!({"t": "hello"}).to_string()));
-    place.live(tx.clone());
+    let (link, tls) = (place.link(), w.0.clone());
+    let out = link.clone();
+    std::thread::Builder::new().name("phone-write".into()).spawn(move || drain(&tls, &out))?;
+    link.send(Out::Text(json!({"t": "hello"}).to_string()));
+    let _live = place.live(&link);
     // From here silence ends it, not the request's deadline.
     rd.raw.until = None;
     let mut rd = std::io::Cursor::new(req.body.clone()).chain(rd);
     let mut partial = None;
     loop {
-        let sent = match ws::read_message(&mut rd, true, &mut partial) {
-            Ok(Message::Ping(p)) => tx.try_send(Out::Pong(p)).is_ok(),
+        let goes_on = match ws::read_message_max(&mut rd, true, &mut partial, ipc::MAX_CALL) {
+            // What a phone sent just before it was removed may still be here.
+            Ok(_) if !place.paired() => false,
+            Ok(Message::Text(t)) => ipc::take(&link, place.host(), &t),
+            Ok(Message::Ping(p)) => link.send(Out::Pong(p)),
             Ok(Message::Close(_)) | Err(_) => false,
             Ok(_) => true,
         };
-        if !sent {
+        if !goes_on {
             return Ok(());
         }
+        place.looked();
     }
 }
 
 /// Write a phone's queue to its socket. A write that fails ends the
 /// connection, which the reading side then sees.
-fn drain(tls: &Arc<Tls>, rx: Receiver<Out>) {
+fn drain(tls: &Arc<Tls>, link: &Wire) {
     let mut w = TlsWriter(tls.clone());
-    for m in rx {
+    while let Some(m) = link.next() {
         let sent = match m {
             Out::Text(s) => ws::write_frame(&mut w, ws::OP_TEXT, s.as_bytes(), None),
+            Out::Bytes(b) => ws::write_frame(&mut w, ws::OP_BINARY, &b, None),
             Out::Ping => ws::write_frame(&mut w, ws::OP_PING, b"", None),
             Out::Pong(p) => ws::write_frame(&mut w, ws::OP_PONG, &p, None),
         };
         if sent.is_err() {
-            let _ = tls.sock.shutdown(Shutdown::Both);
-            return;
+            break;
         }
     }
+    link.close();
+    let _ = tls.sock.shutdown(Shutdown::Both);
 }

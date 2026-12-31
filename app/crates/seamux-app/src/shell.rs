@@ -901,9 +901,10 @@ static SEEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(
 /// Whether the window currently holds keyboard focus.
 static FOCUSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
-/// Whether the window can be seen now (hub_app.rs builds the views only then).
+/// Whether someone can see the app now: its window, or a phone that has it
+/// open (hub_app.rs builds the views only then).
 pub fn window_shows() -> bool {
-    SEEN.load(std::sync::atomic::Ordering::Relaxed)
+    SEEN.load(std::sync::atomic::Ordering::Relaxed) || crate::phone_app::looking()
 }
 
 fn emit_activity<R: Runtime>(to: &impl Emitter<R>) {

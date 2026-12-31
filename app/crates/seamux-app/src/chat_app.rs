@@ -21,6 +21,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use crew_core::deliver::Conn;
+use seamux_app::phone::ipc;
 use serde_json::{json, Value};
 use tauri::ipc::{Channel, InvokeResponseBody};
 
@@ -29,6 +30,8 @@ use tauri::ipc::{Channel, InvokeResponseBody};
 struct Attached {
     closer: UnixStream,
     detached: Arc<AtomicBool>,
+    /// The phone's socket it is for (phone/ipc.rs); None for the Mac's page.
+    phone: Option<u64>,
 }
 
 fn attached() -> &'static Mutex<HashMap<u32, Attached>> {
@@ -440,12 +443,18 @@ pub async fn chat_attach(surface_id: String, after: Option<u64>, on_event: Chann
         c.follow()?;
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
         let detached = Arc::new(AtomicBool::new(false));
-        attached().lock().unwrap().insert(id, Attached { closer: c.closer()?, detached: detached.clone() });
+        let phone = ipc::attach(on_event.id());
+        attached().lock().unwrap().insert(id, Attached { closer: c.closer()?, detached: detached.clone(), phone });
+        // The phone left while this was attaching.
+        if !ipc::open(on_event.id()) {
+            end(|a| a.phone.is_some() && a.phone == phone);
+        }
         std::thread::spawn(move || {
             let send = |s: &str| on_event.send(InvokeResponseBody::Json(s.to_string())).is_ok();
             if pump(c, send) && !detached.load(Ordering::SeqCst) {
                 let _ = on_event.send(InvokeResponseBody::Json(GONE.into()));
             }
+            ipc::ended(on_event.id());
             attached().lock().unwrap().remove(&id);
         });
         Ok(id)
@@ -463,12 +472,28 @@ pub async fn chat_detach(id: u32) {
     }
 }
 
-/// End every attachment: the page calls it as it loads, so one a reload
-/// left behind (its page gone without a chat_detach) does not wait for the
-/// chat's next event to notice.
+/// End every attachment of the Mac's page: it calls this as it loads, so one
+/// a reload left behind (its page gone without a chat_detach) does not wait
+/// for the chat's next event to notice. A phone's stay.
 #[tauri::command]
 pub async fn chat_reset() {
-    let all: Vec<Attached> = attached().lock().unwrap().drain().map(|(_, a)| a).collect();
+    end(|a| a.phone.is_none());
+}
+
+/// How many attachments are phones'.
+#[cfg(all(test, feature = "bridge"))]
+pub fn attached_to_phones() -> usize {
+    attached().lock().unwrap().values().filter(|a| a.phone.is_some()).count()
+}
+
+/// A phone's socket closed: its attachments end.
+pub fn end_phone(link: u64) {
+    end(|a| a.phone == Some(link));
+}
+
+/// End the attachments `which` picks.
+fn end(which: impl Fn(&Attached) -> bool) {
+    let all: Vec<Attached> = attached().lock().unwrap().extract_if(|_, a| which(a)).map(|(_, a)| a).collect();
     for a in all {
         a.detached.store(true, Ordering::SeqCst);
         let _ = a.closer.shutdown(Shutdown::Both);
@@ -770,7 +795,7 @@ mod tests {
         let c = Conn::open_after(&s, "app", None, false).unwrap();
         c.follow().unwrap();
         let detached = Arc::new(AtomicBool::new(false));
-        attached().lock().unwrap().insert(9999, Attached { closer: c.closer().unwrap(), detached: detached.clone() });
+        attached().lock().unwrap().insert(9999, Attached { closer: c.closer().unwrap(), detached: detached.clone(), phone: None });
         let t = std::thread::spawn(move || pump(c, |_| true));
         tauri::async_runtime::block_on(chat_reset());
         assert!(t.join().unwrap(), "the pump ends");

@@ -17,6 +17,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use seamux_app::chat_shell::{self, Said, Tail};
 use serde_json::{json, Value};
+use seamux_app::phone::ipc;
 use tauri::ipc::{Channel, InvokeResponseBody};
 
 /// A run still going: its output so far (for a page that follows it late)
@@ -24,7 +25,56 @@ use tauri::ipc::{Channel, InvokeResponseBody};
 struct Live {
     surface: String,
     out: String,
-    subs: Vec<Channel>,
+    subs: Vec<Sub>,
+}
+
+/// A page following a run.
+struct Sub {
+    page: Channel,
+    held: Held,
+}
+
+impl Sub {
+    fn new(page: Channel) -> Sub {
+        Sub { page, held: Held::default() }
+    }
+
+    /// Send `v`, or without one only what was held. False when the page is gone.
+    fn tell(&mut self, v: Option<&Value>) -> bool {
+        let lines = self.held.next(v, ipc::behind(self.page.id()));
+        lines.into_iter().all(|l| self.page.send(InvokeResponseBody::Json(l.to_string())).is_ok())
+    }
+}
+
+/// Output kept back while a phone's connection is behind: the newest LIVE_MAX
+/// of it. So a run that prints without end neither overruns the phone nor
+/// waits for it, and the Mac's copy goes on at its own speed.
+#[derive(Default)]
+struct Held(String);
+
+impl Held {
+    /// What to send now that `v` was said (None: nothing new).
+    fn next(&mut self, v: Option<&Value>, behind: bool) -> Vec<Value> {
+        let more = v.and_then(|v| v["s"].as_str());
+        if behind && (more.is_some() || v.is_none()) {
+            add(&mut self.0, more.unwrap_or_default());
+            return vec![];
+        }
+        let held = (!self.0.is_empty()).then(|| json!({"t": "out", "s": std::mem::take(&mut self.0)}));
+        held.into_iter().chain(v.cloned()).collect()
+    }
+}
+
+/// Add `s` to `out`, which keeps its newest LIVE_MAX bytes.
+fn add(out: &mut String, s: &str) {
+    out.push_str(s);
+    if out.len() > LIVE_MAX {
+        let mut k = out.len() - LIVE_MAX;
+        while !out.is_char_boundary(k) {
+            k += 1;
+        }
+        out.drain(..k);
+    }
 }
 
 fn live() -> &'static Mutex<HashMap<String, Live>> {
@@ -41,22 +91,22 @@ fn target(surface: &str) -> Result<seamux_app::pty::Target, String> {
     seamux_app::pty::target_for(surface)?.ok_or_else(|| format!("{surface} has no tmux session"))
 }
 
+/// Send each phone following run `id` what was kept back, once it caught up:
+/// a run may print a lot, and then wait for an answer.
+fn flush(id: &str) {
+    if let Some(r) = live().lock().unwrap_or_else(|e| e.into_inner()).get_mut(id) {
+        r.subs.retain_mut(|s| s.tell(None));
+    }
+}
+
 /// Tell every page following run `id`; drop the ones gone.
 fn tell(id: &str, v: &Value) {
     let mut l = live().lock().unwrap_or_else(|e| e.into_inner());
     if let Some(r) = l.get_mut(id) {
         if let Some(s) = v.get("s").and_then(Value::as_str) {
-            r.out.push_str(s);
-            if r.out.len() > LIVE_MAX {
-                let mut k = r.out.len() - LIVE_MAX;
-                while !r.out.is_char_boundary(k) {
-                    k += 1;
-                }
-                r.out.drain(..k);
-            }
+            add(&mut r.out, s);
         }
-        let line = v.to_string();
-        r.subs.retain(|c| c.send(InvokeResponseBody::Json(line.clone())).is_ok());
+        r.subs.retain_mut(|s| s.tell(Some(v)));
     }
 }
 
@@ -87,7 +137,7 @@ pub async fn chat_shell_run(surface_id: String, cwd: String, cmd: String, on_out
             if l.values().any(|r| r.surface == surface_id) {
                 return Err("a command still runs in this chat's shell: stop it or wait for it".into());
             }
-            l.insert(id.clone(), Live { surface: surface_id.clone(), out: String::new(), subs: vec![on_out] });
+            l.insert(id.clone(), Live { surface: surface_id.clone(), out: String::new(), subs: vec![Sub::new(on_out)] });
         }
         let started = match chat_shell::start(&t, &cmd) {
             Ok(s) => s,
@@ -113,7 +163,10 @@ pub async fn chat_shell_run(surface_id: String, cwd: String, cmd: String, on_out
                     Said::FullScreen => tell(&rid, &json!({"t": "full"})),
                     Said::End { code, lost } => end = (code, lost),
                 },
-                || false,
+                || {
+                    flush(&rid);
+                    false
+                },
             );
             let ms = began.elapsed().as_millis() as u64;
             let (code, lost) = end;
@@ -122,7 +175,8 @@ pub async fn chat_shell_run(surface_id: String, cwd: String, cmd: String, on_out
                 let _ = mark(&surface, json!({"op": "shell", "id": rid, "cmd": cmd, "state": if lost { "lost" } else { "done" }, "code": code, "out": out, "more": more, "ms": ms}));
             }
             tell(&rid, &json!({"t": "end", "code": code, "lost": lost, "ms": ms}));
-            live().lock().unwrap_or_else(|e| e.into_inner()).remove(&rid);
+            let done = live().lock().unwrap_or_else(|e| e.into_inner()).remove(&rid);
+            done.iter().flat_map(|r| &r.subs).for_each(|s| ipc::ended(s.page.id()));
         });
         Ok(json!({"id": id, "local": !kept}))
     })
@@ -136,11 +190,14 @@ pub async fn chat_shell_run(surface_id: String, cwd: String, cmd: String, on_out
 #[tauri::command]
 pub fn chat_shell_follow(id: String, on_out: Channel) -> bool {
     let mut l = live().lock().unwrap_or_else(|e| e.into_inner());
-    let Some(r) = l.get_mut(&id) else { return false };
+    let Some(r) = l.get_mut(&id) else {
+        ipc::ended(on_out.id());
+        return false;
+    };
     if !r.out.is_empty() && on_out.send(InvokeResponseBody::Json(json!({"t": "out", "s": r.out}).to_string())).is_err() {
         return true;
     }
-    r.subs.push(on_out);
+    r.subs.push(Sub::new(on_out));
     true
 }
 
@@ -202,4 +259,28 @@ pub async fn chat_shell_known(names: Vec<String>) -> Result<Vec<bool>, String> {
     })
     .await
     .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_phone_that_is_behind_gets_the_newest_output_later_and_nobody_waits() {
+        let out = |s: &str| json!({"t": "out", "s": s});
+        let mut h = Held::default();
+        assert_eq!(h.next(Some(&out("a")), false), [out("a")]);
+        assert!(h.next(Some(&out("b")), true).is_empty() && h.next(Some(&out("c")), true).is_empty() && h.next(None, true).is_empty());
+        assert_eq!(h.next(None, false), [out("bc")], "once it caught up, with nothing new said");
+        assert!(h.next(None, false).is_empty());
+        // The end is always told, after what was held.
+        h.next(Some(&out("d")), true);
+        let end = json!({"t": "end", "code": 0});
+        assert_eq!(h.next(Some(&end), true), [out("d"), end]);
+        for _ in 0..3 {
+            h.next(Some(&out(&"é".repeat(LIVE_MAX / 2))), true);
+        }
+        h.next(Some(&out("last")), true);
+        assert!(h.0.len() <= LIVE_MAX && h.0.ends_with("last"), "only the newest is kept");
+    }
 }

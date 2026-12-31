@@ -13,9 +13,11 @@
 //!   only while the sheet is open.
 //!
 //! `Phone` owns all of it. The app's commands (phone_app.rs) call it, and
-//! server.rs answers phones from it.
+//! server.rs answers phones from it. What a paired phone does once it is in
+//! goes through ipc.rs (ADR 0162).
 
 pub mod cert;
+pub mod ipc;
 pub mod server;
 pub mod setup;
 pub mod store;
@@ -23,7 +25,6 @@ pub mod store;
 use std::collections::HashMap;
 use std::net::{IpAddr, Shutdown, TcpStream};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -34,7 +35,8 @@ use serde::Serialize;
 use crate::share::invite::clean_name;
 use crate::share::server::Assets;
 use cert::{Authority, KeyBox, Names};
-use server::{Listener, Out};
+use ipc::{Host, Out, Wire};
+use server::Listener;
 use store::{Paired, Saved, Store};
 
 /// The phone app's port.
@@ -81,6 +83,8 @@ pub struct Options {
     /// The peer's address and the one it reached, for a test to stand in for
     /// another network.
     pub ends: Arc<dyn Fn(&TcpStream) -> Option<(IpAddr, IpAddr)> + Send + Sync>,
+    /// The app, which runs a paired phone's commands.
+    pub host: Option<Arc<dyn Host>>,
 }
 
 impl Options {
@@ -96,6 +100,7 @@ impl Options {
             hello_wait: Duration::from_secs(10),
             on_change: Arc::new(|| {}),
             ends: Arc::new(|s| Some((s.peer_addr().ok()?.ip(), s.local_addr().ok()?.ip()))),
+            host: None,
         }
     }
 }
@@ -187,7 +192,7 @@ struct Conn {
     phone: String,
     sock: TcpStream,
     /// Set for a phone's live socket.
-    out: Option<SyncSender<Out>>,
+    out: Option<Arc<Wire>>,
 }
 
 struct Running {
@@ -221,6 +226,10 @@ impl State {
     fn pairing(&self) -> bool {
         self.running.is_some() && self.setup_until.is_some_and(|t| Instant::now() < t)
     }
+
+    fn looking(&self) -> bool {
+        self.conns.iter().any(|c| c.out.as_ref().is_some_and(|l| l.looking()))
+    }
 }
 
 pub(crate) struct Inner {
@@ -231,6 +240,8 @@ pub(crate) struct Inner {
     /// Keychain, and `view()` must not.
     life: Mutex<()>,
     next: AtomicU64,
+    /// Whether some phone looked when the app was last told.
+    looked: Mutex<bool>,
 }
 
 /// Phone access. Dropping it stops the server.
@@ -245,7 +256,7 @@ impl Phone {
             Ok(s) => (st.saved, st.read) = (s, true),
             Err(e) => st.message = e,
         }
-        Phone { inner: Arc::new(Inner { opts, st: Mutex::new(st), life: Mutex::new(()), next: AtomicU64::new(1) }) }
+        Phone { inner: Arc::new(Inner { opts, st: Mutex::new(st), life: Mutex::new(()), next: AtomicU64::new(1), looked: Mutex::new(false) }) }
     }
 
     /// At launch: start the server if the person left phone access on.
@@ -373,6 +384,19 @@ impl Phone {
 
     pub fn view(&self) -> View {
         self.inner.view()
+    }
+
+    /// Tell every connected phone of an event. `payload` is JSON.
+    pub fn tell(&self, event: &str, payload: &str) {
+        let links: Vec<_> = self.inner.lock().conns.iter().filter_map(|c| c.out.clone()).collect();
+        for l in links {
+            l.tell(event, payload);
+        }
+    }
+
+    /// Whether some phone has regatta on its screen.
+    pub fn looking(&self) -> bool {
+        self.inner.lock().looking()
     }
 
     /// The ports in use: the app's and the setup page's.
@@ -509,7 +533,7 @@ impl Inner {
                     pinged = Instant::now();
                     for c in &st.conns {
                         if let Some(o) = &c.out {
-                            let _ = o.try_send(Out::Ping);
+                            o.send(Out::Ping);
                         }
                     }
                 }
@@ -589,6 +613,18 @@ impl Inner {
                 .iter()
                 .map(|p| PhoneRow { id: p.id.clone(), name: p.name.clone(), paired_at: p.paired_at, seen_at: p.seen_at, online: st.conns.iter().any(|c| c.out.is_some() && c.phone == p.id) })
                 .collect(),
+        }
+    }
+
+    fn tell_looked(&self) {
+        // Held through the telling: two phones' threads never tell it out of order.
+        let mut told = self.looked.lock().unwrap_or_else(|p| p.into_inner());
+        let on = self.lock().looking();
+        if *told != on {
+            *told = on;
+            if let Some(h) = &self.opts.host {
+                h.looks(on);
+            }
         }
     }
 
@@ -725,25 +761,62 @@ impl Place {
         Some(phone)
     }
 
-    /// This connection is the phone's live socket, fed through `out`.
-    pub(crate) fn live(&self, out: SyncSender<Out>) {
+    /// What is sent on this connection once it is the phone's live socket.
+    pub(crate) fn link(&self) -> Arc<Wire> {
+        Wire::new(self.id)
+    }
+
+    /// This connection is the phone's live socket, until what this returns
+    /// is dropped: then what it attached in the app ends too.
+    pub(crate) fn live(&self, link: &Arc<Wire>) -> Live {
         if let Some(c) = self.inner.lock().conns.iter_mut().find(|c| c.id == self.id) {
-            c.out = Some(out);
+            c.out = Some(link.clone());
         }
+        self.looked();
+        self.inner.changed();
+        Live { inner: self.inner.clone(), link: link.clone() }
+    }
+
+    /// The phone on this connection may still use the app.
+    pub(crate) fn paired(&self) -> bool {
+        let st = self.inner.lock();
+        st.running.is_some() && st.conns.iter().any(|c| c.id == self.id && st.saved.phones.iter().any(|p| p.id == c.phone))
+    }
+
+    pub(crate) fn host(&self) -> Option<&Arc<dyn Host>> {
+        self.inner.opts.host.as_ref()
+    }
+
+    /// Tell the app when a first phone looks, or the last one stops.
+    pub(crate) fn looked(&self) {
+        self.inner.tell_looked();
+    }
+}
+
+/// A live socket, until dropped.
+pub(crate) struct Live {
+    inner: Arc<Inner>,
+    link: Arc<Wire>,
+}
+
+impl Drop for Live {
+    fn drop(&mut self) {
+        self.link.close();
+        if let Some(h) = &self.inner.opts.host {
+            h.gone(self.link.id);
+        }
+        // Its place is given up a moment after this; it looks no more now.
+        if let Some(c) = self.inner.lock().conns.iter_mut().find(|c| c.id == self.link.id) {
+            c.out = None;
+        }
+        self.inner.tell_looked();
         self.inner.changed();
     }
 }
 
 impl Drop for Place {
     fn drop(&mut self) {
-        let live = {
-            let mut st = self.inner.lock();
-            let n = st.conns.iter().position(|c| c.id == self.id);
-            n.is_some_and(|n| st.conns.swap_remove(n).out.is_some())
-        };
-        if live {
-            self.inner.changed();
-        }
+        self.inner.lock().conns.retain(|c| c.id != self.id);
     }
 }
 

@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
+use seamux_app::phone::ipc;
 use seamux_app::pty::{bell_seen, leave_scroll, scroll_state, send_line_key, target_for, toggle_shell, Pty, Target};
 use tauri::ipc::{Channel, InvokeResponseBody};
 
@@ -16,6 +17,8 @@ struct Live {
     pty: Mutex<Pty>,
     pid: u32,
     target: Target,
+    /// The phone's socket it is for (phone/ipc.rs); None for the Mac's page.
+    phone: Option<u64>,
     keys: Mutex<std::sync::mpsc::Sender<Vec<u8>>>,
 }
 
@@ -44,13 +47,15 @@ pub async fn pty_native(surface_id: String) -> Result<bool, String> {
 /// `on_data`: with `frames` "whole" (the default) each of tmux's redraws
 /// goes as one message (frames.rs), with "raw" each read as it came. When
 /// the client ends, one last JSON message `{"exit": true}` says so. Returns
-/// the terminal's id.
+/// the terminal's id. A phone's never sizes the window: the Mac's copy keeps
+/// its width.
 #[tauri::command]
 pub async fn pty_attach(surface_id: String, cols: u16, rows: u16, frames: Option<String>, on_data: Channel) -> Result<u32, String> {
     let whole = frames.as_deref() != Some("raw");
     tauri::async_runtime::spawn_blocking(move || {
         let t = target_for(&surface_id)?.ok_or("this pane is not a local-tmux session")?;
-        let pty = Pty::attach(&t, cols, rows, whole)?;
+        let phone = ipc::attach(on_data.id());
+        let pty = if phone.is_some() { Pty::attach_guest(&t, cols, rows, false)? } else { Pty::attach(&t, cols, rows, whole)? };
         let r = pty.reader()?;
         let mut w = pty.writer()?;
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
@@ -66,11 +71,16 @@ pub async fn pty_attach(surface_id: String, cols: u16, rows: u16, frames: Option
                 }
             }
         });
-        ptys().lock().unwrap().insert(id, Arc::new(Live { pty: Mutex::new(pty), pid, target: t, keys: Mutex::new(tx) }));
+        ptys().lock().unwrap().insert(id, Arc::new(Live { pty: Mutex::new(pty), pid, target: t, phone, keys: Mutex::new(tx) }));
+        // The phone left while this was attaching.
+        if !ipc::open(on_data.id()) {
+            end(take(|l| l.phone == phone));
+        }
         std::thread::spawn(move || {
             // Stops early when the page went away.
             seamux_app::frames::pump(r, whole, |b| on_data.send(InvokeResponseBody::Raw(b)).is_ok());
             let _ = on_data.send(InvokeResponseBody::Json(r#"{"exit":true}"#.into()));
+            ipc::ended(on_data.id());
             ptys().lock().unwrap().remove(&id);
         });
         Ok(id)
@@ -200,23 +210,36 @@ pub async fn pty_workspace(id: u32) -> Result<Option<String>, String> {
     tauri::async_runtime::spawn_blocking(move || crate::pane_app::workspace(&live.target)).await.map_err(|e| e.to_string())
 }
 
-/// Every terminal a page left behind: called when a page starts, so a
-/// reloaded window does not keep its old tmux clients (and their sizes).
-#[tauri::command]
-pub async fn pty_reset() {
-    let all: Vec<Arc<Live>> = ptys().lock().unwrap().drain().map(|(_, l)| l).collect();
+/// Take the terminals `which` picks off the list.
+fn take(which: impl Fn(&Live) -> bool) -> Vec<Arc<Live>> {
+    ptys().lock().unwrap().extract_if(|_, l| which(l)).map(|(_, l)| l).collect()
+}
+
+/// End terminals already off the list.
+fn end(all: Vec<Arc<Live>>) {
     for l in &all {
         // SAFETY: kill(2) on our own children's pids; each is reaped below.
         unsafe {
             libc::kill(l.pid as libc::pid_t, libc::SIGKILL);
         }
     }
-    let _ = tauri::async_runtime::spawn_blocking(move || {
-        for l in all {
-            l.pty.lock().unwrap().close();
-        }
-    })
-    .await;
+    for l in all {
+        l.pty.lock().unwrap().close();
+    }
+}
+
+/// Every terminal the Mac's page left behind: called when it starts, so a
+/// reloaded window does not keep its old tmux clients (and their sizes). A
+/// phone's stay.
+#[tauri::command]
+pub async fn pty_reset() {
+    let all = take(|l| l.phone.is_none());
+    let _ = tauri::async_runtime::spawn_blocking(move || end(all)).await;
+}
+
+/// A phone's socket closed: its terminals end.
+pub fn end_phone(link: u64) {
+    end(take(|l| l.phone == Some(link)));
 }
 
 #[tauri::command]

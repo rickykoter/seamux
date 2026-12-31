@@ -1,13 +1,17 @@
 //! Phone access as the app runs it (plan phone-access): the one `Phone`, on
 //! the person's Keychain and settings, and the commands the setup sheet
 //! calls. Every change goes to the page as `phone:state` (a phone::View).
+//! `App` runs a paired phone's commands on the window's own handler (ADR 0162).
 
 use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::rt::AppHandle;
+use seamux_app::phone::ipc::{self, Answer, Body, Host};
 use seamux_app::phone::store::Store;
 use seamux_app::phone::{Options, Phone, View};
-use tauri::Emitter;
+use serde_json::{json, Value};
+use tauri::ipc::{CallbackFn, InvokeBody, InvokeResponse, InvokeResponseBody};
+use tauri::{Emitter, Listener, Manager};
 
 static PHONE: OnceLock<Phone> = OnceLock::new();
 
@@ -35,12 +39,91 @@ fn built_file(get: impl Fn(&str) -> Option<(Vec<u8>, String)>, path: &str) -> Op
     (get("index.html").is_none_or(|(index, _)| index != found.0)).then_some(found)
 }
 
+/// The app, as a phone's socket needs it.
+struct App(AppHandle);
+
+impl Host for App {
+    /// Through the Mac window's own handler, as its page would send it.
+    fn run(&self, cmd: &str, args: Value, answer: Answer) {
+        let Some(w) = self.0.get_webview_window("main") else {
+            return answer(Err(json!("Regatta's window is not up yet.")));
+        };
+        let req = tauri::webview::InvokeRequest {
+            cmd: cmd.into(),
+            callback: CallbackFn(0),
+            error: CallbackFn(0),
+            url: "tauri://localhost".parse().expect("a fixed url"),
+            body: InvokeBody::Json(args),
+            headers: Default::default(),
+            invoke_key: self.0.invoke_key().to_string(),
+        };
+        w.as_ref().clone().on_message(
+            req,
+            Box::new(move |_, _, r, _, _| {
+                answer(match r {
+                    InvokeResponse::Ok(InvokeResponseBody::Json(s)) => Ok(s),
+                    InvokeResponse::Ok(InvokeResponseBody::Raw(b)) => Ok(json!(b).to_string()),
+                    InvokeResponse::Err(e) => Err(e.0),
+                })
+            }),
+        );
+    }
+
+    fn reset(&self, link: u64, cmd: &str) {
+        match cmd {
+            "pty_reset" => crate::pty_app::end_phone(link),
+            _ => crate::chat_app::end_phone(link),
+        }
+    }
+
+    fn gone(&self, link: u64) {
+        crate::pty_app::end_phone(link);
+        crate::chat_app::end_phone(link);
+    }
+
+    /// As when the Mac's window is seen again: build what was held back.
+    fn looks(&self, on: bool) {
+        crate::hub_app::wake("seen");
+        if on {
+            crate::pr_watch::shown();
+        }
+    }
+}
+
+/// Every message a command streams passes here first (Tauri's channel
+/// interceptor): a phone's is taken, and the Mac page's goes on to it.
+pub fn stream(id: CallbackFn, index: usize, body: &InvokeResponseBody) -> bool {
+    ipc::deliver(id.0, index, match body {
+        InvokeResponseBody::Json(s) => Body::Json(s),
+        InvokeResponseBody::Raw(b) => Body::Raw(b),
+    })
+}
+
+/// The one `Phone`, for the bridge's test.
+#[cfg(all(test, feature = "bridge"))]
+pub fn phone() -> &'static Phone {
+    PHONE.get().expect("start made it")
+}
+
+/// Whether some phone has regatta on its screen.
+pub fn looking() -> bool {
+    PHONE.get().is_some_and(Phone::looking)
+}
+
 /// Make the one `Phone`, and start its server if the person left it on. Off
 /// the calling thread: the first read of Keychain may wait on the person.
 pub fn start(app: AppHandle) {
     let mut opts = options();
     let assets = app.clone();
     opts.assets = Some(Arc::new(move |path: &str| built_file(|p| assets.asset_resolver().get(p.to_string()).map(|a| (a.bytes, a.mime_type)), path)));
+    opts.host = Some(Arc::new(App(app.clone())));
+    for &event in ipc::EVENTS {
+        app.listen_any(event, move |e| {
+            if let Some(p) = PHONE.get() {
+                p.tell(event, e.payload());
+            }
+        });
+    }
     opts.on_change = Arc::new(move || tell(&app));
     let phone = Phone::new(opts);
     if PHONE.set(phone).is_ok() {

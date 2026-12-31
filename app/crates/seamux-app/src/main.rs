@@ -466,6 +466,7 @@ fn main() {
             });
             Ok(())
         })
+        .channel_interceptor(|_, id, index, body| phone_app::stream(id, index, body))
         .invoke_handler(handlers!())
         .build(tauri::generate_context!())
         .expect("the regatta app failed to start")

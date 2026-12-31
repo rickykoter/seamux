@@ -144,7 +144,12 @@ const parts = [
     check((await m.btn("Remove Pixel 9").count()) === 1, "leaving Remove takes the question back");
     await page.keyboard.press("Escape");
     check(await sheet.isHidden() && await page.locator("#phone").evaluate((e) => e === document.activeElement), "Escape closes it and gives the button the keyboard", await m.focus());
-    const s = await m.state();
+    // The page says it closed a moment after the sheet has gone.
+    let s = await m.state();
+    for (let i = 0; i < 40 && s.setup.length; i++) {
+      await page.waitForTimeout(50);
+      s = await m.state();
+    }
     check(s.setup.length === 0 && s.asks.length === 0 && s.on, "closing ends pairing and leaves access on");
     await m.browser.close();
   },
