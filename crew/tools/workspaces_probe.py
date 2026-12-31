@@ -822,7 +822,7 @@ def renv():
     # machine has installed; the backend is the machine's tmux (on_tmux).
     # Not an agent's session, whoever runs the probe.
     e = {k: v for k, v in os.environ.items() if k not in ("CLAUDECODE", "CLAUDE_CODE_SESSION_ID")}
-    return dict(e, SEAMUX_BIN=crew_impl.seamux_bin(), CREW_DURABLE_DIR=os.path.join(T, "durable"))
+    return dict(e, CREW_RECLAIM_CONFIRMED="", SEAMUX_BIN=crew_impl.seamux_bin(), CREW_DURABLE_DIR=os.path.join(T, "durable"))
 
 
 def reclaim(*argv, **extra):
@@ -1080,7 +1080,9 @@ def pr(branch, n, into="main"):
 
 
 def gh_reclaim(*argv, **extra):
+    """As the app runs it, with no terminal: extra can say otherwise."""
     open(GH_LOG, "w").close()
+    extra = dict({"CREW_RECLAIM_CONFIRMED": "app"}, **extra)
     rc, out = reclaim(*argv, PATH=gbin + os.pathsep + os.environ["PATH"], GH_PRS=GH_PRS, GH_LOG=GH_LOG, **extra)
     return rc, out, len(open(GH_LOG).read().split())
 
@@ -1221,7 +1223,10 @@ rc, out, _ = gh_reclaim("--force", ALL + ",sandbox", "--yes", held)
 check("a guard that cannot be forced is refused by name", rc == 1 and "cannot get past 'sandbox'" in out, out)
 rc, out, _ = gh_reclaim("--force", ALL, "--yes", held, CLAUDECODE="1")
 check("--force is refused in an agent's session", rc == 1 and "not an agent's" in out and os.path.isdir(held), out)
-rc, out, _ = gh_reclaim("--force", ALL, "--dry-run", held, CLAUDECODE="1")
+rc, out, _ = gh_reclaim("--force", ALL, "--yes", held, CREW_RECLAIM_CONFIRMED="")
+check("…and with no terminal, when the app did not confirm it: not every agent says it is one",
+      rc == 1 and "needs a person at a terminal" in out and os.path.isdir(held) and not stashes() and not kept(), out)
+rc, out, _ = gh_reclaim("--force", ALL, "--dry-run", held, CLAUDECODE="1", CREW_RECLAIM_CONFIRMED="")
 check("…though a dry run of it says what would be kept, and changes nothing",
       rc == 0 and "forced: stashed first" in out and "branch dev/held is kept" in out and not stashes() and not kept(), out)
 blocked = os.path.join(T, "not-a-folder")

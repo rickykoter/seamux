@@ -62,11 +62,12 @@
 # Any guard it does not name still blocks, and these can never be named: the
 # primary checkout, a detached HEAD, an agent mid-turn, a shell or terminal
 # inside, another workspace, a sandbox, plan mode, and a guard that could not
-# tell. It is refused in an agent's session. In --json a failed check it could
-# get past has that name in "forceable".
+# tell. It is a person's: refused in an agent's session, and with no terminal
+# unless the app ran it from its own confirm (CREW_RECLAIM_CONFIRMED=app). In
+# --json a failed check it could get past has that name in "forceable".
 #
 # --no-fetch asks nothing over the network: a caller with many worktrees to
-# check fetches once and asks GitHub about every branch itself, first.
+# check fetches once, first. GitHub's record is then the one crew-sync kept.
 #
 # --at <worktree> refuses when that is not the worktree the argument leads to: a
 # caller that listed a workspace a while ago says where it was then. --on <branch>
@@ -200,6 +201,9 @@ if [ -n "$force" ]; then
   done <<< "$(printf '%s' "$force" | tr ',' '\n')"
   [ -n "$dry" ] || [ -z "${CLAUDECODE:-}${CLAUDE_CODE_SESSION_ID:-}" ] \
     || die "--force is a person's to run, not an agent's — nothing was changed"
+  # Not every agent says so in its environment.
+  [ -n "$dry" ] || [ -t 0 ] || [ "${CREW_RECLAIM_CONFIRMED:-}" = app ] \
+    || die "--force needs a person at a terminal, or the app's confirm — nothing was changed"
 fi
 
 ws=""

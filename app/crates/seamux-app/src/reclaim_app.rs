@@ -58,6 +58,8 @@ fn run(args: &[&str], ws: &str, path: Option<&str>) -> Result<std::process::Outp
         // one: the click is the person's, and --force asks.
         .env_remove("CLAUDECODE")
         .env_remove("CLAUDE_CODE_SESSION_ID")
+        // There is no terminal here to show a person is asking.
+        .env("CREW_RECLAIM_CONFIRMED", "app")
         // The backend the app runs on is the one whose workspaces it reads.
         .env("SEAMUX_BACKEND", seamux_app::backend::kind().name())
         .stdin(Stdio::null())

@@ -668,7 +668,8 @@ that commit. Answers are kept in `~/.cache/cmux-crew/landed.json`.
 `manifest.json` in that folder says what was kept and where. If a copy fails, the
 worktree stays. Nothing deletes these folders, so clear them when you no longer
 want them. No flag gets past the other guards, and an agent's session cannot use
-`--force` at all (ADR 0161).
+`--force` at all. With no terminal, only the app can, from its own confirm
+(ADR 0161).
 
 Without a tty there is nobody to ask, so it reports and proceeds — which is what
 any script or detached caller still gets.
