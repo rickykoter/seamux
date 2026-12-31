@@ -311,9 +311,13 @@ fn slack_hits(said: &str) -> Option<Vec<Hit>> {
         Some(Hit { kind: "slack", id: format!("{channel}-{ts}"), slug: String::new(), title, url: link, detail, edited: crew_store::iso(ts.parse().ok()?), snippet: text, text: says })
     };
     let blocks: Vec<&str> = said.split("\n### Result ").skip(1).collect();
-    let count = said.lines().find_map(|l| l.strip_prefix("## Messages (")?.split(' ').next()?.parse::<usize>().ok()).unwrap_or(0);
+    let count = said.lines().find_map(|l| l.strip_prefix("## Messages (")?.split(' ').next()?.parse::<usize>().ok());
     let hits: Vec<Hit> = blocks.iter().filter_map(|b| one(b)).take(HITS_MAX).collect();
-    (blocks.len() == count && (count == 0 || !hits.is_empty())).then_some(hits)
+    match count {
+        Some(n) => (blocks.len() == n && (n == 0 || !hits.is_empty())).then_some(hits),
+        // Only its own words for nothing mean nothing.
+        None => (blocks.is_empty() && said.contains("No results found")).then_some(hits),
+    }
 }
 
 fn drive_kind(mime: &str) -> &'static str {

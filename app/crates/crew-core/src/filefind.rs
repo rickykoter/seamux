@@ -741,7 +741,7 @@ fn worth(rel: &str) -> bool {
 /// with the rest. Those with every word come first, so a limit cuts them last.
 pub fn spotlight(q: &str, home: &Path) -> Result<(Index, bool), String> {
     let (mut list, cut) = spotlit(q, home, false)?;
-    if cut || q.split_whitespace().count() < 2 {
+    if cut || last_part(q).split_whitespace().count() < 2 {
         return Ok((list, cut));
     }
     let (wider, cut) = spotlit(q, home, true)?;
@@ -751,10 +751,16 @@ pub fn spotlight(q: &str, home: &Path) -> Result<(Index, bool), String> {
     Ok((list, cut))
 }
 
+/// The part of `q` that names what is looked for: after its last slash, or the
+/// folder it ends with.
+fn last_part(q: &str) -> &str {
+    q.trim_end_matches('/').rsplit('/').next().unwrap_or("")
+}
+
 fn spotlit(q: &str, home: &Path, any: bool) -> Result<(Index, bool), String> {
     // `invoices/` asks for a folder of that name, as in `search`.
     let dirs = q.ends_with('/');
-    let word = q.trim_end_matches('/').rsplit('/').next().unwrap_or("");
+    let word = last_part(q);
     let t = Instant::now();
     let mut child = Command::new("/usr/bin/mdfind")
         .arg("-0")
