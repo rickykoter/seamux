@@ -317,8 +317,10 @@ export function phoneMac({ handlers, chatOf, chatEmit }) {
     rival(name, command, id) {
       const surface = beside(name, "Chat", true);
       more.at(-1).asks = true;
-      chatEmit(chatOf(surface, `5e55f00e-0000-4000-B000-00000000000${more.length}`), { kind: "permission", request_id: id, tool: "Bash", description: "", input: { command }, suggestions: [] });
-      return surface;
+      const c = chatOf(surface, `5e55f00e-0000-4000-B000-00000000000${more.length}`);
+      c.turns = chatFor(named(name)).turns; // the demo's ids end in it
+      chatEmit(c, { kind: "permission", request_id: id, tool: "Bash", description: "", input: { command }, suggestions: [] });
+      return { surface, ids: [chatFor(named(name)), c].map((x) => [...x.pending.keys()][0]) };
     },
     /** docs-copy's terminal: its size, whether a phone fits it, what it got. */
     shell(name) {

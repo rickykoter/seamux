@@ -387,7 +387,7 @@ const parts = [
     await b.says(b.card.locator(".cmd"), /send-receipt/);
     const rival = await b.mac((m) => m.rival("receipt-email", "rm -rf fixtures/old", "ask-2"));
     await page.waitForTimeout(900);
-    check(/send-receipt/.test(await b.card.innerText()), "a second chat's ask waits behind the first");
+    check(rival.ids[0] && rival.ids[0] === rival.ids[1] && /send-receipt/.test(await b.card.innerText()), "a second chat's ask waits behind the first, under the same id", rival);
     await b.opt("Allow").first().tap();
     await b.mac((m) => m.answer("receipt-email"));
     check(await b.says(b.card, /rm -rf fixtures\/old/) && !/send-receipt/.test(await b.card.innerText()), "answered on the Mac, the card shows the other chat's command, though its id is the same", await b.card.innerText());
@@ -397,7 +397,7 @@ const parts = [
     await b.send.tap();
     await b.says(b.over, /Denied/);
     const s = await b.sent("chat_answer");
-    check(s.length === 1 && s[0].surfaceId === rival && s[0].response.behavior === "deny", "and the answer goes to that chat", s);
+    check(s.length === 1 && s[0].surfaceId === rival.surface && s[0].response.behavior === "deny", "and the answer goes to that chat", s);
     check(b.errors.length === 0, "no errors in the page", b.errors);
     await b.browser.close();
   },
