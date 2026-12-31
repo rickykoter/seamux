@@ -139,9 +139,9 @@ export class PhoneTerminal {
     this.ctrlBtn.setAttribute("aria-label", "Control, held for one key");
     this.ctrlBtn.setAttribute("aria-pressed", "false");
     this.keysEl.append(
-      key("Escape", "esc", () => "\x1b"), key("Tab", "tab", () => "\t"), this.ctrlBtn,
+      key("Escape", "esc", () => "\x1b"), key("Tab", "tab", () => "\t"), key("Shift Tab", "⇧tab", () => "\x1b[Z"), this.ctrlBtn,
       key("Up", "↑", arrow("A")), key("Down", "↓", arrow("B")), key("Left", "←", arrow("D")), key("Right", "→", arrow("C")),
-      key("Shift Tab", "⇧tab", () => "\x1b[Z"), button("", "paste", () => void this.paste()),
+      key("Enter", "⏎", () => "\r"), button("", "paste", () => void this.paste()),
     );
     // A key pressed keeps the keyboard as it is, up or down.
     for (const x of [this.keysEl, this.send]) x.addEventListener("pointerdown", (e) => e.preventDefault());

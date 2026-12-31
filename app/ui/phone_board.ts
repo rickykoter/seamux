@@ -6,7 +6,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { permissionChoices, questionsOf, toolDiff, toolSummary, type Ev } from "./chat_model";
-import { ago, answerOf, Asks, blank, find, goOf, overWords, panesOf, pick, rowsOf, sections, sinceOf, title, type Draft, type Pane, type Row } from "./phone_board_model";
+import { ago, answerOf, Asks, blank, find, goOf, overWords, panesOf, pick, rowsOf, sections, sinceOf, title, worksSince, type Draft, type Pane, type Row } from "./phone_board_model";
 import { arrange, button, el, icon, say } from "./phone_dom";
 import { Offline, Unsure } from "./phone_ipc";
 
@@ -27,6 +27,7 @@ export class PhoneBoard {
   private readonly h1 = el("h1");
   private readonly over = el("p", "ans");
   private readonly search = el("input", "find");
+  private readonly findBtn = button("ic", "", () => this.finding(!!this.search.hidden));
   private readonly none = el("p", "calm");
   private readonly needBox = el("div");
   private readonly secs = (["Went wrong", "Working", "Finished and idle"] as const).map((t) => {
@@ -56,13 +57,13 @@ export class PhoneBoard {
   go: (to: string) => void = () => {};
 
   constructor() {
-    const top = el("header", "top"), find = button("ic", "", () => this.finding(true)), make = button("ic", "", () => this.go("new"));
+    const top = el("header", "top"), make = button("ic", "", () => this.go("new"));
     this.h1.tabIndex = -1;
-    find.append(icon("search"));
-    find.setAttribute("aria-label", "Find a workspace");
+    this.findBtn.append(icon("search"));
+    this.findBtn.setAttribute("aria-label", "Find a workspace");
     make.append(icon("plus"));
     make.setAttribute("aria-label", "New workspace");
-    top.append(this.h1, find, make);
+    top.append(this.h1, this.search, this.findBtn, make);
     this.search.type = "search";
     this.search.placeholder = "Find a workspace";
     this.search.setAttribute("aria-label", "Find a workspace");
@@ -73,9 +74,8 @@ export class PhoneBoard {
       if (e.key === "Escape") this.finding(false);
       if (e.key === "Enter") this.search.blur();
     });
-    this.search.addEventListener("blur", () => !this.search.value.trim() && this.finding(false));
     this.over.setAttribute("role", "status");
-    this.scroll.append(this.search, this.over, this.none, this.needBox, ...this.secs.map((s) => s.s));
+    this.scroll.append(this.over, this.none, this.needBox, ...this.secs.map((s) => s.s));
     this.el.append(top, this.scroll);
     say(this.h1, "Regatta");
     say(this.none, "Asking your Mac what is going on.");
@@ -195,10 +195,10 @@ export class PhoneBoard {
     if (this.search.hidden === !on) return;
     this.search.hidden = !on;
     this.search.value = "";
-    if (on) {
-      this.scroll.scrollTop = 0;
-      this.search.focus();
-    }
+    this.findBtn.replaceChildren(icon(on ? "close" : "search"));
+    this.findBtn.setAttribute("aria-label", on ? "Stop finding" : "Find a workspace");
+    this.scroll.scrollTop = 0;
+    if (on) this.search.focus();
     this.draw();
   }
 
@@ -208,7 +208,7 @@ export class PhoneBoard {
     const now = Date.now();
     if (!this.loaded) return;
     this.news();
-    const looking = !this.search.hidden && this.search.value.trim() !== "";
+    const finding = !this.search.hidden, looking = finding && this.search.value.trim() !== "";
     const done = (r: Row) => !this.askOf(r) && now - (this.settled.get(r.id) ?? 0) < SETTLE_MS;
     const all = sections(this.rows, this.panes, done);
     say(this.h1, title(all.need.length));
@@ -222,7 +222,9 @@ export class PhoneBoard {
     if (!all.need.length) this.folded = false;
     if (!all.need.some((r) => r.id === this.open)) this.open = this.folded ? "" : all.need[0]?.id ?? "";
     const held = document.activeElement;
-    arrange(this.needBox, s.need.map((r) => (r.id === this.open ? this.card(r, now) : this.line(r, now, true))));
+    // Finding shows every ask as a row: the open one is put back after, with
+    // what was picked or typed in it.
+    arrange(this.needBox, s.need.map((r) => (r.id === this.open && !finding ? this.card(r, now) : this.line(r, now, true))));
     for (const [i, rows] of [s.broken, s.working, s.rest].entries()) {
       this.secs[i].s.hidden = !rows.length;
       say(this.secs[i].n, String(rows.length));
@@ -276,18 +278,22 @@ export class PhoneBoard {
       if (!asks) return this.go(`ws/${r.id}`);
       this.open = r.id;
       this.folded = false;
-      this.draw();
+      if (this.search.hidden) this.draw();
+      else this.finding(false);
       const c = this.cards.get(r.id)?.el;
       c?.querySelector<HTMLElement>("h2")?.focus({ preventScroll: true });
       c?.scrollIntoView({ block: "nearest" });
     };
     const settled = r.kind === "attend" && !asks;
-    l.set(r, asks, settled ? "answered" : this.stateWords(r, now), settled || (this.away && r.kind === "running"));
+    l.set(r, asks, settled ? "answered" : this.stateWords(r, now, true), settled || (this.away && r.kind === "running"));
     return l.el;
   }
 
-  /** How a workspace stands, and for how long when it waits. */
-  stateWords(r: Row, now: number): string {
+  /** How a workspace stands, and for how long when it waits or works. Under
+   *  the heading Working, only for how long. */
+  stateWords(r: Row, now: number, headed = false): string {
+    const works = r.kind === "running" && !this.away ? worksSince(r, this.panes) : 0;
+    if (works && r.badge === "working") return headed ? ago(now - works) : `working, ${ago(now - works)}`;
     const since = r.kind === "attend" ? sinceOf(r, this.panes) : 0;
     const badge = this.away && r.kind === "running" ? "was working" : r.badge || "idle";
     return since ? `${badge}, ${ago(now - since)}` : badge;
@@ -443,6 +449,9 @@ class Card {
   private readonly body = el("div");
   private readonly note = el("p", "note");
   private readonly openBtn = button("txt", "", () => this.visit());
+  /** The same, in the header, when the answer is given here: one tap away
+   *  however long the ask is. */
+  private readonly openIc = button("ic", "", () => this.visit());
   /** What else can be done, in one row under the answer. */
   private readonly acts = el("div", "acts");
   private ok: HTMLButtonElement | null = null;
@@ -466,8 +475,11 @@ class Card {
     const who = button("who", "", () => this.fold());
     who.setAttribute("aria-expanded", "true");
     who.append(this.flag, this.name, this.st, icon("up", 18));
+    this.openIc.append(icon("chat", 20));
+    const head = el("div", "ask-head");
+    head.append(who, this.openIc);
     this.note.setAttribute("role", "status");
-    this.el.append(who, this.body);
+    this.el.append(head, this.body);
   }
 
   set(r: Row, state: string, away: boolean, ask: { of: string; id: string; ev: Ev } | null, go: string): void {
@@ -501,8 +513,10 @@ class Card {
       }
     }
     if (go && !ask) this.acts.append(button("txt", "See the plan", () => this.seePlan()));
-    this.acts.append(this.openBtn);
-    this.body.append(this.note, this.acts);
+    this.openIc.hidden = !ask;
+    if (!ask) this.acts.append(this.openBtn);
+    this.body.append(this.note);
+    if (this.acts.childElementCount) this.body.append(this.acts);
     if (had) this.body.querySelector<HTMLElement>("h2")?.focus({ preventScroll: true });
   }
 
@@ -510,6 +524,7 @@ class Card {
   state(s: Standing | null): void {
     this.now = s;
     say(this.openBtn, this.openWords);
+    this.openIc.setAttribute("aria-label", this.openWords);
     this.note.hidden = !s?.note;
     say(this.note, s?.note ?? "");
     this.refresh();

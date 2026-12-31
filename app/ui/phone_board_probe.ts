@@ -2,7 +2,7 @@
 // Checks phone_board_model.ts: how the board is sorted for a phone, and what
 // became of each answer when the Mac, the phone or the connection was first.
 import assert from "node:assert/strict";
-import { ago, agoWords, answerOf, Asks, blank, find, goOf, overWords, panesOf, pick, rowsOf, sections, sinceOf, title } from "./phone_board_model.ts";
+import { ago, agoWords, answerOf, Asks, blank, find, goOf, overWords, panesOf, pick, rowsOf, sections, sinceOf, title, worksSince } from "./phone_board_model.ts";
 
 const MIN = 60_000;
 const rows = rowsOf({
@@ -29,6 +29,9 @@ const panes = panesOf({ tiles: [
   assert.deepEqual([s.broken, s.working, s.rest].map((l) => l.map((r) => r.id).join()), ["d", "e", "f,g"]);
   assert.equal(sinceOf(rows[2], panes), 40 * MIN, "a row with no start of its own takes its asking pane's");
   assert.equal(sinceOf(rows[0], panes), 0);
+  const at = (state: string, since: number) => ({ surface: `${state}${since}`, workspace: rows[0].id, state, since });
+  assert.equal(worksSince(rows[0], panesOf({ tiles: [at("idle", 5), at("working", 90), at("working", 70)] })), 70, "it works since its longest turn began");
+  assert.equal(worksSince(rows[0], panesOf({ tiles: [at("idle", 5)] })), 0);
   assert.equal(rows[0].said, "Increment 2 is ready.");
   const after = sections(rows, panes, (r) => r.id === "c");
   assert.deepEqual([after.need.map((r) => r.id).join(), after.working.map((r) => r.id).join()], ["b,a", "c,e"], "an answered one stops asking before the board says so");

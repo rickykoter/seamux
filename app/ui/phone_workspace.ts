@@ -166,7 +166,8 @@ export class PhoneWorkspace {
     const all = part === "pages" ? [] : panes.filter((p) => p.chat === (part === "chat"));
     this.flag.style.setProperty("--w", r?.color || "var(--role-edge)");
     put(this.name, r?.name ?? "Closed workspace");
-    put(this.sub, r ? [r.badge, r.branch].filter(Boolean).join(" · ") : "It is no longer open on your Mac");
+    put(this.sub, // Most branches end in the workspace's own name, which is above it.
+      r ? [this.board.stateWords(r, Date.now()), r.branch.endsWith(r.name) ? "" : r.branch].filter(Boolean).join(" · ") : "It is no longer open on your Mac");
     for (const [p, b] of this.picks) b.setAttribute("aria-pressed", String(p === part));
     const on = all.find((p) => part !== "pages" && p.surface === this.paneOf[part].get(this.id)) ?? all[0];
     if (on?.chat) this.starting = false;
@@ -237,8 +238,9 @@ export class PhoneWorkspace {
   // ---- the sheets ----
 
   private switch(): void {
+    const find = el("input", "find");
     sheet("Workspaces", (into, close) => {
-      const now = Date.now(), all: [Row, HTMLElement][] = [], find = el("input", "find"), none = el("p", "calm", "No workspace matches.");
+      const now = Date.now(), all: [Row, HTMLElement][] = [], none = el("p", "calm", "No workspace matches.");
       find.type = "search";
       find.placeholder = "Find a workspace";
       find.setAttribute("aria-label", "Find a workspace");
@@ -248,7 +250,7 @@ export class PhoneWorkspace {
         none.hidden = hits.size > 0;
       });
       none.hidden = true;
-      into.append(find, none);
+      into.append(none);
       for (const r of this.board.order()) {
         const l = new Line();
         l.set(r, false, this.board.stateWords(r, now), false);
@@ -263,7 +265,7 @@ export class PhoneWorkspace {
         };
         into.append(l.el);
       }
-    });
+    }, find);
   }
 
   private menu(): void {

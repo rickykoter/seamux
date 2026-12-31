@@ -68,19 +68,25 @@ export function arrange(box: HTMLElement, want: HTMLElement[]): void {
   if (mine >= 0) for (let i = mine + 1, last: Element = want[mine]; i < want.length; last = want[i++]) if (last.nextElementSibling !== want[i]) last.after(want[i]);
 }
 
-/** A sheet from the bottom of the screen, over the rest. A dialog, so the
+/** A sheet from the bottom of the screen, over the rest, with `head` in its
+ *  title's place when given: it stays in view, and the sheet keeps its height
+ *  while what is under it comes and goes. A dialog, so the
  *  page behind it is out of reach, and Escape and Android's back close it. */
-export function sheet(title: string, fill: (into: HTMLElement, close: () => void) => void): void {
+export function sheet(title: string, fill: (into: HTMLElement, close: () => void) => void, head?: HTMLElement): void {
   const d = el("dialog", "sheet"), top = el("header", "top"), h = el("h2", "", title), body = el("div", "scroll");
   const x = button("ic", "", () => d.close());
   x.setAttribute("aria-label", "Close");
   x.append(icon("close"));
   d.setAttribute("aria-label", title);
-  top.append(h, x);
+  // The title takes the focus, not a box that would bring the keyboard up.
+  h.tabIndex = -1;
+  h.autofocus = !!head;
+  top.append(h, ...(head ? [head] : []), x);
   d.append(top, body);
   fill(body, () => d.close());
   d.addEventListener("click", (e) => e.target === d && d.close());
   d.addEventListener("close", () => d.remove());
   document.getElementById("app")!.append(d);
   d.showModal();
+  if (head) d.style.height = `min(86dvh, ${d.offsetHeight}px)`;
 }

@@ -384,6 +384,7 @@ const parts = [
     const b = await board(), { page } = b, who = b.card.locator(".who");
     const tall = await page.evaluate(() => [...document.querySelectorAll(".go, .opt")].map((e) => e.getBoundingClientRect().height).filter(Boolean));
     check(tall.every((h) => h >= 44), "what answers is 44px tall", tall);
+    check(/^(now|\d+[mhd])$/.test(await b.row("coupons-api").locator(".st").innerText()), "a working row says for how long", await b.row("coupons-api").locator(".st").innerText());
     await b.opt("422").tap();
     await who.tap();
     const row = b.row("checkout-flow");
@@ -398,11 +399,25 @@ const parts = [
     await page.locator(".nm").tap();
     const sheet = page.getByRole("dialog", { name: "Workspaces" });
     check(/asked you, \d+m/.test(await sheet.locator(".ws", { hasText: "docs-copy" }).innerText()), "the switcher says how long each has waited");
-    await sheet.getByRole("searchbox", { name: "Find a workspace" }).fill("search");
+    const finder = sheet.getByRole("searchbox", { name: "Find a workspace" }), stood = await finder.boundingBox();
+    check(!(await finder.evaluate((e) => e === document.activeElement)), "the switcher brings no keyboard up by itself");
+    await finder.fill("search");
+    check(JSON.stringify(await finder.boundingBox()) === JSON.stringify(stood), "its find box stays where it is while the list gets shorter");
     check((await sheet.locator(".ws:visible").count()) === 1, "and finds a workspace by its name");
     await sheet.locator(".ws:visible").tap();
     check(await b.title("search-index"), "which opens");
     check(b.errors.length === 0, "no errors in the page", b.errors);
+    await b.browser.close();
+  },
+  // In a chat, Allow and Deny are side by side, and what lasts is apart from them.
+  async () => {
+    const b = await board(), { page } = b;
+    await b.row("receipt-email").tap();
+    await b.card.getByRole("button", { name: "Open the chat" }).tap();
+    const pin = page.locator(".chat-card.pinned"), at = (l) => l.evaluate((e) => { const r = e.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right }; });
+    await pin.locator(".chat-choice.primary").waitFor();
+    const [yes, no, more] = [await at(pin.locator(".chat-choice.primary")), await at(pin.locator(".chat-choice.deny")), await at(pin.locator(".chat-choice", { hasText: "Always allow" }).first())];
+    check(yes.top === no.top && yes.right < no.left && Math.min(yes.bottom - yes.top, no.bottom - no.top) >= 44 && more.top - yes.bottom >= 12, "Allow and Deny share a row, and Always allow is apart, under them", { yes, no, more });
     await b.browser.close();
   },
   // Two chats of one workspace ask under the same id: what the card shows is
@@ -530,12 +545,20 @@ const parts = [
   async () => {
     const b = await board(), { page } = b;
     await page.getByRole("button", { name: "Find a workspace" }).tap();
+    check(await b.card.count() === 0 && await b.row("checkout-flow").isVisible(), "finding shows every ask as a row");
     await page.getByRole("searchbox").fill("reindex");
     check((await page.locator(".ws:visible").count()) === 1 && await b.row("nightly-reindex").isVisible() && await b.title("4 need you"), "search leaves what matches, and the count as it was");
     await page.getByRole("searchbox").fill("zebra");
     check(await page.getByText("No workspace matches.").isVisible(), "nothing found is said");
     await page.keyboard.press("Escape");
     check(await b.card.isVisible() && await page.getByRole("searchbox").isHidden(), "Escape puts the board back");
+    await b.opt("422").tap();
+    await page.getByRole("button", { name: "Find a workspace" }).tap();
+    await page.getByRole("button", { name: "Stop finding" }).tap();
+    check((await b.opt("422").getAttribute("aria-checked")) === "true", "with what was picked in the open ask");
+    await page.getByRole("button", { name: "Find a workspace" }).tap();
+    await b.row("docs-copy").tap();
+    check(await b.says(b.card.locator(".who"), /docs-copy/) && await page.getByRole("searchbox").isHidden(), "an ask that was found opens");
     for (const t of ["Bosun", "Lookout", "More"]) {
       await page.locator(".tabs button", { hasText: t }).tap();
       check(await b.title(t) && (await page.locator(".tabs [aria-current]").innerText()) === t, `the ${t} tab opens`);
@@ -1018,6 +1041,8 @@ const parts = [
     // The Bosun: its terminal or its chat, and its answers.
     await tab("Bosun").tap();
     await view("bosun").locator(".keys").waitFor({ timeout: 8000 });
+    await page.getByRole("button", { name: "Bosun actions" }).tap();
+    check(/restarts/.test(await page.getByRole("dialog", { name: "Bosun" }).innerText()), `${w}: the Bosun's switch says that it restarts`);
     await page.getByRole("button", { name: "Switch to chat" }).tap();
     const chat = view("bosun").locator(".chat-view"), box = chat.locator(".chat-input");
     check(await b.says(chat, /Two PRs merged in shop/), `${w}: the Bosun switches to its chat`);
