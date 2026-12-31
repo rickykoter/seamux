@@ -171,8 +171,8 @@ export class PhoneWorkspace {
     const all = part === "pages" ? [] : panes.filter((p) => p.chat === (part === "chat"));
     this.flag.style.setProperty("--w", r?.color || "var(--role-edge)");
     put(this.name, r?.name ?? "Closed workspace");
-    put(this.sub, // Most branches end in the workspace's own name, which is above it.
-      r ? [r.kind !== "attend" && panes.some((p) => p.asks) ? "waiting for you" : this.board.stateWords(r, Date.now()), r.branch.endsWith(r.name) ? "" : r.branch].filter(Boolean).join(" · ") : "It is no longer open on your Mac");
+    put(this.sub, // Most branches are the workspace's own name after a prefix, and it is above.
+      r ? [r.kind !== "attend" && panes.some((p) => p.asks) ? "waiting for you" : this.board.stateWords(r, Date.now()), r.branch.split("/").pop() === r.name ? "" : r.branch].filter(Boolean).join(" · ") : "It is no longer open on your Mac");
     for (const [p, b] of this.picks) b.setAttribute("aria-pressed", String(p === part));
     const on = all.find((p) => part !== "pages" && p.surface === this.paneOf[part].get(this.id)) ?? all[0];
     if (on?.chat) this.starting = false;

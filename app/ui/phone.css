@@ -328,7 +328,8 @@ h1.nm { outline: none; }
 #review[data-at="list"] > .r-side { display: flex !important; }
 #app .view-tools :is(.r-list-btn, .navbar) { display: none; }
 .view-tools .r-mhead { padding: 0; }
-#review:not(.adding) .r-form { display: none; }
+/* Folded, the form still says what went wrong: the page has no other place. */
+#review:not(.adding) .r-form > :not(.r-err), #review:not(.adding) .r-form:has(> .r-err:empty) { display: none; }
 #review .r-form { padding: 8px 14px; gap: 6px; }
 #review .r-sec { margin: 8px 8px 1px; font-size: 13px; color: var(--role-text-quiet); }
 #review .r-item { gap: 0; padding-block: 4px; }

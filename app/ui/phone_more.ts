@@ -237,8 +237,10 @@ export class PhoneMore {
         close();
         b.click();
       });
-      act.append(el("b", "", b.textContent!), el("span", "", b.disabled ? b.title : "Its Claude restarts, on the same conversation"));
-      act.disabled = this.away || b.disabled;
+      // The button has no words until the Bosun's state is known.
+      const known = !!b.textContent;
+      act.append(el("b", "", b.textContent || "Switch to chat or terminal"), el("span", "", !known ? "Still asking your Mac how the Bosun runs" : b.disabled ? b.title : "Its Claude restarts, on the same conversation"));
+      act.disabled = this.away || !known || b.disabled;
       into.append(act);
       const outline = outlineOf(this.body);
       if (!outline) return;

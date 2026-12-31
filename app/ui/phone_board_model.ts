@@ -78,7 +78,8 @@ export function ago(ms: number): string {
   return m < 1 ? "now" : m < 60 ? `${m}m` : m < 1440 ? `${Math.floor(m / 60)}h` : `${Math.floor(m / 1440)}d`;
 }
 
-/** When the longest of its turns under way began, or 0. */
+/** When the wall first saw the longest of its turns under way, or 0. The turn
+ *  can be older: the app may have started, or a bell been seen, since. */
 export function worksSince(r: Row, panes: Pane[]): number {
   const at = panes.filter((p) => p.workspace === r.id && p.works && p.since).map((p) => p.since);
   return at.length ? Math.min(...at) : 0;

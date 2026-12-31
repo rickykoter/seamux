@@ -444,6 +444,11 @@ const parts = [
     await go("bosun/answers");
     await tall(page.locator(".bosun-ob-send"), "the Bosun's Send");
     await go("lookout");
+    await page.locator("#review .r-item").first().waitFor();
+    check(await page.locator("#review .r-form").isHidden(), "Lookout's form for a new review is folded");
+    await page.locator("#review .r-form .r-err").evaluate((e) => (e.textContent = "No profiles offered"));
+    check(await page.locator("#review .r-err").isVisible() && await page.locator("#review .r-form .r-input").isHidden(), "and still says what went wrong");
+    await page.locator("#review .r-form .r-err").evaluate((e) => (e.textContent = ""));
     await page.locator("#review .r-item", { hasText: "PR #41" }).tap();
     await tall(page.locator(".r-land-tools .r-btn.primary"), "Approve");
     await go("board");
