@@ -246,17 +246,23 @@ pub fn typed(cmd: &str, way: Way) -> String {
 fn log_path(pane: &str) -> PathBuf {
     let dir = std::env::temp_dir().join("regatta-chat-shell");
     let _ = std::fs::create_dir_all(&dir);
-    // Once per app run: the logs earlier runs left go.
+    // Once per app run: the logs left by apps that have quit go.
     static SWEPT: std::sync::Once = std::sync::Once::new();
-    let me = format!("{}-", std::process::id());
     SWEPT.call_once(|| {
         for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
-            if e.file_name().to_str().is_some_and(|n| n.ends_with(".log") && !n.starts_with(&me)) {
+            if e.file_name().to_str().is_some_and(is_left) {
                 let _ = std::fs::remove_file(e.path());
             }
         }
     });
-    dir.join(format!("{me}{}.log", pane.trim_start_matches('%')))
+    dir.join(format!("{}-{}.log", std::process::id(), pane.trim_start_matches('%')))
+}
+
+/// Whether `name` is a log (`<pid>-<pane>.log`) of an app that has quit. One
+/// still running, a second copy of the app or a test, is reading its own.
+fn is_left(name: &str) -> bool {
+    let pid = name.strip_suffix(".log").and_then(|n| n.split_once('-')).and_then(|(pid, _)| pid.parse::<i64>().ok());
+    pid.is_some_and(|p| !crew_core::status::pid_alive(p))
 }
 
 /// A log past this is emptied before the next command: only what comes
@@ -470,6 +476,15 @@ pub fn follow(t: &Target, s: Started, mut say: impl FnMut(Said), stop: impl Fn()
             }
         }
         if bytes.is_empty() {
+            // Its log went, so nothing more of it can be read: not its end
+            // either, which would leave the card running for good.
+            if !log.exists() {
+                if started {
+                    say(Said::Out("\r\n[the shell's log was removed: the command may still be running]\r\n".into()));
+                }
+                say(Said::End { code: None, lost: true });
+                return;
+            }
             // The shell's pane went (closed, or the chat with it).
             if looked.elapsed() > Duration::from_secs(1) {
                 looked = Instant::now();
@@ -593,6 +608,20 @@ mod tests {
     }
 
     #[test]
+    fn only_logs_whose_app_has_quit_are_swept() {
+        let gone = {
+            let mut c = std::process::Command::new("true").spawn().unwrap();
+            c.wait().unwrap();
+            c.id()
+        };
+        assert!(is_left(&format!("{gone}-3.log")));
+        assert!(!is_left(&format!("{}-3.log", std::process::id())));
+        // Another app still running, a test's or a second one: its shells write to it.
+        assert!(!is_left(&format!("{}-1.log", std::os::unix::process::parent_id())));
+        assert!(!is_left("notes.txt") && !is_left("x-1.log"));
+    }
+
+    #[test]
     fn a_wrapped_command_prints_its_own_marks() {
         assert_eq!(typed("ls", Way::Hooks), "ls");
         assert!(typed("ls", Way::Wrap { fish: false }).ends_with("printf '\\033]7701;D;%s\\007' $?"));
@@ -666,6 +695,22 @@ mod tests {
             assert!(code != Some(0), "{shell}: {code:?}");
             let (out, code) = go("echo one\necho two");
             assert!(out.contains("one") && out.contains("two"), "{shell}: {out:?}");
+            assert_eq!(code, Some(0), "{shell}");
+            // Its log removed while it runs: the run ends as lost, and the
+            // next command gets a log again.
+            let s = start(&t, "echo begun; sleep 1").unwrap();
+            let log = s.log.clone();
+            let began = Instant::now();
+            let mut end = None;
+            follow(&t, s, |s| match s {
+                Said::Out(o) if o.contains("begun") => std::fs::remove_file(&log).unwrap(),
+                Said::End { code, lost } => end = Some((code, lost)),
+                _ => {}
+            }, || began.elapsed() > Duration::from_secs(20));
+            assert_eq!(end, Some((None, true)), "{shell}");
+            std::thread::sleep(Duration::from_millis(1500));
+            let (out, code) = go("echo back");
+            assert!(out.contains("back"), "{shell}: {out:?}");
             assert_eq!(code, Some(0), "{shell}");
             // The shell stays hidden behind the relay's pane.
             let look = tmux_out(&sock, &["list-panes", "-t", "c:", "-F", "#{@seamux_role}:#{window_zoomed_flag}"]).unwrap();
