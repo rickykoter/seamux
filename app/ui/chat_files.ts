@@ -1,6 +1,6 @@
 // The composer's @ menu: places to search down its side (this chat's
-// worktree, every repo, the whole Mac, the sessions, then Notion, Google Drive
-// and claude.ai's artifacts), what the one shown found, and a look at the picked row. A file goes
+// worktree, every repo, the whole Mac, the sessions, then Notion, Google
+// Drive, Slack and claude.ai's artifacts), what the one shown found, and a look at the picked row. A file goes
 // into the sentence as @path (Claude Code reads it, lines and all); a plan, a
 // PR, a session or an online page becomes a chip. What to list is
 // chat_files_model.ts's; the searches are chat_files_app.rs's,
@@ -11,7 +11,7 @@ import type { ChatHost } from "./chat";
 import { atQuery, dropAt, refMatches, REF_KINDS, sizeText, type Ref } from "./chat_turns_model";
 import {
   addPicked, artifactSections, centsText, claudeFiles, countText, estimate, failText, fileIcon, intoDir, isOnline, isPath, localMatches, mention, MORE, ONLINE, ONLINE_MIN, ONLINE_Q_MAX, pageSays, paidText, PICKED_KEY, PLACES, putAt, readPicked, runs, secsText,
-  sections, sessionSays, sessionSections, sessionWord, STATUS, step, unfound, whenText, wordOf, wordRuns, wordy,
+  sections, sessionSays, sessionSections, sessionWord, SLACK_WIDE, slackSections, STATUS, step, stillWords, unfound, whenText, wordOf, wordRuns, wordy,
   type FileAnswer, type FileHit, type Lines, type Online, type OnlineAnswer, type PageRef, type Place, type Row, type Run, type Scope, type Section, type SessAnswer, type SessRef,
 } from "./chat_files_model";
 import "./chat_files.css";
@@ -84,6 +84,11 @@ type Menu = {
   busy: boolean; error: string;
   /** The rows are for what is typed now, with more to come (the Mac's). */
   part: boolean;
+  /** The person went to this place for the words as they are: say that it
+   *  has none, where words typed on are taken for the sentence. */
+  fresh: boolean;
+  /** No match for words with spaces: only the places show, Enter sends. */
+  idle: boolean;
   /** What is listed was found online, and paid for. */
   paid: boolean;
   /** The online pages this @ word added, by id: it goes when the menu does. */
@@ -92,7 +97,7 @@ type Menu = {
 
 /** An online search that is out. */
 type Out = {
-  id: string; place: Online; q: string; from: number; warm: boolean;
+  id: string; place: Online; wide: boolean; q: string; from: number; warm: boolean;
   /** When the words left, in ms after it began: 0 until they do. */
   called: number;
 };
@@ -175,9 +180,6 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
   let after: "" | "take" | "more" | "tab" | "open" = "";
   /** An @ word closed with Escape stays closed while it is typed on. */
   let dropped = -1;
-  /** A sessions search that closed for finding nothing: taking letters back
-   *  goes on with it. */
-  let quiet: { from: number; q: string } | null = null;
   let count = 0;
   const refsOf = new Map<string, { at: number; refs: Promise<Ref[]> }>();
   const peeks = new Map<string, { at: number; peek: Promise<Peek> }>();
@@ -198,17 +200,16 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
 
   const app = () => transport().kind === "app";
   const caretAt = () => host.box.selectionStart ?? host.box.value.length;
-  const word = (): { from: number; q: string; place?: Place } | null => {
+  /** The @ word being typed. Its spaces are part of it while the menu is open
+   *  and it still reads as words to search for. */
+  const word = (): { from: number; q: string } | null => {
     const box = host.box;
     if (document.activeElement !== box) return null;
     const next = atQuery(box.value, caretAt());
-    // Its @ went, or every letter after it: an @ there now is a new one.
-    if (quiet && !/^@\S/.test(box.value.slice(quiet.from))) quiet = null;
-    const was = m ? (wordy(m.place) ? m : null) : quiet;
-    if (!was || (next && next.from > was.from)) return next;
-    const q = sessionWord(box.value, was.from, caretAt(), m && isOnline(m.place) ? ONLINE_Q_MAX : undefined);
-    // One that closed comes back only as its letters are taken back.
-    return q !== null && (m || (q.length < was.q.length && was.q.startsWith(q))) ? { from: was.from, q, place: m?.place ?? "sessions" } : next;
+    if (!m || next) return next;
+    const online = isOnline(m.place);
+    const q = sessionWord(box.value, m.from, caretAt(), online ? ONLINE_Q_MAX : undefined);
+    return q !== null && (online || stillWords(q, m.place !== "sessions")) ? { from: m.from, q } : null;
   };
   /** A typed path lists its folder, whichever file place is on. */
   const typed = () => !!m && !wordy(m.place) && isPath(m.q);
@@ -267,9 +268,9 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
     if (!w || w.from !== dropped) dropped = -1;
     // A shell command's @ is the command's.
     if (!w || !host.chat().cwd || host.cmd() || dropped === w.from) return close();
-    quiet = null;
     const same = m && m.from === w.from ? m : null;
-    const place = w.place ?? same?.place ?? "worktree";
+    // Emptied, or a new @: it starts over from here.
+    const place = same?.place ?? "worktree";
     const { q, lines } = wordy(place) ? { q: w.q, lines: null } : wordOf(w.q);
     // The two places counted as you type keep theirs until the new ones.
     const { worktree, sessions } = same?.counts ?? {};
@@ -277,7 +278,7 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
       from: w.from, q, lines, place, secs: same?.secs ?? [], counts: same?.q === q ? same.counts : q ? { worktree, sessions } : {},
       files: same?.files ?? null, refs: same?.refs ?? [], widened: same?.widened ?? false,
       rows: same?.rows ?? [], at: same?.at ?? 0, busy: false, error: "", part: false,
-      paid: same?.paid ?? false, added: same?.added ?? new Set(),
+      fresh: false, idle: same?.idle ?? false, paid: same?.paid ?? false, added: same?.added ?? new Set(),
     };
     // Only the lines moved: the same files, another place in them.
     if (same && same.q === q && !same.busy) {
@@ -328,6 +329,12 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
       m.error = error;
       m.secs = sections(q, scope, files, refMatches(refs, q), widened);
       m.rows = m.secs.flatMap((s) => s.rows);
+      // A path typed out in full, and a space after it: that word is done.
+      if (/\s$/.test(q) && files?.hits.some((h) => h.insert === q.trim())) {
+        close();
+        return false;
+      }
+      if (!busy && goneOn()) return false;
       if (!busy && files) {
         tally(scope, widened ? { hits: [], total: 0 } : files);
         if (widened) tally("repos", files);
@@ -370,6 +377,23 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
     countOthers(cwd, mine);
   };
 
+  /** Words with spaces that match nothing may be the sentence going on: only
+   *  the places stay, to search one of them, and Enter sends. A guest has no
+   *  other place, so theirs closes: true then. */
+  const goneOn = (): boolean => {
+    if (!m) return true;
+    m.idle = false;
+    if (m.rows.length || m.error || m.fresh || !/\S\s+\S/.test(m.q)) return false;
+    if (app()) {
+      m.idle = true;
+      return false;
+    }
+    const send = after === "take";
+    close();
+    if (send) host.box.form?.requestSubmit();
+    return true;
+  };
+
   const searchSessions = async (cwd: string, q: string, mine: number) => {
     let found: SessAnswer = { open: [], past: [], total: 0 };
     let error = "";
@@ -379,20 +403,13 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
       error = String(e instanceof Error ? e.message : e);
     }
     if (mine !== turn || !m) return;
-    // Words that name no session are the sentence going on.
-    if (!found.total && !error && /\s/.test(q)) {
-      const send = after === "take";
-      quiet = { from: m.from, q };
-      close();
-      if (send) host.box.form?.requestSubmit();
-      return;
-    }
     m.files = null;
     m.widened = m.busy = m.part = false;
     m.error = error;
     m.secs = sessionSections(found);
     m.rows = m.secs.flatMap((s) => s.rows);
     m.at = 0;
+    if (goneOn()) return;
     list.setAttribute("aria-busy", "false");
     if (!error) tally("sessions", found);
     paint();
@@ -402,10 +419,16 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
 
   // ---- the online places ----
 
-  const keyOf = (p: Online, q: string) => `${p}\n${q.trim().replace(/\s+/g, " ")}`;
-  const answerOf = (p: Online, q: string): OnlineAnswer | null => {
-    const k = answers.get(keyOf(p, q));
+  const keyOf = (p: Online, q: string, wide = false) => `${p}${wide ? " wide" : ""}\n${q.trim().replace(/\s+/g, " ")}`;
+  const keptOf = (key: string): OnlineAnswer | null => {
+    const k = answers.get(key);
     return k && Date.now() - k.at < ONLINE_FOR_MS ? k.a : null;
+  };
+  /** What a search of `p` for `q` answered: the wider one's, if it was made. */
+  const answerOf = (p: Online, q: string): OnlineAnswer | null => {
+    const wide = keptOf(keyOf(p, q, true));
+    const plain = keptOf(keyOf(p, q));
+    return wide && (wide.hits || !plain?.hits?.length) ? wide : plain;
   };
 
   /** Read the artifacts published from this Mac: nothing is sent. */
@@ -424,8 +447,9 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
     // A row the person moved to stays the picked one as others come in.
     const keep = moved ? m.rows[m.at] : undefined;
     const got = out?.place === p ? null : answerOf(p, m.q);
-    Object.assign(m, { files: null, refs: [], widened: false, busy: false, part: false, error: "", paid: !!got?.hits?.length });
+    Object.assign(m, { files: null, refs: [], widened: false, busy: false, part: false, error: "", idle: false, paid: !!got?.hits?.length });
     m.secs = p === "artifact" ? artifactSections(m.q, local.all, got, out?.place === p ? "out" : m.q.trim().length < ONLINE_MIN ? "short" : "ready", out ? ONLINE[out.place] : "")
+      : p === "slack" ? slackSections(got)
       : got?.hits?.length ? [{ title: paidText(p, got), rows: got.hits.map((r) => ({ k: "page", r })), more: 0, paid: true }] : [];
     m.rows = m.secs.flatMap((s) => s.rows);
     m.at = keep ? Math.max(0, m.rows.findIndex((r) => idOf(r) === idOf(keep))) : 0;
@@ -451,12 +475,14 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
 
   const canSearch = () => !!m && isOnline(m.place) && !out && m.q.trim().length >= ONLINE_MIN;
 
-  /** Send the words: only ever from a press. */
-  const searchOnline = () => {
+  /** Send the words: only ever from a press. `wide` has Slack's private
+   *  channels and direct messages searched too. */
+  const searchOnline = (wide = false) => {
     if (!m || !isOnline(m.place) || !canSearch()) return;
-    const mine: Out = { id: crypto.randomUUID(), place: m.place, q: m.q.trim(), from: performance.now(), warm, called: 0 };
+    const mine: Out = { id: crypto.randomUUID(), place: m.place, wide, q: m.q.trim(), from: performance.now(), warm, called: 0 };
     out = mine;
-    if (!answerOf(mine.place, mine.q)?.hits) answers.delete(keyOf(mine.place, mine.q));
+    const key = keyOf(mine.place, mine.q, wide);
+    if (!keptOf(key)?.hits) answers.delete(key);
     const off = listen<{ id: string; ms: number }>("chat:online", (e) => {
       if (out?.id !== e.payload.id || out.called) return;
       out.called = e.payload.ms;
@@ -464,7 +490,7 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
     });
     clock = window.setInterval(paintClock, 100);
     showOnline(mine.place);
-    void invoke<OnlineAnswer>("chat_online", { id: mine.id, place: mine.place, q: mine.q })
+    void invoke<OnlineAnswer>("chat_online", { id: mine.id, place: wide ? `${mine.place}-all` : mine.place, q: mine.q })
       .catch((e): OnlineAnswer => ({ why: "said", said: String(e instanceof Error ? e.message : e), ms: performance.now() - mine.from, cost: 0, sent: false }))
       .then((a) => {
         void off.then((f) => f(), () => null);
@@ -479,8 +505,8 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
           if (a.hits) signin.delete(mine.place);
           warm = !!a.hits;
           // A second search that fails leaves what the first one found.
-          if (!a.hits && answerOf(mine.place, mine.q)?.hits) say(failText(mine.place, a).head);
-          else answers.set(keyOf(mine.place, mine.q), { at: Date.now(), a });
+          if (!a.hits && answerOf(mine.place, mine.q)?.hits?.length) say(failText(mine.place, a).head);
+          else answers.set(key, { at: Date.now(), a: { ...a, wide } });
           if (answers.size > ONLINE_KEPT) answers.delete(answers.keys().next().value!);
         }
         // Another online place was waiting for its turn.
@@ -519,10 +545,19 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
     return !a ? "ready" : a.hits ? "none" : "failed";
   };
 
-  /** What Enter does in the pane; null when it does nothing. */
-  const pressOf = (): (() => void) | null => {
+  /** Whether the words' last search was of public channels alone, so the
+   *  private ones can be searched yet. */
+  const canWiden = () => m?.place === "slack" && canSearch() && !answerOf("slack", m.q)?.wide;
+
+  /** What Enter does in the pane, or ⌘↵ with `mod`; null when it does nothing. */
+  const pressOf = (mod = false): (() => void) | null => {
     const a = askOf();
-    return a === "signin" ? signIn : (a === "ready" || a === "failed") && canSearch() ? searchOnline : null;
+    if (a === "signin") return signIn;
+    if (!m || !isOnline(m.place) || !canSearch()) return null;
+    if (a === "none") return canWiden() ? () => searchOnline(true) : null;
+    if (a !== "ready" && a !== "failed") return null;
+    const wide = !!answerOf(m.place, m.q)?.wide;
+    return mod && a === "ready" && !canWiden() ? null : () => searchOnline(wide || (mod && canWiden()));
   };
 
   const pressButton = (label: string, key: string, does: () => void, cls = "") => {
@@ -551,9 +586,9 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
     const q = m.q.trim();
     const est = estimate(warm);
     const cost = `${est.cost} of Claude usage, about ${est.secs} seconds`;
-    const press = (label: string, does: () => void, note = "") => {
+    const press = (label: string, does: () => void, note = "", key = "↵", cls = "") => {
       const row = el("div", "at-ask-do");
-      row.append(pressButton(label, "↵", does), el("span", "", note));
+      row.append(pressButton(label, key, does, cls), el("span", "", note));
       return row;
     };
     const parts: Node[] = [];
@@ -561,7 +596,8 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
     if (a === "ready") {
       parts.push(el("b", "", `Search ${name} for “${q}”?`), el("p", "", `Claude sends these words to ${name}. Nothing has been sent yet.${p === "artifact" ? " It looks in the titles and descriptions of your artifacts and those shared with you." : ""}`));
       if (out) parts.push(el("p", "", `${ONLINE[out.place]} is still being searched. One search runs at a time.`));
-      else parts.push(press(`Search ${name}`, searchOnline, cost));
+      else if (p === "slack") parts.push(press("Search public channels", () => searchOnline(), cost), press("Private channels and DMs too", () => searchOnline(true), "Claude sees the messages it finds", "⌘↵", "quiet"));
+      else parts.push(press(`Search ${name}`, () => searchOnline(), cost));
     }
     if (a === "signin") {
       parts.push(el("b", "", `Claude is not signed in to ${name}`), el("p", "", `Sign in once in Claude’s connector settings. Then you can search ${name} here.`), press("Open connector settings", signIn));
@@ -569,11 +605,12 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
     if (a === "failed") {
       const f = failText(p, answerOf(p, q)!);
       parts.push(el("b", "", f.head), el("p", "", f.rest));
-      if (!out) parts.push(press("Try again", searchOnline, cost));
+      if (!out) parts.push(press("Try again", () => searchOnline(!!answerOf(p, q)?.wide), cost));
     }
     if (a === "none") {
       const got = answerOf(p, q)!;
-      parts.push(el("b", "", got.more ? `Found nothing for “${q}”` : `${name} has nothing for “${q}”`), el("p", "", [`Searched in ${secsText(got.ms)}`, got.cost === null ? "" : `used ${centsText(got.cost)}`].filter(Boolean).join(" · ")), el("p", "", got.more ? MORE : "Change the words to search again."));
+      parts.push(el("b", "", got.more ? `Found nothing for “${q}”` : `${p === "slack" && !got.wide ? "Slack’s public channels have" : `${name} has`} nothing for “${q}”`), el("p", "", [`Searched in ${secsText(got.ms)}`, got.cost === null ? "" : `used ${centsText(got.cost)}`].filter(Boolean).join(" · ")), el("p", "", got.more ? MORE : p === "slack" ? "Every word has to be in the message. from:name, in:channel and after:2026-12-01 narrow it." : "Change the words to search again."));
+      if (canWiden()) parts.push(press(SLACK_WIDE, () => searchOnline(true), cost));
     }
     if (a === "out" && out) {
       const one = el("div", "at-step");
@@ -665,6 +702,7 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
     root.hidden = false;
     root.classList.toggle("busy", m.busy);
     root.classList.toggle("places", app());
+    root.classList.toggle("idle", m.idle);
     paintRail();
     paintList();
     paintAsk();
@@ -741,7 +779,7 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
   };
 
   const pageRow = (r: PageRef): Node[] => [
-    icon(ICONS[r.detail === "Folder" ? "dir" : /^(?:Sheet|Database)$/.test(r.detail) ? "data" : r.detail === "Image" ? "image" : "doc"], "at-i"),
+    icon(r.kind === "slack" ? TALK : ICONS[r.detail === "Folder" ? "dir" : /^(?:Sheet|Database)$/.test(r.detail) ? "data" : r.detail === "Image" ? "image" : "doc"], "at-i"),
     marked(el("span", "at-name"), wordRuns(r.title, m?.q ?? "")),
     el("span", "at-dir", r.detail),
     el("span", "at-tag", whenText(Date.parse(r.edited) || 0, Date.now())),
@@ -790,7 +828,8 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
         again.dataset.k = "at-again";
         again.title = `Sends the words again, ${estimate(warm).cost} of Claude usage`;
         again.disabled = !!out;
-        again.addEventListener("click", searchOnline);
+        const { place, q } = m;
+        again.addEventListener("click", () => searchOnline(isOnline(place) && !!answerOf(place, q)?.wide));
         h.append(again);
       }
       g.append(h);
@@ -822,6 +861,14 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
 
   const paintFoot = () => {
     if (!m) return;
+    if (m.idle) {
+      foot.replaceChildren(...[["⇥", "search another place"], ["↵", "send"], ["esc", "close"]].map(([k, what]) => {
+        const s = el("span", "at-key");
+        s.append(el("kbd", "", k), what);
+        return s;
+      }), el("span", "at-tip", `Nothing matches “${m.q.trim()}”`));
+      return;
+    }
     const r = m.rows[m.at] ?? m.rows[0];
     const file = r?.k === "file" ? r.f : null;
     const keys: [string, string, (() => void)?][] = [];
@@ -892,7 +939,7 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
 
   const paintLook = () => {
     const r = m?.rows[Math.max(0, m.at)];
-    root.classList.toggle("row", root.clientWidth < RAIL_FROM);
+    root.classList.toggle("row", !!m?.idle || root.clientWidth < RAIL_FROM);
     const beside = body.clientWidth >= PEEK_BESIDE;
     const fits = beside || window.innerHeight >= PEEK_BELOW;
     root.classList.toggle("looks", fits && !!r);
@@ -909,6 +956,10 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
       const h = el("div", "at-look-h");
       if (r.k === "ask") {
         h.append(el("b", "", r.title));
+        if (r.wide) {
+          look.replaceChildren(h, el("p", "at-look-gives", "Only public channels were searched. Nothing has been sent for the private ones yet."), el("p", "at-look-say", `Claude sees the messages it finds. Only one you pick goes into this chat. It uses ${estimate(warm).cost} of Claude usage.`));
+          return;
+        }
         look.replaceChildren(h, el("p", "at-look-gives", "Claude sends these words to claude.ai. Nothing has been sent yet."), el("p", "at-look-say", `It looks in the titles and descriptions of all your artifacts, and those shared with you. It uses ${estimate(warm).cost} of Claude usage.`));
         return;
       }
@@ -997,7 +1048,7 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
     const now = m;
     const r = now?.rows[i];
     if (!now || !r) return;
-    if (r.k === "ask") return void (more || searchOnline());
+    if (r.k === "ask") return void (more || searchOnline(!!r.wide));
     const box = host.box;
     const caret = caretAt();
     const { place } = now;
@@ -1085,7 +1136,7 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
     const w = host.box.value.slice(m.from + 1, caretAt());
     Object.assign(m, wordy(p) ? { q: w, lines: null } : wordOf(w));
     // The last place's rows are not this one's.
-    Object.assign(m, { files: null, refs: [], secs: [], rows: [], at: 0, widened: false, busy: true, paid: false });
+    Object.assign(m, { files: null, refs: [], secs: [], rows: [], at: 0, widened: false, busy: true, paid: false, idle: false, fresh: true });
     after = "";
     paintRail();
     void search();
@@ -1102,6 +1153,11 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
       if (e.key === "Enter" && !e.shiftKey) dropped = -1;
       return false;
     }
+    if (m.idle && !m.busy && e.key !== "Tab" && e.key !== "Escape") {
+      // The sentence goes on: these are the box's.
+      if (e.key === "Enter" && !e.shiftKey) close();
+      return false;
+    }
     const n = m.rows.length;
     const mod = e.metaKey || e.ctrlKey;
     const enter = e.key === "Enter" && !e.shiftKey;
@@ -1112,9 +1168,11 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
       if (askOf() === "out") halt();
       else dropped = leave() ? -1 : from;
     } else if (enter && !e.altKey && !n && askOf()) {
-      pressOf()?.();
+      pressOf(mod)?.();
     } else if (e.key === "Tab" && app() && !mod && !e.altKey && !(typed() && !e.shiftKey)) {
-      if (!typed()) setPlace(step(m.place, e.shiftKey ? -1 : 1));
+      // With no match here, every repo was looked in too.
+      const from = m.idle && !e.shiftKey && m.place === "worktree" ? "repos" : m.place;
+      if (!typed()) setPlace(step(from, e.shiftKey ? -1 : 1));
     } else if (e.key === "ArrowRight" && plain && app() && atEnd() && (wait || (m.at >= 0 && n && opens(m.rows[m.at])))) {
       if (wait) after = "open";
       else if (!intoFolder(m.at)) return false;
@@ -1138,6 +1196,5 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
 
   return { el: root, input, key, close: () => void leave(), forget: () => {
     dropped = -1;
-    quiet = null;
   } };
 }

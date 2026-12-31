@@ -3,8 +3,9 @@
 // pick goes into the sentence as @path, lines and folders and typed paths
 // work, the places down its side change by key and by click, the search widens
 // by itself, sessions are found by words and become chips, Enter pressed
-// before the answer still takes it, a sent @path is a chip, and an online
-// place sends nothing until it is pressed. With
+// before the answer still takes it, a sent @path is a chip, an online place
+// sends nothing until it is pressed, and words with spaces are searched for
+// until they match nothing. With
 // --shot DIR it saves pictures of the menu.
 //
 //   node docs/demo/app/files_probe.mjs
@@ -56,6 +57,7 @@ try {
     await still();
     await page.waitForTimeout(160);
   };
+  const idle = async () => (await menu.isVisible()) && menu.evaluate((e) => e.classList.contains("idle"));
   const shoot = async (name) => {
     if (!shots) return;
     const b = await view.boundingBox();
@@ -64,9 +66,9 @@ try {
     await page.screenshot({ path: join(shots, `${name}.png`), clip: { x: b.x, y, width: b.width, height: b.y + b.height - y } });
   };
 
-  /** ⇧⇥ from the first place, over Artifacts, Google Drive and Notion. */
+  /** ⇧⇥ from the first place, over Artifacts, Slack, Google Drive and Notion. */
   const sessions = async () => {
-    for (let i = 0; i < 4; i++) await press("Shift+Tab");
+    for (let i = 0; i < 5; i++) await press("Shift+Tab");
   };
 
   /** The end of the chat and the composer, with no menu open. */
@@ -104,6 +106,29 @@ try {
   await type("@launch");
   await box.press("Enter");
   check((await v()) === '@"docs/launch notes.md" ', "a path with a space is quoted", await v());
+
+  // Several words: each somewhere in the path, in any order.
+  await type("fix @field coupon");
+  check((await names())[0] === "CouponField.js" && (await menu.locator(".at-row.on mark").count()) > 0, "words in any order find a file", await names());
+  await shoot("words");
+  await box.press("Enter");
+  check((await v()) === "fix @web/checkout/CouponField.js ", "and Enter takes it, words and all", await v());
+  await type("fix @coupon please");
+  check((await idle()) && (await names()).length === 0, "words no file has leave only the places", await names());
+  await shoot("words-none");
+  await box.press("ArrowLeft");
+  check(await box.evaluate((b) => b.selectionStart === b.value.length - 1), "and the arrows are the box's again");
+  await box.press("ArrowRight");
+  await press("Tab");
+  check((await place()) === "This Mac" && (await v()) === "fix @coupon please", "⇥ takes the words on, past the repos already looked in", await place());
+  await press("Escape");
+  check(await menu.isHidden(), "and Escape closes it");
+  await type("fix @coupon please do. Then");
+  check(await menu.isHidden(), "a sentence going on closes it");
+  await type("open @web/checkout/route.js ");
+  check(await menu.isHidden(), "a whole path and a space is done with");
+  await type("open @route.js:12 ");
+  check(await menu.isHidden(), "so is one with a line");
 
   // A folder: → opens it, Enter adds it.
   await type("@styles");
@@ -221,10 +246,10 @@ try {
   await sessions();
   await box.pressSequentially("coupon zq");
   await page.waitForTimeout(150);
-  check(await menu.isHidden(), "words no session has are the sentence going on");
+  check((await idle()) && /Nothing matches “coupon zq”/.test(await menu.innerText()), "words no session has leave only the places", await menu.innerText());
   await press("Backspace");
   await press("Backspace");
-  check((await menu.isVisible()) && (await place()) === "Sessions", "taking them back goes on with the search");
+  check(!(await idle()) && (await place()) === "Sessions" && (await names()).length > 0, "taking them back goes on with the search");
   await box.pressSequentially("zq");
   await page.waitForTimeout(150);
   await box.press("Meta+a");
@@ -368,6 +393,49 @@ try {
   await told.getByText("Is this still right?").waitFor({ timeout: 5000 });
   check((await told.locator('a[href^="https://app.notion.com/p/"]').count()) === 1, "a sent page is a link in the message", await told.innerHTML());
   await shoot2("online-sent");
+
+  // Slack: public channels by Enter, the private ones by a press of their own.
+  while (await view.locator(".turn-chip-x").count()) await view.locator(".turn-chip-x").first().click();
+  await type("see @coupon launch");
+  check(await idle(), "words from a file search");
+  await online("Slack", { ms: 200, says: 3100 });
+  check(/Search Slack for “coupon launch”\?/.test(await ask.innerText()) && (await ask.locator(".at-press").allInnerTexts()).map((t) => t.replace(/\s+/g, " ")).join() === "Search public channels ↵,Private channels and DMs too ⌘↵", "go on to Slack, which has a press for each", await ask.innerText());
+  await shoot("slack-ready");
+  await box.press("Enter");
+  await page.waitForTimeout(700);
+  check((await asked()).at(-1) === "slack: coupon launch" && (await names()).length === 4 && (await names()).at(-1) === "Search private channels and DMs too", "Enter searches the public ones", [await asked(), await names()]);
+  check(/^3 results from Slack’s public channels · 3\.1 s/.test(await menu.locator(".at-h").first().innerText()), "and says so", await menu.locator(".at-h").first().innerText());
+  await shoot("slack-public");
+  const asks = (await asked()).length;
+  await box.press("ArrowUp");
+  check((await asked()).length === asks && /Nothing has been sent for the private ones/.test(await menu.locator(".at-look").innerText()), "its last row says what it would search", await menu.locator(".at-look").innerText());
+  await box.press("Enter");
+  await page.waitForTimeout(700);
+  check((await asked()).at(-1) === "slack-all: coupon launch" && (await names()).length === 4 && /^4 results from all of your Slack/.test(await menu.locator(".at-h").first().innerText()), "and Enter on it searches them", [await asked(), await names()]);
+  await box.press("Alt+Enter");
+  check(/^https:\/\/shop\.slack\.com\/archives\//.test((await opened()).at(-1)), "⌥↵ opens the message in Slack", (await opened()).at(-1));
+  await box.press("Enter");
+  check((await v()) === "see " && (await chips.count()) === 1, "Enter makes it a chip", await v());
+  await view.locator(".turn-chip-x").first().click();
+  await type("see @");
+  await online("Slack", { ms: 30 });
+  await box.pressSequentially("budget");
+  await box.press("Enter");
+  await page.waitForTimeout(200);
+  check(/Slack’s public channels have nothing for “budget”/.test(await ask.innerText()) && (await ask.locator(".at-press").count()) === 1, "none in public offers the private ones", await ask.innerText());
+  await shoot("slack-none");
+  await box.press("Enter");
+  await page.waitForTimeout(200);
+  check((await names()).length === 1 && (await asked()).at(-1) === "slack-all: budget", "which has one", await names());
+  await box.press("Escape");
+  await type("see @");
+  await online("Slack", { ms: 30 });
+  await box.pressSequentially("signed off");
+  await box.press("Meta+Enter");
+  await page.waitForTimeout(200);
+  check((await asked()).at(-1) === "slack-all: signed off" && (await names()).length === 1, "⌘↵ searches them all at once", await asked());
+  await box.press("Escape");
+  await box.fill("");
 
   // Artifacts: this Mac's are free and come first; the search is its own row.
   while (await view.locator(".turn-chip-x").count()) await view.locator(".turn-chip-x").first().click();

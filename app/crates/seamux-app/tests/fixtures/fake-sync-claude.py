@@ -36,8 +36,8 @@ Notion's connector gives. FAKE_DO there:
   askread   asks for reads too, as when the person's settings say to
   noask     never asks, as when the person's settings allow the tools
 
-Under VOYAGE_GUARD=search it is the same, for the two tools that search, and
-each turn costs 0.004 dollars. FAKE_DO there: "signedout" has neither
+Under VOYAGE_GUARD=search it is the same, for the tools that search, and
+each turn costs 0.004 dollars. FAKE_DO there: "signedout" has no
 connector signed in and makes no call, "loading" makes no call the first time,
 and "reworded", "thinks", "again" and "strange" as above.
 
@@ -208,6 +208,14 @@ def notion_answer(tool, inp):
         return "upstream connect error", True
     if tool == "mcp__claude_ai_Google_Drive__search_files":
         return json.dumps({"files": [{"id": "1AbC_d-9", "title": "Coupon launch brief", "mimeType": "application/vnd.google-apps.document", "modifiedTime": "2026-12-20T10:00:00Z", "contentSnippet": "Launch on\nMarch 3.", "viewUrl": "https://docs.google.com/document/d/1AbC_d-9/edit?usp=drivesdk"}]}), False
+    if tool.startswith("mcp__claude_ai_Slack__slack_search_public"):
+        # As seen live on 31 December 2026, with a second one when private channels are in it.
+        one = lambda i, of, where, who, ts, link, text: f"### Result {i} of {of}\nChannel: {where}\nFrom: {who} \nTime: 2026-12-20 10:00:00 UTC\nMessage_ts: {ts}\nPermalink: [link]({link})\nText: \n{text}\n\n---\n"
+        both = tool.endswith("_and_private")
+        found = [one(1, 2 if both else 1, "#checkout (ID: C01ABC)", "Sam Lee (ID: U01)", "1792490400.396189", "https://acme.slack.com/archives/C01ABC/p1792490400396189?thread_ts=1792490300.000100&cid=C01ABC", "> <@U02|ana> the *coupon* goes live\n> see <https://x.test/a|the plan> &amp; tell <!here>")]
+        if both:
+            found.append(one(2, 2, "#launch-private (ID: G09)", "Ana (ID: U02)", "1792490500.000200", "https://acme.slack.com/archives/G09/p1792490500000200", "> coupon codes"))
+        return json.dumps({"results": f"# Search Results for: coupon\n\n## Messages ({len(found)} results)\n" + "".join(found), "pagination_info": ""}), False
     if tool == "mcp__claude-artifacts__list_artifacts":
         # As seen live: only the words as typed match, in their order.
         has = lambda t: inp["query"].lower() in t.lower()
@@ -259,7 +267,7 @@ def notion_call(tool, inp):
 
 
 def notion_turn(text):
-    emit({"type": "system", "subtype": "init", "mcp_servers": [{"name": "claude.ai Slack", "status": "connected"}, {"name": "claude.ai Notion", "status": "needs-auth" if DO in ("lazy", "signedout") else "connected"}, *([] if DO == "signedout" else [{"name": "claude.ai Google Drive", "status": "pending"}, {"name": "claude-artifacts", "status": "connected"}])]})
+    emit({"type": "system", "subtype": "init", "mcp_servers": [{"name": "claude.ai Slack", "status": "needs-auth" if DO == "signedout" else "connected"}, {"name": "claude.ai Notion", "status": "needs-auth" if DO in ("lazy", "signedout") else "connected"}, *([] if DO == "signedout" else [{"name": "claude.ai Google Drive", "status": "pending"}, {"name": "claude-artifacts", "status": "connected"}])]})
     calls = [(t, json.loads(j)) for t, j in re.findall(r"^\d+\. (\S+)\n(\{.*\})$", text, re.M)]
     if DO == "unlisted":
         extra = "mcp__claude_ai_Notion__notion-update-page"

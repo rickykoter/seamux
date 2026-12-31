@@ -188,6 +188,18 @@ fn a_search_makes_only_the_search_the_person_pressed() {
     list(json!({"turn": "t3", "calls": [{"tool": arts, "input": a}]}));
     assert!(ask("ToolSearch", json!({"query": format!("select:{arts}")})).is_ok() && ask(arts, a.clone()).is_ok());
     assert!(ask(arts, json!({"query": "coupon", "limit": 500})).is_err() && ask(arts, json!({})).is_err());
+    // Slack's public channels, and its private ones only when that is what was pressed.
+    let slack = |t: &str| format!("mcp__claude_ai_Slack__slack_{t}");
+    let (public, all, k) = (slack("search_public"), slack("search_public_and_private"), json!({"keywords": ["coupon"], "limit": 10}));
+    list(json!({"turn": "t3", "calls": [{"tool": public, "input": k}]}));
+    assert!(ask(&public, k.clone()).is_ok() && ask(&all, k.clone()).is_err(), "a public search never reads the private ones");
+    assert!(ask("ToolSearch", json!({"query": format!("select:{all}")})).is_err());
+    list(json!({"turn": "t3", "calls": [{"tool": all, "input": k}]}));
+    assert!(ask(&all, k.clone()).is_ok() && ask(&public, k.clone()).is_err());
+    for t in ["send_message", "read_channel", "read_thread", "search_users", "create_canvas"].map(slack) {
+        list(json!({"turn": "t3", "calls": [{"tool": t, "input": k}]}));
+        assert!(ask(&t, k.clone()).is_err(), "{t}");
+    }
     // The tools that come with it never run, listed or not.
     for t in ["publish_version", "publish_files", "edit_version", "delete_artifact", "read_artifact", "db_write", "reply_comment"].map(|t| format!("mcp__claude-artifacts__{t}")) {
         list(json!({"turn": "t4", "calls": [{"tool": arts, "input": a}, {"tool": t, "input": {}}]}));
