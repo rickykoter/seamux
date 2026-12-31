@@ -257,16 +257,11 @@ impl Phone {
     pub fn set_on(&self, on: bool) -> Result<(), String> {
         let i = &self.inner;
         if on {
-            // A file that can't be read is not written over, and one that was
-            // mended since launch is what counts.
-            let now = i.opts.store.load()?;
-            i.lock().saved = now;
-            i.save(|s| s.on = true)?;
+            i.save_switch(true)?;
             i.start();
             return Ok(());
         }
-        // As above: a file that can't be read keeps what it holds.
-        let saved = i.opts.store.load().and_then(|_| i.save(|s| s.on = false));
+        let saved = i.save_switch(false);
         i.lock().saved.on = false;
         i.stop();
         i.lock().message = saved.as_ref().err().cloned().unwrap_or_default();
@@ -399,11 +394,12 @@ impl Inner {
         (self.opts.on_change)();
     }
 
-    /// Change what is saved: on disk first, then in memory.
-    fn save(&self, f: impl FnOnce(&mut Saved)) -> Result<(), String> {
+    /// Save the switch, on disk first and then in memory. The file is read
+    /// again for it: one that can't be read is not written over, and one the
+    /// person mended since launch keeps the phones it names.
+    fn save_switch(&self, on: bool) -> Result<(), String> {
         let mut st = self.lock();
-        let mut next = st.saved.clone();
-        f(&mut next);
+        let next = Saved { on, ..self.opts.store.load()? };
         self.opts.store.save(&next)?;
         st.saved = next;
         Ok(())

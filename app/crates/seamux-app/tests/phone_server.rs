@@ -477,9 +477,11 @@ fn a_taken_port_or_a_broken_file_is_said_and_nothing_is_lost() {
     assert_eq!(std::fs::read_to_string(rig.store().path()).unwrap(), "{");
     // Mended by hand: its phones are kept when access goes on.
     std::fs::write(rig.store().path(), r#"{"on":false,"phones":[{"id":"a","name":"Pixel","hash":"00","pairedAt":1}]}"#).unwrap();
-    p.set_on(true).unwrap();
-    assert_eq!(p.view().phones.len(), 1);
-    assert_eq!(rig.store().load().unwrap().phones.len(), 1);
+    for on in [false, true] {
+        p.set_on(on).unwrap();
+        assert_eq!((p.view().on, p.view().phones.len()), (on, 1));
+        assert_eq!(rig.store().load().unwrap().phones.len(), 1);
+    }
 }
 
 #[test]
