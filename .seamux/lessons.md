@@ -4,7 +4,7 @@ Rules this repo's plans learned from their misses. `deep-plan retro` adds,
 merges and retires them, at most 30. Each names the paths it applies to;
 a plan that touches them says how it heeds the rule (cite its id).
 
-<!-- next: L35 -->
+<!-- next: L36 -->
 
 ## L1
 applies: **
@@ -179,3 +179,9 @@ applies: **
 from: voyage-living-page (correction c8e24d5c1), 2026-12-20
 
 When main moves under a plan branch, bring it in with a rebase onto origin/main, not a merge commit: the person wants a linear branch, and a merge leaves the plan's start sha and review base behind main's commits.
+
+## L35
+applies: app/**, crew/**
+from: bulk-reclaim inc 4 (review c9544e6d0), 2026-12-31
+
+An action that deletes from a list the person saw earlier carries what they saw (folder, branch, each guard by name) and refuses when any of it has changed.
