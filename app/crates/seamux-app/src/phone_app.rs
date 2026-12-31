@@ -92,7 +92,7 @@ impl Host for App {
     }
 }
 
-/// Where a phone's framed pages come from (ADR 0163).
+/// Where a phone's framed pages come from (ADR 0165).
 struct Pages;
 
 impl PageHost for Pages {

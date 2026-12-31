@@ -15,7 +15,7 @@
 //! `Phone` owns all of it. The app's commands (phone_app.rs) call it, and
 //! server.rs answers phones from it. What a paired phone does once it is in
 //! goes through ipc.rs (ADR 0162), and the pages it opens through pages.rs,
-//! on 7444 (ADR 0163).
+//! on 7444 (ADR 0165).
 
 pub mod cert;
 pub mod ipc;

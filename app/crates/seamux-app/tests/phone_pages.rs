@@ -1,4 +1,4 @@
-//! The pages port (plan phone-access, ADR 0163): what a phone's framed page
+//! The pages port (plan phone-access, ADR 0165): what a phone's framed page
 //! can reach, what it can't, and that an action is passed on once.
 
 mod phone_client;

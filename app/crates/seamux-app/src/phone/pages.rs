@@ -1,4 +1,4 @@
-//! The pages regatta frames, on a port of their own (ADR 0163): plans,
+//! The pages regatta frames, on a port of their own (ADR 0165): plans,
 //! reviews, asks, agents and runs from the crew server, chart rooms from
 //! chartroom's, and what the app itself keeps (a local picture or video, a
 //! workspace's kept file, a chat's visual).
