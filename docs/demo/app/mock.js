@@ -2649,8 +2649,9 @@ const GITHUB = (() => {
   };
 })();
 const chatGithub = async () => {
-  await wait(120);
-  const { note = "" } = window.__github ?? {};
+  const { note = "", ms = 120 } = window.__github ?? {};
+  window.__githubReads = (window.__githubReads ?? 0) + 1;
+  await wait(ms);
   return { items: note ? [] : GITHUB.items, branches: GITHUB.branches, repos: 3, note };
 };
 const chatGithubSearch = async ({ q }) => {

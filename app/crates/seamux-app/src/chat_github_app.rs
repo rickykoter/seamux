@@ -13,6 +13,9 @@ use serde_json::{json, Value};
 
 /// How long a read of GitHub is shown again before the next.
 const FRESH: Duration = Duration::from_secs(60);
+/// The same for a read that failed, so a gh that hangs is not asked again by
+/// every letter.
+const RETRY: Duration = Duration::from_secs(15);
 const LIMIT: Duration = Duration::from_secs(15);
 
 fn gh(args: &[&str]) -> Result<String, String> {
@@ -44,27 +47,25 @@ fn repos(cwd: &str) -> Vec<Repo> {
     out
 }
 
-/// What is listed as the person types: `note` says why GitHub's own part is
-/// missing, when it is.
+/// What is listed as the person types: `note` says why GitHub's own part, or
+/// some of it, is missing.
 #[tauri::command]
 pub async fn chat_github(cwd: String) -> Result<Value, String> {
     static KEPT: Mutex<Option<(Instant, String, Value)>> = Mutex::new(None);
     tauri::async_runtime::spawn_blocking(move || {
         // Held while it reads: two asks at once make one read.
         let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((_, _, v)) = kept.as_ref().filter(|(at, c, _)| at.elapsed() < FRESH && *c == cwd) {
+        if let Some((_, _, v)) = kept.as_ref().filter(|(at, c, v)| at.elapsed() < if v["note"] == "" { FRESH } else { RETRY } && *c == cwd) {
             return Ok(v.clone());
         }
         let repos = repos(&cwd);
-        let (items, branches): (Result<Vec<Hit>, String>, Vec<Hit>) = std::thread::scope(|s| {
+        let ((items, note), branches) = std::thread::scope(|s| {
             let items = s.spawn(|| github::recent(&repos, &gh));
-            let branches = repos.iter().flat_map(github::branches).collect();
-            (items.join().unwrap_or_else(|_| Err("the read of GitHub broke".into())), branches)
+            let branches = github::branches(&repos);
+            (items.join().unwrap_or_else(|_| (Vec::new(), "the read of GitHub broke".into())), branches)
         });
-        let ok = items.is_ok();
-        let (items, note) = items.map_or_else(|e| (Vec::new(), e), |i| (i, String::new()));
         let v = json!({"items": items, "branches": branches, "repos": repos.len(), "note": note});
-        *kept = ok.then(|| (Instant::now(), cwd, v.clone()));
+        *kept = Some((Instant::now(), cwd, v.clone()));
         Ok(v)
     })
     .await

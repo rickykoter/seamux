@@ -216,6 +216,18 @@ try {
   await still();
   check((await place()) === "All repos", "a typed path leaves the place as it was", await place());
 
+  // GitHub's first read is slow: letters and Enter meanwhile wait for it.
+  await page.evaluate(() => { window.__github = { ms: 700 }; });
+  await type("see @");
+  await menu.locator(".at-place", { hasText: "GitHub" }).click();
+  await box.pressSequentially("zebra");
+  await box.press("Enter");
+  await still();
+  const hubDid = await page.evaluate(() => [window.__githubReads, (window.__githubAsked ?? []).length]);
+  check(hubDid.join() === "1,0" && (await names()).join() === "Search GitHub for “zebra”", "letters and Enter before GitHub's list is here make one read, and send nothing", [hubDid, await names()]);
+  await box.press("Escape");
+  await page.evaluate(() => { window.__github = {}; });
+
   // Sessions: by any of their words, spaces and all; a pick is a chip.
   await type("ask @coupon");
   await page.waitForTimeout(500);

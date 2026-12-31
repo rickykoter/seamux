@@ -68,14 +68,14 @@ fn query(repos: &[Repo]) -> String {
     format!("query {{ {} }}", repos.iter().enumerate().map(one).collect::<Vec<_>>().join(" "))
 }
 
-/// The repos' latest pull requests and issues, newest first. A repo gh may not
-/// read is left out; an error only when it could read none.
-pub fn recent(repos: &[Repo], gh: Gh) -> Result<Vec<Hit>, String> {
+/// The repos' latest pull requests and issues, newest first, and why some
+/// could not be read, when a read failed. A repo gh may not see is left out.
+pub fn recent(repos: &[Repo], gh: Gh) -> (Vec<Hit>, String) {
     let ask = |some: &[Repo]| -> Result<Vec<Hit>, String> {
         let said = gh(&["api", "graphql", "-f", &format!("query={}", query(some))])?;
         let v: Value = serde_json::from_str(&said).map_err(|_| "GitHub's answer made no sense".to_string())?;
         if some.iter().enumerate().all(|(i, _)| v["data"][format!("r{i}")].is_null()) {
-            return Err(line(v["errors"][0]["message"].as_str().unwrap_or("GitHub gave no answer"), 200));
+            return Err(line(v["errors"][0]["message"].as_str().or(v["message"].as_str()).unwrap_or("GitHub gave no answer"), 200));
         }
         let mut out = Vec::new();
         for (i, r) in some.iter().enumerate() {
@@ -99,12 +99,10 @@ pub fn recent(repos: &[Repo], gh: Gh) -> Result<Vec<Hit>, String> {
         let asks: Vec<_> = repos.chunks(PER_ASK).map(|c| s.spawn(move || ask(c))).collect();
         asks.into_iter().map(|a| a.join().unwrap_or_else(|_| Err("the read of GitHub broke".into()))).collect()
     });
-    if !all.is_empty() && all.iter().all(Result::is_err) {
-        return Err(all.into_iter().find_map(Result::err).unwrap_or_default());
-    }
+    let note = all.iter().find_map(|a| a.as_ref().err().cloned()).unwrap_or_default();
     let mut out: Vec<Hit> = all.into_iter().flatten().flatten().collect();
     out.sort_by(|a, b| b.edited.cmp(&a.edited));
-    Ok(out)
+    (out, note)
 }
 
 /// The branches `git for-each-ref` printed for `repo`, newest first: a line
@@ -125,8 +123,15 @@ fn branches_of(repo: &Repo, said: &str) -> Vec<Hit> {
     said.lines().filter_map(one).collect()
 }
 
-/// `repo`'s branches on GitHub as of its last fetch: nothing is sent.
-pub fn branches(repo: &Repo) -> Vec<Hit> {
+/// Every repo's branches on GitHub as of its last fetch, newest first: nothing
+/// is sent.
+pub fn branches(repos: &[Repo]) -> Vec<Hit> {
+    let mut out: Vec<Hit> = repos.iter().flat_map(fetched).collect();
+    out.sort_by(|a, b| b.edited.cmp(&a.edited));
+    out
+}
+
+fn fetched(repo: &Repo) -> Vec<Hit> {
     let count = format!("--count={BRANCHES}");
     let root = repo.root.to_string_lossy();
     let args = ["-C", &root, "for-each-ref", "--sort=-committerdate", &count, "--format=%(refname:strip=3)%09%(committerdate:unix)%09%(authorname)%09%(contents:subject)", "refs/remotes/origin"];
@@ -143,6 +148,11 @@ pub fn repo_at(root: &Path) -> Option<Repo> {
     Some(Repo { slug: (code == 0).then(|| crate::pane::github_slug(out.trim())).flatten()?, root: root.into() })
 }
 
+/// Whether `q` says whose repos it is about.
+fn scoped(q: &str) -> bool {
+    q.split(' ').any(|w| ["repo:", "user:", "org:"].iter().any(|p| w.to_lowercase().starts_with(p) && w.len() > p.len()))
+}
+
 /// The searches `q` is: GitHub answers for pull requests or for issues, not
 /// for both at once. Without a repo or an owner in the words, the owners of
 /// `repos` are where it looks, so repos not cloned here are in it too.
@@ -150,7 +160,7 @@ fn searches(q: &str, repos: &[Repo]) -> Vec<(bool, String)> {
     let q: String = q.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(Q_MAX).collect();
     let has = |all: &[&str]| q.split(' ').any(|w| all.iter().any(|p| w.to_lowercase().starts_with(p)));
     let mut said = q.clone();
-    if !has(&["repo:", "user:", "org:"]) {
+    if !scoped(&q) {
         let mut owners: Vec<&str> = Vec::new();
         for o in repos.iter().filter_map(|r| r.slug.split('/').next()) {
             if !owners.contains(&o) {
@@ -191,6 +201,10 @@ pub fn search(q: &str, repos: &[Repo], gh: Gh) -> Result<Vec<Hit>, String> {
         Ok(items.iter().filter_map(one).collect())
     };
     let asks = searches(q, repos);
+    // With no owner it would be everyone's.
+    if !asks.iter().all(|(_, q)| scoped(q)) {
+        return Err("No repo in your code folder is on GitHub. Add repo:owner/name to search one".into());
+    }
     let all: Vec<Result<Vec<Hit>, String>> = std::thread::scope(|s| {
         let ask = &ask;
         let on: Vec<_> = asks.iter().map(|(pr, q)| s.spawn(move || ask(*pr, q))).collect();
@@ -222,7 +236,7 @@ mod tests {
                 "r1": {"pullRequests": {"nodes": []}, "issues": {"nodes": [{"number": 9, "title": "Expired", "state": "CLOSED", "updatedAt": "2026-12-29T00:00:00Z", "author": {"login": "theo"}}]}},
                 "r2": null}, "errors": [{"message": "Could not resolve"}]}).to_string())
         };
-        let h = recent(&[repo("octo/shop"), repo("octo/api"), repo("octo/gone")], &gh).unwrap();
+        let h = recent(&[repo("octo/shop"), repo("octo/api"), repo("octo/gone")], &gh).0;
         assert_eq!(h.iter().map(|h| (h.id.as_str(), h.detail.as_str())).collect::<Vec<_>>(), [("octo/shop#7", "shop \u{b7} PR \u{b7} draft \u{b7} mina"), ("octo/api#9", "api \u{b7} issue \u{b7} closed \u{b7} theo"), ("octo/shop#5", "shop \u{b7} PR \u{b7} merged")]);
         assert_eq!((h[0].url.as_str(), h[0].snippet.as_str()), ("https://github.com/octo/shop/pull/7", "dev/stack"));
         assert_eq!(h[0].text, "The GitHub pull request [#7 Stack (coupons) rm](https://github.com/octo/shop/pull/7) in octo/shop: read it with gh pr view 7 -R octo/shop, and its changes with gh pr diff 7 -R octo/shop.");
@@ -235,10 +249,12 @@ mod tests {
     fn many_repos_are_asked_in_parts_and_only_a_whole_failure_is_one() {
         let repos: Vec<Repo> = (0..12).map(|i| repo(&format!("octo/r{i}"))).collect();
         let gh = |a: &[&str]| if a[3].contains("\"r11\"") { Ok(json!({"data": {"r1": {"issues": {"nodes": [{"number": 1, "title": "x", "state": "OPEN"}]}}}}).to_string()) } else { Err("timed out".into()) };
-        assert_eq!(recent(&repos, &gh).unwrap()[0].id, "octo/r11#1");
-        assert_eq!(recent(&repos, &|_| Err("gh: not signed in".into())), Err("gh: not signed in".into()));
-        assert_eq!(recent(&repos[..1], &|_| Ok(json!({"data": {"r0": null}, "errors": [{"message": "No access"}]}).to_string())), Err("No access".into()));
-        assert_eq!(recent(&[], &|_| Err("never asked".into())), Ok(vec![]));
+        assert_eq!(recent(&repos, &gh).0[0].id, "octo/r11#1");
+        assert_eq!(recent(&repos, &gh).1, "timed out", "and those it could not read are not passed over");
+        assert_eq!(recent(&repos, &|_| Err("gh: not signed in".into())), (vec![], "gh: not signed in".into()));
+        assert_eq!(recent(&repos[..1], &|_| Ok(json!({"message": "Bad credentials"}).to_string())).1, "Bad credentials");
+        assert_eq!(recent(&repos[..1], &|_| Ok(json!({"data": {"r0": null}, "errors": [{"message": "No access"}]}).to_string())), (vec![], "No access".into()));
+        assert_eq!(recent(&[], &|_| Err("never asked".into())), (vec![], String::new()));
     }
 
     #[test]
@@ -263,7 +279,8 @@ mod tests {
         let h = search("t", &[repo("octo/shop")], &gh).unwrap();
         assert_eq!(h.iter().map(|h| (h.url.as_str(), h.detail.as_str())).collect::<Vec<_>>(), [("https://github.com/octo/other/pull/1", "other \u{b7} PR \u{b7} merged \u{b7} mina"), ("https://github.com/octo/other/issues/8", "other \u{b7} issue \u{b7} closed \u{b7} mina"), ("https://github.com/octo/other/pull/2", "other \u{b7} PR \u{b7} closed \u{b7} mina")]);
         let half = |a: &[&str]| if a[5].ends_with("is:pr") { gh(a) } else { Err("rate limited".into()) };
-        assert_eq!(search("t", &[], &half), Err("rate limited".into()));
-        assert_eq!(search("t is:pr", &[], &|_| Ok(json!({"message": "Validation Failed"}).to_string())), Err("Validation Failed".into()));
+        assert_eq!(search("t", &[repo("octo/shop")], &half), Err("rate limited".into()));
+        assert!(search("t", &[], &gh).is_err_and(|e| e.starts_with("No repo")), "never everyone's");
+        assert_eq!(search("t is:pr repo:o/n", &[], &|_| Ok(json!({"message": "Validation Failed"}).to_string())), Err("Validation Failed".into()));
     }
 }

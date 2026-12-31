@@ -253,7 +253,8 @@ export const SLACK_WIDE = "Search private channels and DMs too";
 
 // ---- GitHub ----
 
-/** What chat_github lists: `note` says why GitHub's own part is missing. */
+/** What chat_github lists: `note` says why GitHub's own part, or some of it,
+ *  is missing. */
 export type GithubList = { items: PageRef[]; branches: PageRef[]; repos: number; note: string };
 /** What a search of GitHub answered, or why it did not. */
 export type GithubFound = { hits: PageRef[]; error?: string };
@@ -277,13 +278,15 @@ export function githubMatches(all: PageRef[], q: string): PageRef[] {
 export function githubSections(q: string, l: GithubList, found: GithubFound | null, out: boolean): Section[] {
   const rows = (list: PageRef[]): Row[] => list.map((r) => ({ k: "page", r }));
   const words = q.trim();
+  // The menu says there is none.
+  if (!l.repos) return [];
   const secs: Section[] = [];
   const list = (title: string, all: PageRef[], i: 0 | 1) => {
     const here = githubMatches(all, words).filter((r) => !found?.hits.some((h) => h.id === r.id));
     const shown = here.slice(0, (words ? HUB_MAX : HUB_BARE)[i]);
     if (shown.length) secs.push({ title, rows: rows(shown), more: words ? here.length - shown.length : 0 });
   };
-  if (l.note) secs.push({ title: `Only branches are listed. gh said: ${l.note}`, rows: [], more: 0 });
+  if (l.note) secs.push({ title: `${l.items.length ? "Some repos’ pull requests and issues are missing" : "Only branches are listed"}. gh said: ${l.note}`, rows: [], more: 0 });
   if (found?.hits.length) secs.push({ title: `${found.hits.length} found by searching GitHub`, rows: rows(found.hits), more: 0 });
   list("Recent pull requests and issues", l.items, 0);
   list("Branches, as last fetched", l.branches, 1);

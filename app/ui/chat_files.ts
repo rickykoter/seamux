@@ -54,6 +54,7 @@ const SIGNED_FOR_MS = 60_000;
 const LOCAL_FOR_MS = 30_000;
 /** How long GitHub's list is kept: the app keeps it a minute itself. */
 const HUB_FOR_MS = 60_000;
+const HUB_RETRY_MS = 15_000;
 /** How long typing must rest before the other places are counted. */
 const COUNT_MS = 300;
 /** How long the list of plans and PRs is kept before it is asked for again. */
@@ -441,19 +442,35 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
     return k && Date.now() - k.at < ONLINE_FOR_MS ? k.a : null;
   };
 
+  /** The read of GitHub that is out: letters typed meanwhile wait for it. */
+  let hubRead: { cwd: string; done: Promise<string> } | null = null;
+  const readGithub = (cwd: string): Promise<string> => {
+    if (hubRead?.cwd === cwd) return hubRead.done;
+    const done = invoke<GithubList>("chat_github", { cwd }).then(
+      (l) => {
+        hub = { at: Date.now(), cwd, list: l };
+        return "";
+      },
+      (e) => String(e instanceof Error ? e.message : e),
+    ).finally(() => {
+      if (hubRead?.done === done) hubRead = null;
+    });
+    hubRead = { cwd, done };
+    return done;
+  };
+
   /** List GitHub's recent ones: only the repos' names are sent. */
   const searchGithub = async (cwd: string, mine: number) => {
     let error = "";
-    if (hub?.cwd !== cwd || Date.now() - hub.at > HUB_FOR_MS) {
-      const list = await invoke<GithubList>("chat_github", { cwd }).catch((e) => {
-        error = String(e instanceof Error ? e.message : e);
-        return null;
-      });
-      // Its failure is not kept, so the next look asks again.
-      if (list) hub = { at: list.note ? 0 : Date.now(), cwd, list };
+    if (hub?.cwd !== cwd) error = await readGithub(cwd);
+    else if (Date.now() - hub.at > (hub.list.note ? HUB_RETRY_MS : HUB_FOR_MS)) {
+      // The older list shows until the new one is here.
+      void readGithub(cwd).then((e) => !e && m?.place === "github" && !m.busy && showGithub());
     }
     if (mine !== turn || !m) return;
     showGithub(error);
+    // Enter before the list was here is for a match: it sends nothing.
+    if (m.rows.every((r) => r.k === "ask")) after = "";
     settle();
     countOthers(cwd, mine);
   };
