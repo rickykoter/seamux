@@ -26,10 +26,16 @@ const KEY: &rcgen::SignatureAlgorithm = &rcgen::PKCS_ECDSA_P256_SHA256;
 const DAY: Duration = Duration::from_secs(24 * 3600);
 /// How long the server's certificate lasts.
 pub const LEAF_LIFE: Duration = Duration::from_secs(90 * 24 * 3600);
-/// A server running this long gets a new certificate before the old one ends.
-pub const LEAF_RENEW: Duration = Duration::from_secs(60 * 24 * 3600);
+/// One this old is replaced while it still has a month left.
+const LEAF_RENEW: Duration = Duration::from_secs(60 * 24 * 3600);
 /// How long the authority lasts: replacing it means installing it again.
 const AUTHORITY_LIFE: Duration = Duration::from_secs(3650 * 24 * 3600);
+
+/// Whether a server certificate signed at `signed` is due for a new one. A
+/// clock set back past the signing counts as due: nothing says how old it is.
+pub(crate) fn due(signed: SystemTime, now: SystemTime) -> bool {
+    now.duration_since(signed).map_or(true, |age| age >= LEAF_RENEW)
+}
 
 /// What this Mac is called on the local network.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -336,6 +342,14 @@ mod tests {
             let (leaf, _) = a.sign(&[SanType::IpAddress(ip.parse().unwrap())]).unwrap();
             assert!(!trusts(&a, &leaf, ip), "{ip}");
         }
+    }
+
+    #[test]
+    fn a_server_certificate_is_due_by_the_calendar() {
+        let signed = SystemTime::UNIX_EPOCH + 20_000 * DAY;
+        assert!(!due(signed, signed + 59 * DAY));
+        assert!(due(signed, signed + 60 * DAY));
+        assert!(due(signed, signed - DAY));
     }
 
     #[test]

@@ -5,43 +5,42 @@
 use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::rt::AppHandle;
-use seamux_app::phone::cert::KeyBox;
 use seamux_app::phone::store::Store;
 use seamux_app::phone::{Options, Phone, View};
 use tauri::Emitter;
 
 static PHONE: OnceLock<Phone> = OnceLock::new();
 
-/// The dev bridge never opens the person's Keychain.
-#[cfg(any(feature = "bridge", not(target_os = "macos")))]
-fn keys() -> Arc<dyn KeyBox> {
-    Arc::new(seamux_app::phone::cert::MemoryBox::default())
+/// The person's Keychain, settings and the usual ports.
+#[cfg(all(target_os = "macos", not(feature = "bridge")))]
+fn options() -> Options {
+    use seamux_app::phone::cert::Keychain;
+    Options::new(Store::at(Store::default_path()), Arc::new(Keychain { service: Keychain::SERVICE }))
 }
 
-#[cfg(not(any(feature = "bridge", not(target_os = "macos"))))]
-fn keys() -> Arc<dyn KeyBox> {
-    use seamux_app::phone::cert::Keychain;
-    Arc::new(Keychain { service: Keychain::SERVICE })
+/// The dev bridge has none of those: a certificate that ends with it, a
+/// phone.json in its own folder, and free ports.
+#[cfg(feature = "bridge")]
+fn options() -> Options {
+    let mut o = Options::new(Store::at(crate::bridge::dir().join("phone.json")), Arc::new(seamux_app::phone::cert::MemoryBox::default()));
+    (o.port, o.setup_port) = (0, 0);
+    o
+}
+
+/// The built UI's file at `path`. For a missing one the app's resolver gives
+/// its own index.html, with the MIME type of the name that was asked for, so
+/// the bytes are what tell: the Mac's page is never sent to a phone.
+fn built_file(get: impl Fn(&str) -> Option<(Vec<u8>, String)>, path: &str) -> Option<(Vec<u8>, String)> {
+    let found = get(path)?;
+    (get("index.html").is_none_or(|(index, _)| index != found.0)).then_some(found)
 }
 
 /// Make the one `Phone`, and start its server if the person left it on. Off
 /// the calling thread: the first read of Keychain may wait on the person.
 pub fn start(app: AppHandle) {
-    let mut opts = Options::new(Store::at(Store::default_path()), keys());
+    let mut opts = options();
     let assets = app.clone();
-    opts.assets = Some(Arc::new(move |path: &str| {
-        let a = assets.asset_resolver().get(path.to_string())?;
-        // For a missing file the resolver answers with the app's own
-        // index.html: only phone.html may be HTML.
-        if path != "phone.html" && a.mime_type.starts_with("text/html") {
-            return None;
-        }
-        // Nor may a missing phone.html be it.
-        if path == "phone.html" && assets.asset_resolver().get("index.html".into()).is_some_and(|i| i.bytes == a.bytes) {
-            return None;
-        }
-        Some((a.bytes, a.mime_type))
-    }));
+    opts.assets = Some(Arc::new(move |path: &str| built_file(|p| assets.asset_resolver().get(p.to_string()).map(|a| (a.bytes, a.mime_type)), path)));
     opts.on_change = Arc::new(move || tell(&app));
     let phone = Phone::new(opts);
     if PHONE.set(phone).is_ok() {
@@ -116,4 +115,29 @@ pub async fn phone_remove(id: String) -> Result<View, String> {
 #[tauri::command]
 pub async fn phone_new_certificate() -> Result<View, String> {
     with(Phone::new_certificate).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_file_is_never_the_macs_own_page() {
+        // As tauri's resolver answers: index.html's bytes for what is not there.
+        let get = |p: &str| {
+            let bytes: &[u8] = match p {
+                "phone.html" => b"phone",
+                "assets/phone-1.js" => b"code",
+                _ => b"the Mac's page",
+            };
+            Some((bytes.to_vec(), seamux_app::share::server::mime_of(p).to_string()))
+        };
+        assert_eq!(built_file(get, "phone.html").unwrap().0, b"phone");
+        assert_eq!(built_file(get, "assets/phone-1.js").unwrap().0, b"code");
+        for p in ["assets/gone.js", "assets/gone.css", "assets/gone", "index.html"] {
+            assert!(built_file(get, p).is_none(), "{p}");
+        }
+        let unbuilt = |p: &str| (p != "phone.html").then(|| get(p)).flatten();
+        assert!(built_file(unbuilt, "phone.html").is_none());
+    }
 }

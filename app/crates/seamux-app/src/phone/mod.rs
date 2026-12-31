@@ -193,7 +193,9 @@ struct Conn {
 struct Running {
     listener: Listener,
     config: Arc<ServerConfig>,
-    signed: Instant,
+    /// Wall-clock time: Instant stops while the Mac sleeps, and a
+    /// certificate's days do not.
+    signed: SystemTime,
     authority: Arc<Authority>,
 }
 
@@ -263,10 +265,11 @@ impl Phone {
             i.start();
             return Ok(());
         }
-        let saved = i.save(|s| s.on = false);
+        // As above: a file that can't be read keeps what it holds.
+        let saved = i.opts.store.load().and_then(|_| i.save(|s| s.on = false));
         i.lock().saved.on = false;
         i.stop();
-        i.lock().message.clear();
+        i.lock().message = saved.as_ref().err().cloned().unwrap_or_default();
         i.changed();
         saved
     }
@@ -312,12 +315,15 @@ impl Phone {
             if !st.pairing() {
                 return Err("Pairing is closed. Open the phone sheet and ask again from the phone.".into());
             }
-            let full = st.saved.phones.len() >= MAX_PHONES;
+            // Those allowed and not yet collected count too.
+            let full = st.saved.phones.len() + st.asks.iter().filter(|a| a.answer == Answer::Allowed).count() >= MAX_PHONES;
             let a = st.asks.iter_mut().find(|a| a.id == id && a.answer == Answer::Waiting).ok_or("That phone is no longer waiting.")?;
             if allow && full {
                 return Err(format!("{MAX_PHONES} phones are paired already. Remove one first."));
             }
             a.answer = if allow { Answer::Allowed } else { Answer::Denied };
+            // The phone has as long again to come for it.
+            a.at = Instant::now();
         }
         self.inner.changed();
         Ok(())
@@ -362,8 +368,8 @@ impl Phone {
     /// Stop for quitting. A start under way may be waiting on Keychain's
     /// password dialog, and nothing listens yet: quitting does not wait on it.
     pub fn quit(&self) {
-        if self.inner.life.try_lock().is_ok() {
-            self.inner.stop();
+        if let Ok(life) = self.inner.life.try_lock() {
+            self.inner.stop_held(&life);
         }
     }
 
@@ -437,12 +443,15 @@ impl Inner {
         let config = authority.server_config(names)?;
         let me = self.clone();
         let listener = Listener::open("phone-server", self.opts.port, Arc::new(move |s| server::accept(&me, s)))?;
-        Ok(Running { listener, config, signed: Instant::now(), authority })
+        Ok(Running { listener, config, signed: SystemTime::now(), authority })
     }
 
     fn stop(&self) {
-        self.close_setup();
-        let _life = self.life.lock().unwrap();
+        self.stop_held(&self.life.lock().unwrap());
+    }
+
+    fn stop_held(&self, life: &MutexGuard<'_, ()>) {
+        self.close_setup_held(life);
         let r = {
             let mut st = self.lock();
             st.asks.clear();
@@ -460,7 +469,10 @@ impl Inner {
 
     /// No more pairing. A phone already allowed may still collect its token.
     fn close_setup(&self) {
-        let _life = self.life.lock().unwrap();
+        self.close_setup_held(&self.life.lock().unwrap());
+    }
+
+    fn close_setup_held(&self, _life: &MutexGuard<'_, ()>) {
         let l = {
             let mut st = self.lock();
             st.setup_until = None;
@@ -520,7 +532,7 @@ impl Inner {
         let authority = {
             let st = self.lock();
             let Some(r) = &st.running else { return };
-            if st.names == names && r.signed.elapsed() < cert::LEAF_RENEW {
+            if st.names == names && !cert::due(r.signed, SystemTime::now()) {
                 return;
             }
             r.authority.clone()
@@ -531,7 +543,7 @@ impl Inner {
             match (made, st.running.as_mut()) {
                 (Ok(c), Some(r)) => {
                     r.config = c;
-                    r.signed = Instant::now();
+                    r.signed = SystemTime::now();
                     st.names = names;
                 }
                 (Err(e), _) => st.message = e,

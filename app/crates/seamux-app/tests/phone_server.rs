@@ -12,7 +12,7 @@ use rustls::pki_types::{CertificateDer, ServerName};
 use rustls::{ClientConfig, ClientConnection, RootCertStore, StreamOwned};
 use seamux_app::phone::cert::{MemoryBox, Names};
 use seamux_app::phone::store::Store;
-use seamux_app::phone::{Options, Phone, ASKS_PER_WINDOW, MAX_CONNS_EACH};
+use seamux_app::phone::{Options, Phone, ASKS_PER_WINDOW, MAX_CONNS_EACH, MAX_PHONES};
 use seamux_app::share::ws::{self, Message};
 use serde_json::{json, Value};
 
@@ -472,6 +472,8 @@ fn a_taken_port_or_a_broken_file_is_said_and_nothing_is_lost() {
     let p = rig.phone();
     assert_eq!(p.view().status, "error");
     assert!(p.set_on(true).is_err());
+    assert!(p.set_on(false).is_err());
+    assert_eq!(p.view().status, "error");
     assert_eq!(std::fs::read_to_string(rig.store().path()).unwrap(), "{");
     // Mended by hand: its phones are kept when access goes on.
     std::fs::write(rig.store().path(), r#"{"on":false,"phones":[{"id":"a","name":"Pixel","hash":"00","pairedAt":1}]}"#).unwrap();
@@ -509,4 +511,36 @@ fn quitting_does_not_wait_on_keychains_password_dialog() {
     on.join().unwrap().unwrap();
     let v = p.view();
     assert_eq!((v.status.as_str(), v.message.as_str()), ("error", "The person pressed Deny."));
+}
+
+#[test]
+fn an_allow_at_the_last_moment_still_pairs() {
+    let mut rig = Rig::new();
+    rig.ask_wait = Duration::from_millis(1500);
+    let p = rig.open();
+    let mut c = Client::new(&p);
+    let a = c.post("/pair/ask", json!({"name": "Pixel"})).json();
+    std::thread::sleep(Duration::from_millis(900));
+    p.answer(p.view().asks[0].id, true).unwrap();
+    // Past the ask's own end, and past the watch's next look.
+    std::thread::sleep(Duration::from_millis(1200));
+    c.collect(&a["ticket"]);
+}
+
+#[test]
+fn phones_allowed_together_stay_within_the_limit() {
+    let rig = Rig::new();
+    let phones: Vec<Value> = (1..MAX_PHONES).map(|n| json!({"id": n.to_string(), "name": "P", "hash": "00", "pairedAt": 1})).collect();
+    std::fs::create_dir_all(&rig.dir).unwrap();
+    std::fs::write(rig.store().path(), json!({"on": false, "phones": phones}).to_string()).unwrap();
+    let p = rig.open();
+    let c = Client::new(&p);
+    for ip in ["192.168.1.7", "192.168.1.8"] {
+        rig.from(ip, "192.168.1.20");
+        assert_eq!(c.post("/pair/ask", json!({"name": "New"})).code, 200);
+    }
+    let asks = p.view().asks;
+    p.answer(asks[0].id, true).unwrap();
+    assert!(p.answer(asks[1].id, true).unwrap_err().contains("Remove one first"));
+    p.answer(asks[1].id, false).unwrap();
 }

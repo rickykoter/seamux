@@ -46,7 +46,7 @@ pub const EVENTS: &[&str] = &[
 /// The biggest request body read: commands take small arguments.
 const BODY_MAX: usize = 4 << 20;
 
-fn dir() -> &'static PathBuf {
+pub(crate) fn dir() -> &'static PathBuf {
     static D: OnceLock<PathBuf> = OnceLock::new();
     D.get_or_init(|| {
         let d = std::env::var_os("SEAMUX_BRIDGE_DIR")
