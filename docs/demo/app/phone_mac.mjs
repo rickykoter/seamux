@@ -97,8 +97,15 @@ export function phoneMac({ handlers, chatOf, chatEmit }) {
     { id: "A7C9E1FD-6B8D-4FC7-8059-1CDEF7B9DA27", name: "nightly-reindex", color: "#d699b6", branch: "sam/nightly-reindex", kind: "wilt", badge: "ci failed", said: "Checks are red on lint.", chips: ["prs", "jump"] },
     w("search", { kind: "done", badge: "merged", said: "Merged. The worktree can be reclaimed." }),
   ].map((r, i) => ({ ...r, surface: `D0E1F2A3-0000-4000-8000-00000000000${i}`, since: born - (r.asks ?? r.terminal ?? 5) * MIN }));
+  /** Panes beside each workspace's own: another chat, a shell. */
+  const more = [];
   const named = (name) => world.find((r) => r.name === name);
-  const chatFor = (r) => chatOf(r.surface, `5e55f00e-0000-4000-8000-00000000000${world.indexOf(r)}`);
+  const chatFor = (r) => {
+    const c = chatOf(r.surface, `5e55f00e-0000-4000-8000-00000000000${world.indexOf(r)}`);
+    // Counted as opened, so a first message plays the demo's first turn.
+    c.turns ||= 1;
+    return c;
+  };
   const ask = (name, questions, id = `ask-${Date.now()}`) => {
     const r = named(name);
     r.asks = true;
@@ -120,10 +127,39 @@ export function phoneMac({ handlers, chatOf, chatEmit }) {
     const { asks: _a, terminal: _t, surface: _s, since, ...r } = state(x);
     return r.badge === "asked you" ? { ...r, since } : r;
   }), quiet: "", stale: false, notes: [] });
-  const wall = () => ({ tiles: world.map((r) => ({
-    surface: r.surface, workspace: r.id, workspace_title: r.name, agent: "claude", since: r.since, view: r.terminal ? null : "chat",
+  // A turn from before: the working chat is not a blank one.
+  const past = chatFor(named("coupons-api"));
+  const told = past.log.length > 0;
+  for (const e of [
+    { kind: "history", phase: "start", session_id: past.session, turns: 1 },
+    { kind: "sent", id: "p1", text: "Apply the coupon at checkout", sender: { name: "you" } },
+    { kind: "text", message_id: "p1a", index: 0, text: "The price now takes the coupon first, then tax.\n\n```js\nconst total = withTax(applyCoupon(cart.subtotal, coupon), cart.region);\n```\n\n| Case | Before | After |\n|---|---|---|\n| SAVE10 on $40.00 | $43.20 | $38.88 |\n| Expired code | 500 | 422 |\n\nSee [the plan](http://127.0.0.1:7433/plan/coupons-api) and [Stripe's rounding rules](https://docs.stripe.com/currencies)." },
+    { kind: "turn_end", status: "completed", reason: "history", duration_ms: 0, num_turns: 0 },
+    { kind: "history", phase: "end", session_id: past.session, turns: 1 },
+    { kind: "init", session_id: past.session, model: "claude-opus-5-5", cwd: "~/code/coupons-api", permission_mode: "auto" },
+  ]) if (!told) chatEmit(past, e);
+  const beside = (name, label, chat) => {
+    const r = named(name), surface = `D0E1F2A3-0000-4000-9000-00000000000${more.length}`;
+    more.push({ surface, workspace: r.id, workspace_title: r.name, label, cwd: `~/code/${r.name}`, agent: chat ? "claude" : null, since: Date.now(), view: chat ? "chat" : null, state: chat ? "idle" : "shell" });
+    return surface;
+  };
+  handlers.chat_start = ({ workspaceId }) => {
+    const surface = beside(world.find((r) => r.id === workspaceId).name, "Chat", true);
+    chatOf(surface, `5e55f00e-0000-4000-9000-00000000000${more.length}`).turns = 1;
+    return surface;
+  };
+  const make = handlers.new_ws_create;
+  handlers.new_ws_create = async (a) => {
+    const made = await make(a), name = made.branch.split("/").pop();
+    world.push({ id: made.workspaceId, name, color: "#a7c080", branch: made.branch, kind: "running", badge: "working", said: "", chips: [], surface: `D0E1F2A3-0000-4000-A000-00000000000${world.length}`, since: Date.now() });
+    return made;
+  };
+  handlers.workspace_rename = ({ ws, title }) => (world.find((r) => r.id === ws).name = title);
+  handlers.tuck_set = () => "";
+  const wall = () => ({ tiles: [...world.map((r) => ({
+    surface: r.surface, workspace: r.id, workspace_title: r.name, label: "", cwd: `~/code/${r.name}`, agent: "claude", since: r.since, view: r.terminal ? null : "chat",
     state: r.terminal || (r.asks && chatFor(r).pending.size) ? "needs_input" : "idle",
-  })), error: null });
+  })), ...more], error: null });
   handlers.wall_frame = wall;
   handlers.board_act = ({ action, row, extra }) => {
     const r = world.find((x) => x.id === row);
@@ -164,5 +200,9 @@ export function phoneMac({ handlers, chatOf, chatEmit }) {
     },
     /** A workspace's row, changed from outside the phone. */
     set: (name, part) => void Object.assign(named(name), part),
+    /** Another pane in a workspace: a chat, or a shell. */
+    beside,
+    /** The workspace is closed on the Mac. */
+    shut: (name) => void world.splice(world.indexOf(named(name)), 1),
   };
 }

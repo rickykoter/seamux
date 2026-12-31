@@ -133,6 +133,8 @@ function keyed(b: HTMLButtonElement, words: string, key: string): void {
 export class NewWorkspace {
   /** Called with the new workspace's UUID once it is open. */
   onMade: (ws: string) => void = () => {};
+  /** The form closed, made or not. */
+  onClose: () => void = () => {};
   private el = el("div", "newws");
   private card = el("form", "newws-card");
   private repo = el("select", "newws-repo");
@@ -505,6 +507,7 @@ export class NewWorkspace {
     this.beadsRow.hidden = true;
     this.drawSource();
     this.steps.replaceChildren();
+    this.onClose();
   }
 
   /** The workspace's sticky name: what was typed, else the source's or one from the prompt/branch. */

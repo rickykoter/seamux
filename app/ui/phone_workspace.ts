@@ -1,0 +1,273 @@
+// A workspace on the phone (plan phone-access), full screen: its chat, its
+// terminal and its pages, one at a time. The chat is the app's own view
+// (chat.ts), on the phone's transport.
+import { ChatView } from "./chat";
+import { ChatCards } from "./chat_cards";
+import { own, setTransport } from "./chat_transport";
+import { goOf, type Pane, type Row } from "./phone_board_model";
+import { buttonWords, Line, type PhoneBoard } from "./phone_board";
+import { phoneTransport } from "./phone_chat_transport";
+import { arrange, button, el, icon, say as put, sheet } from "./phone_dom";
+import { promptRenameWorkspace } from "./renamews";
+import { say, setLevel } from "./tuck";
+import { invoke } from "@tauri-apps/api/core";
+
+type Part = "chat" | "terminal" | "pages";
+const PARTS: [Part, string][] = [["chat", "Chat"], ["terminal", "Terminal"], ["pages", "Pages"]];
+const NOT_YET: Record<Exclude<Part, "chat">, string> = {
+  terminal: "The terminal isn't on the phone yet. Use your Mac for it.",
+  pages: "Pages aren't on the phone yet. Open them on your Mac.",
+};
+/** While a chat's lines keep coming, its charts settle this much later. */
+const SETTLE_MS = 500;
+
+if (!own()) setTransport(phoneTransport);
+
+export class PhoneWorkspace {
+  readonly el = el("section", "page work");
+  private readonly flag = el("i", "flag");
+  private readonly name = el("b");
+  private readonly sub = el("span");
+  private readonly title = el("h1");
+  private readonly parts = el("div", "parts");
+  private readonly picks = new Map<Part, HTMLButtonElement>();
+  private readonly chats = el("div", "chips");
+  private readonly chips = new Map<string, HTMLButtonElement>();
+  private readonly body = el("div", "body");
+  private readonly none = el("p", "calm");
+  private readonly make = button("txt", "Start a chat", () => void this.startChat());
+  private readonly goBar = el("div", "gobar");
+  private readonly goText = el("p");
+  private readonly goBtn = button("go", "", () => this.goBtn.getAttribute("aria-disabled") !== "true" && this.start());
+  private readonly goNote = el("p", "note");
+  private view: ChatView | null = null;
+  private id = "";
+  private away = false;
+  /** The part and the chat each workspace was last on. */
+  private readonly partOf = new Map<string, Part>();
+  private readonly chatOf = new Map<string, string>();
+  /** A chat just started, until the wall lists it. */
+  private starting = false;
+  /** Go to another place; `over` puts it in this one's stead. */
+  go: (to: string, over?: boolean) => void = () => {};
+  back: () => void = () => {};
+
+  constructor(private readonly board: PhoneBoard) {
+    const top = el("header", "top"), back = button("ic", "", () => this.back()), menu = button("ic", "", () => this.menu());
+    const nm = button("nm", "", () => this.switch());
+    back.append(icon("back"));
+    back.setAttribute("aria-label", "Back to the board");
+    menu.append(icon("dots"));
+    menu.setAttribute("aria-label", "Workspace actions");
+    const words = el("span", "nm-w"), first = el("span", "nm-1");
+    first.append(this.name, icon("down", 16));
+    words.append(first, this.sub);
+    nm.append(this.flag, words);
+    nm.setAttribute("aria-haspopup", "dialog");
+    this.title.append(nm);
+    top.append(back, this.title, menu);
+    this.parts.setAttribute("role", "group");
+    this.parts.setAttribute("aria-label", "Show");
+    for (const [p, label] of PARTS) {
+      const b = button("", label, () => {
+        this.partOf.set(this.id, p);
+        this.draw();
+      });
+      this.picks.set(p, b);
+      this.parts.append(b);
+    }
+    this.chats.setAttribute("role", "group");
+    this.chats.setAttribute("aria-label", "Chats");
+    this.goNote.setAttribute("role", "status");
+    this.goBar.append(this.goText, this.goBtn, this.goNote);
+    this.el.append(top, this.parts, this.chats, this.body, this.goBar);
+  }
+
+  /** Show workspace `id`. */
+  open(id: string): void {
+    this.id = id;
+    const panes = this.board.panesIn(id);
+    // What asks comes first: a terminal's question is only in its terminal.
+    if (panes.some((p) => p.asks && !p.chat) && !panes.some((p) => p.asks && p.chat)) this.partOf.set(id, "terminal");
+    else if (panes.some((p) => p.asks)) this.partOf.set(id, "chat");
+    const asks = panes.find((p) => p.asks && p.chat);
+    if (asks) this.chatOf.set(id, asks.surface);
+    this.draw();
+    this.title.querySelector("button")!.focus({ preventScroll: true });
+  }
+
+  /** Another page shows: this one stops listening. */
+  leave(): void {
+    this.id = "";
+    this.view?.stop();
+  }
+
+  offline(away: boolean): void {
+    this.away = away;
+    if (this.id) this.draw();
+  }
+
+  private row(): Row | null {
+    return this.board.row(this.id);
+  }
+
+  private part(): Part {
+    const chosen = this.partOf.get(this.id);
+    if (chosen) return chosen;
+    const panes = this.board.panesIn(this.id);
+    return panes.some((p) => !p.chat) && !panes.some((p) => p.chat) ? "terminal" : "chat";
+  }
+
+  draw(): void {
+    if (!this.id || !this.board.has) return;
+    const r = this.row(), panes = this.board.panesIn(this.id), chats = panes.filter((p) => p.chat);
+    this.flag.style.setProperty("--w", r?.color || "var(--role-edge)");
+    put(this.name, r?.name ?? "Closed workspace");
+    put(this.sub, r ? [r.badge, r.branch].filter(Boolean).join(" · ") : "It is no longer open on your Mac");
+    const part = this.part();
+    for (const [p, b] of this.picks) b.setAttribute("aria-pressed", String(p === part));
+    const on = chats.find((p) => p.surface === this.chatOf.get(this.id)) ?? chats[0];
+    if (on) this.starting = false;
+    this.chats.hidden = part !== "chat" || chats.length < 2;
+    if (!this.chats.hidden) this.drawChips(chats, on);
+    if (part === "chat" && on) {
+      const v = this.chat();
+      if (v.el.parentElement !== this.body) this.body.replaceChildren(v.el);
+      v.show(on.surface, on.cwd);
+    } else {
+      this.view?.stop();
+      put(this.none, part !== "chat" ? NOT_YET[part] : this.starting ? "Starting a chat…" : "No chat is open here.");
+      this.make.hidden = part !== "chat" || this.starting || this.away || !panes.length;
+      arrange(this.body, [this.none, this.make]);
+    }
+    this.drawGo(r);
+  }
+
+  private drawChips(chats: Pane[], on: Pane): void {
+    for (const s of this.chips.keys()) if (!chats.some((p) => p.surface === s)) this.chips.delete(s);
+    arrange(this.chats, chats.map((p, i) => {
+      let b = this.chips.get(p.surface);
+      if (!b) {
+        this.chips.set(p.surface, (b = button("chip", "", () => {
+          this.chatOf.set(this.id, p.surface);
+          this.draw();
+        })));
+      }
+      put(b, `${p.label && p.label !== "Chat" ? p.label : `Chat ${i + 1}`}${p.asks ? ", asks" : ""}`);
+      b.setAttribute("aria-pressed", String(p === on));
+      return b;
+    }));
+  }
+
+  /** A plan that waits for the person: its Go, apart from the composer, so
+   *  nothing typed there is one. */
+  private drawGo(r: Row | null): void {
+    const n = r?.kind === "attend" ? goOf(r) : "", s = this.board.goState(this.id);
+    this.goBar.hidden = !n;
+    if (!n) return;
+    put(this.goText, r!.said || `Increment ${n} is ready.`);
+    this.goBtn.setAttribute("aria-disabled", String(this.away || !!s?.locked));
+    put(this.goBtn, buttonWords(this.away, s, `Go on increment ${n}`));
+    this.goNote.hidden = !s?.note;
+    put(this.goNote, s?.note ?? "");
+  }
+
+  private start(): void {
+    const r = this.row();
+    if (r) void this.board.startGo(r, goOf(r));
+  }
+
+  private async startChat(): Promise<void> {
+    const id = this.id, cwd = this.board.panesIn(id)[0]?.cwd;
+    if (!cwd || this.starting) return;
+    this.starting = true;
+    this.draw();
+    try {
+      this.chatOf.set(id, await invoke<string>("chat_start", { workspaceId: id, cwd, harness: null, profile: null, model: null, resume: null }));
+      // The wall lists it in a moment. Should it not, the button comes back.
+      setTimeout(() => {
+        this.starting = false;
+        this.draw();
+      }, 8000);
+    } catch (e) {
+      this.starting = false;
+      say(`The chat did not start: ${e instanceof Error ? e.message : String(e)}`, undefined, true);
+      this.draw();
+    }
+  }
+
+  // ---- the chat ----
+
+  private chat(): ChatView {
+    if (this.view) return this.view;
+    const v = new ChatView();
+    v.onNote = (m) => say(m);
+    v.onUndoable = (text, undo) => say(text, { label: "Undo", run: () => void undo().then((m) => say(m), (e) => say(`Couldn't undo: ${String(e)}`, undefined, true)) });
+    v.onTerminal = v.onShell = () => say("That needs the terminal, which isn't on the phone yet.");
+    const cards = new ChatCards({
+      draft: (text) => v.draft(text),
+      openPage: (path, title) => void phoneTransport.openPage(path, title),
+      openWeb: (url) => void phoneTransport.follow(url),
+      cwd: () => this.board.panesIn(this.id)[0]?.cwd ?? "",
+      note: (m) => say(m),
+      items: () => v.items(),
+      whole: () => v.whole(),
+      jumped: () => v.jumped(),
+    });
+    v.decorate = (it, node) => cards.decorate(it, node);
+    v.hasOutCard = (it) => cards.hasCard(it);
+    v.outCard = (it) => cards.card(it);
+    v.outCardVisible = (it) => cards.cardVisible(it);
+    v.chartCard = (id, key) => cards.chartFor(id, key);
+    let later: ReturnType<typeof setTimeout> | undefined;
+    v.onState = (c, surface) => {
+      clearTimeout(later);
+      // The newest mention of each chart draws its card whole.
+      later = setTimeout(() => cards.settle(c.items, `${surface}\n${c.last}`), SETTLE_MS);
+    };
+    // A phone's keyboard has no Shift+Enter: its Enter is a new line, and
+    // the button sends. An open menu still takes it as its pick.
+    v.el.addEventListener("keydown", (e) => {
+      const box = e.target as HTMLElement;
+      if (e.key !== "Enter" || !box.matches("textarea.chat-input") || v.el.querySelector(".chat-slash:not([hidden])")) return;
+      e.stopPropagation();
+    }, true);
+    return (this.view = v);
+  }
+
+  // ---- the sheets ----
+
+  private switch(): void {
+    sheet("Workspaces", (into, close) => {
+      for (const r of this.board.order()) {
+        const l = new Line();
+        l.set(r, false, r.badge || "idle", false);
+        if (r.id === this.id) l.el.setAttribute("aria-current", "page");
+        l.press = () => {
+          close();
+          if (r.id !== this.id) this.go(`ws/${r.id}`, true);
+        };
+        into.append(l.el);
+      }
+    });
+  }
+
+  private menu(): void {
+    const r = this.row();
+    if (!r) return;
+    sheet(r.name, (into, close) => {
+      const item = (label: string, note: string, run: () => void) => {
+        const b = button("act", "", () => {
+          close();
+          run();
+        });
+        b.append(el("b", "", label), el("span", "", note));
+        b.disabled = this.away;
+        into.append(b);
+      };
+      item("Rename", "The name stays when the branch changes", () => void promptRenameWorkspace(r.id, r.name));
+      item("Hide until it needs you", "It comes back by itself", () => void setLevel(r.id, r.name, "mute", undefined));
+      item("Hide until you bring it back", "Find it in the app under Hidden", () => void setLevel(r.id, r.name, "tuck", undefined));
+    });
+  }
+}

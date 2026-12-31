@@ -5,7 +5,8 @@
 // (phone.ts), by touch at two widths, with the phone server's answers faked;
 // and the app a paired phone gets (phone_shell.ts), with a stand-in for its
 // Mac (phone_mac.mjs): each kind of ask answered, an answer that is lost on
-// the way, the Mac answering first, and the Mac away.
+// the way, the Mac answering first, and the Mac away; a workspace and its
+// chat (phone_workspace.ts), the ways in and out of one, and a new one.
 //
 //   node docs/demo/app/phone_probe.mjs [--shots DIR]
 import { mkdirSync } from "node:fs";
@@ -75,7 +76,7 @@ async function board(o = {}) {
     opt: (name) => card.locator(".opt", { hasText: name }),
     send: card.locator(".go"),
     over: page.locator(".ans"),
-    away: page.locator(".off"),
+    away: page.locator(".gone"),
     note: card.locator(".note"),
     /** Drive the Mac: a function of it, and what it needs from here. */
     mac: (fn, arg) => page.evaluate(`(${fn})(window.__seamuxDemo.mac, ${JSON.stringify(arg ?? null)})`),
@@ -88,7 +89,8 @@ async function board(o = {}) {
 const fits = (page, box, tap) => page.evaluate(([box, tap]) => {
   const b = document.querySelector(box);
   const small = [...b.querySelectorAll("button, summary, input")].filter((e) => e.getClientRects().length).flatMap((e) => {
-    const r = e.getBoundingClientRect();
+    // A checkbox is pressed by its label too.
+    const r = ((e.type === "checkbox" && e.closest("label")) || e).getBoundingClientRect();
     // The switch keeps its size and reaches further with its ::before.
     const more = e.getAttribute("role") === "switch" ? -2 * parseFloat(getComputedStyle(e, "::before").top) : 0;
     return r.height + more < tap - 0.5 || r.width < 24 ? [`${e.textContent || e.className} ${Math.round(r.width)}x${Math.round(r.height + more)}`] : [];
@@ -305,7 +307,7 @@ const parts = [
     check(/docs-copy/.test(await b.card.locator(".who").innerText()) && (await b.card.locator(".opt").count()) === 0, `${w}: a terminal's question has no choices here`);
     await page.waitForTimeout(400);
     await b.card.getByRole("button", { name: "Answer in its terminal" }).tap();
-    check(await b.title("docs-copy") && await page.locator(".tabs").isHidden(), `${w}: it opens its workspace`);
+    check(await b.title("docs-copy") && await page.locator(".tabs").isHidden() && (await page.locator(".parts [aria-pressed=true]").innerText()) === "Terminal", `${w}: it opens its workspace, on the terminal`);
     await page.goBack();
     check(await b.title("2 need you"), `${w}: Android's back returns to the board`);
     await b.row("coupons-ui").tap();
@@ -389,8 +391,170 @@ const parts = [
     await page.locator(".tabs button", { hasText: "Dock" }).tap();
     await b.row("search-index").tap();
     await b.title("search-index");
-    await page.getByRole("button", { name: "Back" }).tap();
+    await page.getByRole("button", { name: "Back to the board" }).tap();
     check(await b.title("4 need you") && await b.row("search-index").evaluate((e) => e === document.activeElement), "Back returns to the row that was left");
+    check(b.errors.length === 0, "no errors in the page", b.errors);
+    await b.browser.close();
+  },
+  // A workspace and its chat, at both widths.
+  ...[{ width: 390 }, { width: 360, height: 640, dark: false, calm: true }].map((o) => async () => {
+    const b = await board(o), { page } = b, w = `workspace ${o.width}`;
+    const chat = page.locator(".chat-view"), box = chat.locator(".chat-input");
+    const typing = () => box.evaluate((e) => e === document.activeElement);
+    await b.row("coupons-api").tap();
+    check(await b.title("coupons-api") && await b.says(chat, /The price now takes the coupon first/), `${w}: it opens on its chat, with what was said before`);
+    check(!(await typing()), `${w}: the keyboard stays down until the box is tapped`);
+    await page.waitForTimeout(400);
+    const f = await fits(page, "#app", 44);
+    check(f.wide <= 0 && f.small.length === 0, `${w}: it fits, and a finger can press all of it`, f);
+    await shot(page, `${o.width}-chat`);
+    await box.tap();
+    await page.keyboard.type("Round down");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("go 2");
+    check((await box.inputValue()) === "Round down\ngo 2" && (await b.sent("chat_send")).length === 0, `${w}: the keyboard's Enter is a new line`);
+    await page.setViewportSize({ width: o.width, height: 430 });
+    await page.waitForTimeout(300);
+    const up = await box.boundingBox();
+    check(up.y >= 0 && up.y + up.height <= 430 && await page.locator(".parts").isHidden(), `${w}: with the keyboard up, the box is above it`, up);
+    await shot(page, `${o.width}-keyboard`);
+    await page.setViewportSize({ width: o.width, height: o.height ?? 844 });
+    await chat.getByRole("button", { name: "Send", exact: true }).tap();
+    check(await b.says(chat.locator(".chat-feed, .chat-scroll").first(), /Round down/), `${w}: the button sends it`);
+    const s = await b.sent("chat_send");
+    check(s.length === 1 && s[0].text === "Round down\ngo 2" && (await b.sent("board_act")).length === 0, `${w}: once, as a message and not a go`, s);
+    await chat.getByRole("button", { name: "Queue", exact: true }).waitFor({ timeout: 5000 });
+    await box.fill("Then the docs");
+    await chat.getByRole("button", { name: "Queue", exact: true }).tap();
+    check(await b.says(chat, /Then the docs/) && (await b.sent("chat_send")).length === 2, `${w}: a message during a turn waits in line`);
+    await chat.getByRole("button", { name: /^Stop/ }).first().tap();
+    await page.waitForTimeout(300);
+    check((await b.sent("chat_interrupt")).length === 1, `${w}: Stop stops the turn`);
+    // Another workspace from the name; back still leads to the board.
+    await page.locator(".nm").tap();
+    const sheet = page.getByRole("dialog", { name: "Workspaces" });
+    check(await sheet.isVisible() && /checkout-flow/.test(await sheet.locator(".ws").first().innerText()) && (await sheet.locator("[aria-current]").innerText()).startsWith("coupons-api"), `${w}: the name lists the others, who waits first`);
+    await shot(page, `${o.width}-switch`);
+    await sheet.locator(".ws", { hasText: "receipt-email" }).tap();
+    check(await b.title("receipt-email") && await sheet.count() === 0 && await b.says(chat, /send-receipt/), `${w}: it switches, and the card that waits is there`);
+    await page.waitForTimeout(400);
+    await shot(page, `${o.width}-card`);
+    await chat.getByRole("button", { name: /Allow once|^.?1?\s*Allow|Yes/ }).first().tap();
+    await page.waitForTimeout(300);
+    const a = await b.sent("chat_answer");
+    check(a.length === 1 && a[0].response.behavior === "allow" && !(await typing()), `${w}: a permission is answered in the chat`, a);
+    await page.goBack();
+    check(await b.title("3 need you"), `${w}: Android's back leads to the board, not to the workspace before`);
+    if (o.calm) check(await page.evaluate(() => [...document.querySelectorAll("#app *")].every((e) => { const c = getComputedStyle(e); return c.transitionDuration === "0s" && c.animationName === "none"; })), `${w}: with reduced motion, nothing moves`);
+    check(b.errors.length === 0, `${w}: no errors in the page`, b.errors);
+    await b.browser.close();
+  }),
+  // Its Go, its menu, its other panes, and one that closes.
+  async () => {
+    const b = await board(), { page } = b, chat = page.locator(".chat-view");
+    await page.evaluate(() => { location.hash = `ws/${window.__seamuxDemo.handlers.board_state().rows.find((r) => r.name === "coupons-ui").id}`; });
+    const go = page.locator(".gobar .go");
+    check(await b.says(page.locator(".gobar"), /Increment 1, Coupon field component/) && /Go on increment 1/.test(await go.innerText()), "a plan that waits has its Go under the chat");
+    await shot(page, "390-gobar");
+    await go.tap();
+    await page.locator(".gobar").waitFor({ state: "hidden", timeout: 5000 });
+    check((await b.sent("board_act")).length === 1, "Go starts it, once");
+    await page.getByRole("button", { name: "Workspace actions" }).tap();
+    await shot(page, "390-menu");
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(100);
+    check(await page.locator(".sheet").count() === 0 && await b.title("coupons-ui"), "Escape closes the sheet only");
+    await page.getByRole("button", { name: "Workspace actions" }).tap();
+    await page.getByRole("button", { name: /^Rename/ }).tap();
+    await page.getByRole("textbox", { name: "Workspace name" }).fill("coupon-field");
+    await page.getByRole("button", { name: /^Rename/ }).tap();
+    check(await b.title("coupon-field"), "it is renamed");
+    await page.getByRole("button", { name: "Workspace actions" }).tap();
+    await page.getByRole("button", { name: /^Hide until it needs you/ }).tap();
+    await page.waitForTimeout(200);
+    check((await b.sent("tuck_set"))[0]?.level === "mute", "it can be hidden");
+    for (const t of ["Terminal", "Pages"]) {
+      await page.locator(".parts button", { hasText: t }).tap();
+      check(await chat.count() === 0 && /on your Mac|your Mac for it/.test(await page.locator(".body").innerText()), `${t} says where it is for now`);
+    }
+    await page.locator(".parts button", { hasText: "Chat" }).tap();
+    const second = await b.mac((m) => m.beside("coupon-field", "Review", true));
+    const chip = page.locator(".chips .chip", { hasText: "Review" });
+    await chip.tap();
+    check((await chip.getAttribute("aria-pressed")) === "true", "a second chat gets its own chip");
+    await chat.locator(".chat-input").fill("For the reviewer");
+    await chat.getByRole("button", { name: "Send", exact: true }).tap();
+    await page.waitForTimeout(200);
+    check((await b.sent("chat_send"))[0]?.surfaceId === second, "a message goes to the chat that shows");
+    // A workspace with a terminal alone starts a chat.
+    await page.goBack();
+    await b.row("docs-copy").first().tap();
+    await b.card.getByRole("button", { name: "Answer in its terminal" }).tap().catch(() => {});
+    await b.title("docs-copy");
+    await page.locator(".parts button", { hasText: "Chat" }).tap();
+    await page.getByRole("button", { name: "Start a chat" }).tap();
+    check(await b.says(chat, /./) && (await b.sent("chat_start"))[0]?.cwd === "~/code/docs-copy", "a workspace without a chat starts one");
+    await b.mac((m) => m.shut("docs-copy"));
+    check(await b.title("Closed workspace"), "one that closes on the Mac says so");
+    check(b.errors.length === 0, "no errors in the page", b.errors);
+    await b.browser.close();
+  },
+  // Leaving the phone and coming back, and the Mac away meanwhile.
+  async () => {
+    const b = await board(), { page } = b, box = page.locator(".chat-input");
+    await b.row("coupons-api").tap();
+    await b.title("coupons-api");
+    const url = new URL(page.url());
+    await page.goto(`${url.origin}/phone.html?demo&again`);
+    check(await b.title("coupons-api"), "back within minutes, it opens where it was left");
+    await page.goBack();
+    check(await b.title("4 need you"), "and back leads to the board");
+    await page.goto(`${url.origin}/phone.html?demo&thrice`);
+    check(await b.title("4 need you"), "left on the board, it opens on the board");
+    await b.row("coupons-api").tap();
+    await b.title("coupons-api");
+    await page.evaluate(() => localStorage.setItem("regatta.phone.last", JSON.stringify({ ws: "x", at: Date.now() - 6 * 60_000 })));
+    await b.says(page.locator(".chat-feed"), /coupon first/);
+    await b.mac((m) => m.away(true));
+    check(await b.says(b.away, /Can't reach your Mac/) && await b.title("coupons-api") && await b.says(page.locator(".chat-feed"), /coupon first/), "with the Mac away, the workspace stays and says so");
+    await box.fill("Kept");
+    await page.getByRole("button", { name: "Send", exact: true }).tap();
+    await page.waitForTimeout(400);
+    check((await box.inputValue()) === "Kept" && /Kept/.test(await page.locator(".chat-feed").innerText()) === false && await b.says(page.locator(".tuck-note"), /This was not sent/), "a message that can't be sent stays in the box");
+    await shot(page, "390-ws-away");
+    await b.mac((m) => m.away(false));
+    await b.away.waitFor({ state: "hidden", timeout: 12000 });
+    check((await box.inputValue()) === "Kept", "what was typed is still there after it");
+    await b.mac((m) => m.lose("chat_send", true));
+    await page.getByRole("button", { name: "Send", exact: true }).tap();
+    check(await b.says(page.locator(".tuck-note"), /didn't confirm this/), "one that was lost on the way says so");
+    await b.says(page.locator(".chat-feed"), /^[^]*Kept/);
+    await shot(page, "390-ws-lost");
+    check((await b.sent("chat_send")).length === 1 && (await page.locator(".chat-feed").getByText("Kept", { exact: true }).count()) === 1, "one that arrived unconfirmed is in the chat, and is not sent twice", [await b.sent("chat_send"), await box.inputValue()]);
+    check(b.errors.length === 0, "no errors in the page", b.errors);
+    await b.browser.close();
+  },
+  // A new workspace, in the app's own form.
+  async () => {
+    const b = await board({ width: 360, height: 640 }), { page } = b, form = page.locator(".newws");
+    await page.getByRole("button", { name: "New workspace" }).tap();
+    await form.locator("select").first().waitFor();
+    await page.waitForTimeout(400);
+    const f = await fits(page, ".newws", 44);
+    check(f.wide <= 0 && f.small.length === 0, "the form fits, and a finger can press all of it", f);
+    await shot(page, "360-new");
+    await page.goBack();
+    check(await b.title("4 need you") && await form.isHidden(), "Android's back closes it");
+    await page.getByRole("button", { name: "New workspace" }).tap();
+    await form.getByRole("button", { name: /^Cancel/ }).tap();
+    await page.waitForTimeout(200);
+    check(await form.isHidden() && await page.evaluate(() => location.hash) === "", "so does Cancel");
+    await page.getByRole("button", { name: "New workspace" }).tap();
+    await form.getByPlaceholder("workspace name").fill("tax-rounding");
+    await form.getByRole("button", { name: /^Create/ }).tap();
+    check(await page.getByRole("heading", { name: "tax-rounding" }).waitFor({ timeout: 15000 }).then(() => true, () => false), "Create makes it and opens it");
+    await page.goBack();
+    check(await b.title("4 need you") && await b.row("tax-rounding").isVisible(), "back leads to the board, which has it");
     check(b.errors.length === 0, "no errors in the page", b.errors);
     await b.browser.close();
   },

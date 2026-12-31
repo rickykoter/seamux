@@ -3,7 +3,7 @@
 // sources, or why there is none), and the ask itself. chat.ts routes /btw
 // here and places the cards; chat_model.ts keeps the entries;
 // seamux-app's chat_btw_app asks the Bosun and tells the relay.
-import { invoke, stream, transport, follow } from "./chat_transport";
+import { follow, invoke, own, stream } from "./chat_transport";
 import { asideEnd, localAside, type Aside, type Chat } from "./chat_model";
 import { sourceRow, sourceTarget, type Source } from "./bosun_model";
 
@@ -46,7 +46,7 @@ export function sourceChip(src: Source, note: (m: string) => void): HTMLButtonEl
 
 async function openSource(src: Source, e: MouseEvent, note: (m: string) => void): Promise<void> {
   let t = sourceTarget(src);
-  if (!t && transport().kind === "app") {
+  if (!t && own()) {
     root ??= invoke<{ root?: string }>("bosun_status").then((v) => v?.root ?? "", () => "");
     t = sourceTarget(src, await root);
   }
@@ -97,10 +97,10 @@ export class AsidePart {
     this.host = host;
   }
 
-  /** Whether /btw can reach a Bosun here: only in the app (a share's guest
-   *  has no Bosun of the host's to ask). */
+  /** Whether /btw can reach a Bosun here: not for a share's guest, who has
+   *  no Bosun of the host's to ask. */
   available(): boolean {
-    return transport().kind === "app";
+    return own();
   }
 
   /** Ask the Bosun `question`; its card comes into the feed. False when it

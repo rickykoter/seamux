@@ -6,7 +6,7 @@
 // chat_files_model.ts's; the searches are chat_files_app.rs's,
 // chat_sessions_app.rs's, chat_github_app.rs's and chat_online_app.rs's. An online one sends the
 // words off the machine and uses Claude, so it runs only when pressed.
-import { follow, invoke, listen, transport } from "./chat_transport";
+import { follow, invoke, listen, own } from "./chat_transport";
 import type { ChatHost } from "./chat";
 import { atQuery, dropAt, refMatches, REF_KINDS, sizeText, type Ref } from "./chat_turns_model";
 import {
@@ -210,7 +210,7 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
   const hubFound = new Map<string, { at: number; a: GithubFound }>();
   let hubOut = "";
 
-  const app = () => transport().kind === "app";
+  const app = own;
   const caretAt = () => host.box.selectionStart ?? host.box.value.length;
   /** The @ word being typed. Its spaces are part of it while the menu is open
    *  and it still reads as words to search for. */

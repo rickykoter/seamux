@@ -5,10 +5,16 @@
 import { agoWords } from "./phone_board_model";
 import { PhoneBoard } from "./phone_board";
 import { button, el, icon, say, type Icon } from "./phone_dom";
+import { NewWorkspace } from "./newws";
+import "./newws.css";
 import type { PhoneLink } from "./phone_ipc";
+import { PhoneWorkspace } from "./phone_workspace";
 
 /** A connection that is back within this is not worth a banner. */
 const GRACE_MS = 1500;
+/** Back within this, the phone opens on the workspace it was left in. */
+const RETURN_MS = 5 * 60_000;
+const LAST = "regatta.phone.last";
 
 const TABS: { at: string; name: string; icon: Icon }[] = [
   { at: "", name: "Dock", icon: "dock" },
@@ -18,17 +24,20 @@ const TABS: { at: string; name: string; icon: Icon }[] = [
 ];
 
 export async function openApp(root: HTMLElement, link: PhoneLink, news: string): Promise<void> {
-  const board = new PhoneBoard();
+  // The app's controls at their size for a finger (density.ts).
+  document.documentElement.dataset.density = "touch";
+  const board = new PhoneBoard(), work = new PhoneWorkspace(board), form = new NewWorkspace();
   const main = el("main", "pages"), other = el("section", "page"), tabs = el("nav", "tabs");
   tabs.setAttribute("aria-label", "Pages");
 
   // ---- the Mac is away ----
-  const off = el("div", "off"), offText = el("span"), why = el("div");
+  const off = el("div", "gone"), offText = el("span"), why = el("div");
   let away = false, trying = false;
   const tell = () => {
     off.hidden = !away;
     if (away) say(offText, trying ? "Trying again." : `It may be asleep, or this phone left its network.${board.has ? ` This is ${agoWords(Date.now() - link.heardAt)}.` : ""}`);
     board.offline(away);
+    work.offline(away);
   };
   why.append(el("b", "", "Can't reach your Mac"), offText);
   off.append(why, button("again", "Try again", () => {
@@ -59,15 +68,46 @@ export async function openApp(root: HTMLElement, link: PhoneLink, news: string):
     say(count, String(n));
     dock.setAttribute("aria-label", n ? `Dock, ${n} need${n === 1 ? "s" : ""} you` : "Dock");
   };
-  const go = (to: string) => {
-    if (to !== location.hash.slice(1)) location.hash = to;
+  const here = () => location.hash.slice(1);
+  /** `over`: in place of this one, so back still leads to the board. */
+  const go = (to: string, over = false) => {
+    if (to === here()) return;
+    if (!over) return void (location.hash = to);
+    history.replaceState(history.state, "", `#${to}`);
+    const was = deep;
+    route();
+    if (to) deep = was;
   };
-  board.go = go;
+  // By history, so Android's own back is not left one page behind; a page
+  // that was opened first has nothing to go back to.
+  let deep = 0;
+  const back = () => (deep > 0 ? history.back() : go("", true));
+  board.go = work.go = go;
+  work.back = back;
+  board.onDraw = () => work.draw();
+  form.onMade = (ws) => {
+    made = true;
+    go(`ws/${ws}`, true);
+  };
+  form.onClose = () => setTimeout(() => {
+    // Made: its workspace has taken the form's place.
+    if (!made && here() === "new") back();
+    made = false;
+  });
+  let made = false;
+  const keep = () => {
+    const ws = /^ws\/(.+)/.exec(here())?.[1];
+    if (ws) localStorage.setItem(LAST, JSON.stringify({ ws, at: Date.now() }));
+    else localStorage.removeItem(LAST);
+  };
+  document.addEventListener("visibilitychange", () => document.visibilityState === "hidden" && keep());
   let left: Element | null = null, top = 0, at: string | null = null;
   const scroller = board.el.querySelector(".scroll")!;
   const route = () => {
-    const to = location.hash.slice(1), was = at;
+    const to = here(), was = at;
     if (to === was) return;
+    // Every place but the board is one step from it.
+    deep = to === "" || was === null ? 0 : 1;
     if (was === "") {
       left = document.activeElement;
       top = scroller.scrollTop;
@@ -75,31 +115,32 @@ export async function openApp(root: HTMLElement, link: PhoneLink, news: string):
     at = to;
     const tab = TABS.find((t) => t.at === to);
     for (const m of marks) m.at === to ? m.b.setAttribute("aria-current", "page") : m.b.removeAttribute("aria-current");
-    board.el.hidden = to !== "";
-    other.hidden = to === "";
+    const ws = /^ws\/(.+)/.exec(to)?.[1];
+    // The form lies over the board.
+    board.el.hidden = to !== "" && to !== "new";
+    work.el.hidden = !ws;
+    other.hidden = !tab || to === "";
     tabs.hidden = !tab;
+    keep();
+    if (ws) return work.open(ws);
+    work.leave();
+    if (to === "new") return void form.open();
+    form.close();
     if (to === "") {
       scroller.scrollTop = top;
       if (was !== null) ((left?.isConnected && board.el.contains(left) ? left : board.el.querySelector("h1")) as HTMLElement).focus({ preventScroll: true });
       return;
     }
-    const bar = el("header", "top"), h = el("h1", "", tab?.name ?? (to === "new" ? "New workspace" : board.nameOf(to.replace(/^ws\//, ""))));
+    if (!tab) return go("", true);
+    const bar = el("header", "top"), h = el("h1", "", tab.name);
     h.tabIndex = -1;
-    if (!tab) {
-      // Back by history, so Android's own back is not left one page behind;
-      // a page opened from a link has nothing to go back to.
-      const back = button("ic", "", () => (was === null ? go("") : history.back()));
-      back.setAttribute("aria-label", "Back");
-      back.append(icon("back"));
-      bar.append(back);
-    }
     bar.append(h);
     other.replaceChildren(bar, el("p", "calm", "This isn't on the phone yet. Use your Mac for it."));
     h.focus({ preventScroll: true });
   };
   window.addEventListener("hashchange", route);
 
-  main.append(board.el, other);
+  main.append(board.el, work.el, other);
   root.append(off, main, tabs);
   root.hidden = false;
   if (news) board.say(news);
@@ -118,5 +159,10 @@ export async function openApp(root: HTMLElement, link: PhoneLink, news: string):
       }, GRACE_MS);
     }
   });
-  route();
+  const last = JSON.parse(localStorage.getItem(LAST) ?? "null") as { ws: string; at: number } | null;
+  if (!here() && last && Date.now() - last.at < RETURN_MS) {
+    // The board first, so back leads to it.
+    route();
+    go(`ws/${last.ws}`);
+  } else route();
 }

@@ -17,6 +17,8 @@ const SETTLE_MS = 15_000;
 
 /** One chat this page listens to for its asks. */
 type Heard = { asks: Asks; id: number | null; left: boolean };
+/** Where an answer stands, for its button and the words under it. */
+export type Standing = { sending: boolean; locked: boolean; note: string };
 /** What became of a Go. */
 type Went = { n: string; state: "sending" | "failed" | "lost" | "done"; why: string };
 
@@ -46,6 +48,8 @@ export class PhoneBoard {
   private readonly cards = new Map<string, Card>();
   /** How many need the person, for the tab's count. */
   onNeed: (n: number) => void = () => {};
+  /** The board was drawn again: what it says may have changed. */
+  onDraw: () => void = () => {};
   go: (to: string) => void = () => {};
 
   constructor() {
@@ -94,8 +98,18 @@ export class PhoneBoard {
     return this.loaded;
   }
 
-  nameOf(id: string): string {
-    return this.rows.find((r) => r.id === id)?.name ?? "Workspace";
+  row(id: string): Row | null {
+    return this.rows.find((r) => r.id === id) ?? null;
+  }
+
+  panesIn(id: string): Pane[] {
+    return this.panes.filter((p) => p.workspace === id);
+  }
+
+  /** The workspaces to switch between: who waits first. */
+  order(): Row[] {
+    const s = sections(this.rows, this.panes, () => false);
+    return [...s.need, ...s.broken, ...s.working, ...s.rest];
   }
 
   /** Ask for all of it: on each new connection, for what was missed. */
@@ -142,7 +156,11 @@ export class PhoneBoard {
       const h: Heard = { asks: new Asks(), id: null, left: false };
       this.heard.set(surface, h);
       const onEvent = new Channel<unknown>((m) => {
-        if (!h.left && h.asks.hear(m)) this.draw();
+        if (h.left) return;
+        const news = h.asks.hear(m);
+        // Its relay is gone. A new one in the same pane is heard afresh.
+        if ((Array.isArray(m) ? m : [m]).some((l) => (l as { op?: string }).op === "relay_gone")) this.heard.delete(surface);
+        if (news) this.draw();
       });
       invoke<number>("chat_attach", { surfaceId: surface, after: FROM_NOW, onEvent }).then((id) => {
         h.id = id;
@@ -203,6 +221,7 @@ export class PhoneBoard {
     }
     const ids = new Set(this.rows.map((r) => r.id));
     for (const m of [this.lines, this.cards]) for (const id of m.keys()) if (!ids.has(id)) m.delete(id);
+    this.onDraw();
   }
 
   /** Say at the top what became of the last ask, once. */
@@ -270,11 +289,16 @@ export class PhoneBoard {
     c.openWords = ask ? "Open the chat" : r.held ? "Open the workspace" : terminal ? "Answer in its terminal" : "Open the workspace";
     c.visit = () => this.go(`ws/${r.id}`);
     c.send = (draft) => ask && void this.answer(ask, draft);
-    c.start = () => void this.start_(r, go);
-    const s = ask?.asks.sent.get(ask.id), w = this.went.get(r.id);
-    c.state(s ? { sending: s.state === "sending", locked: s.state === "sending" || s.state === "lost", note: noteOf(s.state, s.why) }
-      : w ? { sending: w.state === "sending", locked: w.state === "sending" || w.state === "lost", note: noteOf(w.state === "done" ? "sending" : w.state, w.why) } : null);
+    c.start = () => void this.startGo(r, go);
+    const s = ask?.asks.sent.get(ask.id);
+    c.state(s ? { sending: s.state === "sending", locked: s.state === "sending" || s.state === "lost", note: noteOf(s.state, s.why) } : this.goState(r.id));
     return c.el;
+  }
+
+  /** How the Go given to a workspace stands, or null when none was. */
+  goState(id: string): Standing | null {
+    const w = this.went.get(id);
+    return w ? { sending: w.state === "sending", locked: w.state !== "failed", note: noteOf(w.state === "done" ? "sending" : w.state, w.why) } : null;
   }
 
   // ---- answering ----
@@ -294,9 +318,9 @@ export class PhoneBoard {
   }
 
   /** The person's go on an increment: only this button gives one. */
-  private async start_(r: Row, n: string): Promise<void> {
+  async startGo(r: Row, n: string): Promise<void> {
     const was = this.went.get(r.id)?.state;
-    if (!n || this.away || was === "sending" || was === "lost") return;
+    if (!n || this.away || was === "sending" || was === "lost" || was === "done") return;
     this.went.set(r.id, { n, state: "sending", why: "" });
     this.draw();
     try {
@@ -311,6 +335,11 @@ export class PhoneBoard {
   }
 }
 
+/** What an answer's button says. */
+export function buttonWords(away: boolean, s: Standing | null, words: string): string {
+  return away ? "Can't send until your Mac is back" : s?.sending ? "Sending…" : s?.locked ? "Waiting for your Mac" : s?.note ? "Send again" : words;
+}
+
 const wordsOf = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
 function noteOf(state: string, why = ""): string {
@@ -323,7 +352,7 @@ function noteOf(state: string, why = ""): string {
 }
 
 /** A workspace's row. */
-class Line {
+export class Line {
   readonly el = el("button", "ws");
   private readonly flag = el("i", "flag");
   private readonly name = el("b");
@@ -372,7 +401,7 @@ class Card {
   private built = "";
   private draft = blank();
   private away = false;
-  private now: { sending: boolean; locked: boolean; note: string } | null = null;
+  private now: Standing | null = null;
   openWords = "";
   visit: () => void = () => {};
   send: (d: Draft) => void = () => {};
@@ -416,7 +445,7 @@ class Card {
   }
 
   /** What became of the answer, and which controls that leaves. */
-  state(s: { sending: boolean; locked: boolean; note: string } | null): void {
+  state(s: Standing | null): void {
     this.now = s;
     say(this.openBtn, this.openWords);
     this.note.hidden = !s?.note;
@@ -432,7 +461,7 @@ class Card {
     // aria-disabled, so the button keeps the focus while it sends.
     const ready = !locked && this.ok.dataset.ready !== "no";
     this.ok.setAttribute("aria-disabled", String(!ready));
-    say(this.ok, this.away ? "Can't send until your Mac is back" : this.now?.sending ? "Sending…" : this.now?.locked ? "Waiting for your Mac" : this.now?.note ? "Send again" : this.okWords());
+    say(this.ok, buttonWords(this.away, this.now, this.okWords()));
   }
 
   private heading(words: string): void {

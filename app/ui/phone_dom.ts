@@ -32,6 +32,7 @@ const PATHS = {
   dock: "M6 4h12a2 2 0 0 1 2 2v2a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM6 14h12a2 2 0 0 1 2 2v2a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-2a2 2 0 0 1 2-2z",
   bosun: "M19 12a7 7 0 1 1-14 0 7 7 0 0 1 14 0M14 12a2 2 0 1 1-4 0 2 2 0 0 1 4 0M12 3v7M12 14v7M3 12h7M14 12h7",
   lookout: "M4 7h10M4 12h7M4 17h10M20 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0M19.500 14.500L22 17",
+  dots: "M12 5h.01M12 12h.01M12 19h.01",
   more: "M5 12h.01M12 12h.01M19 12h.01",
 } as const;
 export type Icon = keyof typeof PATHS;
@@ -39,7 +40,7 @@ export type Icon = keyof typeof PATHS;
 export function icon(name: Icon, size = 22): SVGSVGElement {
   const NS = "http://www.w3.org/2000/svg";
   const s = document.createElementNS(NS, "svg");
-  for (const [k, v] of Object.entries({ viewBox: "0 0 24 24", width: size, height: size, fill: "none", stroke: "currentColor", "stroke-width": name === "more" ? 3 : 1.8, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" })) s.setAttribute(k, String(v));
+  for (const [k, v] of Object.entries({ viewBox: "0 0 24 24", width: size, height: size, fill: "none", stroke: "currentColor", "stroke-width": name === "more" || name === "dots" ? 3 : 1.8, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" })) s.setAttribute(k, String(v));
   const p = document.createElementNS(NS, "path");
   p.setAttribute("d", PATHS[name]);
   s.append(p);
@@ -57,4 +58,21 @@ export function arrange(box: HTMLElement, want: HTMLElement[]): void {
     if (want[i].nextElementSibling !== next || want[i].parentElement !== box) box.insertBefore(want[i], next);
   }
   if (mine >= 0) for (let i = mine + 1, last: Element = want[mine]; i < want.length; last = want[i++]) if (last.nextElementSibling !== want[i]) last.after(want[i]);
+}
+
+/** A sheet from the bottom of the screen, over the rest. A dialog, so the
+ *  page behind it is out of reach, and Escape and Android's back close it. */
+export function sheet(title: string, fill: (into: HTMLElement, close: () => void) => void): void {
+  const d = el("dialog", "sheet"), top = el("header", "top"), h = el("h2", "", title), body = el("div", "scroll");
+  const x = button("ic", "", () => d.close());
+  x.setAttribute("aria-label", "Close");
+  x.append(icon("close"));
+  d.setAttribute("aria-label", title);
+  top.append(h, x);
+  d.append(top, body);
+  fill(body, () => d.close());
+  d.addEventListener("click", (e) => e.target === d && d.close());
+  d.addEventListener("close", () => d.remove());
+  document.getElementById("app")!.append(d);
+  d.showModal();
 }

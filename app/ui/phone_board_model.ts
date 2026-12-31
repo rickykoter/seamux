@@ -9,7 +9,7 @@ export type Row = {
   branch: string; chips: string[]; since: number; held: { command: string; reason: string } | null;
 };
 /** A pane of one, as the wall gives it. */
-export type Pane = { surface: string; workspace: string; chat: boolean; asks: boolean; since: number };
+export type Pane = { surface: string; workspace: string; chat: boolean; asks: boolean; since: number; label: string; cwd: string };
 
 const text = (v: unknown): string => (typeof v === "string" ? v : "");
 const num = (v: unknown): number => (typeof v === "number" ? v : 0);
@@ -34,6 +34,7 @@ export function rowsOf(board: unknown): Row[] {
 export function panesOf(wall: unknown): Pane[] {
   return list((wall as Obj | null)?.tiles).map((t) => ({
     surface: text(t.surface), workspace: text(t.workspace), chat: t.view === "chat", asks: t.state === "needs_input", since: num(t.since),
+    label: text(t.topic) || text(t.label), cwd: text(t.cwd),
   }));
 }
 
