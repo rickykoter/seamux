@@ -306,8 +306,6 @@ pub fn ready(t: &Target) -> Result<(String, Way, PathBuf), String> {
     };
     let log = log_path(&made);
     if !log.exists() || !pipes_to(t, &made, &log)? {
-        // Not under a running command: another app may be reading it.
-        wait_for_shell(t, &made)?;
         let _ = std::fs::write(&log, b"");
         let cmd = format!("cat >> {}", crate::pty::sh_quote(&log.to_string_lossy()));
         tmux_ok(&t.socket, &["pipe-pane", "-O", "-t", &made, &cmd])?;
@@ -441,6 +439,10 @@ pub fn start(t: &Target, cmd: &str) -> Result<Started, String> {
     if cmd.trim().is_empty() {
         return Err("no command".into());
     }
+    // Before the pipe is touched: another app may be reading what runs.
+    if let Some((pane, _, _)) = find_shell(t)? {
+        wait_for_shell(t, &pane)?;
+    }
     let (pane, way, log) = ready(t)?;
     wait_for_shell(t, &pane)?;
     if std::fs::metadata(&log).map(|m| m.len()).unwrap_or(0) > LOG_MAX {
@@ -522,7 +524,9 @@ pub fn interrupt(t: &Target) -> Result<(), String> {
 /// zoomed away) or hide it again behind the relay's. Answers whether there
 /// is one.
 pub fn show(t: &Target, on: bool) -> Result<bool, String> {
-    if on {
+    // One already there is only shown: its pipe is the next command's to
+    // set, and a program may be running in it.
+    if on && find_shell(t)?.is_none() {
         ready(t)?;
     }
     let main = main_pane(t).ok_or("the chat has no pane")?;
@@ -731,7 +735,7 @@ mod tests {
             let (out, code) = go("echo mine");
             assert!(out.contains("mine"), "{shell}: {out:?}");
             assert_eq!(code, Some(0), "{shell}");
-            let s = start(&t, "echo begun; sleep 3").unwrap();
+            let s = start(&t, "echo begun; sleep 8").unwrap();
             let began = Instant::now();
             let mut end = None;
             follow(&t, s, |s| match s {
@@ -740,6 +744,14 @@ mod tests {
                 _ => {}
             }, || began.elapsed() > Duration::from_secs(20));
             assert_eq!(end, Some((None, true)), "{shell}");
+            // Busy, and piped to another app: it still opens, at once, and
+            // the pipe stays the other app's.
+            let began = Instant::now();
+            assert!(show(&t, true).unwrap(), "{shell}");
+            assert!(began.elapsed() < Duration::from_secs(3), "{shell}");
+            let pane = find_shell(&t).unwrap().unwrap().0;
+            assert!(pipes_to(&t, &pane, &other).unwrap(), "{shell}");
+            assert!(show(&t, false).unwrap(), "{shell}");
             // The shell stays hidden behind the relay's pane.
             let look = tmux_out(&sock, &["list-panes", "-t", "c:", "-F", "#{@seamux_role}:#{window_zoomed_flag}"]).unwrap();
             assert_eq!(look, ":1\nshell:1", "{shell}");
