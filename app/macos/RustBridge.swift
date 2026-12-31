@@ -222,13 +222,19 @@ final class RustBridge: @unchecked Sendable {
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             return fallback
         }
-        let toggles: [HotkeyEntry] = (obj["toggle"] as? [[String]] ?? []).compactMap { pair in
-            pair.count >= 2 ? HotkeyEntry(accel: pair[0], label: pair[1]) : nil
+        let toggles: [HotkeyEntry] = (obj["toggle"] as? [[String: Any]] ?? []).compactMap { item in
+            guard let accel = item["accel"] as? String,
+                  let label = item["label"] as? String else { return nil }
+            return HotkeyEntry(accel: accel, label: label)
         }
-        let searchArr = obj["search"] as? [String] ?? []
-        let search = searchArr.count >= 2
-            ? HotkeyEntry(accel: searchArr[0], label: searchArr[1])
-            : fallback.search
+        let searchObj = obj["search"] as? [String: Any]
+        let search: HotkeyEntry
+        if let accel = searchObj?["accel"] as? String,
+           let label = searchObj?["label"] as? String {
+            search = HotkeyEntry(accel: accel, label: label)
+        } else {
+            search = fallback.search
+        }
         return HotkeyConfig(toggle: toggles.isEmpty ? fallback.toggle : toggles, search: search)
     }
 
