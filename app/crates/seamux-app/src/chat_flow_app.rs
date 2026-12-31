@@ -426,6 +426,22 @@ fn chart_health(port: u16) -> bool {
         .is_some_and(|v| v.get("server").and_then(Value::as_str) == Some("chartroom"))
 }
 
+/// The port of chartroom's server for a phone's page, started when none
+/// answers in the repo room `room` is of (any room, for "").
+pub fn studio_port(room: &str) -> Result<u16, String> {
+    let home = crew_store::paths::Paths::from_env().chartroom;
+    let live = || chart_serve(&home).map(|(port, _)| port).filter(|p| chart_health(*p));
+    if let Some(p) = live() {
+        return Ok(p);
+    }
+    let (_, _, top) = crew_store::stores::chart_rooms(&home).into_iter().find(|(id, _, _)| room.is_empty() || id == room).ok_or("chartroom does not list this room")?;
+    let (code, _, err) = crew_board::wake::chartroom_run(Path::new(&top), &["open", "--no-open", "--json"], &[], Duration::from_secs(20))?;
+    if code != 0 {
+        return Err(format!("chartroom open: {}", err.trim().lines().last().unwrap_or("failed")));
+    }
+    live().ok_or_else(|| "the studio did not start".into())
+}
+
 /// POST `body` to chartroom's server at `path`, as its studio page does:
 /// the page's Host and Origin, JSON. Err only when nothing answered.
 fn chart_post(port: u16, path: &str, body: &Value) -> Result<(u16, Value), String> {

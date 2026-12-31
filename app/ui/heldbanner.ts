@@ -63,6 +63,8 @@ export type HeldActions = {
   shell: (cmd: string) => Promise<boolean>;
   copy: (cmd: string) => void;
   say: (text: string) => void;
+  /** What its button calls that shell; a phone has no ⌘J. */
+  shellName?: string;
 };
 
 /** "run" is the Dock's: in the chat when the command can go there, else
@@ -372,7 +374,7 @@ export class HeldBanner {
     this.stripAct.title = !h.run ? `Copy the command: ${copyWhy(h).toLowerCase()}`
       : busyChat ? "Claude is still working: this runs once its turn ends"
         : h.chat ? "Run it in the chat as a ! command: it runs as you, and its output joins the conversation"
-          : "Run it in the ⌘J shell, in the folder Claude ran it in";
+          : `Run it in the ${this.act.shellName ? "shell under Claude" : "⌘J shell"}, in the folder Claude ran it in`;
     if (busyChat) this.stripAct.setAttribute("aria-disabled", "true");
     else this.stripAct.removeAttribute("aria-disabled");
     this.chev.setAttribute("aria-expanded", String(this.expanded));
@@ -412,7 +414,7 @@ export class HeldBanner {
         : this.button(`Run and allow ${h.allow} this session`, `Run it in the chat, and let a leased force push to ${h.allow} through for the rest of this Claude session`, "allow", { off: busy }));
     }
     if (h.run) {
-      btns.push(this.button("Run in ⌘J", "Run it in the companion shell, in the folder above: its output stays out of the conversation", "shell"));
+      btns.push(this.button(`Run in ${this.act.shellName ?? "⌘J"}`, "Run it in the companion shell, in the folder above: its output stays out of the conversation", "shell"));
     }
     btns.push(this.button("Copy", h.run ? "Copy the command" : `Copy the command: ${copyWhy(h).toLowerCase()}`, "copy", { main: !h.run }));
     // A greyed button says why in words beside it, not only in its tooltip.

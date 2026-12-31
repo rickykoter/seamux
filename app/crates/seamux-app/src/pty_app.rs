@@ -6,7 +6,8 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use seamux_app::pty::{bell_seen, leave_scroll, scroll_state, send_line_key, target_for, toggle_shell, Pty, Target};
+use seamux_app::phone::ipc;
+use seamux_app::pty::{bell_seen, leave_scroll, scroll_state, send_line_key, target_for, toggle_shell, window_size, Fit, Pty, Target};
 use tauri::ipc::{Channel, InvokeResponseBody};
 
 /// A terminal: its PTY (locked for resizes and closing), its client's pid
@@ -16,6 +17,13 @@ struct Live {
     pty: Mutex<Pty>,
     pid: u32,
     target: Target,
+    /// The pane it shows.
+    surface: String,
+    /// The phone's socket it is for (phone/ipc.rs); None for the Mac's page.
+    phone: Option<u64>,
+    /// The phone's hold on the window's size, while Fit to phone is on. It
+    /// ends with the terminal, however that ends.
+    fit: Mutex<Option<Fit>>,
     keys: Mutex<std::sync::mpsc::Sender<Vec<u8>>>,
 }
 
@@ -44,13 +52,15 @@ pub async fn pty_native(surface_id: String) -> Result<bool, String> {
 /// `on_data`: with `frames` "whole" (the default) each of tmux's redraws
 /// goes as one message (frames.rs), with "raw" each read as it came. When
 /// the client ends, one last JSON message `{"exit": true}` says so. Returns
-/// the terminal's id.
+/// the terminal's id. A phone's never sizes the window: the Mac's copy keeps
+/// its width.
 #[tauri::command]
 pub async fn pty_attach(surface_id: String, cols: u16, rows: u16, frames: Option<String>, on_data: Channel) -> Result<u32, String> {
     let whole = frames.as_deref() != Some("raw");
     tauri::async_runtime::spawn_blocking(move || {
         let t = target_for(&surface_id)?.ok_or("this pane is not a local-tmux session")?;
-        let pty = Pty::attach(&t, cols, rows, whole)?;
+        let phone = ipc::attach(on_data.id());
+        let pty = if phone.is_some() { Pty::attach_phone(&t)? } else { Pty::attach(&t, cols, rows, whole)? };
         let r = pty.reader()?;
         let mut w = pty.writer()?;
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
@@ -66,12 +76,21 @@ pub async fn pty_attach(surface_id: String, cols: u16, rows: u16, frames: Option
                 }
             }
         });
-        ptys().lock().unwrap().insert(id, Arc::new(Live { pty: Mutex::new(pty), pid, target: t, keys: Mutex::new(tx) }));
+        ptys().lock().unwrap().insert(id, Arc::new(Live { pty: Mutex::new(pty), pid, target: t, surface: surface_id, phone, fit: Mutex::default(), keys: Mutex::new(tx) }));
+        // The phone left while this was attaching.
+        if !ipc::open(on_data.id()) {
+            end(take(|l| l.phone == phone));
+        }
         std::thread::spawn(move || {
             // Stops early when the page went away.
             seamux_app::frames::pump(r, whole, |b| on_data.send(InvokeResponseBody::Raw(b)).is_ok());
             let _ = on_data.send(InvokeResponseBody::Json(r#"{"exit":true}"#.into()));
-            ptys().lock().unwrap().remove(&id);
+            ipc::ended(on_data.id());
+            let gone = ptys().lock().unwrap().remove(&id);
+            if let Some(l) = gone {
+                let fit = l.fit.lock().unwrap().take();
+                give_back(&l.target, fit);
+            }
         });
         Ok(id)
     })
@@ -200,23 +219,57 @@ pub async fn pty_workspace(id: u32) -> Result<Option<String>, String> {
     tauri::async_runtime::spawn_blocking(move || crate::pane_app::workspace(&live.target)).await.map_err(|e| e.to_string())
 }
 
-/// Every terminal a page left behind: called when a page starts, so a
-/// reloaded window does not keep its old tmux clients (and their sizes).
-#[tauri::command]
-pub async fn pty_reset() {
-    let all: Vec<Arc<Live>> = ptys().lock().unwrap().drain().map(|(_, l)| l).collect();
+/// Take the terminals `which` picks off the list.
+fn take(which: impl Fn(&Live) -> bool) -> Vec<Arc<Live>> {
+    ptys().lock().unwrap().extract_if(|_, l| which(l)).map(|(_, l)| l).collect()
+}
+
+/// A phone lets go of a window's size. The phones' clients on that window go
+/// back first: with no window of the Mac's open, tmux sizes it by them, and a
+/// phone in a pocket does not ask for the size again.
+fn give_back(t: &Target, fit: Option<Fit>) {
+    let Some(fit) = fit else { return };
+    let ((cols, rows), status) = (fit.was(), window_size(t).map_or(0, |s| s.2));
+    let all: Vec<Arc<Live>> = ptys().lock().unwrap().values().filter(|l| l.phone.is_some() && l.target.socket == t.socket && l.target.session == t.session).cloned().collect();
+    for l in all {
+        let _ = l.pty.lock().unwrap().resize(cols, rows + status);
+    }
+    drop(fit);
+}
+
+/// End terminals already off the list.
+fn end(all: Vec<Arc<Live>>) {
     for l in &all {
         // SAFETY: kill(2) on our own children's pids; each is reaped below.
         unsafe {
             libc::kill(l.pid as libc::pid_t, libc::SIGKILL);
         }
     }
-    let _ = tauri::async_runtime::spawn_blocking(move || {
-        for l in all {
-            l.pty.lock().unwrap().close();
-        }
-    })
-    .await;
+    for l in all {
+        l.pty.lock().unwrap().close();
+        let fit = l.fit.lock().unwrap().take();
+        give_back(&l.target, fit);
+    }
+}
+
+/// Every terminal the Mac's page left behind: called when it starts, so a
+/// reloaded window does not keep its old tmux clients (and their sizes). A
+/// phone's stay.
+#[tauri::command]
+pub async fn pty_reset() {
+    let all = take(|l| l.phone.is_none());
+    let _ = tauri::async_runtime::spawn_blocking(move || end(all)).await;
+}
+
+/// A phone's socket closed: its terminals end.
+pub fn end_phone(link: u64) {
+    end(take(|l| l.phone == Some(link)));
+}
+
+/// The app is quitting: every window a phone set the width of has its own
+/// back, which tmux would otherwise keep past the app.
+pub fn quit() {
+    end(take(|l| l.phone.is_some()));
 }
 
 #[tauri::command]
@@ -227,6 +280,50 @@ pub async fn pty_resize(id: u32, cols: u16, rows: u16) -> Result<(), String> {
         .map_err(|e| e.to_string())?
 }
 
+/// The size of a phone's terminal, as columns and rows with tmux's status
+/// line. With `cols` and `rows` the phone sets it (Fit to phone); without, the
+/// window goes back to the Mac's and the phone's client follows that. Asked
+/// again every moment, since the Mac may resize its own.
+#[tauri::command]
+pub async fn pty_fit(id: u32, cols: Option<u16>, rows: Option<u16>) -> Result<(u16, u16), String> {
+    let live = get(id)?;
+    if live.phone.is_none() {
+        return Err("only a phone's terminal is fitted".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        {
+            let mut fit = live.fit.lock().unwrap();
+            match (cols.zip(rows), fit.as_mut()) {
+                (Some((c, r)), had) => {
+                    let r = r.saturating_sub(window_size(&live.target)?.2);
+                    match had {
+                        Some(f) => f.set(c, r)?,
+                        None => *fit = Some(Fit::new(&live.target, c, r)?),
+                    }
+                }
+                (None, Some(_)) => give_back(&live.target, fit.take()),
+                (None, None) => {}
+            }
+        }
+        let (cols, rows, status) = window_size(&live.target)?;
+        live.pty.lock().unwrap().resize(cols, rows + status)?;
+        Ok((cols, rows + status))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// The rows above a terminal's screen, the newest `lines` of them, as text
+/// with its colours. A full-screen Claude has none in tmux: its transcript's
+/// rows are given. Reading them moves nobody's screen.
+#[tauri::command]
+pub async fn pty_history(id: u32, lines: u64) -> Result<String, String> {
+    let live = get(id)?;
+    let surface = live.surface.clone();
+    let said: seamux_app::share::server::TranscriptOf = Arc::new(move || crate::share_app::transcript_of(&surface));
+    tauri::async_runtime::spawn_blocking(move || seamux_app::share::server::history(&live.target, lines.min(5000), Some(&said)).0).await.map_err(|e| e.to_string())
+}
+
 /// Detach: the client ends, the session lives on in tmux. The map's lock is
 /// let go before anything waits, and the client is signalled by pid, so a
 /// write stuck under the PTY's lock fails instead of holding this up. (At
@@ -235,11 +332,7 @@ pub async fn pty_resize(id: u32, cols: u16, rows: u16) -> Result<(), String> {
 #[tauri::command]
 pub async fn pty_detach(id: u32) {
     let Some(live) = ptys().lock().unwrap().remove(&id) else { return };
-    // SAFETY: kill(2) on our own child's pid; it is reaped below.
-    unsafe {
-        libc::kill(live.pid as libc::pid_t, libc::SIGKILL);
-    }
-    let _ = tauri::async_runtime::spawn_blocking(move || live.pty.lock().unwrap().close()).await;
+    let _ = tauri::async_runtime::spawn_blocking(move || end(vec![live])).await;
 }
 
 /// Start Claude as a native session in a workspace (resuming `resume` when

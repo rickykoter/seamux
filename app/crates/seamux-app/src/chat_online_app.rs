@@ -123,7 +123,7 @@ pub async fn chat_online_state(again: Option<bool>) -> Result<Value, String> {
 /// `cost` in US dollars or null when nobody can say, `sent`, whether the
 /// words may have left, and `more`, whether it stopped short of all it has. `chat:online` {id, ms} says when they do.
 #[tauri::command]
-pub async fn chat_online(app: tauri::AppHandle, id: String, place: String, q: String) -> Result<Value, String> {
+pub async fn chat_online(app: crate::rt::AppHandle, id: String, place: String, q: String) -> Result<Value, String> {
     let place = Place::of(&place).ok_or("no such place")?;
     if q.trim().chars().count() < 2 {
         return Err("Type at least two letters to search for".into());

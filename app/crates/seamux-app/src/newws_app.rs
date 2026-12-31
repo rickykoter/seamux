@@ -207,7 +207,9 @@ pub async fn new_ws_create(form: Form, on_step: Channel<StepMsg>) -> Result<Made
         // The app's own tmux opens the workspace.
         let b = seamux_app::backend::get()?;
         let open = |cwd: &std::path::Path, cmd: &str| b.open_workspace_titled(cwd, cmd, name.as_deref());
-        worktree::create(&s, &req, &open, &mut tell).map(|m| Made {
+        let made = worktree::create(&s, &req, &open, &mut tell);
+        seamux_app::phone::ipc::ended(on_step.id());
+        made.map(|m| Made {
             path: m.path.to_string_lossy().into_owned(),
             branch: m.branch,
             workspace_ref: m.workspace_ref,

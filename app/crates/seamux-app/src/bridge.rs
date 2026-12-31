@@ -46,7 +46,7 @@ pub const EVENTS: &[&str] = &[
 /// The biggest request body read: commands take small arguments.
 const BODY_MAX: usize = 4 << 20;
 
-fn dir() -> &'static PathBuf {
+pub(crate) fn dir() -> &'static PathBuf {
     static D: OnceLock<PathBuf> = OnceLock::new();
     D.get_or_init(|| {
         let d = std::env::var_os("SEAMUX_BRIDGE_DIR")
@@ -103,6 +103,7 @@ impl Subscribers {
 /// window (main.rs, start_watches); the tests leave them off.
 pub fn build(watches: bool) -> (tauri::App<MockRuntime>, WebviewWindow<MockRuntime>, Subscribers) {
     let app = mock_builder()
+        .channel_interceptor(|_, id, index, body| crate::phone_app::stream(id, index, body))
         .invoke_handler(handlers!())
         .setup(move |app| {
             if watches {
@@ -314,6 +315,10 @@ pub fn run() -> ! {
 }
 
 #[cfg(test)]
+#[path = "../tests/phone_client/mod.rs"]
+mod phone_client;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use tauri::Emitter;
@@ -324,12 +329,15 @@ mod tests {
         static ONCE: OnceLock<PathBuf> = OnceLock::new();
         ONCE.get_or_init(|| {
             let t = std::env::temp_dir().join(format!("seamux-bridge-test-{}", std::process::id()));
-            for d in ["home", "cache", "state", "crew", "bridge"] {
+            for d in ["home", "cache", "crew", "bridge"] {
                 std::fs::create_dir_all(t.join(d)).unwrap();
             }
             std::env::set_var("HOME", t.join("home"));
             std::env::set_var("XDG_CACHE_HOME", t.join("cache"));
-            std::env::set_var("XDG_STATE_HOME", t.join("state"));
+            // A chat's socket is under here, and a socket's path must be short.
+            let state = PathBuf::from(format!("/tmp/seamux-bridge-test-{}", std::process::id()));
+            std::fs::create_dir_all(&state).unwrap();
+            std::env::set_var("XDG_STATE_HOME", state);
             std::env::set_var("CREW_DURABLE_DIR", t.join("crew"));
             std::env::set_var("SEAMUX_BRIDGE_DIR", t.join("bridge"));
             t
@@ -347,6 +355,96 @@ mod tests {
         s.read_to_string(&mut out).unwrap();
         let code = out.split_whitespace().nth(1).and_then(|c| c.parse().ok()).unwrap_or(0);
         (code, out.split("\r\n\r\n").nth(1).unwrap_or("").to_string())
+    }
+
+    use super::phone_client::{hear_json, say, soon, Client, Tls};
+
+    /// Read the phone's socket until `f` finds what it wants.
+    fn until(s: &mut Tls, what: &str, mut f: impl FnMut(&Value) -> bool) {
+        for _ in 0..400 {
+            if f(&hear_json(s)) {
+                return;
+            }
+        }
+        panic!("{what}");
+    }
+
+    /// The app's own start, a phone paired over TLS, and a chat it follows
+    /// while the Mac's page loads again (plan phone-access, ADR 0168).
+    #[test]
+    fn bridge_a_phone_runs_the_apps_commands_and_keeps_its_chat_when_the_macs_page_reloads() {
+        use crew_core::deliver::{testkit, to_chat, Message};
+        temp_home();
+        let (relay, sock) = testkit::fake_chat("bridge-phone");
+        let at = crew_core::chat::relay::socket_path("PHONECHAT");
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        let _ = std::fs::remove_file(&at);
+        std::os::unix::fs::symlink(&sock, &at).unwrap();
+        crew_core::status::write(&crew_core::status::pane_dir(), &crew_core::status::Pane { view: Some("chat".into()), session: "S1".into(), ..crew_core::status::Pane::new("W", "PHONECHAT") });
+        let tell = |t: &str| to_chat(&sock, &Message::Text { text: t.into(), sender: None }).unwrap();
+
+        let (app, webview, _) = build(false);
+        crate::phone_app::start(app.handle().clone());
+        let p = crate::phone_app::phone();
+        p.set_on(true).unwrap();
+        assert_eq!(p.view().status, "on", "{}", p.view().message);
+        p.setup(true);
+        let mut c = Client::new(p);
+        c.pair(p, "Pixel 9");
+        assert!(!crate::phone_app::looking());
+        let (mut s, _) = c.socket(&c.origin());
+        assert_eq!(hear_json(&mut s)["t"], "hello");
+        soon("a connected phone counts as someone looking", crate::phone_app::looking);
+
+        // The app's own answer, its error, and its refusal.
+        say(&mut s, json!({"t": "call", "n": 1, "cmd": "home_dir"}));
+        until(&mut s, "home_dir", |v| v["n"] == 1 && v["v"] == json!(crew_core::py::home().to_string_lossy()));
+        say(&mut s, json!({"t": "call", "n": 2, "cmd": "pty_scroll", "args": {"id": 999}}));
+        until(&mut s, "a command's error", |v| v["n"] == 2 && v["t"] == "err" && v["v"] == "no terminal 999");
+        say(&mut s, json!({"t": "call", "n": 3, "cmd": "phone_state"}));
+        until(&mut s, "a refusal", |v| v["n"] == 3 && v["t"] == "err");
+        app.handle().emit("review:frame", json!({"n": 7})).unwrap();
+        until(&mut s, "an event", |v| *v == json!({"t": "event", "event": "review:frame", "payload": {"n": 7}}));
+
+        // The Mac's page and the phone follow one chat.
+        invoke(&webview, "chat_attach", json!({"surfaceId": "PHONECHAT", "onEvent": "__CHANNEL__:9"})).unwrap();
+        say(&mut s, json!({"t": "call", "n": 4, "cmd": "chat_attach", "args": {"surfaceId": "PHONECHAT", "onEvent": "__CHANNEL__:9"}}));
+        let mut seqs = vec![];
+        let mut follow = |s: &mut Tls, want: &str| until(s, want, |v| {
+            let lines = if v["m"].is_array() { v["m"].as_array().unwrap().clone() } else { vec![v["m"].clone()] };
+            assert!(v["c"].is_null() || v["c"] == 9, "in the page's own name: {v}");
+            seqs.extend(lines.iter().filter_map(|l| l["event"]["seq"].as_u64()));
+            lines.iter().any(|l| l["event"]["kind"] == "text" && l["event"]["text"] == want)
+        });
+        tell("first");
+        follow(&mut s, "echo: first");
+        invoke(&webview, "chat_reset", Value::Null).unwrap();
+        invoke(&webview, "pty_reset", Value::Null).unwrap();
+        tell("second");
+        follow(&mut s, "echo: second");
+        assert!(seqs.windows(2).all(|w| w[0] < w[1]), "in order, once each: {seqs:?}");
+        // A replay leaves out what a later line replaced, so it may have less.
+        let mut direct = crew_core::deliver::Conn::open_after(&sock, "t", None, false).unwrap();
+        let mut same = 0;
+        loop {
+            let Some(q) = direct.line().unwrap()["event"]["seq"].as_u64() else { continue };
+            assert!(seqs.contains(&q), "line {q} never came: {seqs:?}");
+            same += 1;
+            if q >= *seqs.last().unwrap() {
+                break;
+            }
+        }
+        assert!(same > 10, "both turns were compared: {same}");
+        say(&mut s, json!({"t": "call", "n": 5, "cmd": "pty_reset"}));
+        until(&mut s, "a reset", |v| v["n"] == 5 && v["t"] == "ok");
+        assert_eq!(crate::chat_app::attached_to_phones(), 1, "the Mac's went, the phone's stayed, also after it reset its terminals");
+        assert!(!crate::phone_app::stream(tauri::ipc::CallbackFn(9), 0, &tauri::ipc::InvokeResponseBody::Json("1".into())), "the Mac page's own stream is left to it");
+
+        drop(s);
+        soon("the phone's attachment ends with its socket", || crate::chat_app::attached_to_phones() == 0);
+        soon("and nobody looks", || !crate::phone_app::looking());
+        p.quit();
+        relay.stop();
     }
 
     #[test]

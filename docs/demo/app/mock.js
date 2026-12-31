@@ -33,6 +33,7 @@
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { QUESTION, HOME, REPO, TREES, GH, WORKSPACES, byKey, treeOf, HELD_UI, HELD_DOCS, VOYAGES, boardCast } from "./world.mjs";
 import { FakeClaude } from "./scrollclaude.mjs";
+import { phoneMac } from "./phone_mac.mjs";
 // A chat pane's events, as crew-core's chat::model made them from recorded
 // claude sessions (app/crates/crew-core/tests/fixtures/chat): the chat
 // commands below play them back.
@@ -1413,9 +1414,13 @@ const landedReport = (t) => ({
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 function emit(event, payload) {
+  // The phone's page hears its Mac over the link, and that Mac has a world
+  // of its own (phone_mac.mjs).
+  if (demoCfg.phone) return void window.__seamuxDemo?.mac?.emit(event, payload);
   return window.__TAURI_INTERNALS__.invoke("plugin:event|emit", { event, payload });
 }
 const push = () => {
+  if (demoCfg.phone) return;
   void emit("wall:frame", wallFrame());
   void emit("views:frame", viewsFrame());
 };
@@ -2317,7 +2322,7 @@ function chatStart(c, text, sender, images) {
   chatEmit(c, { kind: "sent", id, text, ...(sender ? { sender } : {}), ...(metas.length ? { images: metas } : {}) });
   const turns = chatTurns();
   // The opening history was turn 1: the first message plays turns[0].
-  const at = (c.turns - 1) % turns.length;
+  const at = Math.max(c.turns - 1, 0) % turns.length; // the Bosun opens on none
   // chat turns: the turn's snapshots, as the relay stamps them. The permission
   // turn (at 0) changed files; the others changed nothing.
   const visual = /\bdraw (a|me a) (chart|graph|diagram)\b/i.test(text ?? "");
@@ -2827,7 +2832,7 @@ const chatHandlers = {
     const send = (m) => onEvent?.onmessage?.(m);
     if (chatBand && c.band === undefined) c.band = bandNote(false);
     if (chatAsleep && c.asleep === undefined) c.asleep = Date.now() - 86_400_000;
-    send({ op: "hello", protocol: 3, model: 1, next_seq: c.next, replay_from: 0, started: 1, session_id: c.session,
+    send({ op: "hello", protocol: 3, model: 1, next_seq: c.next, replay_from: 0, started: c.started ?? 1, session_id: c.session,
            pending: [...c.pending.values()], queue: c.queue, running: c.running, effort: c.effort ?? null, band: c.band ?? null, asleep: c.asleep ?? null });
     const replay = c.log.filter((e) => after == null || e.seq > after);
     if (!chatSwap) {
@@ -3328,7 +3333,54 @@ function monitor(name) {
   window.dispatchEvent(new Event("focus"));
 }
 
+// Phone access (phone_setup.ts, phone_app.rs): off until it is switched on.
+// __seamuxDemo.phone.ask(name) has a phone ask to pair, .connect(id, on)
+// brings a paired one here or away, and .set(part) puts any other state in.
+const PHONE_PRINT = Array.from({ length: 32 }, (_, i) => ((i * 73 + 41) % 256).toString(16).toUpperCase().padStart(2, "0")).join(":");
+/** Squares that look like a QR code. They do not scan: the address is made up. */
+const phoneQr = (seed) => {
+  const eye = (x, y) => (x < 0 || y < 0 || x > 6 || y > 6 ? null : x % 6 === 0 || y % 6 === 0 || (x > 1 && x < 5 && y > 1 && y < 5) ? "1" : "0");
+  return Array.from({ length: 29 }, (_, y) => Array.from({ length: 29 }, (_, x) => {
+    if ((x < 8 || x > 20) && y < 8 || (x < 8 && y > 20)) return eye(x < 8 ? x : x - 22, y < 8 ? y : y - 22) ?? "0";
+    return (x * 7 + y * 13 + x * y * seed) % 5 < 2 ? "1" : "0";
+  }).join(""));
+};
+const phoneSetup = ["http://demo-mac.local:7442", "http://192.168.1.20:7442"].map((url, i) => ({ url, qr: phoneQr(i + 3) }));
+let phone = { on: false, status: "off", message: "", url: "", setup: [], fingerprint: "", outdated: false, asks: [], phones: [] };
+let phoneNext = 1;
+const phoneView = () => structuredClone(phone);
+const phoneSet = (part) => {
+  phone = { ...phone, ...part };
+  void emit("phone:state", phoneView());
+  return phoneView();
+};
+const phoneDemo = {
+  set: phoneSet,
+  ask(name = "Pixel 9") {
+    const id = phoneNext++;
+    phoneSet({ asks: [...phone.asks, { id, code: String(204816 + id), name, address: "192.168.1.34", waitedS: 0 }] });
+    return id;
+  },
+  connect: (id, online = true) => phoneSet({ phones: phone.phones.map((p) => (p.id === id ? { ...p, online } : p)) }),
+};
+
 const handlers = {
+  phone_state: () => phoneView(),
+  phone_on: ({ on }) => phoneSet(on
+    ? { on: true, status: "on", message: "", url: "https://demo-mac.local:7443", fingerprint: PHONE_PRINT }
+    : { on: false, status: "off", message: "", url: "", setup: [], fingerprint: "", asks: [], phones: phone.phones.map((p) => ({ ...p, online: false })) }),
+  phone_setup: ({ open }) => phoneSet(open && phone.status === "on" ? { setup: phoneSetup } : { setup: [], asks: [] }),
+  phone_answer: ({ id, allow }) => {
+    const a = phone.asks.find((a) => a.id === id);
+    if (!a) throw "That phone stopped waiting.";
+    const at = Math.floor(Date.now() / 1000);
+    return phoneSet({
+      asks: phone.asks.filter((a) => a.id !== id),
+      phones: allow ? [...phone.phones, { id: `p${id}`, name: a.name, pairedAt: at, seenAt: at, online: true }] : phone.phones,
+    });
+  },
+  phone_remove: ({ id }) => phoneSet({ phones: phone.phones.filter((p) => p.id !== id) }),
+  phone_new_certificate: () => phoneSet({ outdated: false, fingerprint: PHONE_PRINT.split(":").reverse().join(":") }),
   // chat_refchip.ts: where a chat's #412, sc-1234 and ABC-123 refs go.
   chat_ticket_refs: () => ({ repo: GH, jira: "demo-shop.atlassian.net", shortcut: "demo-shop" }),
   // Nothing the demo's replies name is on disk but the files @ offers.
@@ -3458,6 +3510,9 @@ const handlers = {
   pty_write: ({ id, data }) => (labPtys.has(id) ? labWrite(id, data ?? "") : (write(id, data ?? ""), null)),
   pty_resize: ({ id, cols, rows }) => (labPtys.has(id) ? labPtys.get(id).resize(cols, rows) : resize(id, cols), null),
   pty_scroll: () => null,
+  // The phone's alone (docs/demo/app/phone_mac.mjs has its own).
+  pty_fit: () => [120, 40],
+  pty_history: () => "",
   pty_leave_scroll: () => null,
   pty_line_key: () => null,
   pty_seen: () => null,
@@ -4237,4 +4292,6 @@ chat.dies = () => {
   c.rest = [];
   for (const on of c.listeners.values()) on({ op: "relay_gone" });
 };
-window.__seamuxDemo = { chat, answer, reply, push, ws, panes, handlers, opened, print, knock, prompt, turn, guestsPrompting, serverDies, monitor };
+window.__seamuxDemo = { chat, answer, reply, push, ws, panes, handlers, opened, print, knock, prompt, turn, guestsPrompting, serverDies, monitor, phone: phoneDemo };
+// The phone's own page, with a Mac to talk to.
+if (demoCfg.phone) window.__seamuxDemo.mac = phoneMac({ handlers, chatOf, chatEmit });

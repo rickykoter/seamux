@@ -11,7 +11,7 @@ use std::fs::File;
 use std::io::Write;
 use std::os::fd::{FromRawFd, OwnedFd};
 use std::process::{Child, Command, Stdio};
-
+use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use crew_core::backend::tmux::{mark_bells, TmuxBackend};
 use crew_core::tmuxutil::{tmux_ok, tmux_out};
@@ -369,6 +369,141 @@ pub fn toggle_shell(t: &Target) -> Result<bool, String> {
 
 
 
+/// A session's window: its size, and how many rows a client gives tmux's own
+/// status line under it.
+pub fn window_size(t: &Target) -> Result<(u16, u16, u16), String> {
+    let out = tmux_out(&t.socket, &["display-message", "-p", "-t", &format!("={}:", t.session), "#{window_width}|#{window_height}|#{status}"])?;
+    let mut w = out.trim().split(SEP);
+    let mut n = || w.next().unwrap_or("").to_string();
+    let (cols, rows, status) = (n(), n(), n());
+    let status = if status == "on" { 1 } else { status.parse().unwrap_or(0) };
+    Ok((cols.parse().map_err(|_| format!("no window size in {out:?}"))?, rows.parse().map_err(|_| format!("no window size in {out:?}"))?, status))
+}
+
+/// Set on a window whose size a phone set: the size it had.
+const FIT: &str = "@seamux_phone_fit";
+
+/// A phone's hold: its number, and the columns and rows it asked for.
+type Hold = (u64, (u16, u16));
+
+/// The windows phones hold at a size of their own, by socket and session,
+/// with each hold on them. The last in the list is the one in force.
+fn fits() -> MutexGuard<'static, HashMap<(String, String), Vec<Hold>>> {
+    static F: OnceLock<Mutex<HashMap<(String, String), Vec<Hold>>>> = OnceLock::new();
+    F.get_or_init(Default::default).lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// A phone's hold on a window's size (plan phone-access). While it lives,
+/// tmux keeps the window at the size the phone set, whoever types. When it
+/// goes the window has the size of the hold before it, and after the last
+/// one the size of the clients that show it.
+pub struct Fit {
+    t: Target,
+    id: u64,
+    /// The size the window had before any phone set one.
+    was: (u16, u16),
+}
+
+fn resize_window(t: &Target, (cols, rows): (u16, u16)) -> Result<(), String> {
+    tmux_ok(&t.socket, &["resize-window", "-t", &format!("={}:", t.session), "-x", &cols.to_string(), "-y", &rows.to_string()])
+}
+
+impl Fit {
+    pub fn new(t: &Target, cols: u16, rows: u16) -> Result<Fit, String> {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let mut all = fits();
+        let key = (t.socket.clone(), t.session.clone());
+        if !all.contains_key(&key) {
+            let (c, r, _) = window_size(t)?;
+            tmux_ok(&t.socket, &["set-option", "-w", "-t", &format!("={}:", t.session), FIT, &format!("{c}x{r}")])?;
+        }
+        let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        // Held from here on, so a resize that fails gives it back.
+        all.entry(key).or_default().push((id, (0, 0)));
+        drop(all);
+        let mut fit = Fit { t: t.clone(), id, was: (0, 0) };
+        fit.was = had_size(t).ok_or("the window's own size was not kept")?;
+        fit.set(cols, rows)?;
+        Ok(fit)
+    }
+
+    /// Hold it at another size. tmux is asked only for a new one, so two
+    /// phones on one window do not pull it to and fro.
+    pub fn set(&mut self, cols: u16, rows: u16) -> Result<(), String> {
+        let size = (cols.clamp(20, 500), rows.clamp(5, 300));
+        let mut all = fits();
+        let holds = all.entry((self.t.socket.clone(), self.t.session.clone())).or_default();
+        if holds.contains(&(self.id, size)) {
+            return Ok(());
+        }
+        resize_window(&self.t, size)?;
+        holds.retain(|h| h.0 != self.id);
+        holds.push((self.id, size));
+        Ok(())
+    }
+
+    pub fn was(&self) -> (u16, u16) {
+        self.was
+    }
+}
+
+impl Drop for Fit {
+    fn drop(&mut self) {
+        let mut all = fits();
+        let key = (self.t.socket.clone(), self.t.session.clone());
+        let holds = all.entry(key.clone()).or_default();
+        let in_force = holds.last().is_some_and(|h| h.0 == self.id);
+        holds.retain(|h| h.0 != self.id);
+        match holds.last() {
+            Some(h) if in_force && h.1 .0 > 0 => {
+                let _ = resize_window(&self.t, h.1);
+            }
+            Some(_) => {}
+            None => {
+                all.remove(&key);
+                unfit(&self.t);
+            }
+        }
+    }
+}
+
+/// The size a window had before a phone set it, if one did.
+fn had_size(t: &Target) -> Option<(u16, u16)> {
+    let was = tmux_out(&t.socket, &["show-options", "-wqv", "-t", &format!("={}:", t.session), FIT]).ok()?;
+    let (c, r) = was.trim().split_once('x')?;
+    Some((c.parse().ok()?, r.parse().ok()?))
+}
+
+/// Give a window back its own size, if a phone set it: the size it had, then
+/// whatever the clients that show it make it.
+fn unfit(t: &Target) {
+    let win = format!("={}:", t.session);
+    let Some(was) = had_size(t) else { return };
+    let _ = resize_window(t, was);
+    let until = std::time::Instant::now() + SETTLE;
+    while !settled(t, was) && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(40));
+    }
+    let _ = tmux_ok(&t.socket, &["set-option", "-wu", "-t", &win, "window-size"]);
+    let _ = tmux_ok(&t.socket, &["set-option", "-wu", "-t", &win, FIT]);
+}
+
+/// How long a window given back waits for the phones' clients: longer than a
+/// phone takes to ask for the size again.
+const SETTLE: std::time::Duration = std::time::Duration::from_millis(2500);
+
+/// Whether tmux, left to size the window by its clients, would not make it a
+/// phone's. tmux skips an `ignore-size` client only while its server has one
+/// without the flag. One that shows this window settles it. Otherwise the
+/// phones' have to be at `was` or gone, which is enough whatever else is on.
+fn settled(t: &Target, was: (u16, u16)) -> bool {
+    let Ok((_, _, status)) = window_size(t) else { return true };
+    let Ok(out) = tmux_out(&t.socket, &["list-clients", "-t", &format!("={}", t.session), "-F", "#{client_flags}|#{client_width}|#{client_height}"]) else { return true };
+    let own = (was.0.to_string(), (was.1 + status).to_string());
+    let rows: Vec<Vec<&str>> = out.lines().map(|l| l.split(SEP).collect()).filter(|r: &Vec<&str>| r.len() == 3).collect();
+    rows.iter().any(|r| !r[0].contains("ignore-size")) || rows.iter().all(|r| r[1] == own.0 && r[2] == own.1)
+}
+
 /// A tmux client in a PTY.
 pub struct Pty {
     master: File,
@@ -408,19 +543,35 @@ impl Pty {
             let _ = own.tell_closed();
             let _ = own.tell_bells();
         }
+        // A phone's size left behind by an app that ended without giving it back.
+        {
+            let all = fits();
+            if !all.contains_key(&(t.socket.clone(), t.session.clone())) {
+                unfit(t);
+            }
+        }
         let features = if sync { "hyperlinks,sync" } else { "hyperlinks" };
         Self::spawn(&tmux_bin(), &["-T", features, "-S", &t.socket, "attach-session", "-t", &format!("={}", t.session)], cols, rows)
     }
 
-    /// Attach a share's guest to `t`: a tmux client of its own that never
-    /// sizes the window (`ignore-size`, so the host's pane keeps its size
-    /// whatever the guest's browser is), and, for a read-only invite, one
+    /// Attach a share's guest to `t`: a tmux client of its own that does not
+    /// size the window (`ignore-size`, so the host's pane keeps its size
+    /// whatever the guest's browser is; tmux heeds it while any client
+    /// without the flag is on its server), and, for a read-only invite, one
     /// tmux refuses keys from (`read-only`). Always `sync`, for the share
     /// server's FrameGate. The session-wide setup `attach` does is the
     /// host's: a guest changes no option.
     pub fn attach_guest(t: &Target, cols: u16, rows: u16, read_only: bool) -> Result<Pty, String> {
         let flags = if read_only { "ignore-size,read-only" } else { "ignore-size" };
         Self::spawn(&tmux_bin(), &["-T", "hyperlinks,sync", "-S", &t.socket, "attach-session", "-f", flags, "-t", &format!("={}", t.session)], cols, rows)
+    }
+
+    /// Attach a phone to `t`, as a guest that types. It starts at the size the
+    /// window has: when every client on the tmux server is `ignore-size`, tmux
+    /// sizes windows by them after all.
+    pub fn attach_phone(t: &Target) -> Result<Pty, String> {
+        let (cols, rows, status) = window_size(t)?;
+        Self::attach_guest(t, cols, rows + status, false)
     }
 
     /// Run `program args` with a new PTY as its controlling terminal.

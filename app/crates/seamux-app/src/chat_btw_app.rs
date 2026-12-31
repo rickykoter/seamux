@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 
 use crew_core::bosun::{self, launch, log, queue};
 use serde_json::{json, Value};
+use seamux_app::phone::ipc;
 use tauri::ipc::{Channel, InvokeResponseBody};
 
 /// How long an ask waits for the Bosun's answer.
@@ -185,6 +186,7 @@ fn follow(surface: String, id: String, question: String, kept: bool, page: Optio
         let subs = waiting().lock().unwrap_or_else(|e| e.into_inner()).remove(&id).unwrap_or_default();
         for c in subs {
             let _ = c.send(InvokeResponseBody::Json(line.clone()));
+            ipc::ended(c.id());
         }
     });
 }

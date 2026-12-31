@@ -3,7 +3,7 @@
 // The app's (chat_transport_app.ts, Tauri and the Sheet) is set by main.ts
 // before anything else loads; a shared chat's guest page sets its own
 // (guest_chat_transport.ts), over the share WebSocket, before it mounts the
-// chat. So the same chat code runs in both places, and this module imports
+// chat, and a paired phone its own (phone_chat_transport.ts). So the same chat code runs in both places, and this module imports
 // neither Tauri nor the app: the guest page's bundle never loads them. No
 // chat module imports @tauri-apps, panelinks or sheet (chat_transport_probe.ts
 // holds them to it).
@@ -19,8 +19,9 @@ export type DropEvent =
   | { type: "leave" };
 
 export interface ChatTransport {
-  /** Who runs the chat: the app, or a share's guest page. */
-  readonly kind: "app" | "guest" | "none";
+  /** Who runs the chat: the app, the person's own phone (phone access), or a
+   *  share's guest page. */
+  readonly kind: "app" | "phone" | "guest" | "none";
   /** One command and its answer. A command the transport refuses rejects,
    *  with why, as a failed command does. */
   call<T>(cmd: string, args?: Record<string, unknown>): Promise<T>;
@@ -67,6 +68,13 @@ export function setTransport(t: ChatTransport): void {
 
 export function transport(): ChatTransport {
   return now;
+}
+
+/** The person's own chat, in the app or on their phone: everything the app
+ *  can do is theirs. What only the Mac's window has (its clipboard) asks for
+ *  the kind "app". */
+export function own(): boolean {
+  return now.kind === "app" || now.kind === "phone";
 }
 
 // The calls the chat modules make, named as Tauri's and the app's are, so a

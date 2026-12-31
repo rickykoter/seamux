@@ -255,6 +255,8 @@ h2{font:600 10px/1 system-ui;letter-spacing:.1em;text-transform:uppercase;color:
   color:var(--faint);background:none;border:1px solid var(--line2);border-radius:5px;
   padding:3px 7px;cursor:pointer}
 .tbtn:hover{color:var(--ink);border-color:var(--muted)}
+/* Its size stays; a finger reaches past it. */
+@media (pointer:coarse){.tbtn{position:relative}.tbtn::after{content:"";position:absolute;inset:-13px}}
 table{width:100%;border-collapse:collapse;margin-top:9px;
   font:500 11px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;font-variant-numeric:tabular-nums}
 th{text-align:left;color:var(--faint);font-weight:600;font-size:9.5px;letter-spacing:.06em;

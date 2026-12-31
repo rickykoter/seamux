@@ -4,7 +4,7 @@
 // chat_flow_app.rs; Claude's work (amend, note, done) goes into the composer
 // as a message to edit and send. A card outlives the entry's redraws, so its
 // state (answers picked, a run going) stays while the feed streams.
-import { convertFileSrc, invoke, listen } from "./chat_transport";
+import { convertFileSrc, invoke, listen, transport } from "./chat_transport";
 import type { Item, Tool } from "./chat_model";
 import { chartRefIds, classify, newestCharts, peerOf, type Meaning } from "./chat_flow";
 import { visualHeight } from "./chat_turns_model";
@@ -1260,6 +1260,8 @@ class ChartCard implements Card {
 
   private async openStudio(): Promise<void> {
     const row = this.c?.row;
+    // The Mac opens a studio on its own screen; a phone has the room's page.
+    if (this.c?.room && transport().kind === "phone") return this.host.openPage(`/room/${this.c.room}/#${this.id}`, this.title.textContent ?? "");
     if (!row) return;
     this.say.textContent = "Opening the studio…";
     try {

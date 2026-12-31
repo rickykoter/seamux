@@ -4,7 +4,7 @@
 // chat_attach; chat_model.ts makes the state they describe, and this file
 // draws it. The Sheet mounts it in the pane's TermSlot (native.ts) when the
 // pane's Tile has view "chat".
-import { follow, invoke, stream, transport } from "./chat_transport";
+import { follow, invoke, own as ownChat, stream, transport } from "./chat_transport";
 import { feedSaid, findVoyage, listNote, type Listed } from "./voyages_model";
 import { linkChip, loadRefSites, refCards, refsInto, setRefRepo, watchCodePath } from "./chat_refchip";
 import { mdBlocks, type Block, type Span } from "./bosun_model";
@@ -486,9 +486,10 @@ function codeBox(code: string, lang = ""): HTMLElement {
   return box;
 }
 
-/** The composer's placeholder while a card waits: a digit in an empty box answers it. */
-/** What the empty box says while `card` waits: the keys that answer it. */
+/** What the empty box says while `card` waits: the keys that answer it, or
+ *  on a phone, which has none, where the answers are. */
 function cardSay(card: Ev): string {
+  if (transport().kind === "phone") return "Answer above, or type";
   const qs = card.kind === "permission" ? [] : questionsOf(card);
   const n = Math.min(9, qs.length ? qs.reduce((s, q) => s + q.options.length, 0) : permissionChoices(card).length);
   const keys = n > 1 ? `1–${n}` : "1";
@@ -1332,7 +1333,8 @@ export class ChatView {
   }
 
   focus(): void {
-    if (!this.box.disabled) this.box.focus();
+    // On a phone the box brings the keyboard up: only the person's tap does.
+    if (!this.box.disabled && transport().kind !== "phone") this.box.focus();
     else this.feed.focus();
   }
 
@@ -3599,7 +3601,7 @@ export class ChatView {
   /** The menu's keys: arrows move, Enter or Tab takes, Escape closes. */
   /** ↑ in an empty box brings back the prompts sent before; ↓ goes forward. */
   private recallKey(e: KeyboardEvent): boolean {
-    if (this.cmdMode || transport().kind !== "app") return false;
+    if (this.cmdMode || !ownChat()) return false;
     if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return false;
     const r = recallStep(e, { value: this.box.value, start: this.box.selectionStart, end: this.box.selectionEnd }, ownPrompts(this.c.items), this.recall);
     if (!r) return false;
@@ -3924,7 +3926,7 @@ export class ChatView {
   private drawCompact(c: Chat): void {
     // The turn moves the clock: read it again once it ends.
     if (c.running) this.cacheClock = null;
-    const big = !c.running && !c.gone && (c.usage?.context ?? 0) >= COMPACT_FROM && transport().kind === "app";
+    const big = !c.running && !c.gone && (c.usage?.context ?? 0) >= COMPACT_FROM && ownChat();
     if (!big) {
       clearInterval(this.cacheTimer);
       this.cacheTimer = 0;
@@ -4010,7 +4012,7 @@ export class ChatView {
           go.addEventListener("click", () => void this.op("chat_send_now", { id: q.id }));
           chip.append(go);
         }
-        if (canEditQueued(q) && transport().kind === "app") {
+        if (canEditQueued(q) && ownChat()) {
           const edit = el("button", "chat-q-edit", "Edit");
           edit.type = "button";
           edit.title = "Take this message back into the box to change it";
@@ -4281,12 +4283,12 @@ export class ChatView {
       this.drawDock();
       return;
     }
-    if (route.kind === "voyage" && transport().kind === "app") {
+    if (route.kind === "voyage" && ownChat()) {
       // Never Claude's: the app ties this chat's session to a voyage.
       void this.voyageCmd(route.args, text);
       return;
     }
-    if (route.kind === "rename" && transport().kind === "app") {
+    if (route.kind === "rename" && ownChat()) {
       // Never Claude's: renames this workspace in the app (sticky across branches).
       if (this.box.value === text) this.box.value = "";
       this.grow();

@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
+    <meta name="referrer" content="no-referrer" />
+    <link rel="icon" href="data:," />
+    <title>Regatta</title>
+  </head>
+  <body>
+    <main id="door" aria-live="polite">
+      <h1 id="door-title" tabindex="-1">Regatta</h1>
+      <p id="door-text">Looking for your Mac.</p>
+      <output id="door-code" hidden></output>
+      <form id="door-form" hidden>
+        <label for="door-name">This phone's name</label>
+        <input id="door-name" maxlength="40" autocomplete="off" enterkeyhint="done" />
+        <button type="submit">Pair this phone</button>
+      </form>
+      <button id="door-again" type="button" hidden>Try again</button>
+    </main>
+    <div id="app" hidden></div>
+    <script type="module" src="./phone.ts"></script>
+  </body>
+</html>

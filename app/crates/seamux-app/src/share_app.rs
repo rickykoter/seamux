@@ -201,25 +201,7 @@ pub async fn share_start(surface_id: String) -> Result<ShareView, String> {
         // Claude Code is on the alternate screen (plan share-guest-transcript).
         // Looked up per request: a new session or /clear changes it.
         let surface = surface_id.clone();
-        opts.transcript = Some(Arc::new(move || {
-            let pane = crew_core::status::read(&crew_core::status::pane_dir(), &surface)?;
-            // An ended Claude's record still names its session: another
-            // full-screen program (vim, less) must not show that old talk.
-            if pane.state == "ended" {
-                return None;
-            }
-            // A profile with configDir runs Claude Code with that folder as
-            // CLAUDE_CONFIG_DIR, so its transcripts land under it. The
-            // profile may be the repo's: its models file is found from the
-            // pane's folder, as the board finds its slots.
-            let routed = pane.profile.as_deref().filter(|p| !p.trim().is_empty()).and_then(|p| {
-                let cwd = crate::wall_app::last_frame().and_then(|f| f.tiles.iter().find(|t| t.surface == surface).map(|t| t.cwd.clone())).filter(|c| !c.is_empty());
-                crew_core::harness::config_dir(cwd.as_deref().map(std::path::Path::new), p)
-            });
-            routed
-                .and_then(|d| crew_core::bgshells::transcript_in(&d, &pane.session))
-                .or_else(|| crew_core::bgshells::transcript_of(&crew_core::py::home(), &pane.session))
-        }));
+        opts.transcript = Some(Arc::new(move || transcript_of(&surface)));
         // A chat pane (plan chat-share): guests get its relay's lines and
         // run its allowed commands; the prompt queue, the turn and the
         // terminal's history are not theirs.
@@ -323,6 +305,28 @@ fn title_of(surface: &str) -> Option<String> {
     let t = frame.tiles.iter().find(|t| t.surface == surface)?;
     let name = if t.workspace_title.is_empty() { &t.label } else { &t.workspace_title };
     (!name.is_empty()).then(|| name.clone())
+}
+
+/// The transcript of the Claude session in a pane, for its history while
+/// Claude Code is on the alternate screen.
+pub fn transcript_of(surface: &str) -> Option<std::path::PathBuf> {
+    let pane = crew_core::status::read(&crew_core::status::pane_dir(), surface)?;
+    // An ended Claude's record still names its session: another
+    // full-screen program (vim, less) must not show that old talk.
+    if pane.state == "ended" {
+        return None;
+    }
+    // A profile with configDir runs Claude Code with that folder as
+    // CLAUDE_CONFIG_DIR, so its transcripts land under it. The
+    // profile may be the repo's: its models file is found from the
+    // pane's folder, as the board finds its slots.
+    let routed = pane.profile.as_deref().filter(|p| !p.trim().is_empty()).and_then(|p| {
+        let cwd = crate::wall_app::last_frame().and_then(|f| f.tiles.iter().find(|t| t.surface == surface).map(|t| t.cwd.clone())).filter(|c| !c.is_empty());
+        crew_core::harness::config_dir(cwd.as_deref().map(std::path::Path::new), p)
+    });
+    routed
+        .and_then(|d| crew_core::bgshells::transcript_in(&d, &pane.session))
+        .or_else(|| crew_core::bgshells::transcript_of(&crew_core::py::home(), &pane.session))
 }
 
 /// The pages the views list for `surface`'s workspace that guests always
