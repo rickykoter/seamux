@@ -717,8 +717,8 @@ awake.
 
 To remove a phone, press Remove beside its name on the Mac, or open More,
 This phone, Unpair on the phone. It loses access at once. Turning the switch
-off closes the ports and keeps your phones paired for next time. ADRs 0160 to
-0162 and 0165 say why it works this way.
+off closes the ports and keeps your phones paired for next time. ADRs 0165 to
+0168 say why it works this way.
 
 Install it with `./install.sh --app` (see [Install](#install)). It needs
 `tmux` on your PATH.

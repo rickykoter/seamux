@@ -3,9 +3,9 @@
 //! here is about who gets in:
 //!
 //! - It is off until the person turns it on, and then listens on 7443 with
-//!   TLS (cert.rs, ADR 0160). While it is off nothing listens.
+//!   TLS (cert.rs, ADR 0166). While it is off nothing listens.
 //! - A phone pairs only while the Mac's setup sheet is open, and only when
-//!   the person presses Allow beside the code the phone shows (ADR 0161).
+//!   the person presses Allow beside the code the phone shows (ADR 0167).
 //!   It then holds a random token; phone.json (store.rs) holds the hash.
 //! - Removing a phone closes its connections before it returns.
 //! - setup.rs hands the certificate to a phone over plain HTTP on 7442,
@@ -14,7 +14,7 @@
 //!
 //! `Phone` owns all of it. The app's commands (phone_app.rs) call it, and
 //! server.rs answers phones from it. What a paired phone does once it is in
-//! goes through ipc.rs (ADR 0162), and the pages it opens through pages.rs,
+//! goes through ipc.rs (ADR 0168), and the pages it opens through pages.rs,
 //! on 7444 (ADR 0165).
 
 pub mod cert;

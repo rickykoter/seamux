@@ -1,4 +1,4 @@
-# 0160. The Mac runs its own certificate authority, with the key in Keychain
+# 0166. The Mac runs its own certificate authority, with the key in Keychain
 
 Date: 2026-12-31
 

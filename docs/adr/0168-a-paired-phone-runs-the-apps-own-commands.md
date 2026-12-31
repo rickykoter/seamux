@@ -1,4 +1,4 @@
-# 0162. The phone runs the app's own commands, all but a short refused list
+# 0168. The phone runs the app's own commands, all but a short refused list
 
 Date: 2026-12-31
 
@@ -32,6 +32,6 @@ A connected phone whose screen is on counts as someone looking, so the app keeps
 
 ## Consequences
 
-- A paired phone can do nearly all that a person at the Mac can, shells included. Pairing (0161) and the certificate (0160) are what stand in front of it.
+- A paired phone can do nearly all that a person at the Mac can, shells included. Pairing (0167) and the certificate (0166) are what stand in front of it.
 - A new command needs a line in one of the lists before the tests pass.
 - `on_message`, the invoke key and the channel interceptor are public in Tauri 2.13, but few apps use them. A Tauri upgrade has to pass the bridge tests, which run a phone against the app's real handler.

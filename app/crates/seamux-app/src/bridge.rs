@@ -370,7 +370,7 @@ mod tests {
     }
 
     /// The app's own start, a phone paired over TLS, and a chat it follows
-    /// while the Mac's page loads again (plan phone-access, ADR 0162).
+    /// while the Mac's page loads again (plan phone-access, ADR 0168).
     #[test]
     fn bridge_a_phone_runs_the_apps_commands_and_keeps_its_chat_when_the_macs_page_reloads() {
         use crew_core::deliver::{testkit, to_chat, Message};

@@ -1,4 +1,4 @@
-# 0161. A phone gets in by an approval on the Mac, after both screens show the same code
+# 0167. A phone gets in by an approval on the Mac, after both screens show the same code
 
 Date: 2026-12-31
 

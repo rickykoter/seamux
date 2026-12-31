@@ -10,7 +10,7 @@ Accepted
 
 Plans, reviews, asks, runs, artifacts and chart rooms are pages served on the Mac by the board's server and by chartroom's. Both answer only on 127.0.0.1, and only to a request whose Host is their own. Agents wrote some of the HTML in these pages, and it runs scripts.
 
-On the Mac a page already has another origin than the app that frames it. The phone's page holds the command socket (0162), which can run a shell. A script on the same origin as that page could open the socket too.
+On the Mac a page already has another origin than the app that frames it. The phone's page holds the command socket (0168), which can run a shell. A script on the same origin as that page could open the socket too.
 
 ## Decision
 

@@ -1,7 +1,7 @@
 //! Phone access as the app runs it (plan phone-access): the one `Phone`, on
 //! the person's Keychain and settings, and the commands the setup sheet
 //! calls. Every change goes to the page as `phone:state` (a phone::View).
-//! `App` runs a paired phone's commands on the window's own handler (ADR 0162).
+//! `App` runs a paired phone's commands on the window's own handler (ADR 0168).
 
 use std::sync::{Arc, Mutex, OnceLock};
 

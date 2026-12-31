@@ -1,4 +1,4 @@
-//! A paired phone runs the app's own commands (plan phone-access, ADR 0162).
+//! A paired phone runs the app's own commands (plan phone-access, ADR 0168).
 //! Its page speaks this over one WebSocket, as text unless said:
 //!
 //!   → {"t":"call","n":7,"cmd":"chat_send","args":{…}}   n is the page's own
@@ -69,7 +69,7 @@ pub const ALLOWED: &[&str] = &[
     "pty_leave_scroll", "pty_paths", "pty_scroll", "pty_seen", "pty_shell", "pty_shell_run", "pty_line_key", "pty_workspace", "pty_fit", "pty_history", "migrate_offers",
     "migrate_apply", "migrate_forget", "gh_card", "chat_ticket_refs", "chat_resolve_paths", "doctor_scan", "doctor_fix", "doctor_fix_safe",
     "doctor_rows", "doctor_archive", "doctor_restore", "doctor_forget", "doctor_resume", "board_diff", "reclaim_check", "reclaim_run", "reclaim_fix",
-    "reclaim_claude", "pty_reset", "native_session", "views_frame", "board_state", "board_act", "radar_frame", "wake_data", "wake_prs",
+    "reclaim_claude", "reclaims_list", "reclaims_fetch", "pty_reset", "native_session", "views_frame", "board_state", "board_act", "radar_frame", "wake_data", "wake_prs",
     "wake_reviews", "wake_plans", "wake_charts", "connections_state", "connections_set", "notion_state", "notion_check", "notion_find", "notion_save",
     "notion_disconnect", "notion_voyage", "notion_preview", "notion_sync", "notion_new_page", "notion_keep", "notion_session_state",
     "notion_session_answer", "voyage_list", "voyage_show", "voyage_new", "voyage_add", "voyage_unadd", "voyage_remove", "voyage_restore",

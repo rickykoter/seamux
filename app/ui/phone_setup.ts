@@ -4,7 +4,7 @@
 // that is asking to pair with its code, and the phones already paired. All
 // of it draws from phone_app.rs's View, sent as `phone:state`.
 //
-// Pairing is open only while this sheet is (ADR 0161): it says so when it
+// Pairing is open only while this sheet is (ADR 0167): it says so when it
 // opens, again every minute, and when it closes.
 //
 // Every part is made once and changed in place, so news from a phone never

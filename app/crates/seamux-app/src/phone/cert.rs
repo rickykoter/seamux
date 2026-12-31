@@ -1,4 +1,4 @@
-//! The phone server's certificates (ADR 0160), and the names they cover.
+//! The phone server's certificates (ADR 0166), and the names they cover.
 //!
 //! The Mac is its own certificate authority. The person installs the
 //! authority's certificate on the phone once; the server's own certificate is
@@ -117,7 +117,7 @@ pub trait KeyBox: Send + Sync {
 /// The login keychain. The build that made the item reads it without asking.
 /// A later build is asked for the login password once: macOS ties an item to
 /// the exact build when the app has no Apple team, as a self-signed one has
-/// not (ADR 0160). So a read can wait on the person.
+/// not (ADR 0166). So a read can wait on the person.
 #[cfg(target_os = "macos")]
 pub struct Keychain {
     pub service: &'static str,
