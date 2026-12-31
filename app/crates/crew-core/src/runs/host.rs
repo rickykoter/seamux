@@ -300,7 +300,7 @@ pub fn run_command(m: &Manifest, ctx: &Context) -> Result<Value, String> {
                 let _ = child.wait();
                 return Err(format!("timed out after {} ms", m.timeout_ms));
             }
-            Ok(None) => std::thread::sleep(Duration::from_millis(10)),
+            Ok(None) => std::thread::sleep(Duration::from_millis(25)),
             Err(e) => return Err(format!("wait failed: {e}")),
         }
     };

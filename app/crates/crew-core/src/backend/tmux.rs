@@ -25,6 +25,101 @@ use serde_json::{json, Value};
 use super::{Backend, Kind, PaneRow, Target, WorkspaceRow};
 use crate::tmuxutil::{has_extkeys, sh_quote, tmux_bin, EXTKEYS_FEATURE};
 
+/// Opt-in live cache for long-running processes (`seamux-app` and future
+/// daemons) that already watch `workspaces.json`, `sessions.touch`, and the
+/// tmux server PID via `TmuxBackend::follow()`. Avoids spawning `tmux
+/// list-sessions` on every read while preserving strict pruning for CLI and
+/// test callers.
+mod live_cache {
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::{Mutex, OnceLock};
+    use std::time::{Duration, Instant, SystemTime};
+    use serde_json::Value;
+
+    /// Safety cap: re-verify against tmux at least this often even if a hook
+    /// was cleared externally.
+    const MAX_AGE: Duration = Duration::from_secs(30);
+
+    #[derive(Clone, PartialEq, Eq)]
+    pub struct Stamp {
+        gen: u64,
+        reg: Option<(SystemTime, u64)>,
+        touched: Option<(SystemTime, u64)>,
+    }
+
+    struct Entry {
+        dir: PathBuf,
+        stamp: Stamp,
+        at: Instant,
+        reg: Value,
+    }
+
+    struct State {
+        enabled_dir: Option<PathBuf>,
+        entry: Option<Entry>,
+    }
+
+    static GEN: AtomicU64 = AtomicU64::new(1);
+
+    fn state() -> &'static Mutex<State> {
+        static S: OnceLock<Mutex<State>> = OnceLock::new();
+        S.get_or_init(|| Mutex::new(State { enabled_dir: None, entry: None }))
+    }
+
+    fn meta(p: &Path) -> Option<(SystemTime, u64)> {
+        let m = std::fs::metadata(p).ok()?;
+        Some((m.modified().ok()?, m.len()))
+    }
+
+    pub fn stamp(dir: &Path) -> Stamp {
+        Stamp {
+            gen: GEN.load(Ordering::Acquire),
+            reg: meta(&dir.join("workspaces.json")),
+            touched: meta(&dir.join(super::TOUCHED)),
+        }
+    }
+
+    pub fn enable(dir: PathBuf) {
+        let mut s = state().lock().unwrap_or_else(|p| p.into_inner());
+        s.enabled_dir = Some(dir);
+        s.entry = None;
+        GEN.fetch_add(1, Ordering::AcqRel);
+    }
+
+    pub fn invalidate() {
+        GEN.fetch_add(1, Ordering::AcqRel);
+    }
+
+    pub fn get(dir: &Path) -> Option<Value> {
+        let s = state().lock().unwrap_or_else(|p| p.into_inner());
+        if s.enabled_dir.as_deref() != Some(dir) {
+            return None;
+        }
+        let e = s.entry.as_ref()?;
+        if e.dir == dir && e.at.elapsed() < MAX_AGE && e.stamp == stamp(dir) {
+            return Some(e.reg.clone());
+        }
+        None
+    }
+
+    pub fn pre_stamp(dir: &Path) -> (u64, Option<(SystemTime, u64)>) {
+        (GEN.load(Ordering::Acquire), meta(&dir.join(super::TOUCHED)))
+    }
+
+    pub fn put_if_fresh(dir: &Path, reg: &Value, pre: (u64, Option<(SystemTime, u64)>)) {
+        let mut s = state().lock().unwrap_or_else(|p| p.into_inner());
+        if s.enabled_dir.as_deref() != Some(dir) {
+            return;
+        }
+        let now = stamp(dir);
+        if (now.gen, now.touched) != pre {
+            return;
+        }
+        s.entry = Some(Entry { dir: dir.to_path_buf(), stamp: now, at: Instant::now(), reg: reg.clone() });
+    }
+}
+
 pub struct TmuxBackend {
     dir: PathBuf,
     /// The login shell a pane runs in; None is $SHELL, else /bin/zsh.
@@ -470,6 +565,7 @@ impl TmuxBackend {
     /// session has gone are dropped first.
     fn update<T>(&self, change: impl FnOnce(&mut Value) -> Result<T, String>) -> Result<T, String> {
         let _l = self.lock();
+        let pre = live_cache::pre_stamp(&self.dir);
         let mut reg = self.read()?;
         let before = reg.clone();
         self.prune(&mut reg);
@@ -481,6 +577,7 @@ impl TmuxBackend {
                 if reg != before {
                     self.write(&reg)?;
                 }
+                live_cache::put_if_fresh(&self.dir, &reg, pre);
                 Ok(t)
             }
             Err(e) => {
@@ -496,9 +593,25 @@ impl TmuxBackend {
         crate::status::lock_file(&self.dir, "workspaces.lock")
     }
 
+    /// Enable the process-wide live registry cache for `dir` (only for
+    /// long-running apps/daemons that also call `follow()` and invalidate on
+    /// `"reg"` / `Full` wakes).
+    pub fn enable_live_cache(dir: PathBuf) {
+        live_cache::enable(dir);
+    }
+
+    /// Force the next `snapshot()` to re-read and prune against tmux.
+    pub fn invalidate_cache() {
+        live_cache::invalidate();
+    }
+
     /// The live registry: read under the lock, dead panes dropped (and
-    /// written back when there were any).
+    /// written back when there were any). Uses the live cache when enabled
+    /// and neither `workspaces.json` nor `sessions.touch` has moved.
     fn snapshot(&self) -> Result<Value, String> {
+        if let Some(cached) = live_cache::get(&self.dir) {
+            return Ok(cached);
+        }
         self.update(|reg| Ok(reg.clone()))
     }
 
@@ -761,12 +874,17 @@ impl TmuxBackend {
             return;
         }
         let Some(name) = Path::new(&sock).file_name() else { return };
-        let started = tmux_command()
+        // Disclaim macOS process responsibility so panes, shells, and tools
+        // started inside tmux are not attributed back to Regatta.app (Rosetta
+        // warnings, TCC prompts, or child energy impact).
+        let mut cmd = crate::macos::DisclaimCmd::new(tmux_bin());
+        cmd.env_remove_if(scrubbed)
             .current_dir(&self.dir)
+            .stdin_null()
             .arg("-S")
             .arg(name)
-            .args(["start-server", ";", "set-option", "-s", "exit-empty", "off"])
-            .output();
+            .args(["start-server", ";", "set-option", "-s", "exit-empty", "off"]);
+        let started = cmd.output();
         // Said, not fatal: the new-session after this starts a server anyway,
         // with its program in the server's command line.
         match started {
@@ -2013,5 +2131,41 @@ mod tests {
         pane_file(b, &lost, &ws, &sid, "working");
         b.forget(&lost).unwrap();
         assert!(crate::status::read(&b.pane_files(), &lost).is_none(), "its pane file went with it");
+    }
+
+    #[test]
+    fn live_cache_serves_cached_snapshot_and_invalidates_on_touch_or_bump() {
+        let dir = std::env::temp_dir().join(format!("sx-tmux-cache-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("workspaces.json"), r#"{"version":1,"workspaces":[],"panes":[]}"#).unwrap();
+
+        TmuxBackend::enable_live_cache(dir.clone());
+        assert!(live_cache::get(&dir).is_none(), "cold cache misses");
+
+        let v = json!({"version": 1, "workspaces": [{"id": "W1"}], "panes": []});
+        let pre = live_cache::pre_stamp(&dir);
+        live_cache::put_if_fresh(&dir, &v, pre);
+        assert_eq!(live_cache::get(&dir), Some(v.clone()), "warm cache hits");
+
+        // Touching sessions.touch invalidates via stamp change.
+        fs::write(dir.join(TOUCHED), "1\n").unwrap();
+        assert!(live_cache::get(&dir).is_none(), "sessions.touch invalidates cache");
+
+        // A stale pre_stamp from before sessions.touch must not populate cache.
+        live_cache::put_if_fresh(&dir, &v, pre);
+        assert!(live_cache::get(&dir).is_none(), "stale pre_stamp is refused");
+
+        let pre2 = live_cache::pre_stamp(&dir);
+        live_cache::put_if_fresh(&dir, &v, pre2);
+        assert_eq!(live_cache::get(&dir), Some(v.clone()));
+
+        // Explicit invalidation bumps generation and also rejects stale pre2.
+        TmuxBackend::invalidate_cache();
+        assert!(live_cache::get(&dir).is_none(), "invalidate_cache clears hit");
+        live_cache::put_if_fresh(&dir, &v, pre2);
+        assert!(live_cache::get(&dir).is_none(), "post-invalidation pre_stamp is refused");
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

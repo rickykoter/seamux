@@ -165,9 +165,7 @@ pub fn tmux_rows(
 /// registry. Empty when it lists none. `fast` asked to reuse cached rows; a
 /// registry read is cheap, so it changes nothing here.
 pub fn workspaces(_fast: bool, forced: Option<&str>) -> Vec<Value> {
-    let b = crate::backend::tmux();
-    let rows = b.workspaces().unwrap_or_default();
-    let live = b.panes(None).unwrap_or_default();
+    let (rows, live) = crew_core::backend::tmux::TmuxBackend::default().rows().unwrap_or_default();
     let dir = state_dir();
     let facts: Facts = crew_core::backend::tmux::TmuxBackend::default()
         .facts()

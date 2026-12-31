@@ -26,15 +26,33 @@
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::{Condvar, Mutex};
 use std::time::Duration;
 
 use crew_board::ask::Runner;
 use crew_core::status::{self, Limited, Pane};
 use crate::rt::AppHandle;
-use tauri_plugin_notification::NotificationExt;
 
-/// How often the pane files are read.
+/// How often stopped/limited panes are checked while at least one is waiting.
 pub const TICK: Duration = Duration::from_secs(15);
+/// Safety fallback when no pane is stopped (woken immediately on crew/resume edits).
+const IDLE: Duration = Duration::from_secs(300);
+
+static WAKE: (Mutex<bool>, Condvar) = (Mutex::new(false), Condvar::new());
+
+/// Wake the resume watcher (pane files or resume.json changed).
+pub fn poke() {
+    let (m, cv) = &WAKE;
+    *m.lock().unwrap_or_else(|p| p.into_inner()) = true;
+    cv.notify_all();
+}
+
+fn nap(d: Duration) {
+    let (m, cv) = &WAKE;
+    let g = m.lock().unwrap_or_else(|p| p.into_inner());
+    let (mut g, _) = cv.wait_timeout_while(g, d, |woke| !*woke).unwrap_or_else(|p| p.into_inner());
+    *g = false;
+}
 /// A subscription stop is resumed this long after its window resets.
 pub const AFTER_RESET_MS: u64 = 60_000;
 /// Usage billing's retries after a rate_limit stop, by try: then it gives up.
@@ -212,7 +230,7 @@ fn notify(app: &AppHandle, title: &str, body: &str) {
     if crate::rt::bridged_banner("resume", title, body, serde_json::Value::Null) {
         return;
     }
-    let _ = app.notification().builder().title(title).body(body).sound("Basso").show();
+    crate::notify_app::post_simple(app, title, body, Some("Basso"));
 }
 
 /// The stopped panes worth a look: idle, with a limit stop the app has not
@@ -228,14 +246,14 @@ fn stopped(dir: &Path) -> Vec<(Pane, Limited)> {
 /// One look at every stopped pane. `resumed` carries, per session, how many
 /// resumes the watcher made in its current run of stops and when the last
 /// was.
-fn tick(app: &AppHandle, dir: &Path, resumed: &mut HashMap<String, (u32, u64)>) {
+fn tick(app: &AppHandle, dir: &Path, resumed: &mut HashMap<String, (u32, u64)>) -> bool {
     let now = crew_core::history::now_ms();
     resumed.retain(|_, (_, at)| now.saturating_sub(*at) < SAME_RUN_MS);
     let panes = stopped(dir);
     if panes.is_empty() {
-        return;
+        return false;
     }
-    let Some(frame) = crate::wall_app::last_frame() else { return };
+    let Some(frame) = crate::wall_app::last_frame() else { return true };
     let store = crate::resume::Store::live();
     let usage = crew_board::usage::billing_mode() == "usage";
     for (p, l) in panes {
@@ -291,16 +309,18 @@ fn tick(app: &AppHandle, dir: &Path, resumed: &mut HashMap<String, (u32, u64)>) 
             }
         }
     }
+    true
 }
 
 /// The watcher's loop, started at launch on both backends.
 pub fn start(app: AppHandle) {
     std::thread::spawn(move || {
+        crew_core::macos::set_background_qos();
         let dir = crew_core::home::xdg_cache();
         let mut resumed: HashMap<String, (u32, u64)> = HashMap::new();
         loop {
-            std::thread::sleep(TICK);
-            tick(&app, &dir, &mut resumed);
+            let active = tick(&app, &dir, &mut resumed);
+            nap(if active { TICK } else { IDLE });
         }
     });
 }

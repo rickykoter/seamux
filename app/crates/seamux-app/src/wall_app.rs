@@ -2,13 +2,27 @@
 //! commands. The wall's logic is in the library (`seamux_app::wall`) so its
 //! integration tests can drive it with a fake source.
 
-use std::sync::{Arc, OnceLock};
-use std::time::Duration;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
+use seamux_app::pty::PaneSignals;
 use seamux_app::wall::{Frame, Source, Wall};
 use tauri::{AppHandle, Emitter, Runtime};
 
 static WALL: OnceLock<Arc<Wall>> = OnceLock::new();
+/// Whether pane signals (bell, companion shell command, topic) should be
+/// re-queried from tmux on the next wall tick. Set by the hub on signal/reg/
+/// full wakes; otherwise cached for SIGNALS_TTL so pane-file churn does not
+/// spawn `tmux list-panes -a` on every event.
+static SIGNALS_DIRTY: AtomicBool = AtomicBool::new(true);
+const SIGNALS_TTL: Duration = Duration::from_secs(15);
+
+/// Mark pane signals stale so the next wall tick queries tmux.
+pub fn invalidate_signals() {
+    SIGNALS_DIRTY.store(true, Ordering::Release);
+}
 
 /// The wall on the app's tmux: the registry and crew's pane files, read when
 /// the hub (hub_app.rs) hears they changed.
@@ -21,9 +35,19 @@ pub fn tmux_wall() -> Result<Arc<Wall>, String> {
     wall.set_crew_dirs(crew_board::state::state_dir(), crew_core::history::dir());
     // A bell, what a companion shell runs, and Claude's topic; the hub hears
     // when what runs ends.
-    wall.set_signals_probe(Box::new(|| {
+    let cached: Mutex<Option<(Instant, HashMap<String, PaneSignals>)>> = Mutex::new(None);
+    wall.set_signals_probe(Box::new(move || {
+        let dirty = SIGNALS_DIRTY.swap(false, Ordering::AcqRel);
+        if !dirty {
+            if let Some((at, sigs)) = cached.lock().unwrap_or_else(|p| p.into_inner()).as_ref() {
+                if at.elapsed() < SIGNALS_TTL {
+                    return sigs.clone();
+                }
+            }
+        }
         let (signals, jobs) = seamux_app::pty::signals_now(&crew_core::backend::tmux::TmuxBackend::default());
         jobs.into_iter().for_each(crate::hub_app::watch_job);
+        *cached.lock().unwrap_or_else(|p| p.into_inner()) = Some((Instant::now(), signals.clone()));
         signals
     }));
     let _ = WALL.set(wall.clone());
@@ -33,7 +57,27 @@ pub fn tmux_wall() -> Result<Arc<Wall>, String> {
 /// One look at the panes: a changed frame goes to the page, and to the gap
 /// filler. A frame the page did not get goes again next time.
 pub fn tick<R: Runtime>(app: &AppHandle<R>, wall: &Wall) {
-    let Some(f) = wall.tick() else { return };
+    let frame = wall.tick();
+    // Poke update_watch (only while idle) on the first wall frame or whenever
+    // the set of panes showing a Claude update notice changes — even if
+    // wall::clean() stripped the notice line and returned no new frame.
+    if wall.last().is_some() {
+        static LAST_NOTICED: Mutex<Option<std::collections::BTreeSet<String>>> = Mutex::new(None);
+        let cur: std::collections::BTreeSet<String> = seamux_app::wall::noticed().into_iter().collect();
+        let wake_updates = {
+            let mut last = LAST_NOTICED.lock().unwrap_or_else(|p| p.into_inner());
+            if last.as_ref() != Some(&cur) {
+                *last = Some(cur);
+                true
+            } else {
+                false
+            }
+        };
+        if wake_updates {
+            crate::update_watch::poke_idle();
+        }
+    }
+    let Some(f) = frame else { return };
     crate::views_app::observe(&f);
     if let Err(e) = app.emit("wall:frame", f) {
         eprintln!("seamux: wall frame not sent: {e}");

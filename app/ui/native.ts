@@ -214,8 +214,9 @@ function copied(text: string): string {
 const DETACH_AFTER = 1500;
 /** How long an unseen terminal keeps its GPU drawing: WebKit holds a few
  *  WebGL contexts and each keeps its glyph atlas, so one out of sight for a
- *  while gives its up and takes a new one when it shows again. */
-const GL_AFTER = 30_000;
+ *  few seconds gives it up so WebKit.GPU can idle, and takes a new one back
+ *  when shown again. */
+const GL_AFTER = 5_000;
 
 /** The Dock's answer to a command bash-guard held in `pane` (a card's run
  *  held, copy held or dismiss held), given once the Dock has brought that
@@ -526,6 +527,7 @@ export class NativeTerm {
     // nothing and the intersection away), and the window's own visibility.
     new IntersectionObserver(() => this.check()).observe(this.el);
     document.addEventListener("visibilitychange", () => this.check());
+    window.addEventListener("seamux:app-activity", () => this.check());
     // The lab's switches take effect at once: a new frames mode needs a
     // client attached with (or without) tmux's sync feature.
     this.lab.on((now, was) => {
@@ -1026,7 +1028,7 @@ export class NativeTerm {
   }
 
   private visible(): boolean {
-    return this.el.isConnected && this.el.offsetParent !== null && !document.hidden;
+    return this.el.isConnected && this.el.offsetParent !== null && !document.hidden && document.documentElement.dataset.appState !== "hidden";
   }
 
   private check(): void {

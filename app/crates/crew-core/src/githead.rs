@@ -7,7 +7,39 @@
 //! is read as no repository. The answers are the same as git's for the kinds
 //! the tests make; `files` names what to watch for a change.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+/// Opt-in short-TTL cache for long-lived processes (the desktop app): caches
+/// `git_dir(top)` and `toplevel(cwd)` for 5s so repeated views/board passes
+/// don't re-stat and re-canonicalize every workspace's `.git` chain dozens of
+/// times per second. `branch(top)` still reads `HEAD` live (one small file
+/// read) so branch switches appear immediately. Standalone CLI and tests stay
+/// uncached unless they opt in.
+static LIVE_CACHE: AtomicBool = AtomicBool::new(false);
+const LIVE_TTL: Duration = Duration::from_secs(5);
+const CACHE_CAP: usize = 256;
+
+type DirCache = HashMap<PathBuf, (Instant, Option<PathBuf>)>;
+
+fn top_cache() -> &'static Mutex<DirCache> {
+    static C: OnceLock<Mutex<DirCache>> = OnceLock::new();
+    C.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn dir_cache() -> &'static Mutex<DirCache> {
+    static C: OnceLock<Mutex<DirCache>> = OnceLock::new();
+    C.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Enable the 5-second live cache for `toplevel` and `git_dir` (called once
+/// by the desktop app hub).
+pub fn enable_live_cache() {
+    LIVE_CACHE.store(true, Ordering::Release);
+}
 
 /// Whether `dir` is a git folder as git's own test has it (setup.c,
 /// is_git_directory): a HEAD that is a ref or an object name, and `objects`
@@ -34,10 +66,7 @@ pub fn common_dir(dir: &Path) -> PathBuf {
     std::fs::canonicalize(&common).unwrap_or(common)
 }
 
-/// The git folder of the checkout whose top level is `top`: `top/.git`, or
-/// the folder a `.git` file there names (`gitdir: <path>`, relative to `top`),
-/// when it is one git would take.
-pub fn git_dir(top: &Path) -> Option<PathBuf> {
+fn git_dir_uncached(top: &Path) -> Option<PathBuf> {
     let dot = top.join(".git");
     let meta = std::fs::metadata(&dot).ok()?;
     let dir = if meta.is_dir() {
@@ -50,11 +79,58 @@ pub fn git_dir(top: &Path) -> Option<PathBuf> {
     is_git_folder(&dir).then_some(dir)
 }
 
+/// The git folder of the checkout whose top level is `top`: `top/.git`, or
+/// the folder a `.git` file there names (`gitdir: <path>`, relative to `top`),
+/// when it is one git would take.
+pub fn git_dir(top: &Path) -> Option<PathBuf> {
+    if !LIVE_CACHE.load(Ordering::Acquire) {
+        return git_dir_uncached(top);
+    }
+    let now = Instant::now();
+    {
+        let c = dir_cache().lock().unwrap_or_else(|p| p.into_inner());
+        if let Some((at, val)) = c.get(top) {
+            if now.duration_since(*at) < LIVE_TTL {
+                return val.clone();
+            }
+        }
+    }
+    let val = git_dir_uncached(top);
+    let mut c = dir_cache().lock().unwrap_or_else(|p| p.into_inner());
+    if c.len() >= CACHE_CAP {
+        c.clear();
+    }
+    c.insert(top.to_path_buf(), (now, val.clone()));
+    val
+}
+
+fn toplevel_uncached(cwd: &Path) -> Option<PathBuf> {
+    let start = std::fs::canonicalize(cwd).ok()?;
+    start.ancestors().find(|d| git_dir(d).is_some()).map(Path::to_path_buf)
+}
+
 /// The top level of the checkout `cwd` is in: the nearest folder holding a
 /// `.git` that names a git folder. None outside one.
 pub fn toplevel(cwd: &Path) -> Option<PathBuf> {
-    let start = std::fs::canonicalize(cwd).ok()?;
-    start.ancestors().find(|d| git_dir(d).is_some()).map(Path::to_path_buf)
+    if !LIVE_CACHE.load(Ordering::Acquire) {
+        return toplevel_uncached(cwd);
+    }
+    let now = Instant::now();
+    {
+        let c = top_cache().lock().unwrap_or_else(|p| p.into_inner());
+        if let Some((at, val)) = c.get(cwd) {
+            if now.duration_since(*at) < LIVE_TTL {
+                return val.clone();
+            }
+        }
+    }
+    let val = toplevel_uncached(cwd);
+    let mut c = top_cache().lock().unwrap_or_else(|p| p.into_inner());
+    if c.len() >= CACHE_CAP {
+        c.clear();
+    }
+    c.insert(cwd.to_path_buf(), (now, val.clone()));
+    val
 }
 
 /// The branch checked out at `top`, or "" when HEAD is detached or there is

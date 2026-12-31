@@ -6,7 +6,7 @@
 .sea-vig { display: none; }
 
 :root[data-sea="quiet"] {
-  & .chat-sea { overflow: visible; }
+  & .chat-sea { overflow: visible; contain: layout style; }
   & .chat-sea > :not(.sea-vig), & .chat-seabox > .pane-cat-box { display: none; }
   & .chat-sea::before, & .chat-sea::after { content: none; }
   & .chat-dock:has(.chat-sea.in) { border-top-color: var(--ef-line); }

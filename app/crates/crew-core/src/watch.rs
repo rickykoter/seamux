@@ -113,6 +113,7 @@ struct Core {
     full: Option<Full>,
     /// When the burst being gathered goes out.
     due: Option<Instant>,
+    burst: Duration,
     sweep: Instant,
     every: Duration,
     at: BTreeMap<String, SystemTime>,
@@ -121,18 +122,23 @@ struct Core {
 }
 
 impl Core {
+    #[cfg(test)]
     fn new(now: (Instant, SystemTime), every: Duration) -> Core {
-        Core { keys: BTreeSet::new(), full: None, due: None, sweep: now.0 + every, every, at: BTreeMap::new(), last: now }
+        Core::new_with_burst(now, every, BURST)
+    }
+
+    fn new_with_burst(now: (Instant, SystemTime), every: Duration, burst: Duration) -> Core {
+        Core { keys: BTreeSet::new(), full: None, due: None, burst, sweep: now.0 + every, every, at: BTreeMap::new(), last: now }
     }
 
     fn mark(&mut self, now: Instant, key: &str) {
         self.keys.insert(key.to_string());
-        self.due.get_or_insert(now + BURST);
+        self.due.get_or_insert(now + self.burst);
     }
 
     fn mark_full(&mut self, now: Instant, why: Full) {
         self.full.get_or_insert(why);
-        self.due.get_or_insert(now + BURST);
+        self.due.get_or_insert(now + self.burst);
     }
 
     /// How long until something is due.
@@ -374,6 +380,11 @@ impl Watch {
 
     /// `start`, sweeping every `every` (tests).
     pub fn start_with(every: Duration) -> Result<(Watch, Receiver<Wake>), String> {
+        Watch::start_with_burst(every, BURST)
+    }
+
+    /// `start`, sweeping every `every` and coalescing bursts over `burst`.
+    pub fn start_with_burst(every: Duration, burst: Duration) -> Result<(Watch, Receiver<Wake>), String> {
         let (tx, rx) = std::sync::mpsc::channel();
         let (out, wakes) = std::sync::mpsc::channel();
         let t = tx.clone();
@@ -382,7 +393,10 @@ impl Watch {
         let t = tx.clone();
         let kq = kq::Queue::start(move |key| { let _ = t.send(key.map_or(Msg::Failed, Msg::Now)); })?;
         let files = Files { watcher, want: BTreeMap::new(), on: BTreeMap::new(), known: BTreeMap::new(), failed: BTreeSet::new() };
-        std::thread::Builder::new().name("watch".into()).spawn(move || run(files, every, &rx, &out)).map_err(|e| e.to_string())?;
+        std::thread::Builder::new().name("watch".into()).spawn(move || {
+            crate::macos::set_utility_qos();
+            run(files, every, burst, &rx, &out);
+        }).map_err(|e| e.to_string())?;
         Ok((Watch { _stop: Arc::new(Stop(tx.clone())), tx, kq: Arc::new(kq) }, wakes))
     }
 
@@ -429,9 +443,9 @@ impl Watch {
     }
 }
 
-fn run(mut files: Files, every: Duration, rx: &Receiver<Msg>, out: &Sender<Wake>) {
+fn run(mut files: Files, every: Duration, burst: Duration, rx: &Receiver<Msg>, out: &Sender<Wake>) {
     let clock = || (Instant::now(), SystemTime::now());
-    let mut core = Core::new(clock(), every);
+    let mut core = Core::new_with_burst(clock(), every, burst);
     loop {
         match rx.recv_timeout(core.wait(clock())) {
             Ok(Msg::Stop) | Err(RecvTimeoutError::Disconnected) => return,

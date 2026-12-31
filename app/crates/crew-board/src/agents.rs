@@ -13,7 +13,7 @@
 //! whatever is typed meanwhile, so its page is a click away for a while.
 
 use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Condvar, Mutex, OnceLock};
 use std::time::Duration;
 
 use crew_core::bgshells::Shell;
@@ -25,6 +25,11 @@ use serde_json::{json, Value};
 pub const ROWS_MAX: usize = 4;
 /// A session nobody asked about for this long drops out of the worker.
 const WANTED_MS: u64 = 60_000;
+/// How often the worker re-checks active sessions (when none are wanted, it
+/// sleeps until poked). Keeping this at 8s avoids spawning bundled Python
+/// adapters 30+ times/minute while still refreshing cards promptly.
+const POLL_ACTIVE: Duration = Duration::from_secs(8);
+const POLL_IDLE: Duration = Duration::from_secs(60);
 /// How long a finished row stays on its card after it ends.
 pub const KEEP_MS: u64 = 15 * 60_000;
 
@@ -32,47 +37,58 @@ struct Shared {
     /// Session id: its context and when the board last asked.
     wanted: HashMap<String, (Context, bool, u64)>,
     reports: HashMap<String, Report>,
+    poked: bool,
 }
 
-fn shared() -> &'static Mutex<Shared> {
-    static S: OnceLock<Mutex<Shared>> = OnceLock::new();
-    S.get_or_init(|| Mutex::new(Shared { wanted: HashMap::new(), reports: HashMap::new() }))
+fn shared() -> &'static (Mutex<Shared>, Condvar) {
+    static S: OnceLock<(Mutex<Shared>, Condvar)> = OnceLock::new();
+    S.get_or_init(|| (Mutex::new(Shared { wanted: HashMap::new(), reports: HashMap::new(), poked: false }), Condvar::new()))
 }
 
-/// The worker: every second, a report for each session the board asked
-/// about recently. A changed report wakes the feed.
+/// The worker: checks active sessions on a background QoS thread, waking
+/// immediately when a new session appears and otherwise sleeping POLL_ACTIVE
+/// (or POLL_IDLE when nothing is wanted). A changed report wakes the feed.
 fn worker() {
     static STARTED: OnceLock<()> = OnceLock::new();
     STARTED.get_or_init(|| {
-        let _ = std::thread::Builder::new().name("crew-board-runs".into()).spawn(|| loop {
-            let now = crew_core::history::now_ms();
-            let todo: Vec<(String, Context, bool)> = {
-                let mut s = shared().lock().unwrap_or_else(|p| p.into_inner());
-                s.wanted.retain(|_, (_, _, at)| now.saturating_sub(*at) < WANTED_MS);
-                let keep: Vec<String> = s.wanted.keys().cloned().collect();
-                s.reports.retain(|k, _| keep.contains(k));
-                s.wanted.iter().map(|(k, (c, all, _))| (k.clone(), c.clone(), *all)).collect()
-            };
-            let mut changed = false;
-            if !todo.is_empty() {
-                // A folder whose manifest cannot be read is said on the card too.
-                let (adapters, bad) = host::adapters();
-                for (k, ctx, all) in todo {
-                    let mut rep = host::report(&ctx, &adapters, all);
-                    rep.notices.extend(bad.iter().cloned());
-                    let mut s = shared().lock().unwrap_or_else(|p| p.into_inner());
-                    // Only what a card shows wakes the feed: a streaming
-                    // agent's tokens and text change every second.
-                    if s.reports.get(&k).map(coarse) != Some(coarse(&rep)) {
-                        changed = true;
+        let _ = std::thread::Builder::new().name("crew-board-runs".into()).spawn(|| {
+            crew_core::macos::set_background_qos();
+            let (lock, cv) = shared();
+            loop {
+                let now = crew_core::history::now_ms();
+                let todo: Vec<(String, Context, bool)> = {
+                    let mut s = lock.lock().unwrap_or_else(|p| p.into_inner());
+                    s.poked = false;
+                    s.wanted.retain(|_, (_, _, at)| now.saturating_sub(*at) < WANTED_MS);
+                    let keep: Vec<String> = s.wanted.keys().cloned().collect();
+                    s.reports.retain(|k, _| keep.contains(k));
+                    s.wanted.iter().map(|(k, (c, all, _))| (k.clone(), c.clone(), *all)).collect()
+                };
+                let mut changed = false;
+                if !todo.is_empty() {
+                    // A folder whose manifest cannot be read is said on the card too.
+                    let (adapters, bad) = host::adapters();
+                    for (k, ctx, all) in &todo {
+                        let mut rep = host::report(ctx, &adapters, *all);
+                        rep.notices.extend(bad.iter().cloned());
+                        let mut s = lock.lock().unwrap_or_else(|p| p.into_inner());
+                        // Only what a card shows wakes the feed: a streaming
+                        // agent's tokens and text change every second.
+                        if s.reports.get(k).map(coarse) != Some(coarse(&rep)) {
+                            changed = true;
+                        }
+                        s.reports.insert(k.clone(), rep);
                     }
-                    s.reports.insert(k, rep);
+                }
+                if changed {
+                    crate::board_feed::feed().poke();
+                }
+                let wait = if todo.is_empty() { POLL_IDLE } else { POLL_ACTIVE };
+                let s = lock.lock().unwrap_or_else(|p| p.into_inner());
+                if !s.poked {
+                    let _ = cv.wait_timeout(s, wait);
                 }
             }
-            if changed {
-                crate::board_feed::feed().poke();
-            }
-            std::thread::sleep(Duration::from_secs(1));
         });
     });
 }
@@ -88,9 +104,15 @@ fn coarse(r: &Report) -> String {
 /// Ask for a session's report: the last one the worker made, if any.
 fn report_for(ctx: Context, all: bool) -> Option<Report> {
     worker();
-    let mut s = shared().lock().unwrap_or_else(|p| p.into_inner());
+    let (lock, cv) = shared();
+    let mut s = lock.lock().unwrap_or_else(|p| p.into_inner());
     let k = ctx.session.clone();
+    let fresh = !s.reports.contains_key(&k) && !s.wanted.contains_key(&k);
     s.wanted.insert(k.clone(), (ctx, all, crew_core::history::now_ms()));
+    if fresh {
+        s.poked = true;
+        cv.notify_one();
+    }
     s.reports.get(&k).cloned()
 }
 

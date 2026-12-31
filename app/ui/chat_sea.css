@@ -21,6 +21,7 @@
   --sea-iron: #dfe5e2; --sea-shaving: #f0d29a; --sea-skin: #e8cfa8;
   --sea-ink: #d3c6aa; --sea-paper: #2d353b; --sea-coast: #a7c080; --sea-depth: #a0a9ad; --sea-line: #e69875;
   position: absolute; inset: -6px 0 -1px; overflow: hidden; pointer-events: none; opacity: 0;
+  contain: strict; isolation: isolate;
   container-type: inline-size; transition: opacity 200ms ease-out;
 }
 /* No edges of its own: the sky fades out at the top and both ends, the water at

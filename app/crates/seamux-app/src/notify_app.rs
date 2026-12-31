@@ -623,6 +623,33 @@ fn show_plain(app: &AppHandle, id: i32, n: &Note) {
     });
 }
 
+/// Post a plain banner with no buttons or click target (park_watch,
+/// resume_watch), using a bounded timeout on macOS so `mac-usernotifications`
+/// does not spawn a 2 Hz delivered-notifications polling thread.
+pub fn post_simple(app: &AppHandle, title: &str, body: &str, sound: Option<&str>) {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = app;
+        let mut banner = mac_usernotifications::Notification::new().title(title).message(body).timeout(PLAIN_KEEP);
+        if let Some(s) = sound {
+            banner = banner.sound(s);
+        }
+        tauri::async_runtime::spawn(async move {
+            if let Ok(h) = banner.send().await {
+                let _ = h.response().await;
+            }
+        });
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let mut b = app.notification().builder().title(title).body(body);
+        if let Some(s) = sound {
+            b = b.sound(s);
+        }
+        let _ = b.show();
+    }
+}
+
 /// The join requests posted as banners, by notification id: the share's
 /// knock id each one answers (share_app.rs).
 fn knocks() -> &'static Mutex<HashMap<i32, u64>> {

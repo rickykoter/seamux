@@ -363,10 +363,17 @@ pub fn load(dir: &Path) -> Option<Record> {
 }
 
 pub fn save(dir: &Path, r: &Record) -> Result<(), String> {
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let _ = std::fs::create_dir_all(dir);
     let p = record_path(dir);
-    let tmp = p.with_extension(format!("tmp-{}", std::process::id()));
-    std::fs::write(&tmp, format!("{}\n", r.to_json())).and_then(|_| std::fs::rename(&tmp, &p)).map_err(|e| e.to_string())
+    let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = p.with_extension(format!("tmp-{}-{seq}", std::process::id()));
+    std::fs::write(&tmp, format!("{}\n", r.to_json()))
+        .and_then(|_| std::fs::rename(&tmp, &p))
+        .map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            e.to_string()
+        })
 }
 
 pub fn clear(dir: &Path) {

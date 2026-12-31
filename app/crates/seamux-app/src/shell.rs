@@ -172,8 +172,8 @@ pub fn ensure_intent() -> bool {
         _ => None,
     };
     *last = Some(std::time::Instant::now());
-    match crew_board::server::spawn_server_with(&crate::pane_app::seamux_cli(), takeover, Some(kind)) {
-        Ok(mut child) => {
+    match crew_board::server::spawn_server_disclaimed(&crate::pane_app::seamux_cli(), takeover, Some(kind)) {
+        Ok(_pid) => {
             // A server on the other backend holds the lock for its life and
             // lets go only when it starts its own successor (an upgrade).
             // Ask it to leave: the successor waits up to 15s for the lock.
@@ -181,10 +181,6 @@ pub fn ensure_intent() -> bool {
                 // SAFETY: a signal to the pid the server named on /health.
                 unsafe { libc::kill(old as i32, libc::SIGTERM) };
             }
-            // Reaped when it exits (it outlives the app as a rule: setsid).
-            std::thread::spawn(move || {
-                let _ = child.wait();
-            });
             true
         }
         Err(e) => {
@@ -902,17 +898,33 @@ pub fn summon<R: Runtime>(app: &AppHandle<R>) {
 /// Whether any of the window can be seen: unknown counts as seen, so a window
 /// whose state was never read is never the one that shows old views.
 static SEEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+/// Whether the window currently holds keyboard focus.
+static FOCUSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
 /// Whether the window can be seen now (hub_app.rs builds the views only then).
 pub fn window_shows() -> bool {
     SEEN.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+fn emit_activity<R: Runtime>(to: &impl Emitter<R>) {
+    let seen = SEEN.load(std::sync::atomic::Ordering::Relaxed);
+    let focused = FOCUSED.load(std::sync::atomic::Ordering::Relaxed);
+    let state = if !seen {
+        "hidden"
+    } else if focused {
+        "active"
+    } else {
+        "inactive"
+    };
+    let _ = to.emit("app:activity", state);
+}
+
 /// Note whether the window can be seen, and on a change wake the hub: coming
 /// back, the views and board it held back; going, banners it held back
 /// because you were looking.
-fn tell_seen<R: Runtime>(_to: &impl Emitter<R>, seen: bool) {
+fn tell_seen<R: Runtime>(to: &impl Emitter<R>, seen: bool) {
     if SEEN.swap(seen, std::sync::atomic::Ordering::Relaxed) != seen {
+        emit_activity(to);
         crate::hub_app::wake("seen");
         if seen {
             crate::pr_watch::shown();
@@ -1067,6 +1079,9 @@ pub fn install<R: Runtime>(app: &mut tauri::App<R>) -> tauri::Result<()> {
             // The sheet's keys work wherever focus is, a framed page
             // included, but only while this window has it.
             tauri::WindowEvent::Focused(on) => {
+                if FOCUSED.swap(*on, std::sync::atomic::Ordering::Relaxed) != *on {
+                    emit_activity(&handle);
+                }
                 if !*on {
                     guard_focus(&w2);
                 }

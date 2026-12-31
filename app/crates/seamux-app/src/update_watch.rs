@@ -19,7 +19,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Condvar, Mutex, OnceLock};
 use std::time::Duration;
 
 use crew_core::backend::tmux::TmuxBackend;
@@ -32,8 +32,38 @@ use tauri::Emitter;
 
 use crate::rt::AppHandle;
 
-/// How often the panes are looked at.
+/// How often panes are checked while an approved upgrade is rolling out.
 pub const TICK: Duration = Duration::from_secs(30);
+/// Wait between checks when no upgrade is active.
+const IDLE: Duration = Duration::from_secs(300);
+
+static WAKE: (Mutex<bool>, Condvar) = (Mutex::new(false), Condvar::new());
+
+fn is_active() -> bool {
+    UPGRADING.load(Ordering::Relaxed) || cu::load(&crew_core::home::xdg_cache()).is_some()
+}
+
+fn poke() {
+    let (m, cv) = &WAKE;
+    *m.lock().unwrap_or_else(|p| p.into_inner()) = true;
+    cv.notify_all();
+}
+
+/// Wake the update watch only while it is sleeping in IDLE (no upgrade in
+/// progress and no approved rollout record). Active rollouts keep their full
+/// TICK spacing between pane restarts.
+pub fn poke_idle() {
+    if !is_active() {
+        poke();
+    }
+}
+
+fn nap(d: Duration) {
+    let (m, cv) = &WAKE;
+    let g = m.lock().unwrap_or_else(|p| p.into_inner());
+    let (mut g, _) = cv.wait_timeout_while(g, d, |woke| !*woke).unwrap_or_else(|p| p.into_inner());
+    *g = false;
+}
 /// How long a restarted Claude has to come back on the new build.
 const CONFIRM: Duration = Duration::from_secs(20);
 
@@ -232,9 +262,16 @@ fn tick(app: &AppHandle) {
 
 /// The watch's loop, started with the other watches.
 pub fn start(app: AppHandle) {
-    std::thread::spawn(move || loop {
-        tick(&app);
-        std::thread::sleep(TICK);
+    std::thread::spawn(move || {
+        crew_core::macos::set_background_qos();
+        loop {
+            {
+                let (m, _) = &WAKE;
+                *m.lock().unwrap_or_else(|p| p.into_inner()) = false;
+            }
+            tick(&app);
+            nap(if is_active() { TICK } else { IDLE });
+        }
     });
 }
 
@@ -257,7 +294,13 @@ pub async fn claude_update_go(app: AppHandle) -> Result<String, String> {
     let out = match out {
         Ok(Ok((exe, version))) => {
             let r = Record { at: crew_core::history::now_ms(), version: version.clone(), exe: exe.to_string_lossy().into_owned(), ..Default::default() };
-            let saved = cu::save(&crew_core::home::xdg_cache(), &r);
+            let saved = tauri::async_runtime::spawn_blocking(move || {
+                let _l = ticking().lock().unwrap_or_else(|p| p.into_inner());
+                cu::save(&crew_core::home::xdg_cache(), &r)
+            })
+            .await
+            .map_err(|e| e.to_string())
+            .and_then(|x| x);
             crew_core::notifications::record(crew_core::notifications::Entry {
                 kind: "update".into(), title: format!("Claude Code upgraded to {version}"),
                 body: "Each session restarts on it once it is at rest and its prompt cache has gone cold.".into(),
@@ -269,8 +312,7 @@ pub async fn claude_update_go(app: AppHandle) -> Result<String, String> {
     };
     *error().lock().unwrap_or_else(|p| p.into_inner()) = out.as_ref().err().cloned();
     UPGRADING.store(false, Ordering::SeqCst);
-    let a = app.clone();
-    std::thread::spawn(move || tick(&a));
+    poke();
     out
 }
 

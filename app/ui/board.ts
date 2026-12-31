@@ -38,7 +38,11 @@ const IN_APP = `
    (a hop when something finishes, a perk when a card needs you) still plays
    once, by its own more specific rule. The browser's /board keeps its whimsy. */
 #cat.nap .body,#cat.pace .body,#cat.swat .body,#cat.pace,#cat.pace .facing,#cat.nap .zz,
-#cat.nap.hop .zz,#cat.nap.perk .zz,#cat.nap.stretch .zz,#shelf[data-sky=night] .stars{animation:none}
+#cat.nap.hop .zz,#cat.nap.perk .zz,#cat.nap.stretch .zz,#shelf[data-sky=night] .stars,
+.row.attend .chip.pri::after,.row.running>.top>.dial.pending{animation:none;will-change:auto}
+.row.running>.top>.dial.pending .arc{display:none}
+:host([data-app-state="hidden"]) *,:host([data-app-state="hidden"]) *::before,:host([data-app-state="hidden"]) *::after,
+:host([data-app-state="inactive"]) *,:host([data-app-state="inactive"]) *::before,:host([data-app-state="inactive"]) *::after{animation-play-state:paused!important}
 @media (prefers-reduced-motion:no-preference){
 #cat.nap.hop .body,#cat.pace.hop .body,#cat.swat.hop .body{animation:sp-hop 1.6s steps(1,end) 1}
 #cat.nap.perk .body,#cat.pace.perk .body,#cat.swat.perk .body{animation:sp-perk 1.2s steps(1,end) 1}
@@ -130,7 +134,7 @@ export class Board {
     this.root = this.el.attachShadow({ mode: "open" });
     const { css, body } = takeApart(page);
     const style = document.createElement("style");
-    style.textContent = shadowCss(css) + "\n:host{display:block;overflow:auto;height:100%}" + IN_APP;
+    style.textContent = shadowCss(css) + "\n:host{display:block;overflow:auto;height:100%;contain:layout style paint}" + IN_APP;
     this.body = document.createElement("div");
     this.body.id = "board-body";
     this.body.innerHTML = body;
@@ -167,16 +171,18 @@ export class Board {
     // and :host([data-daylight]) read it.
     // The density too (density.ts), as :host([data-density]) reads it.
     const theme = () => {
-      const { theme: t, daylight, density } = document.documentElement.dataset;
+      const { theme: t, daylight, density, appState } = document.documentElement.dataset;
       if (t) this.el.dataset.theme = t;
       else delete this.el.dataset.theme;
       if (daylight !== undefined) this.el.dataset.daylight = "";
       else delete this.el.dataset.daylight;
       if (density) this.el.dataset.density = density;
       else delete this.el.dataset.density;
+      if (appState) this.el.dataset.appState = appState;
+      else delete this.el.dataset.appState;
     };
     theme();
-    new MutationObserver(theme).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-daylight", "data-density"] });
+    new MutationObserver(theme).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-daylight", "data-density", "data-app-state"] });
   }
 
   private rows(): Record<string, unknown>[] {

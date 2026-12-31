@@ -135,6 +135,7 @@ pub fn start() {
         Ok((w, rx)) => {
             let _ = WATCH.set(w);
             std::thread::spawn(move || {
+                crew_core::macos::set_background_qos();
                 while let Ok(w) = rx.recv() {
                     book().wake(&w);
                 }
