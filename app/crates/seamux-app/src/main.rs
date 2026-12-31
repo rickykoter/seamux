@@ -203,6 +203,12 @@ macro_rules! handlers {
             crate::bosun_app::bosun_outbox,
             crate::bosun_app::bosun_outbox_send,
             crate::bosun_app::bosun_outbox_drop,
+            crate::phone_app::phone_state,
+            crate::phone_app::phone_on,
+            crate::phone_app::phone_setup,
+            crate::phone_app::phone_answer,
+            crate::phone_app::phone_remove,
+            crate::phone_app::phone_new_certificate,
             crate::share_app::share_start,
             crate::share_app::share_stop,
             crate::share_app::share_state,
@@ -260,6 +266,7 @@ mod resume_watch;
 mod update_watch;
 mod review_app;
 mod shell;
+mod phone_app;
 mod share_app;
 mod sleep_watch;
 mod stop_app;
@@ -396,6 +403,8 @@ fn start_background(app: &rt::AppHandle) {
     hub_app::start(app.clone());
     review_app::start(app.clone());
     share_app::start(app.clone());
+    // The person's own phones, when they left phone access on (plan phone-access).
+    phone_app::start(app.clone());
     pr_watch::start(app.clone());
     // Merged PRs landed by their land recipes (plan landing).
     land_watch::start_watch(app.clone());
@@ -468,6 +477,7 @@ fn main() {
                 review_app::stop_all();
                 chat_online_app::quit();
                 seamux_app::share::tunnel::stop_all();
+                phone_app::quit();
             }
             // seamux://focus links (crew-resume, the sweep, a board in a browser).
             #[cfg(target_os = "macos")]

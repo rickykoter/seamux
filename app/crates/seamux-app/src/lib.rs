@@ -20,6 +20,8 @@ pub use crew_core::radar;
 pub mod reclaim;
 pub mod review;
 pub mod sessions;
+// The whole app from the person's own phone, on the local network (plan phone-access).
+pub mod phone;
 // Sharing a pane with guests on other machines (plan share-session).
 pub mod share;
 pub mod tmux_feed;
