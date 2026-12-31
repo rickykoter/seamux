@@ -554,9 +554,17 @@ impl Tmux {
         }
         false
     }
-    /// Nothing is left on the window that would keep a size.
+    /// Whether the window comes to have nothing on it that would keep a size:
+    /// it is given back in steps, the size first.
     fn free(&self) -> bool {
-        self.run(&["show-options", "-w", "-t", "=w:"]).lines().all(|l| !l.starts_with("window-size") && !l.starts_with("@seamux_phone_fit"))
+        let end = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < end {
+            if self.run(&["show-options", "-w", "-t", "=w:"]).lines().all(|l| !l.starts_with("window-size") && !l.starts_with("@seamux_phone_fit")) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        false
     }
 }
 
@@ -595,13 +603,51 @@ fn the_width_comes_back_with_the_last_phone_and_when_the_mac_has_no_window_on_it
     let (a, b) = (Fit::new(&x.t, 48, 30).unwrap(), Fit::new(&x.t, 50, 30).unwrap());
     drop(a);
     assert_eq!(window_size(&x.t).unwrap().0, 50, "the other phone still has it");
+    let mut c = Fit::new(&x.t, 70, 30).unwrap();
     drop(b);
+    c.set(72, 30).unwrap();
+    let d = Fit::new(&x.t, 40, 30).unwrap();
+    c.set(72, 30).unwrap();
+    assert_eq!(window_size(&x.t).unwrap().0, 40, "asking for the same again takes nothing from the newer one");
+    drop(d);
+    assert_eq!(window_size(&x.t).unwrap().0, 72, "the newer one gone, the older has what it asked for");
+    drop(c);
     assert_eq!((window_size(&x.t).unwrap().0, x.free()), (100, true), "nobody shows it: the size it had");
     // An app that ended without giving it back: the next attach does.
     x.run(&["set-option", "-w", "-t", "=w:", "@seamux_phone_fit", "100x30"]);
     x.run(&["resize-window", "-t", "=w:", "-x", "48", "-y", "30"]);
     let _mac = Pty::attach(&x.t, 120, 40, true).unwrap();
     assert!(x.width(120) && x.free());
+}
+
+#[test]
+fn a_phone_alone_on_a_terminal_leaves_its_width_and_gives_it_back() {
+    let Some(x) = Tmux::new("alone") else { return };
+    let mut phone = Pty::attach_phone(&x.t).unwrap();
+    std::thread::sleep(Duration::from_millis(400));
+    phone.write(b"echo hi\r").unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    let (cols, rows, status) = window_size(&x.t).unwrap();
+    assert_eq!((cols, rows), (100, 30), "no window on the Mac shows it, and opening it changes nothing");
+    // Fitted and off again, in the app's order.
+    let fit = Fit::new(&x.t, 48, 20).unwrap();
+    phone.resize(48, 20 + status).unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(fit.was(), (100, 30));
+    phone.resize(100, 30 + status).unwrap();
+    drop(fit);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(window_size(&x.t).unwrap(), (100, 30, status));
+    assert!(x.free());
+    // Fitted, and its client killed, as when the connection goes.
+    let fit = Fit::new(&x.t, 48, 20).unwrap();
+    phone.resize(48, 20 + status).unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    phone.close();
+    drop(fit);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(window_size(&x.t).unwrap(), (100, 30, status));
+    assert!(x.free());
 }
 
 #[test]

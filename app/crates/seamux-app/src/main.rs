@@ -481,6 +481,7 @@ fn main() {
                 chat_online_app::quit();
                 seamux_app::share::tunnel::stop_all();
                 phone_app::quit();
+                pty_app::quit();
             }
             // seamux://focus links (crew-resume, the sweep, a board in a browser).
             #[cfg(target_os = "macos")]

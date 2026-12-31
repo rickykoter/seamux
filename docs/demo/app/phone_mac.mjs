@@ -148,10 +148,15 @@ export function phoneMac({ handlers, chatOf, chatEmit }) {
     },
     pty_write({ id, data }) {
       const p = ptyOf(id);
+      // Scrolled back, tmux takes the keys for itself.
+      if (shellOf(p.surface).back) return;
       typed(shellOf(p.surface), data);
       setTimeout(() => paint(p.surface), 0);
     },
     pty_history: ({ id }) => (ptyOf(id), Array.from({ length: 60 }, (_, i) => `\x1b[2mearlier line ${i + 1}\x1b[0m`).join("\r\n")),
+    pty_leave_scroll({ id }) {
+      shellOf(ptyOf(id).surface).back = false;
+    },
     pty_seen: () => null,
     pane_held: ({ surface }) => shellOf(surface).held,
     held_act({ surface }) {
@@ -293,6 +298,8 @@ export function phoneMac({ handlers, chatOf, chatEmit }) {
       shellOf(surface).size = [cols, rows];
       paint(surface);
     },
+    /** The Mac scrolls it back, into tmux's copy mode. */
+    scroll: (name) => void (shellOf(named(name).surface).back = true),
     /** bash-guard holds a command in its terminal, under Claude's prompt. */
     hold(name, command) {
       const { surface } = named(name), sh = shellOf(surface);

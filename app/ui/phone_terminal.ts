@@ -16,6 +16,8 @@ import { screenRows } from "./termrows";
 import { say } from "./tuck";
 
 /** How often the Mac is asked how wide the terminal is now. */
+/** Less than this is the browser's own bar coming and going. */
+const KEYBOARD = 120;
 const SIZE_MS = 2000;
 /** Between tries to attach again. */
 const AGAIN_MS = 1000;
@@ -46,6 +48,17 @@ export function ctrlOf(c: string): string | null {
   return c.length === 1 && n >= 64 && n < 96 ? String.fromCharCode(n - 64) : null;
 }
 
+/** The last character put into `was` to make it `now`; "" when none was. */
+export function added(was: string, now: string): string {
+  let a = 0, z = 0;
+  while (a < was.length && was[a] === now[a]) a++;
+  while (z < was.length - a && was[was.length - 1 - z] === now[now.length - 1 - z]) z++;
+  return [...now.slice(a, now.length - z)].pop() ?? "";
+}
+
+/** What the screen says by itself: answers to tmux, and focus. */
+const REPORT = /^\x1b(\[[?>]?[\d;]*[cRn]|\[\?[\d;]*\$y|\[[IO]|[P\]])/;
+
 export class PhoneTerminal {
   readonly el = el("div", "term");
   private readonly view = el("div", "term-view");
@@ -72,6 +85,13 @@ export class PhoneTerminal {
   private keys = "";
   private sending: Promise<void> | null = null;
   private typedAt = 0;
+  /** A key waits to go: the pane is first brought back to its end. */
+  private leaves = false;
+  /** The line before the change under way. */
+  private was = { text: "", at: 0 };
+  /** The page's full height at this width, and the screen's in it: with the
+   *  keyboard up both are less. */
+  private full = { w: 0, h: 0, view: 0 };
   /** The row the cursor is on is in view, so new output keeps it there. */
   private follows = true;
 
@@ -140,17 +160,24 @@ export class PhoneTerminal {
       e.preventDefault();
       this.typed(e.data);
     });
-    // A touch keyboard may offer no chance to refuse a letter.
-    this.line.addEventListener("input", (e) => {
-      const c = (e as InputEvent).data;
-      if (!this.ctrl || !c) return;
-      this.line.value = this.line.value.replace(c, "");
-      this.typed(c.slice(-1));
+    // A touch keyboard may offer no chance to refuse a letter, and tells of
+    // the whole word it is in. The line goes back to what it was, and what
+    // was added to it is the key.
+    this.line.addEventListener("beforeinput", () => (this.was = { text: this.line.value, at: this.line.selectionStart ?? 0 }));
+    this.line.addEventListener("input", () => {
+      if (!this.ctrl) return;
+      const { text, at } = this.was, c = added(text, this.line.value);
+      if (!c) return;
+      this.line.value = text;
+      this.line.setSelectionRange(at, at);
+      this.typed(c);
     });
     this.line.addEventListener("paste", (e) => this.pasted(e));
     this.view.append(this.box);
     this.el.append(bar, this.view, this.told, this.held.el, this.keysEl, row);
     this.quiet("Opening the terminal…");
+    addEventListener("resize", () => this.measure());
+    this.measure();
   }
 
   /** Show `surface`'s terminal. */
@@ -190,7 +217,7 @@ export class PhoneTerminal {
       let ready = false;
       try {
         const data = new Channel<ArrayBuffer | { exit: boolean }>((m) => {
-          if (gen !== this.gen || on !== data) return;
+          if (gen !== this.gen) return;
           if (m instanceof ArrayBuffer) this.take(new Uint8Array(m));
           else if (ready) {
             // The connection went, or the session ended: try once more. Until
@@ -199,7 +226,6 @@ export class PhoneTerminal {
             void wait(AGAIN_MS).then(() => this.attach(gen));
           }
         });
-        const on = data;
         this.kept = [];
         const id = await invoke<number>("pty_attach", { surfaceId: this.surface, cols: 80, rows: 24, frames: null, onData: data });
         if (gen !== this.gen) return void invoke("pty_detach", { id }).catch(() => {});
@@ -214,6 +240,8 @@ export class PhoneTerminal {
         this.enable();
         this.poll = setInterval(() => document.visibilityState === "visible" && void this.size(), SIZE_MS);
         void invoke("pty_seen", { id }).catch(() => {});
+        // Something may have been held while this was away.
+        this.held.look();
         return;
       } catch (e) {
         if (gen !== this.gen) return;
@@ -255,6 +283,7 @@ export class PhoneTerminal {
     const id = this.id;
     if (id === null) return;
     this.kept ??= [];
+    this.measure();
     try {
       const want = this.fit ? this.screenful() : null;
       const [cols, rows] = await invoke<[number, number]>("pty_fit", { id, cols: want?.[0] ?? null, rows: want?.[1] ?? null });
@@ -269,11 +298,17 @@ export class PhoneTerminal {
     }
   }
 
-  /** The columns and rows this screen holds with the keyboard down. */
+  private measure(): void {
+    if (this.full.w !== innerWidth) this.full = { w: innerWidth, h: 0, view: 0 };
+    this.full.h = Math.max(this.full.h, innerHeight);
+    if (this.full.h - innerHeight < KEYBOARD) this.full.view = this.view.clientHeight;
+  }
+
+  /** The columns and rows this screen holds with the keyboard down, so that
+   *  typing does not resize the window. */
   private screenful(): [number, number] {
     const c = this.cell();
-    const typing = this.el.contains(document.activeElement) && document.activeElement !== document.body && innerHeight < 520;
-    return [Math.floor((this.view.clientWidth - 16) / c.w), typing ? this.term.rows : Math.floor((this.view.clientHeight - 8) / c.h)];
+    return [Math.floor((this.view.clientWidth - 16) / c.w), Math.floor(((this.full.view || this.view.clientHeight) - 8) / c.h)];
   }
 
   private cell(): { w: number; h: number } {
@@ -331,7 +366,6 @@ export class PhoneTerminal {
 
   /** Typed into the screen, or a letter that ctrl is held for. */
   private typed(d: string): void {
-    // tmux asks the terminal things, and it answers: that is not typing.
     if (this.ctrl && !d.startsWith("\x1b")) {
       const c = ctrlOf(d);
       this.setCtrl(false);
@@ -345,6 +379,8 @@ export class PhoneTerminal {
   private write(d: string): Promise<void> {
     if (this.id === null) return Promise.resolve();
     this.keys += d;
+    // tmux asks the terminal things, and it answers: that is not typing.
+    if (!REPORT.test(d)) this.leaves = true;
     this.typedAt = Date.now();
     this.follows = true;
     return (this.sending ??= (async () => {
@@ -352,6 +388,11 @@ export class PhoneTerminal {
         const data = this.keys;
         this.keys = "";
         try {
+          // Scrolled back on the Mac, tmux would take the keys for itself.
+          if (this.leaves) {
+            this.leaves = false;
+            await invoke("pty_leave_scroll", { id: this.id });
+          }
           await invoke("pty_write", { id: this.id, data });
         } catch (e) {
           this.keys = "";

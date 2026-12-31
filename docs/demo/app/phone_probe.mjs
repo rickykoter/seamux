@@ -611,7 +611,20 @@ const parts = [
     check(await b.got("npm test\r\x03") && (await line.inputValue()) === "half" && (await held()) === "false", `${w}: ctrl then c interrupts, and ctrl lets go`, await b.shell());
     await page.keyboard.type("c");
     check((await line.inputValue()) === "halfc", `${w}: the next letter is a letter`);
+    // A touch keyboard's letters come as a word it is still making.
+    await line.fill("cat c");
+    const ime = await page.context().newCDPSession(page), word = (text) => ime.send("Input.imeSetComposition", { text, selectionStart: text.length, selectionEnd: text.length });
+    await word("lo");
+    await ctrl.tap();
+    await word("loc");
+    check(await b.got("\x03\x03") && (await line.inputValue()) === "cat clo" && (await held()) === "false", `${w}: ctrl then c in the middle of a word takes that c, and no other`, [await line.inputValue(), await b.shell()]);
     await line.fill("");
+    // Scrolled back on the Mac, it still takes keys.
+    await b.mac((m) => m.scroll("docs-copy"));
+    await key("Tab").tap();
+    check(await b.got("\x03\x03\t"), `${w}: a key reaches a terminal the Mac scrolled back`, await b.shell());
+    await ctrl.tap();
+    await page.keyboard.type("c");
     await view.tap({ position: { x: 60, y: 60 } });
     await page.keyboard.type("ls");
     check(await b.got("\x03ls"), `${w}: a tap on the screen types straight into it`, await b.shell());
@@ -626,6 +639,15 @@ const parts = [
     sh = await b.shell();
     check(sh.fit?.[0] > 30 && sh.fit[0] < 60 && (await wide()).over <= 0 && (await fit.getAttribute("aria-pressed")) === "true", `${w}: Fit to phone sets the width to this screen's`, [sh, await wide()]);
     await shot(page, `${o.width}-fit`);
+    // The keyboard comes up over it: the window keeps its rows.
+    const at = page.viewportSize(), rowsOf = async () => (await b.shell()).fit?.[1];
+    const tall = await rowsOf();
+    await line.tap();
+    await page.setViewportSize({ width: at.width, height: at.height - 290 });
+    await page.waitForTimeout(2300);
+    check((await rowsOf()) === tall, `${w}: the keyboard does not change its rows`, [tall, await rowsOf()]);
+    await page.setViewportSize(at);
+    await page.evaluate(() => document.activeElement.blur());
     await fit.tap();
     await page.waitForTimeout(300);
     check((await b.shell()).fit === null && (await wide()).over > 200, `${w}: off, the Mac has its width back`);
@@ -676,15 +698,15 @@ const parts = [
     await b.away.waitFor({ timeout: 5000 });
     check((await b.shell()).fit === null && await key("Tab").isDisabled() && /three/.test(await b.rows.innerText()), "a lost connection gives the width back; what it showed stays, and no key can be pressed");
     await shot(page, "390-term-away");
+    await b.mac((m) => m.hold("docs-copy", "npm publish"));
     await b.mac((m) => m.away(false));
     await b.away.waitFor({ state: "hidden", timeout: 12000 });
-    check(await b.says(b.rows, /three/) && (await page.getByRole("button", { name: "Fit to phone" }).getAttribute("aria-pressed")) === "false", "back again, the terminal is there, at the Mac's width");
+    const card = page.getByRole("alertdialog", { name: "bash-guard held a command" });
+    check(await card.waitFor({ timeout: 5000 }).then(() => true, () => false), "a command held while it was away shows once it is back");
+    check(await b.says(b.rows, /wants to publish/) && (await page.getByRole("button", { name: "Fit to phone" }).getAttribute("aria-pressed")) === "false", "back again, the terminal is there, at the Mac's width");
     await key("Tab").tap();
     check(await b.got("\t"), "and takes keys");
     // A held command is answered here.
-    await b.mac((m) => m.hold("docs-copy", "npm publish"));
-    const card = page.getByRole("alertdialog", { name: "bash-guard held a command" });
-    await card.waitFor({ timeout: 5000 });
     await card.getByRole("button", { name: /Show why/ }).tap();
     check(/publishing reaches everyone/.test(await card.innerText()), "a held command says what and why");
     await page.waitForTimeout(200);

@@ -17,6 +17,8 @@ struct Live {
     pty: Mutex<Pty>,
     pid: u32,
     target: Target,
+    /// The pane it shows.
+    surface: String,
     /// The phone's socket it is for (phone/ipc.rs); None for the Mac's page.
     phone: Option<u64>,
     /// The phone's hold on the window's size, while Fit to phone is on. It
@@ -58,7 +60,7 @@ pub async fn pty_attach(surface_id: String, cols: u16, rows: u16, frames: Option
     tauri::async_runtime::spawn_blocking(move || {
         let t = target_for(&surface_id)?.ok_or("this pane is not a local-tmux session")?;
         let phone = ipc::attach(on_data.id());
-        let pty = if phone.is_some() { Pty::attach_guest(&t, cols, rows, false)? } else { Pty::attach(&t, cols, rows, whole)? };
+        let pty = if phone.is_some() { Pty::attach_phone(&t)? } else { Pty::attach(&t, cols, rows, whole)? };
         let r = pty.reader()?;
         let mut w = pty.writer()?;
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
@@ -74,7 +76,7 @@ pub async fn pty_attach(surface_id: String, cols: u16, rows: u16, frames: Option
                 }
             }
         });
-        ptys().lock().unwrap().insert(id, Arc::new(Live { pty: Mutex::new(pty), pid, target: t, phone, fit: Mutex::default(), keys: Mutex::new(tx) }));
+        ptys().lock().unwrap().insert(id, Arc::new(Live { pty: Mutex::new(pty), pid, target: t, surface: surface_id, phone, fit: Mutex::default(), keys: Mutex::new(tx) }));
         // The phone left while this was attaching.
         if !ipc::open(on_data.id()) {
             end(take(|l| l.phone == phone));
@@ -245,6 +247,18 @@ pub fn end_phone(link: u64) {
     end(take(|l| l.phone == Some(link)));
 }
 
+/// The app is quitting: every window a phone set the width of has its own
+/// back, which tmux would otherwise keep past the app.
+pub fn quit() {
+    for l in take(|l| l.phone.is_some()) {
+        // SAFETY: kill(2) on our own child's pid; it goes with the app.
+        unsafe {
+            libc::kill(l.pid as libc::pid_t, libc::SIGKILL);
+        }
+        *l.fit.lock().unwrap_or_else(|p| p.into_inner()) = None;
+    }
+}
+
 #[tauri::command]
 pub async fn pty_resize(id: u32, cols: u16, rows: u16) -> Result<(), String> {
     let live = get(id)?;
@@ -274,7 +288,14 @@ pub async fn pty_fit(id: u32, cols: Option<u16>, rows: Option<u16>) -> Result<(u
                         None => *fit = Some(Fit::new(&live.target, c, r)?),
                     }
                 }
-                (None, _) => *fit = None,
+                // Its own client first: with the Mac's window shut, tmux
+                // sizes the window by it.
+                (None, Some(f)) => {
+                    let ((c, r), status) = (f.was(), window_size(&live.target)?.2);
+                    live.pty.lock().unwrap().resize(c, r + status)?;
+                    *fit = None;
+                }
+                (None, None) => {}
             }
         }
         let (cols, rows, status) = window_size(&live.target)?;
@@ -286,11 +307,14 @@ pub async fn pty_fit(id: u32, cols: Option<u16>, rows: Option<u16>) -> Result<(u
 }
 
 /// The rows above a terminal's screen, the newest `lines` of them, as text
-/// with its colours. Reading them moves nobody's screen.
+/// with its colours. A full-screen Claude has none in tmux: its transcript's
+/// rows are given. Reading them moves nobody's screen.
 #[tauri::command]
 pub async fn pty_history(id: u32, lines: u64) -> Result<String, String> {
     let live = get(id)?;
-    tauri::async_runtime::spawn_blocking(move || seamux_app::share::server::history(&live.target, lines.min(5000), None).0).await.map_err(|e| e.to_string())
+    let surface = live.surface.clone();
+    let said: seamux_app::share::server::TranscriptOf = Arc::new(move || crate::share_app::transcript_of(&surface));
+    tauri::async_runtime::spawn_blocking(move || seamux_app::share::server::history(&live.target, lines.min(5000), Some(&said)).0).await.map_err(|e| e.to_string())
 }
 
 /// Detach: the client ends, the session lives on in tmux. The map's lock is
