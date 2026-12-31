@@ -325,6 +325,8 @@ export class ReclaimMany {
     this.stop = false;
     const body = this.frame("run", `Reclaiming ${branches(items.length)}`);
     const at = this.card.querySelector<HTMLElement>(".rcm-at")!, bar = this.bar(), now = this.busy(""), log = el("ul", "rc-checks");
+    // Its height is set, so Stop stays under the pointer as the log grows.
+    body.classList.add("rcm-run");
     log.hidden = true;
     body.append(bar.el, now, log);
     const stop = button("Stop after this one", "", () => {

@@ -110,7 +110,11 @@
 .many .reclaim-card { width: min(640px, calc(100vw - 32px)); max-height: 84vh; }
 .rcm-at { flex: none; color: var(--muted); font-size: var(--fs-2); font-variant-numeric: tabular-nums; }
 .rcm-bar { flex: none; height: 3px; border-radius: 2px; background: var(--line2); overflow: hidden; }
-.rcm-bar[hidden], .many .rc-hint[hidden] { display: none; }
+.rcm-bar[hidden], .many .rc-hint[hidden], .rcm-run .rc-checks[hidden] { display: none; }
+.rcm-run { height: min(300px, 50vh); flex: none; }
+.rcm-run .rc-busy, .rcm-run .rc-check { flex: none; }
+.rcm-run .rc-busy > :last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rcm-run .rc-checks { overflow-y: auto; min-height: 0; }
 .rcm-bar i { display: block; height: 100%; background: var(--accent); transform: scaleX(0); transform-origin: left; transition: transform 0.2s ease-out; }
 .rcm-sect { flex: none; display: flex; align-items: center; min-height: var(--tap, 24px); font-size: var(--fs-3); font-weight: 700; }
 .rcm-sect[hidden] { display: none; }

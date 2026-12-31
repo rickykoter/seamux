@@ -240,11 +240,18 @@ try {
   await btn("Reclaim 6").click();
   await page.keyboard.press("Escape");
   check(await win.isVisible(), "Esc does not close it mid-run");
+  const stopAt = await btn("Stop after this one").boundingBox();
+  check(!(await win.locator(".rc-checks").isVisible()), "no empty log shows before the first one went");
+  await win.locator(".rc-checks .rc-check").first().waitFor();
+  const stopNow = await btn("Stop after this one").boundingBox();
+  check(stopAt.y === stopNow.y && stopAt.x === stopNow.x, "Stop stays put as the log grows");
   await btn("Stop after this one").click();
-  await win.getByText("You stopped it: 5 were not started.").waitFor();
-  check(runs.length === 2 && runs[1].force.length === 0 && /^sam\//.test(runs[1].branch), "Stop after this one lets the one under way finish and starts no other");
+  const begun = runs.length;
+  await win.getByText("You stopped it").waitFor();
+  const left = 6 - (begun - 1);
+  check(left > 0 && runs.length === begun && (await win.innerText()).includes(`${left} ${left === 1 ? "was" : "were"} not started`) && runs[1].force.length === 0 && /^sam\//.test(runs[1].branch), "Stop after this one lets the one under way finish and starts no other");
   await btn("Check what is left").click();
-  await page.waitForFunction(() => /8 worktrees checked/.test(document.querySelector(".many .rcm-at")?.textContent ?? ""));
+  await page.waitForFunction((n) => document.querySelector(".many .rcm-at")?.textContent === `${n} worktrees checked`, left + 3);
   // At Touch, narrow, and light.
   await page.evaluate(() => (document.documentElement.dataset.density = "touch"));
   await page.setViewportSize({ width: 700, height: 800 });
