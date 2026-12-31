@@ -66,7 +66,7 @@ pub const ALLOWED: &[&str] = &[
     "chat_btw_follow", "chat_shell_stop", "chat_shell_show", "chat_shell_known", "chat_diff", "chat_review_turn", "chat_refs", "chat_usage",
     "chat_revert", "chat_visual_put", "chat_prompt_engineer", "chat_run", "chat_files", "chat_file_peek", "chat_sessions", "chat_online",
     "chat_artifacts", "chat_online_state", "chat_online_stop", "pty_native", "pty_attach", "pty_write", "pty_resize", "pty_detach",
-    "pty_leave_scroll", "pty_paths", "pty_scroll", "pty_seen", "pty_shell", "pty_shell_run", "pty_line_key", "pty_workspace", "migrate_offers",
+    "pty_leave_scroll", "pty_paths", "pty_scroll", "pty_seen", "pty_shell", "pty_shell_run", "pty_line_key", "pty_workspace", "pty_fit", "pty_history", "migrate_offers",
     "migrate_apply", "migrate_forget", "gh_card", "chat_ticket_refs", "chat_resolve_paths", "doctor_scan", "doctor_fix", "doctor_fix_safe",
     "doctor_rows", "doctor_archive", "doctor_restore", "doctor_forget", "doctor_resume", "board_diff", "reclaim_check", "reclaim_run", "reclaim_fix",
     "reclaim_claude", "pty_reset", "native_session", "views_frame", "board_state", "board_act", "radar_frame", "wake_data", "wake_prs",

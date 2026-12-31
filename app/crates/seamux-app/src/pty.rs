@@ -11,7 +11,7 @@ use std::fs::File;
 use std::io::Write;
 use std::os::fd::{FromRawFd, OwnedFd};
 use std::process::{Child, Command, Stdio};
-
+use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use crew_core::backend::tmux::{mark_bells, TmuxBackend};
 use crew_core::tmuxutil::{tmux_ok, tmux_out};
@@ -369,6 +369,87 @@ pub fn toggle_shell(t: &Target) -> Result<bool, String> {
 
 
 
+/// A session's window: its size, and how many rows a client gives tmux's own
+/// status line under it.
+pub fn window_size(t: &Target) -> Result<(u16, u16, u16), String> {
+    let out = tmux_out(&t.socket, &["display-message", "-p", "-t", &format!("={}:", t.session), "#{window_width}|#{window_height}|#{status}"])?;
+    let mut w = out.trim().split(SEP);
+    let mut n = || w.next().unwrap_or("").to_string();
+    let (cols, rows, status) = (n(), n(), n());
+    let status = if status == "on" { 1 } else { status.parse().unwrap_or(0) };
+    Ok((cols.parse().map_err(|_| format!("no window size in {out:?}"))?, rows.parse().map_err(|_| format!("no window size in {out:?}"))?, status))
+}
+
+/// Set on a window whose size a phone set: the size it had.
+const FIT: &str = "@seamux_phone_fit";
+
+/// The windows phones hold at a size of their own, by socket and session:
+/// how many do.
+fn fits() -> MutexGuard<'static, HashMap<(String, String), usize>> {
+    static F: OnceLock<Mutex<HashMap<(String, String), usize>>> = OnceLock::new();
+    F.get_or_init(Default::default).lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// A phone's hold on a window's size (plan phone-access). While it lives,
+/// tmux keeps the window at the size the phone set, whoever types; the last
+/// one to go gives the window back to the clients that show it.
+pub struct Fit {
+    t: Target,
+    size: (u16, u16),
+}
+
+impl Fit {
+    pub fn new(t: &Target, cols: u16, rows: u16) -> Result<Fit, String> {
+        let mut all = fits();
+        let key = (t.socket.clone(), t.session.clone());
+        if !all.contains_key(&key) {
+            let (c, r, _) = window_size(t)?;
+            tmux_ok(&t.socket, &["set-option", "-w", "-t", &format!("={}:", t.session), FIT, &format!("{c}x{r}")])?;
+        }
+        // Held from here on, so a resize that fails gives it back.
+        *all.entry(key).or_insert(0) += 1;
+        drop(all);
+        let mut fit = Fit { t: t.clone(), size: (0, 0) };
+        fit.set(cols, rows)?;
+        Ok(fit)
+    }
+
+    /// Hold it at another size. tmux is asked again only for a new one.
+    pub fn set(&mut self, cols: u16, rows: u16) -> Result<(), String> {
+        let size = (cols.clamp(20, 500), rows.clamp(5, 300));
+        if size != self.size {
+            tmux_ok(&self.t.socket, &["resize-window", "-t", &format!("={}:", self.t.session), "-x", &size.0.to_string(), "-y", &size.1.to_string()])?;
+            self.size = size;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Fit {
+    fn drop(&mut self) {
+        let mut all = fits();
+        let key = (self.t.socket.clone(), self.t.session.clone());
+        let left = all.get(&key).map_or(0, |n| n - 1);
+        if left > 0 {
+            all.insert(key, left);
+            return;
+        }
+        all.remove(&key);
+        unfit(&self.t);
+    }
+}
+
+/// Give a window back its own size, if a phone set it: the size it had, then
+/// whatever the clients that show it make it.
+fn unfit(t: &Target) {
+    let win = format!("={}:", t.session);
+    let Ok(was) = tmux_out(&t.socket, &["show-options", "-wqv", "-t", &win, FIT]) else { return };
+    let Some((c, r)) = was.trim().split_once('x') else { return };
+    let _ = tmux_ok(&t.socket, &["resize-window", "-t", &win, "-x", c, "-y", r]);
+    let _ = tmux_ok(&t.socket, &["set-option", "-wu", "-t", &win, "window-size"]);
+    let _ = tmux_ok(&t.socket, &["set-option", "-wu", "-t", &win, FIT]);
+}
+
 /// A tmux client in a PTY.
 pub struct Pty {
     master: File,
@@ -407,6 +488,13 @@ impl Pty {
         if t.socket == own.socket() {
             let _ = own.tell_closed();
             let _ = own.tell_bells();
+        }
+        // A phone's size left behind by an app that ended without giving it back.
+        {
+            let all = fits();
+            if !all.contains_key(&(t.socket.clone(), t.session.clone())) {
+                unfit(t);
+            }
         }
         let features = if sync { "hyperlinks,sync" } else { "hyperlinks" };
         Self::spawn(&tmux_bin(), &["-T", features, "-S", &t.socket, "attach-session", "-t", &format!("={}", t.session)], cols, rows)

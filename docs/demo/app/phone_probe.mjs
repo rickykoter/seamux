@@ -6,7 +6,8 @@
 // and the app a paired phone gets (phone_shell.ts), with a stand-in for its
 // Mac (phone_mac.mjs): each kind of ask answered, an answer that is lost on
 // the way, the Mac answering first, and the Mac away; a workspace and its
-// chat (phone_workspace.ts), the ways in and out of one, and a new one.
+// chat (phone_workspace.ts), the ways in and out of one, and a new one; and
+// its terminal (phone_terminal.ts): keys, width, paste and a held command.
 //
 //   node docs/demo/app/phone_probe.mjs [--shots DIR]
 import { mkdirSync } from "node:fs";
@@ -62,7 +63,7 @@ async function phone({ width = 390, height = 844, dark = true, calm = false, dem
     await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(a) });
   });
   await page.goto(new URL(`/phone.html${demo ? "?demo" : ""}`, srv.url).href);
-  return { browser, page, errors, title: (t) => page.getByRole("heading", { name: t }).waitFor({ timeout: 5000 }).then(() => true, () => false) };
+  return { browser, context, page, errors, title: (t) => page.getByRole("heading", { name: t }).waitFor({ timeout: 5000 }).then(() => true, () => false) };
 }
 
 /** The app on a paired phone, its board loaded. */
@@ -82,6 +83,29 @@ async function board(o = {}) {
     mac: (fn, arg) => page.evaluate(`(${fn})(window.__seamuxDemo.mac, ${JSON.stringify(arg ?? null)})`),
     sent: (cmd) => page.evaluate((c) => window.__seamuxDemo.mac.calls.filter((x) => x.cmd === c).map((x) => x.args), cmd),
     says: (loc, re) => loc.filter({ hasText: re }).first().waitFor({ timeout: 5000 }).then(() => true, () => false),
+  };
+}
+
+/** docs-copy's terminal, whose question needs the person. */
+async function terminal(o) {
+  const b = await board(o), { page } = b;
+  await page.evaluate(() => { location.hash = `ws/${window.__seamuxDemo.handlers.board_state().rows.find((r) => r.name === "docs-copy").id}`; });
+  const rows = page.locator(".term .xterm-rows");
+  await rows.filter({ hasText: "coupon codes" }).waitFor({ timeout: 8000 });
+  const shell = () => b.mac((m) => m.shell("docs-copy"));
+  return {
+    ...b, rows, shell,
+    view: page.locator(".term-view"),
+    line: page.getByRole("textbox", { name: "A line for the terminal" }),
+    key: (name) => page.locator(".keys").getByRole("button", { name, exact: true }),
+    /** Whether what its shell got comes to end in `text`. */
+    async got(text) {
+      for (let i = 0; i < 40; i++) {
+        if ((await shell()).got.endsWith(text)) return true;
+        await page.waitForTimeout(50);
+      }
+      return false;
+    },
   };
 }
 
@@ -473,9 +497,9 @@ const parts = [
     await page.getByRole("button", { name: /^Hide until it needs you/ }).tap();
     await page.waitForTimeout(200);
     check((await b.sent("tuck_set"))[0]?.level === "mute", "it can be hidden");
-    for (const t of ["Terminal", "Pages"]) {
+    for (const [t, said] of [["Terminal", /No terminal is open here/], ["Pages", /on your Mac/]]) {
       await page.locator(".parts button", { hasText: t }).tap();
-      check(await chat.count() === 0 && /on your Mac|your Mac for it/.test(await page.locator(".body").innerText()), `${t} says where it is for now`);
+      check(await chat.count() === 0 && said.test(await page.locator(".body").innerText()), `${t} says what is there for now`);
     }
     await page.locator(".parts button", { hasText: "Chat" }).tap();
     const second = await b.mac((m) => m.beside("coupon-field", "Review", true));
@@ -555,6 +579,122 @@ const parts = [
     check(await page.getByRole("heading", { name: "tax-rounding" }).waitFor({ timeout: 15000 }).then(() => true, () => false), "Create makes it and opens it");
     await page.goBack();
     check(await b.title("4 need you") && await b.row("tax-rounding").isVisible(), "back leads to the board, which has it");
+    check(b.errors.length === 0, "no errors in the page", b.errors);
+    await b.browser.close();
+  },
+  // A terminal, at both widths: the Mac's width, then this phone's.
+  ...[{ width: 390 }, { width: 360, height: 640, dark: false, calm: true }].map((o) => async () => {
+    const b = await terminal(o), { page, view, line, key } = b, w = `terminal ${o.width}`;
+    check(await b.says(b.rows, /Which page should list the coupon codes/), `${w}: a terminal's question opens on its screen`);
+    const wide = () => view.evaluate((e) => ({ over: e.scrollWidth - e.clientWidth, left: e.scrollLeft }));
+    let sh = await b.shell();
+    check(sh.fit === null && sh.size[0] === 118 && (await wide()).over > 200, `${w}: the Mac keeps its width, and the rest is a pan away`, [sh, await wide()]);
+    await view.evaluate((e) => e.scrollBy(200, 0));
+    check((await wide()).left === 200, `${w}: it pans sideways`);
+    const f = await fits(page, "#app", 44);
+    check(f.small.length === 0 && f.wide <= 0, `${w}: it fits, and a finger can press all of it`, f);
+    await view.evaluate((e) => e.scrollTo(0, 0));
+    await shot(page, `${o.width}-term`);
+    for (const k of ["Escape", "Tab", "Up", "Down", "Left", "Right", "Shift Tab"]) await key(k).tap();
+    check(await b.got("\x1b\t\x1b[A\x1b[B\x1b[D\x1b[C\x1b[Z"), `${w}: esc, tab and the arrows arrive in order`, await b.shell());
+    // A line, then ctrl and c.
+    await line.tap();
+    await page.keyboard.type("npm test");
+    await page.keyboard.press("Enter");
+    check(await b.says(b.rows, /ran: npm test/) && (await line.inputValue()) === "", `${w}: a line is sent with its Enter`);
+    await page.keyboard.type("half");
+    const ctrl = key("Control, held for one key"), held = () => ctrl.getAttribute("aria-pressed");
+    await ctrl.tap();
+    check((await held()) === "true" && await line.evaluate((e) => e === document.activeElement), `${w}: ctrl shows that it is held, and the keyboard stays`);
+    await shot(page, `${o.width}-ctrl`);
+    await page.keyboard.type("c");
+    check(await b.got("npm test\r\x03") && (await line.inputValue()) === "half" && (await held()) === "false", `${w}: ctrl then c interrupts, and ctrl lets go`, await b.shell());
+    await page.keyboard.type("c");
+    check((await line.inputValue()) === "halfc", `${w}: the next letter is a letter`);
+    await line.fill("");
+    await view.tap({ position: { x: 60, y: 60 } });
+    await page.keyboard.type("ls");
+    check(await b.got("\x03ls"), `${w}: a tap on the screen types straight into it`, await b.shell());
+    await ctrl.tap();
+    await key("Left").tap();
+    check(await b.got("ls\x1b[1;5D"), `${w}: ctrl holds for an arrow too`, await b.shell());
+    // Fit to phone, off again, and left on when leaving.
+    const fit = page.getByRole("button", { name: "Fit to phone" });
+    await page.evaluate(() => document.activeElement.blur());
+    await fit.tap();
+    await page.waitForTimeout(300);
+    sh = await b.shell();
+    check(sh.fit?.[0] > 30 && sh.fit[0] < 60 && (await wide()).over <= 0 && (await fit.getAttribute("aria-pressed")) === "true", `${w}: Fit to phone sets the width to this screen's`, [sh, await wide()]);
+    await shot(page, `${o.width}-fit`);
+    await fit.tap();
+    await page.waitForTimeout(300);
+    check((await b.shell()).fit === null && (await wide()).over > 200, `${w}: off, the Mac has its width back`);
+    await b.mac((m) => m.resize("docs-copy", 140, 36));
+    await page.waitForTimeout(2300);
+    check((await wide()).over > 380, `${w}: when the Mac makes it wider, the phone follows`, await wide());
+    await fit.tap();
+    await page.waitForTimeout(200);
+    await page.goBack();
+    await b.title("4 need you");
+    await page.waitForTimeout(200);
+    check((await b.shell()).fit === null, `${w}: leaving gives the width back`);
+    check(b.errors.length === 0, `${w}: no errors in the page`, b.errors);
+    await b.browser.close();
+  }),
+  // Paste, looking back, a held command, and a lost connection.
+  async () => {
+    const b = await terminal({ width: 390 }), { page, line, key } = b;
+    await b.context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    const copy = (t) => page.evaluate((t) => navigator.clipboard.writeText(t), t), paste = page.getByRole("button", { name: "paste", exact: true });
+    await copy("git status");
+    await paste.tap();
+    check(await b.got("git status") && await page.locator(".sheet").count() === 0, "one line is pasted at once, and not run", await b.shell());
+    await copy("cd /tmp\nnpm run build\n");
+    await paste.tap();
+    const ask = page.getByRole("dialog", { name: "Paste 2 lines?" });
+    check(await ask.waitFor({ timeout: 5000 }).then(() => true, () => false) && /npm run build/.test(await ask.locator("pre").innerText()) && !/cd/.test((await b.shell()).got), "more than one line is shown, and asked about first");
+    await shot(page, "390-paste");
+    await ask.getByRole("button", { name: "Don't paste" }).tap();
+    await page.waitForTimeout(200);
+    check(!/cd/.test((await b.shell()).got), "Don't paste sends nothing");
+    await line.evaluate((e) => {
+      const d = new DataTransfer();
+      d.setData("text/plain", "one\ntwo\nthree");
+      e.dispatchEvent(new ClipboardEvent("paste", { clipboardData: d, bubbles: true, cancelable: true }));
+    });
+    await page.getByRole("button", { name: "Paste 3 lines" }).tap();
+    check(await b.got("one\rtwo\rthree"), "the keyboard's own paste asks too, and then pastes it all", await b.shell());
+    await page.getByRole("button", { name: "Look back" }).tap();
+    const back = page.getByRole("dialog", { name: "Look back" });
+    check(await b.says(back, /earlier line 1\n/) && /three/.test(await back.innerText()), "Look back has what scrolled away and what shows, as text");
+    await shot(page, "390-back");
+    await back.getByRole("button", { name: "Close" }).tap();
+    // The connection goes while it is fitted.
+    await page.getByRole("button", { name: "Fit to phone" }).tap();
+    await page.waitForTimeout(200);
+    await b.mac((m) => m.away(true));
+    await b.away.waitFor({ timeout: 5000 });
+    check((await b.shell()).fit === null && await key("Tab").isDisabled() && /three/.test(await b.rows.innerText()), "a lost connection gives the width back; what it showed stays, and no key can be pressed");
+    await shot(page, "390-term-away");
+    await b.mac((m) => m.away(false));
+    await b.away.waitFor({ state: "hidden", timeout: 12000 });
+    check(await b.says(b.rows, /three/) && (await page.getByRole("button", { name: "Fit to phone" }).getAttribute("aria-pressed")) === "false", "back again, the terminal is there, at the Mac's width");
+    await key("Tab").tap();
+    check(await b.got("\t"), "and takes keys");
+    // A held command is answered here.
+    await b.mac((m) => m.hold("docs-copy", "npm publish"));
+    const card = page.getByRole("alertdialog", { name: "bash-guard held a command" });
+    await card.waitFor({ timeout: 5000 });
+    await card.getByRole("button", { name: /Show why/ }).tap();
+    check(/publishing reaches everyone/.test(await card.innerText()), "a held command says what and why");
+    await page.waitForTimeout(200);
+    const f = await fits(page, ".term", 44);
+    check(f.small.length === 0 && f.wide <= 0, "it fits, and a finger can press all of it", f);
+    await shot(page, "390-held");
+    await card.getByRole("button", { name: "Run in the shell" }).tap();
+    await card.waitFor({ state: "hidden", timeout: 5000 });
+    const ran = await b.sent("pty_shell_run"), act = await b.sent("held_act");
+    check(ran.length === 1 && /npm publish$/.test(ran[0].cmd) && act.length === 1 && act[0].act === "ran", "Run runs it once", [ran, act]);
     check(b.errors.length === 0, "no errors in the page", b.errors);
     await b.browser.close();
   },

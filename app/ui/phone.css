@@ -21,13 +21,13 @@ body {
 /* The app a paired phone gets (phone_shell.ts). */
 #app { position: fixed; inset: 0; display: flex; flex-direction: column; max-width: 40rem; margin: 0 auto; font-size: 16px; line-height: 1.45;
   padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); }
-/* The chat (.chat-view) brings its own controls. */
-#app :is(button, input, textarea):where(:not(.chat-view *)) { font: inherit; color: inherit; }
-#app button:where(:not(.chat-view *)) { min-height: 44px; padding: 0; border: 0; background: none; text-align: left; touch-action: manipulation; -webkit-tap-highlight-color: transparent; transition: transform 0.12s cubic-bezier(0.2, 0.8, 0.2, 1); }
-#app button:where(:not(.chat-view *)):active:not(:disabled, [aria-disabled="true"]) { transform: scale(0.98); }
-#app :is(button, input, textarea):where(:not(.chat-view *)):focus-visible { outline: 3px solid var(--role-focus); outline-offset: 2px; }
+/* The chat and the held card bring their own controls. */
+#app :is(button, input, textarea):where(:not(.chat-view *, .pane-held *)) { font: inherit; color: inherit; }
+#app button:where(:not(.chat-view *, .pane-held *)) { min-height: 44px; padding: 0; border: 0; background: none; text-align: left; touch-action: manipulation; -webkit-tap-highlight-color: transparent; transition: transform 0.12s cubic-bezier(0.2, 0.8, 0.2, 1); }
+#app button:where(:not(.chat-view *, .pane-held *)):active:not(:disabled, [aria-disabled="true"]) { transform: scale(0.98); }
+#app :is(button, input, textarea):where(:not(.chat-view *, .pane-held *)):focus-visible { outline: 3px solid var(--role-focus); outline-offset: 2px; }
 #app :is(h1, h2):focus { outline: none; }
-#app svg:where(:not(.chat-view *)) { flex: none; display: block; }
+#app svg:where(:not(.chat-view *, .pane-held *)) { flex: none; display: block; }
 .pages { flex: 1; min-height: 0; display: flex; }
 .page { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .top { display: flex; align-items: center; gap: 4px; min-height: 56px; padding: 0 8px 0 16px; }
@@ -128,7 +128,7 @@ body {
 #app .gobar .go { margin-top: 8px; }
 .work:not(:has(.gobar:not([hidden]))) .body { padding-bottom: env(safe-area-inset-bottom); }
 /* With the keyboard up there is room for the chat and its box only. */
-@media (max-height: 520px) { .work:has(.chat-input:focus) :is(.parts, .chips, .gobar) { display: none; } }
+@media (max-height: 520px) { .work:has(:is(.chat-input, .term-in, .xterm-helper-textarea):focus) :is(.parts, .chips, .gobar) { display: none; } }
 
 #app .sheet { width: 100%; max-width: 40rem; max-height: 86dvh; margin: auto auto 0; padding: 0 0 env(safe-area-inset-bottom); flex-direction: column; border: 0; border-radius: 20px 20px 0 0; background: var(--ef-bg); color: var(--role-text); transition: transform 0.24s cubic-bezier(0.2, 0.8, 0.2, 1); }
 #app .sheet[open] { display: flex; }
@@ -166,3 +166,30 @@ body {
 .work .chat-code-box > .chat-copy { min-height: 44px; padding: 2px 14px; }
 :root .newws label:has(> input[type="checkbox"]) { min-height: 44px; }
 .work .chat-input::placeholder { white-space: nowrap; }
+
+/* The terminal (phone_terminal.ts): panned by .term-view; the screen in it
+   takes no touch of its own. */
+.term { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.term-bar { padding: 8px 16px; }
+#app .term-bar .chip[aria-pressed="true"], #app .keys button[aria-pressed="true"] { background: var(--role-primary); color: var(--role-on-primary); border-color: var(--role-primary); font-weight: 650; }
+.term-view { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; touch-action: pan-x pan-y; background: var(--term-bg); }
+.term-view.stale { opacity: 0.55; }
+.term-box { width: max-content; padding: 4px 8px; pointer-events: none; }
+.term > .calm { position: absolute; left: 0; right: 0; margin-top: 96px; }
+.term .xterm .xterm-viewport { overflow: hidden; }
+.term .pane-held { position: relative; inset: auto; flex: none; margin: 8px; max-width: none; }
+.term .ph-btn, .term .ph-close, .term .ph-more { min-height: 44px; min-width: 44px; }
+.term .ph-head { flex-wrap: wrap; }
+.term .ph-title { flex: 1; }
+.term .ph-why { order: 9; flex-basis: 100%; white-space: normal; }
+.term .ph-cmd, .term .ph-eff-lines { max-height: 24dvh; }
+.keys { flex: none; display: flex; gap: 6px; padding: 6px 8px; overflow-x: auto; border-top: 1px solid var(--role-line); background: var(--ef-bg-dim); }
+#app .keys button { flex: 1 0 46px; padding: 0 6px; border-radius: 10px; background: var(--ef-bg2); font: 15px var(--ef-mono); text-align: center; }
+#app .keys button:disabled { background: none; color: var(--role-text-quiet); }
+.term-line { flex: none; display: flex; gap: 6px; padding: 2px 8px 8px; background: var(--ef-bg-dim); }
+#app .term-in { flex: 1; min-width: 0; min-height: 48px; padding: 0 14px; border: 1px solid var(--role-text-quiet); border-radius: 12px; background: var(--ef-bg); font-family: var(--ef-mono); }
+#app .term-send { background: var(--role-primary); color: var(--role-on-primary); }
+#app .term-send:disabled { background: var(--ef-bg3); color: var(--role-text-quiet); }
+.past { margin: 0; font: 13px/1.45 var(--ef-mono); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+/* A note over a terminal leaves the row that turns Fit to phone off. */
+:root:has(.term) .tuck-note { top: calc(env(safe-area-inset-top) + 190px); }

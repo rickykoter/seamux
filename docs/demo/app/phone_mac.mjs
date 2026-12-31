@@ -25,6 +25,7 @@ export function phoneMac({ handlers, chatOf, chatEmit }) {
     onclose = null;
     up = false;
     chats = new Set();
+    ptys = new Set();
     constructor() {
       setTimeout(() => {
         if (away || !paired) return this.drop();
@@ -38,6 +39,13 @@ export function phoneMac({ handlers, chatOf, chatEmit }) {
       const data = JSON.stringify(m);
       setTimeout(() => this.up && this.onmessage?.({ data }), 5);
     }
+    bytes(c, i, m) {
+      const b = new Uint8Array(8 + m.length), v = new DataView(b.buffer);
+      v.setUint32(0, c);
+      v.setUint32(4, i);
+      b.set(m, 8);
+      setTimeout(() => this.up && this.onmessage?.({ data: b.buffer }), 5);
+    }
     send(text) {
       const m = JSON.parse(text);
       if (m.t === "ping") this.say({ t: "pong" });
@@ -48,6 +56,8 @@ export function phoneMac({ handlers, chatOf, chatEmit }) {
       open.delete(this);
       for (const id of this.chats) handlers.chat_detach({ id });
       this.chats.clear();
+      for (const id of this.ptys) handlers.pty_detach({ id });
+      this.ptys.clear();
     }
     drop() {
       this.close();
@@ -61,11 +71,12 @@ export function phoneMac({ handlers, chatOf, chatEmit }) {
       const streams = Object.fromEntries(Object.entries(args).map(([k, v]) => {
         const c = /^__CHANNEL__:(\d+)$/.exec(v)?.[1];
         let i = 0;
-        return [k, c ? { onmessage: (m) => this.say({ t: "chan", c: Number(c), i: i++, m }) } : v];
+        return [k, c ? { onmessage: (m) => (m instanceof Uint8Array ? this.bytes(Number(c), i++, m) : this.say({ t: "chan", c: Number(c), i: i++, m })) } : v];
       }));
       try {
         const v = await handlers[cmd]?.(streams);
         if (cmd === "chat_attach") this.chats.add(v);
+        if (cmd === "pty_attach") this.ptys.add(v);
         if (ran) return this.drop();
         this.say({ t: "ok", n, v: copy(v) });
       } catch (e) {
@@ -84,6 +95,70 @@ export function phoneMac({ handlers, chatOf, chatEmit }) {
     if (away) throw new TypeError("Failed to fetch");
     return new Response(JSON.stringify({ paired, name: "Pixel 9", pairing: false }));
   };
+
+  // ---- terminals ----
+  // A small shell per pane, drawn at the window's size as tmux draws one: the
+  // Mac's, until a phone fits it.
+  const MAC = [118, 36], enc = new TextEncoder(), shells = new Map(), ptys = new Map();
+  let pty = 900;
+  const shellOf = (surface) => {
+    if (!shells.has(surface)) shells.set(surface, { size: MAC, fit: null, text: [], line: "", got: "", held: null });
+    return shells.get(surface);
+  };
+  const paint = (surface) => {
+    const sh = shellOf(surface), [cols, rows] = sh.fit ?? sh.size;
+    const lines = [...sh.text, `\x1b[32m$\x1b[0m ${sh.line}`].slice(-rows);
+    for (const p of ptys.values()) if (p.surface === surface) p.out.onmessage(enc.encode(`\x1b[H\x1b[2J${lines.map((l) => (l === "-" ? "─".repeat(cols) : l)).join("\r\n")}`));
+  };
+  const typed = (sh, data) => {
+    sh.got += data;
+    for (const c of data.replace(/\x1b(\[[0-9;]*[A-Za-z~]|O[A-D])?/g, "")) {
+      if (c === "\r") {
+        sh.text.push(`\x1b[32m$\x1b[0m ${sh.line}`, ...(sh.line ? [`ran: ${sh.line}`] : []));
+        sh.line = "";
+      } else if (c === "\x03") {
+        sh.text.push(`\x1b[32m$\x1b[0m ${sh.line}^C`);
+        sh.line = "";
+      } else if (c === "\x7f") sh.line = sh.line.slice(0, -1);
+      else if (c >= " ") sh.line += c;
+    }
+  };
+  const ptyOf = (id) => {
+    const p = ptys.get(id);
+    if (!p) throw `no terminal ${id}`;
+    return p;
+  };
+  const leave = (id) => {
+    const p = ptys.get(id);
+    ptys.delete(id);
+    if (p) shellOf(p.surface).fit = null;
+  };
+  Object.assign(handlers, {
+    pty_attach({ surfaceId, onData }) {
+      ptys.set(++pty, { surface: surfaceId, out: onData });
+      setTimeout(() => paint(surfaceId), 0);
+      return pty;
+    },
+    pty_detach: ({ id }) => leave(id),
+    pty_fit({ id, cols, rows }) {
+      const p = ptyOf(id), sh = shellOf(p.surface), was = String(sh.fit ?? sh.size);
+      sh.fit = cols ? [cols, rows] : null;
+      if (String(sh.fit ?? sh.size) !== was) setTimeout(() => paint(p.surface), 0);
+      return sh.fit ?? sh.size;
+    },
+    pty_write({ id, data }) {
+      const p = ptyOf(id);
+      typed(shellOf(p.surface), data);
+      setTimeout(() => paint(p.surface), 0);
+    },
+    pty_history: ({ id }) => (ptyOf(id), Array.from({ length: 60 }, (_, i) => `\x1b[2mearlier line ${i + 1}\x1b[0m`).join("\r\n")),
+    pty_seen: () => null,
+    pane_held: ({ surface }) => shellOf(surface).held,
+    held_act({ surface }) {
+      shellOf(surface).held = null;
+      return true;
+    },
+  });
 
   // ---- the world ----
   const born = Date.now();
@@ -112,6 +187,11 @@ export function phoneMac({ handlers, chatOf, chatEmit }) {
     r.said ||= questions[0].question;
     chatEmit(chatFor(r), { kind: "question", request_id: id, questions, input: { questions } });
   };
+  const docs = shellOf(named("docs-copy").surface);
+  docs.text = [
+    "\x1b[1mdocs-copy\x1b[0m  the coupons page is drafted; two pages could list the codes, and each has a cost that the other does not",
+    "", "Which page should list the coupon codes?", "", "\x1b[36m❯ 1. Pricing\x1b[0m", "  2. Help, under Orders", "", "Enter to select · ↑/↓ to move · Esc to cancel",
+  ];
   for (const r of world) if (r.asks) chatFor(r).pending.clear();
   ask("checkout-flow", [QUESTION], "ask-1");
   chatEmit(chatFor(named("receipt-email")), {
@@ -202,6 +282,25 @@ export function phoneMac({ handlers, chatOf, chatEmit }) {
     set: (name, part) => void Object.assign(named(name), part),
     /** Another pane in a workspace: a chat, or a shell. */
     beside,
+    /** docs-copy's terminal: its size, whether a phone fits it, what it got. */
+    shell(name) {
+      const { size, fit, got, line } = shellOf(named(name).surface);
+      return { size, fit, got, line };
+    },
+    /** The Mac's own window on it changes size. */
+    resize(name, cols, rows) {
+      const { surface } = named(name);
+      shellOf(surface).size = [cols, rows];
+      paint(surface);
+    },
+    /** bash-guard holds a command in its terminal, under Claude's prompt. */
+    hold(name, command) {
+      const { surface } = named(name), sh = shellOf(surface);
+      sh.text = ["Claude wants to publish.", "", "-", "❯ ", "-"];
+      sh.held = { pane: surface, reason: "publishing reaches everyone", kind: "run", command, cwd: `~/code/${name}`, truncated: false, branch: null, at: 7, run: true, chat: false, allow: null, lines: 1, idle: true, effect: null };
+      paint(surface);
+      emit("hub:panes", null);
+    },
     /** The workspace is closed on the Mac. */
     shut: (name) => void world.splice(world.indexOf(named(name)), 1),
   };

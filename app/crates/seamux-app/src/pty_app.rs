@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use seamux_app::phone::ipc;
-use seamux_app::pty::{bell_seen, leave_scroll, scroll_state, send_line_key, target_for, toggle_shell, Pty, Target};
+use seamux_app::pty::{bell_seen, leave_scroll, scroll_state, send_line_key, target_for, toggle_shell, window_size, Fit, Pty, Target};
 use tauri::ipc::{Channel, InvokeResponseBody};
 
 /// A terminal: its PTY (locked for resizes and closing), its client's pid
@@ -19,6 +19,9 @@ struct Live {
     target: Target,
     /// The phone's socket it is for (phone/ipc.rs); None for the Mac's page.
     phone: Option<u64>,
+    /// The phone's hold on the window's size, while Fit to phone is on. It
+    /// ends with the terminal, however that ends.
+    fit: Mutex<Option<Fit>>,
     keys: Mutex<std::sync::mpsc::Sender<Vec<u8>>>,
 }
 
@@ -71,7 +74,7 @@ pub async fn pty_attach(surface_id: String, cols: u16, rows: u16, frames: Option
                 }
             }
         });
-        ptys().lock().unwrap().insert(id, Arc::new(Live { pty: Mutex::new(pty), pid, target: t, phone, keys: Mutex::new(tx) }));
+        ptys().lock().unwrap().insert(id, Arc::new(Live { pty: Mutex::new(pty), pid, target: t, phone, fit: Mutex::default(), keys: Mutex::new(tx) }));
         // The phone left while this was attaching.
         if !ipc::open(on_data.id()) {
             end(take(|l| l.phone == phone));
@@ -248,6 +251,46 @@ pub async fn pty_resize(id: u32, cols: u16, rows: u16) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || live.pty.lock().unwrap().resize(cols, rows))
         .await
         .map_err(|e| e.to_string())?
+}
+
+/// The size of a phone's terminal, as columns and rows with tmux's status
+/// line. With `cols` and `rows` the phone sets it (Fit to phone); without, the
+/// window goes back to the Mac's and the phone's client follows that. Asked
+/// again every moment, since the Mac may resize its own.
+#[tauri::command]
+pub async fn pty_fit(id: u32, cols: Option<u16>, rows: Option<u16>) -> Result<(u16, u16), String> {
+    let live = get(id)?;
+    if live.phone.is_none() {
+        return Err("only a phone's terminal is fitted".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        {
+            let mut fit = live.fit.lock().unwrap();
+            match (cols.zip(rows), fit.as_mut()) {
+                (Some((c, r)), had) => {
+                    let r = r.saturating_sub(window_size(&live.target)?.2);
+                    match had {
+                        Some(f) => f.set(c, r)?,
+                        None => *fit = Some(Fit::new(&live.target, c, r)?),
+                    }
+                }
+                (None, _) => *fit = None,
+            }
+        }
+        let (cols, rows, status) = window_size(&live.target)?;
+        live.pty.lock().unwrap().resize(cols, rows + status)?;
+        Ok((cols, rows + status))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// The rows above a terminal's screen, the newest `lines` of them, as text
+/// with its colours. Reading them moves nobody's screen.
+#[tauri::command]
+pub async fn pty_history(id: u32, lines: u64) -> Result<String, String> {
+    let live = get(id)?;
+    tauri::async_runtime::spawn_blocking(move || seamux_app::share::server::history(&live.target, lines.min(5000), None).0).await.map_err(|e| e.to_string())
 }
 
 /// Detach: the client ends, the session lives on in tmux. The map's lock is

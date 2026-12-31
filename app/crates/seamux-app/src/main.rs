@@ -105,6 +105,8 @@ macro_rules! handlers {
             crate::pty_app::pty_shell_run,
             crate::pty_app::pty_line_key,
             crate::pty_app::pty_workspace,
+            crate::pty_app::pty_fit,
+            crate::pty_app::pty_history,
             crate::pane_app::open_in_editor,
             crate::migrate_app::migrate_offers,
             crate::migrate_app::migrate_apply,

@@ -1,6 +1,6 @@
 // A workspace on the phone (plan phone-access), full screen: its chat, its
 // terminal and its pages, one at a time. The chat is the app's own view
-// (chat.ts), on the phone's transport.
+// (chat.ts), on the phone's transport; the terminal is phone_terminal.ts.
 import { ChatView } from "./chat";
 import { ChatCards } from "./chat_cards";
 import { own, setTransport } from "./chat_transport";
@@ -8,16 +8,13 @@ import { goOf, type Pane, type Row } from "./phone_board_model";
 import { buttonWords, Line, type PhoneBoard } from "./phone_board";
 import { phoneTransport } from "./phone_chat_transport";
 import { arrange, button, el, icon, say as put, sheet } from "./phone_dom";
+import { PhoneTerminal } from "./phone_terminal";
 import { promptRenameWorkspace } from "./renamews";
 import { say, setLevel } from "./tuck";
 import { invoke } from "@tauri-apps/api/core";
 
 type Part = "chat" | "terminal" | "pages";
 const PARTS: [Part, string][] = [["chat", "Chat"], ["terminal", "Terminal"], ["pages", "Pages"]];
-const NOT_YET: Record<Exclude<Part, "chat">, string> = {
-  terminal: "The terminal isn't on the phone yet. Use your Mac for it.",
-  pages: "Pages aren't on the phone yet. Open them on your Mac.",
-};
 /** While a chat's lines keep coming, its charts settle this much later. */
 const SETTLE_MS = 500;
 
@@ -43,9 +40,10 @@ export class PhoneWorkspace {
   private view: ChatView | null = null;
   private id = "";
   private away = false;
-  /** The part and the chat each workspace was last on. */
+  private readonly term = new PhoneTerminal();
+  /** The part each workspace was last on, and its pane of each. */
   private readonly partOf = new Map<string, Part>();
-  private readonly chatOf = new Map<string, string>();
+  private readonly paneOf = { chat: new Map<string, string>(), terminal: new Map<string, string>() };
   /** A chat just started, until the wall lists it. */
   private starting = false;
   /** Go to another place; `over` puts it in this one's stead. */
@@ -77,7 +75,6 @@ export class PhoneWorkspace {
       this.parts.append(b);
     }
     this.chats.setAttribute("role", "group");
-    this.chats.setAttribute("aria-label", "Chats");
     this.goNote.setAttribute("role", "status");
     this.goBar.append(this.goText, this.goBtn, this.goNote);
     this.el.append(top, this.parts, this.chats, this.body, this.goBar);
@@ -88,10 +85,12 @@ export class PhoneWorkspace {
     this.id = id;
     const panes = this.board.panesIn(id);
     // What asks comes first: a terminal's question is only in its terminal.
-    if (panes.some((p) => p.asks && !p.chat) && !panes.some((p) => p.asks && p.chat)) this.partOf.set(id, "terminal");
-    else if (panes.some((p) => p.asks)) this.partOf.set(id, "chat");
-    const asks = panes.find((p) => p.asks && p.chat);
-    if (asks) this.chatOf.set(id, asks.surface);
+    const asks = panes.find((p) => p.asks && p.chat) ?? panes.find((p) => p.asks || p.held);
+    if (asks) {
+      const part = asks.chat ? "chat" : "terminal";
+      this.partOf.set(id, part);
+      this.paneOf[part].set(id, asks.surface);
+    }
     this.draw();
     this.title.querySelector("button")!.focus({ preventScroll: true });
   }
@@ -100,10 +99,12 @@ export class PhoneWorkspace {
   leave(): void {
     this.id = "";
     this.view?.stop();
+    this.term.stop();
   }
 
   offline(away: boolean): void {
     this.away = away;
+    this.term.offline(away);
     if (this.id) this.draw();
   }
 
@@ -120,40 +121,44 @@ export class PhoneWorkspace {
 
   draw(): void {
     if (!this.id || !this.board.has) return;
-    const r = this.row(), panes = this.board.panesIn(this.id), chats = panes.filter((p) => p.chat);
+    const r = this.row(), panes = this.board.panesIn(this.id), part = this.part();
+    const all = part === "pages" ? [] : panes.filter((p) => p.chat === (part === "chat"));
     this.flag.style.setProperty("--w", r?.color || "var(--role-edge)");
     put(this.name, r?.name ?? "Closed workspace");
     put(this.sub, r ? [r.badge, r.branch].filter(Boolean).join(" · ") : "It is no longer open on your Mac");
-    const part = this.part();
     for (const [p, b] of this.picks) b.setAttribute("aria-pressed", String(p === part));
-    const on = chats.find((p) => p.surface === this.chatOf.get(this.id)) ?? chats[0];
-    if (on) this.starting = false;
-    this.chats.hidden = part !== "chat" || chats.length < 2;
-    if (!this.chats.hidden) this.drawChips(chats, on);
-    if (part === "chat" && on) {
-      const v = this.chat();
+    const on = all.find((p) => part !== "pages" && p.surface === this.paneOf[part].get(this.id)) ?? all[0];
+    if (on?.chat) this.starting = false;
+    this.chats.hidden = all.length < 2;
+    if (part !== "pages" && !this.chats.hidden) this.drawChips(part, all, on);
+    if (!on?.chat) this.view?.stop();
+    if (!on || on.chat) this.term.stop();
+    if (on) {
+      const v = on.chat ? this.chat() : this.term;
       if (v.el.parentElement !== this.body) this.body.replaceChildren(v.el);
-      v.show(on.surface, on.cwd);
+      // Shown once it is on the page: a terminal is measured as it opens.
+      if (v instanceof PhoneTerminal) v.show(on.surface);
+      else v.show(on.surface, on.cwd);
     } else {
-      this.view?.stop();
-      put(this.none, part !== "chat" ? NOT_YET[part] : this.starting ? "Starting a chat…" : "No chat is open here.");
+      put(this.none, part === "pages" ? "Pages aren't on the phone yet. Open them on your Mac." : part === "terminal" ? "No terminal is open here." : this.starting ? "Starting a chat…" : "No chat is open here.");
       this.make.hidden = part !== "chat" || this.starting || this.away || !panes.length;
       arrange(this.body, [this.none, this.make]);
     }
     this.drawGo(r);
   }
 
-  private drawChips(chats: Pane[], on: Pane): void {
+  private drawChips(part: "chat" | "terminal", chats: Pane[], on: Pane): void {
+    this.chats.setAttribute("aria-label", part === "chat" ? "Chats" : "Terminals");
     for (const s of this.chips.keys()) if (!chats.some((p) => p.surface === s)) this.chips.delete(s);
     arrange(this.chats, chats.map((p, i) => {
       let b = this.chips.get(p.surface);
       if (!b) {
         this.chips.set(p.surface, (b = button("chip", "", () => {
-          this.chatOf.set(this.id, p.surface);
+          this.paneOf[p.chat ? "chat" : "terminal"].set(this.id, p.surface);
           this.draw();
         })));
       }
-      put(b, `${p.label && p.label !== "Chat" ? p.label : `Chat ${i + 1}`}${p.asks ? ", asks" : ""}`);
+      put(b, `${p.label && p.label !== "Chat" ? p.label : `${p.chat ? "Chat" : "Terminal"} ${i + 1}`}${p.asks || p.held ? ", asks" : ""}`);
       b.setAttribute("aria-pressed", String(p === on));
       return b;
     }));
@@ -183,7 +188,7 @@ export class PhoneWorkspace {
     this.starting = true;
     this.draw();
     try {
-      this.chatOf.set(id, await invoke<string>("chat_start", { workspaceId: id, cwd, harness: null, profile: null, model: null, resume: null }));
+      this.paneOf.chat.set(id, await invoke<string>("chat_start", { workspaceId: id, cwd, harness: null, profile: null, model: null, resume: null }));
       // The wall lists it in a moment. Should it not, the button comes back.
       setTimeout(() => {
         this.starting = false;
@@ -203,7 +208,8 @@ export class PhoneWorkspace {
     const v = new ChatView();
     v.onNote = (m) => say(m);
     v.onUndoable = (text, undo) => say(text, { label: "Undo", run: () => void undo().then((m) => say(m), (e) => say(`Couldn't undo: ${String(e)}`, undefined, true)) });
-    v.onTerminal = v.onShell = () => say("That needs the terminal, which isn't on the phone yet.");
+    v.onTerminal = () => say("That runs in Claude's own terminal. Hand this chat over to one on your Mac.");
+    v.onShell = () => say("This chat's shell opens on your Mac only.");
     const cards = new ChatCards({
       draft: (text) => v.draft(text),
       openPage: (path, title) => void phoneTransport.openPage(path, title),

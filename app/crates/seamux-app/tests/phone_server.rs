@@ -12,6 +12,7 @@ use seamux_app::phone::cert::{MemoryBox, Names};
 use seamux_app::phone::ipc::{self, Answer, Body, Host};
 use seamux_app::phone::store::Store;
 use seamux_app::phone::{Options, Phone, ASKS_PER_WINDOW, MAX_CONNS_EACH, MAX_PHONES};
+use seamux_app::pty::{tmux_bin, window_size, Fit, Pty, Target};
 use seamux_app::share::ws::{self, Message};
 use serde_json::{json, Value};
 
@@ -39,6 +40,8 @@ struct App {
     streams: Mutex<Vec<u32>>,
     gone: Mutex<Vec<u64>>,
     looks: Mutex<Vec<bool>>,
+    /// What the phone holds of a terminal, let go as the app does.
+    fit: Mutex<Option<Fit>>,
 }
 
 impl Host for App {
@@ -52,6 +55,7 @@ impl Host for App {
     fn reset(&self, _: u64, _: &str) {}
     fn gone(&self, link: u64) {
         self.gone.lock().unwrap().push(link);
+        self.fit.lock().unwrap().take();
     }
     fn looks(&self, on: bool) {
         self.looks.lock().unwrap().push(on);
@@ -517,4 +521,102 @@ fn a_removal_that_could_not_be_written_still_stands() {
     p.set_on(true).unwrap();
     assert!(p.view().phones.is_empty());
     assert!(rig.store().load().unwrap().phones.is_empty());
+}
+
+/// A tmux server of the test's own, with one session the Mac shows.
+struct Tmux {
+    dir: std::path::PathBuf,
+    t: Target,
+}
+
+impl Tmux {
+    /// None on a machine without tmux.
+    fn new(name: &str) -> Option<Tmux> {
+        std::process::Command::new(tmux_bin()).arg("-V").output().ok()?;
+        let dir = std::env::temp_dir().join(format!("seamux-fit-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let x = Tmux { t: Target { socket: dir.join("s.sock").to_string_lossy().into_owned(), session: "w".into() }, dir };
+        x.run(&["-f", "/dev/null", "new-session", "-d", "-s", "w", "-x", "100", "-y", "30", "sh"]);
+        Some(x)
+    }
+    fn run(&self, args: &[&str]) -> String {
+        let o = std::process::Command::new(tmux_bin()).arg("-S").arg(&self.t.socket).args(args).env_remove("TMUX").output().unwrap();
+        String::from_utf8_lossy(&o.stdout).trim().to_string()
+    }
+    /// Whether the window comes to be `cols` wide.
+    fn width(&self, cols: u16) -> bool {
+        let end = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < end {
+            if window_size(&self.t).is_ok_and(|s| s.0 == cols) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        false
+    }
+    /// Nothing is left on the window that would keep a size.
+    fn free(&self) -> bool {
+        self.run(&["show-options", "-w", "-t", "=w:"]).lines().all(|l| !l.starts_with("window-size") && !l.starts_with("@seamux_phone_fit"))
+    }
+}
+
+impl Drop for Tmux {
+    fn drop(&mut self) {
+        self.run(&["kill-server"]);
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+#[test]
+fn a_phone_leaves_the_macs_width_until_it_asks_and_gives_it_back() {
+    let Some(x) = Tmux::new("ask") else { return };
+    let mac = Pty::attach(&x.t, 120, 40, true).unwrap();
+    assert!(x.width(120), "the Mac's window");
+    let mut phone = Pty::attach_guest(&x.t, 48, 30, false).unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    phone.write(b"echo hi\r").unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(window_size(&x.t).unwrap().0, 120, "attaching and typing on the phone change nothing");
+    let mut fit = Fit::new(&x.t, 48, 30).unwrap();
+    assert!(x.width(48));
+    // The Mac's own size changing does not take it away.
+    mac.resize(130, 40).unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(window_size(&x.t).unwrap().0, 48);
+    fit.set(60, 30).unwrap();
+    assert!(x.width(60), "the phone turned on its side");
+    drop(fit);
+    assert!(x.width(130) && x.free(), "off: the Mac's again, at the size it has now");
+}
+
+#[test]
+fn the_width_comes_back_with_the_last_phone_and_when_the_mac_has_no_window_on_it() {
+    let Some(x) = Tmux::new("last") else { return };
+    let (a, b) = (Fit::new(&x.t, 48, 30).unwrap(), Fit::new(&x.t, 50, 30).unwrap());
+    drop(a);
+    assert_eq!(window_size(&x.t).unwrap().0, 50, "the other phone still has it");
+    drop(b);
+    assert_eq!((window_size(&x.t).unwrap().0, x.free()), (100, true), "nobody shows it: the size it had");
+    // An app that ended without giving it back: the next attach does.
+    x.run(&["set-option", "-w", "-t", "=w:", "@seamux_phone_fit", "100x30"]);
+    x.run(&["resize-window", "-t", "=w:", "-x", "48", "-y", "30"]);
+    let _mac = Pty::attach(&x.t, 120, 40, true).unwrap();
+    assert!(x.width(120) && x.free());
+}
+
+#[test]
+fn the_width_comes_back_when_the_phones_connection_drops() {
+    let Some(x) = Tmux::new("drop") else { return };
+    let _mac = Pty::attach(&x.t, 120, 40, true).unwrap();
+    assert!(x.width(120));
+    let r = Rig::new();
+    let p = r.open();
+    let mut c = Client::new(&p);
+    c.pair(&p, "Pixel 9");
+    let (mut s, _) = c.socket(&c.origin());
+    assert_eq!(hear_json(&mut s)["t"], "hello");
+    *r.app.fit.lock().unwrap() = Some(Fit::new(&x.t, 48, 30).unwrap());
+    assert!(x.width(48));
+    drop(s);
+    assert!(x.width(120) && x.free());
 }
