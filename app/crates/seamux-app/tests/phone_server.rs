@@ -431,15 +431,26 @@ fn a_new_address_is_served_and_a_rename_asks_for_a_new_certificate() {
 
 #[test]
 fn a_certificate_that_cannot_be_read_can_be_made_again() {
-    let rig = Rig::new();
-    rig.keys.write(b"nonsense").unwrap();
-    let p = rig.phone();
-    let _ = p.set_on(true);
-    let v = p.view();
-    assert!(v.status == "error" && v.outdated && v.message.contains("Make a new one"), "{v:?}");
-    p.new_certificate().unwrap();
-    let v = p.view();
-    assert!(v.status == "on" && !v.outdated && v.message.is_empty(), "{v:?}");
+    // Not JSON, then a key and a certificate that decode and are neither.
+    let good = Rig::new();
+    drop(good.open());
+    let saved: serde_json::Value = serde_json::from_slice(&good.keys.read().unwrap().unwrap()).unwrap();
+    let damaged = |part: &str| {
+        let mut s = saved.clone();
+        s[part] = "AAAA".into();
+        serde_json::to_vec(&s).unwrap()
+    };
+    for bytes in [b"nonsense".to_vec(), damaged("key"), damaged("cert")] {
+        let rig = Rig::new();
+        rig.keys.write(&bytes).unwrap();
+        let p = rig.phone();
+        let _ = p.set_on(true);
+        let v = p.view();
+        assert!(v.status == "error" && v.outdated && v.message.contains("Make a new one"), "{v:?}");
+        p.new_certificate().unwrap();
+        let v = p.view();
+        assert!(v.status == "on" && !v.outdated && v.message.is_empty(), "{v:?}");
+    }
 }
 
 #[test]

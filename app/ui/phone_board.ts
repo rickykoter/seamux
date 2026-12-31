@@ -148,7 +148,7 @@ export class PhoneBoard {
       // One that still asks is heard to its end, unless its pane is gone.
       if (want.has(s) || (here.has(s) && h.asks.waiting.size)) continue;
       h.left = true;
-      this.heard.delete(s);
+      this.drop(s);
       if (h.id !== null) void invoke("chat_detach", { id: h.id }).catch(() => {});
     }
     for (const surface of want) {
@@ -160,9 +160,7 @@ export class PhoneBoard {
         const news = h.asks.hear(m);
         // Its relay is gone. A new one in the same pane is heard afresh.
         if ((Array.isArray(m) ? m : [m]).some((l) => (l as { op?: string }).op === "relay_gone")) {
-          this.heard.delete(surface);
-          // The new one counts its asks from the start again.
-          for (const k of this.told.keys()) if (k.startsWith(`${surface} `)) this.told.delete(k);
+          this.drop(surface);
         }
         if (news) this.draw();
       });
@@ -171,22 +169,32 @@ export class PhoneBoard {
         if (h.left) void invoke("chat_detach", { id }).catch(() => {});
       }, () => {
         // Asked again when the wall is next heard.
-        if (this.heard.get(surface) === h) this.heard.delete(surface);
+        if (this.heard.get(surface) === h) this.drop(surface);
       });
     }
+  }
+
+  /** Hear a chat no more. When it is heard again it may be a new one, which
+   *  counts its asks from the start. */
+  private drop(surface: string): void {
+    this.heard.delete(surface);
+    for (const k of this.told.keys()) if (k.startsWith(`${surface} `)) this.told.delete(k);
   }
 
   private asksOf(r: Row): { surface: string; asks: Asks }[] {
     return this.panes.filter((p) => p.workspace === r.id && this.heard.has(p.surface)).map((p) => ({ surface: p.surface, asks: this.heard.get(p.surface)!.asks }));
   }
 
-  /** The oldest ask of a workspace's chats that can be answered here. */
+  /** The ask of a workspace's chats to answer here: the one its card shows
+   *  while that waits, else of the chat that has waited longest. */
   private askOf(r: Row): { surface: string; asks: Asks; id: string; ev: Ev } | null {
-    for (const { surface, asks } of this.asksOf(r)) {
+    const all = this.asksOf(r).flatMap(({ surface, asks }) => {
       const f = asks.first();
-      if (f) return { surface, asks, id: f[0], ev: f[1] };
-    }
-    return null;
+      return f ? [{ surface, asks, id: f[0], ev: f[1] }] : [];
+    });
+    const since = (s: string) => this.panes.find((p) => p.surface === s)?.since || Infinity;
+    const shown = this.cards.get(r.id)?.of;
+    return all.find((a) => a.surface === shown) ?? all.sort((a, b) => since(a.surface) - since(b.surface) || 0)[0] ?? null;
   }
 
   private finding(on: boolean): void {
@@ -438,6 +446,8 @@ class Card {
   private inputs: (HTMLButtonElement | HTMLTextAreaElement)[] = [];
   private sync: () => void = () => {};
   private built = "";
+  /** The chat whose ask it shows. */
+  of = "";
   private draft = blank();
   private away = false;
   private now: Standing | null = null;
@@ -460,6 +470,7 @@ class Card {
     say(this.st, state);
     this.st.dataset.kind = r.kind;
     this.away = away;
+    this.of = ask?.of ?? "";
     // Its own words can change under an ask that is only told, not answered here.
     // An ask's id is its chat's own: two chats, or one that started again, can
     // use the same. What shows is always what the button answers.

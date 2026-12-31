@@ -401,6 +401,43 @@ const parts = [
     check(b.errors.length === 0, "no errors in the page", b.errors);
     await b.browser.close();
   },
+  // An answer is being written to one chat when another of its workspace asks.
+  async () => {
+    const b = await board(), { page } = b;
+    await b.row("receipt-email").tap();
+    await b.says(b.card.locator(".cmd"), /send-receipt/);
+    await b.mac((m) => m.rival("receipt-email", "npm run seed", "ask-9"));
+    await page.waitForTimeout(900);
+    await b.mac((m) => m.answer("receipt-email"));
+    check(await b.says(b.card, /npm run seed/), "the second chat's ask is up");
+    await page.waitForTimeout(400);
+    await b.opt("Deny").tap();
+    const own = b.card.locator(".own");
+    await own.fill("Keep the old data");
+    await b.mac((m) => m.ask("receipt-email", [{ question: "Send it now?", header: "", multiSelect: false, options: [{ label: "Yes", description: "" }] }], "later"));
+    await page.waitForTimeout(900);
+    check(/npm run seed/.test(await b.card.innerText()) && (await own.inputValue()) === "Keep the old data", "the first chat asks again: the card and what is typed in it stay", await b.card.innerText());
+    await b.send.tap();
+    check(await b.says(b.card, /Send it now/) && (await b.sent("chat_answer")).length === 1, "once it is answered, the first chat's question comes up");
+    check(b.errors.length === 0, "no errors in the page", b.errors);
+    await b.browser.close();
+  },
+  // A chat no longer heard can come back counting its asks from the start.
+  async () => {
+    const b = await board(), { page } = b, again = /checkout-flow was answered on your Mac: 400 Bad Request/;
+    await b.mac((m) => m.answer("checkout-flow", "400 Bad Request"));
+    check(await b.says(b.over, again), "an answer on the Mac is told");
+    for (let i = 0; i < 60 && !(await b.sent("chat_detach")).length; i++) await page.waitForTimeout(50);
+    check((await b.sent("chat_detach")).length > 0, "with nothing asked, the chat is no longer heard");
+    await b.mac((m) => m.answer("receipt-email"));
+    check(await b.says(b.over, /receipt-email/), "another chat's answer takes its place");
+    await b.mac((m) => m.ask("checkout-flow", [{ question: "And for an empty code?", header: "", multiSelect: false, options: [{ label: "400 Bad Request", description: "" }] }], "ask-1"));
+    await page.waitForTimeout(1200);
+    await b.mac((m) => m.answer("checkout-flow", "400 Bad Request"));
+    check(await b.says(b.over, again), "the same answer to the same id is told again", await b.over.innerText());
+    check(b.errors.length === 0, "no errors in the page", b.errors);
+    await b.browser.close();
+  },
   // The row in use goes to another section, behind one that waited longer.
   async () => {
     const b = await board(), { page } = b, focused = (l) => l.evaluate((e) => e === document.activeElement);
@@ -1059,12 +1096,21 @@ const parts = [
   },
 ];
 
-// One that stops does not hide what the others find.
-for (const r of await Promise.allSettled(parts.map((p) => p()))) {
-  if (r.status === "fulfilled") continue;
-  bad++;
-  console.log(`FAIL ${r.reason?.stack ?? r.reason}`);
-}
+// Ten at a time: more pages than that loading at once overflow the queue of
+// connections the demo's server can have waiting (128 on a Mac), and a page
+// whose script is refused never starts.
+const left = [...parts];
+await Promise.all(Array.from({ length: 10 }, async () => {
+  for (let p; (p = left.shift()); ) {
+    try {
+      await p();
+    } catch (e) {
+      // One that stops does not hide what the others find.
+      bad++;
+      console.log(`FAIL ${e?.stack ?? e}`);
+    }
+  }
+}));
 await srv.close();
 console.log(bad ? `phone_probe: ${bad} failed` : "phone_probe: all ok");
 process.exit(bad ? 1 : 0);

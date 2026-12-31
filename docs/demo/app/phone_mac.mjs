@@ -286,11 +286,12 @@ export function phoneMac({ handlers, chatOf, chatEmit }) {
     for (const s of open) s.say({ t: "event", event, payload: copy(payload) });
   };
   // The board follows a beat after what changed it, as the hub's does.
-  const was = {};
+  const frames = () => [["wall:frame", wall()], ["hub:board", handlers.board_state()]];
+  const was = Object.fromEntries(frames().map(([event, v]) => [event, JSON.stringify(v)]));
   setInterval(() => {
-    for (const [event, v] of [["wall:frame", wall()], ["hub:board", handlers.board_state()]]) {
+    for (const [event, v] of frames()) {
       const now = JSON.stringify(v);
-      if (was[event] !== undefined && was[event] !== now) emit(event, v);
+      if (was[event] !== now) emit(event, v);
       was[event] = now;
     }
   }, 400);

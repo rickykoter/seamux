@@ -190,12 +190,16 @@ impl Authority {
         };
         let bad = |_| UNREADABLE.to_string();
         let s: Saved = serde_json::from_slice(&bytes).map_err(|_| bad(()))?;
-        Ok(Authority {
+        let a = Authority {
             name: s.name,
             made: SystemTime::UNIX_EPOCH + Duration::from_secs(s.made),
             key: B64.decode(s.key).map_err(|_| bad(()))?,
             cert: B64.decode(s.cert).map_err(|_| bad(()))?,
-        })
+        };
+        // Damaged bytes decode too: they have to be a key and a certificate.
+        a.signer().map_err(|_| bad(()))?;
+        rustls::RootCertStore::empty().add(CertificateDer::from(a.cert.clone())).map_err(|_| UNREADABLE.to_string())?;
+        Ok(a)
     }
 
     /// A new authority, saved over any old one: phones install it again.
@@ -219,6 +223,10 @@ impl Authority {
     /// The certificate a phone installs, DER.
     pub fn cert(&self) -> &[u8] {
         &self.cert
+    }
+
+    fn signer(&self) -> Result<KeyPair, rcgen::Error> {
+        KeyPair::from_pkcs8_der_and_sign_algo(&PrivatePkcs8KeyDer::from(self.key.as_slice()), KEY)
     }
 
     /// The certificate's SHA-256, as Android's settings show it.
@@ -253,8 +261,7 @@ impl Authority {
     /// the authority to its limit.
     fn sign(&self, sans: &[SanType]) -> Result<(CertificateDer<'static>, PrivateKeyDer<'static>), String> {
         let say = |e: rcgen::Error| format!("phone certificate: {e}");
-        let key = KeyPair::from_pkcs8_der_and_sign_algo(&PrivatePkcs8KeyDer::from(self.key.as_slice()), KEY).map_err(say)?;
-        let issuer = Issuer::new(authority_params(&self.name), key);
+        let issuer = Issuer::new(authority_params(&self.name), self.signer().map_err(say)?);
         let now = SystemTime::now();
         let mut p = CertificateParams::default();
         p.distinguished_name.push(DnType::CommonName, "Regatta on this Mac");
