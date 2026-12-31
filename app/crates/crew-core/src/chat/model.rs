@@ -333,7 +333,7 @@ pub enum Body {
     /// companion shell (made by the relay from the app's `shell` op, so it
     /// keeps its place in the feed). Claude never sees it unless the person
     /// sends it. `state` is "run", then "done" (with `code`, None when it is
-    /// unknown) or "lost" (the shell went before it ended). `out` is the
+    /// unknown) or "lost" (its end was not seen: the shell went, or its output did). `out` is the
     /// output's tail; `more` counts the lines cut above it.
     Shell {
         id: String,

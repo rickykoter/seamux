@@ -281,7 +281,7 @@ export function plainOutput(text: string): string {
 /** What a run's card says of how it ended. */
 export function endWord(state: string, code: number | null): { word: string; cls: "run" | "ok" | "bad" | "lost" } {
   if (state === "run") return { word: "running", cls: "run" };
-  if (state === "lost") return { word: "shell closed", cls: "lost" };
+  if (state === "lost") return { word: "end not seen", cls: "lost" };
   if (code === null) return { word: "ended", cls: "ok" };
   return code === 0 ? { word: "exit 0", cls: "ok" } : { word: `exit ${code}`, cls: "bad" };
 }
@@ -304,7 +304,7 @@ export function sendText(cmd: string, state: string, code: number | null, out: s
   const lines = plainOutput(out).split("\n");
   const cut = Math.max(0, lines.length - SEND_LINES) + more;
   const kept = lines.slice(-SEND_LINES).join("\n").replace(/```/g, "ˋˋˋ");
-  const how = state === "lost" ? "it was cut off when the shell closed" : code === null ? "it ended" : `exit ${code}`;
+  const how = state === "lost" ? "its end was not seen: the shell closed, or it may still be running" : code === null ? "it ended" : `exit ${code}`;
   const cmdLines = cmd.replace(/```/g, "ˋˋˋ").split("\n").map((l, k) => `${k ? ">" : "$"} ${l}`).join("\n");
   return `I ran this in the chat's shell (${how}):\n\n\`\`\`console\n${cmdLines}\n${cut ? `[… ${cut} earlier lines]\n` : ""}${kept}\n\`\`\``;
 }

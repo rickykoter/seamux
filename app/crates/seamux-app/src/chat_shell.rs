@@ -246,17 +246,23 @@ pub fn typed(cmd: &str, way: Way) -> String {
 fn log_path(pane: &str) -> PathBuf {
     let dir = std::env::temp_dir().join("regatta-chat-shell");
     let _ = std::fs::create_dir_all(&dir);
-    // Once per app run: the logs earlier runs left go.
+    // Once per app run: the logs left by apps that have quit go.
     static SWEPT: std::sync::Once = std::sync::Once::new();
-    let me = format!("{}-", std::process::id());
     SWEPT.call_once(|| {
         for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
-            if e.file_name().to_str().is_some_and(|n| n.ends_with(".log") && !n.starts_with(&me)) {
+            if e.file_name().to_str().is_some_and(is_left) {
                 let _ = std::fs::remove_file(e.path());
             }
         }
     });
-    dir.join(format!("{me}{}.log", pane.trim_start_matches('%')))
+    dir.join(format!("{}-{}.log", std::process::id(), pane.trim_start_matches('%')))
+}
+
+/// Whether `name` is a log (`<pid>-<pane>.log`) of an app that has quit. One
+/// still running, a second copy of the app or a test, is reading its own.
+fn is_left(name: &str) -> bool {
+    let pid = name.strip_suffix(".log").and_then(|n| n.split_once('-')).and_then(|(pid, _)| pid.parse::<i64>().ok());
+    pid.is_some_and(|p| !crew_core::status::pid_alive(p))
 }
 
 /// A log past this is emptied before the next command: only what comes
@@ -273,6 +279,13 @@ fn find_shell(t: &Target) -> Result<Option<(String, String, bool)>, String> {
         .filter(|r| r.len() == 4 && r[1] == "shell")
         .map(|r| (r[0].to_string(), r[3].to_string(), r[2] != "1"))
         .next())
+}
+
+/// Whether `pane` is there and its output goes to `log`: a pane has one
+/// pipe, and a second app on the same chat points it at its own log.
+fn pipes_to(t: &Target, pane: &str, log: &std::path::Path) -> Result<bool, String> {
+    let now = tmux_out(&t.socket, &["display-message", "-p", "-t", pane, "#{pane_id}|#{pane_pipe}|#{@seamux_log}"])?;
+    Ok(now == format!("{pane}|1|{}", log.display()))
 }
 
 /// The companion shell, made (hidden) when there is none, copying its
@@ -292,11 +305,11 @@ pub fn ready(t: &Target) -> Result<(String, Way, PathBuf), String> {
         }
     };
     let log = log_path(&made);
-    let piped = tmux_out(&t.socket, &["display-message", "-p", "-t", &made, "#{pane_pipe}"])? == "1";
-    if !piped || !log.exists() {
+    if !log.exists() || !pipes_to(t, &made, &log)? {
         let _ = std::fs::write(&log, b"");
         let cmd = format!("cat >> {}", crate::pty::sh_quote(&log.to_string_lossy()));
         tmux_ok(&t.socket, &["pipe-pane", "-O", "-t", &made, &cmd])?;
+        tmux_ok(&t.socket, &["set-option", "-p", "-t", &made, "@seamux_log", &log.to_string_lossy()])?;
     }
     let way = match tmux_out(&t.socket, &["show-options", "-p", "-v", "-t", &made, "@seamux_marks"]).unwrap_or_default().as_str() {
         "hooks" => Way::Hooks,
@@ -392,8 +405,8 @@ fn read_from(log: &PathBuf, at: u64) -> (Vec<u8>, u64) {
 pub enum Said {
     Out(String),
     FullScreen,
-    /// It ended: its status (None when unknown), or `lost` when the shell
-    /// went first.
+    /// It ended: its status (None when unknown), or `lost` when its
+    /// end can't be seen: the shell went first, or its output did.
     End { code: Option<i32>, lost: bool },
 }
 
@@ -425,6 +438,10 @@ pub fn start(t: &Target, cmd: &str) -> Result<Started, String> {
     let cmd = cmd.trim_end();
     if cmd.trim().is_empty() {
         return Err("no command".into());
+    }
+    // Before the pipe is touched: another app may be reading what runs.
+    if let Some((pane, _, _)) = find_shell(t)? {
+        wait_for_shell(t, &pane)?;
     }
     let (pane, way, log) = ready(t)?;
     wait_for_shell(t, &pane)?;
@@ -470,10 +487,17 @@ pub fn follow(t: &Target, s: Started, mut say: impl FnMut(Said), stop: impl Fn()
             }
         }
         if bytes.is_empty() {
-            // The shell's pane went (closed, or the chat with it).
+            // Its log went, so nothing more of it can be read: not its end
+            // either, which would leave the card running for good.
+            if !log.exists() {
+                say(Said::End { code: None, lost: true });
+                return;
+            }
+            // The shell's pane went (closed, or the chat with it), or its
+            // output now goes to another app's log.
             if looked.elapsed() > Duration::from_secs(1) {
                 looked = Instant::now();
-                if tmux_out(&t.socket, &["display-message", "-p", "-t", &pane, "#{pane_id}"]).map(|p| p != pane).unwrap_or(true) {
+                if !pipes_to(t, &pane, &log).unwrap_or(false) {
                     say(Said::End { code: None, lost: true });
                     return;
                 }
@@ -500,7 +524,9 @@ pub fn interrupt(t: &Target) -> Result<(), String> {
 /// zoomed away) or hide it again behind the relay's. Answers whether there
 /// is one.
 pub fn show(t: &Target, on: bool) -> Result<bool, String> {
-    if on {
+    // One already there is only shown: its pipe is the next command's to
+    // set, and a program may be running in it.
+    if on && find_shell(t)?.is_none() {
         ready(t)?;
     }
     let main = main_pane(t).ok_or("the chat has no pane")?;
@@ -593,6 +619,20 @@ mod tests {
     }
 
     #[test]
+    fn only_logs_whose_app_has_quit_are_swept() {
+        let gone = {
+            let mut c = std::process::Command::new("true").spawn().unwrap();
+            c.wait().unwrap();
+            c.id()
+        };
+        assert!(is_left(&format!("{gone}-3.log")));
+        assert!(!is_left(&format!("{}-3.log", std::process::id())));
+        // Another app still running, a test's or a second one: its shells write to it.
+        assert!(!is_left(&format!("{}-1.log", std::os::unix::process::parent_id())));
+        assert!(!is_left("notes.txt") && !is_left("x-1.log"));
+    }
+
+    #[test]
     fn a_wrapped_command_prints_its_own_marks() {
         assert_eq!(typed("ls", Way::Hooks), "ls");
         assert!(typed("ls", Way::Wrap { fish: false }).ends_with("printf '\\033]7701;D;%s\\007' $?"));
@@ -667,6 +707,51 @@ mod tests {
             let (out, code) = go("echo one\necho two");
             assert!(out.contains("one") && out.contains("two"), "{shell}: {out:?}");
             assert_eq!(code, Some(0), "{shell}");
+            // Its log removed while it runs: the run ends as lost, and the
+            // next command gets a log again.
+            let s = start(&t, "echo begun; sleep 1").unwrap();
+            let log = s.log.clone();
+            let began = Instant::now();
+            let mut end = None;
+            follow(&t, s, |s| match s {
+                Said::Out(o) if o.contains("begun") => std::fs::remove_file(&log).unwrap(),
+                Said::End { code, lost } => end = Some((code, lost)),
+                _ => {}
+            }, || began.elapsed() > Duration::from_secs(20));
+            assert_eq!(end, Some((None, true)), "{shell}");
+            std::thread::sleep(Duration::from_millis(1500));
+            let (out, code) = go("echo back");
+            assert!(out.contains("back"), "{shell}: {out:?}");
+            assert_eq!(code, Some(0), "{shell}");
+            // Another app points the shell's pipe at its own log: this
+            // app's next command takes it back, and one it is taken from
+            // ends as lost.
+            let other = dir.join("other.log");
+            let take = || {
+                tmux_ok(&sock, &["pipe-pane", "-O", "-t", &find_shell(&t).unwrap().unwrap().0, &format!("cat >> {}", crate::pty::sh_quote(&other.to_string_lossy()))]).unwrap();
+                tmux_ok(&sock, &["set-option", "-p", "-t", &find_shell(&t).unwrap().unwrap().0, "@seamux_log", &other.to_string_lossy()]).unwrap();
+            };
+            take();
+            let (out, code) = go("echo mine");
+            assert!(out.contains("mine"), "{shell}: {out:?}");
+            assert_eq!(code, Some(0), "{shell}");
+            let s = start(&t, "echo begun; sleep 8").unwrap();
+            let began = Instant::now();
+            let mut end = None;
+            follow(&t, s, |s| match s {
+                Said::Out(o) if o.contains("begun") => take(),
+                Said::End { code, lost } => end = Some((code, lost)),
+                _ => {}
+            }, || began.elapsed() > Duration::from_secs(20));
+            assert_eq!(end, Some((None, true)), "{shell}");
+            // Busy, and piped to another app: it still opens, at once, and
+            // the pipe stays the other app's.
+            let began = Instant::now();
+            assert!(show(&t, true).unwrap(), "{shell}");
+            assert!(began.elapsed() < Duration::from_secs(3), "{shell}");
+            let pane = find_shell(&t).unwrap().unwrap().0;
+            assert!(pipes_to(&t, &pane, &other).unwrap(), "{shell}");
+            assert!(show(&t, false).unwrap(), "{shell}");
             // The shell stays hidden behind the relay's pane.
             let look = tmux_out(&sock, &["list-panes", "-t", "c:", "-F", "#{@seamux_role}:#{window_zoomed_flag}"]).unwrap();
             assert_eq!(look, ":1\nshell:1", "{shell}");
