@@ -430,7 +430,7 @@ install_app() {
   if [ -f "$SRC/app/macos/AppMain.swift" ]; then
     local swift_target
     swift_target="$(uname -m)-apple-macosx13.0"
-    run "swiftc -O -parse-as-library -target $(q "$swift_target") -import-objc-header $(q "$SRC/app/macos/include/seamux_ffi.h") $(q "$SRC/app/macos")/*.swift $(q "$build/libseamux_app.a") -framework AppKit -framework WebKit -framework UserNotifications -framework Security -framework CoreGraphics -framework CoreFoundation -lsqlite3 -liconv -o $(q "$bundle/Contents/MacOS/seamux-app")" \
+    run "swiftc -O -parse-as-library -target $(q "$swift_target") -import-objc-header $(q "$SRC/app/macos/include/seamux_ffi.h") $(q "$SRC/app/macos")/*.swift $(q "$build/libseamux_app.a") -framework AppKit -framework WebKit -framework UserNotifications -framework Security -framework SystemConfiguration -framework CoreGraphics -framework CoreFoundation -lsqlite3 -liconv -o $(q "$bundle/Contents/MacOS/seamux-app")" \
       || die "the macOS Swift shell did not build (swiftc in $SRC/app/macos); the installed app is unchanged"
     did "Swift/AppKit shell linked ($built)"
   else

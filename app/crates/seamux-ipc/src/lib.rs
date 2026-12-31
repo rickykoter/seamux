@@ -8,7 +8,8 @@
 use std::future::Future;
 use std::marker::PhantomData;
 use std::pin::Pin;
-use std::sync::{Arc, OnceLock};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -61,39 +62,93 @@ impl Host for NullHost {
     }
 }
 
+type EventListener = Arc<dyn Fn(&str) + Send + Sync>;
+type ChannelInterceptor = Arc<dyn Fn(u64, usize, &InvokeResponseBody) -> bool + Send + Sync>;
+
+struct AppHandleInner {
+    host: Arc<dyn Host>,
+    listeners: Mutex<Vec<(String, EventListener)>>,
+    channel_interceptor: Mutex<Option<ChannelInterceptor>>,
+}
+
 /// Cheaply cloneable handle passed to watches and commands.
 #[derive(Clone)]
 pub struct AppHandle {
-    host: Arc<dyn Host>,
+    inner: Arc<AppHandleInner>,
 }
 
 impl AppHandle {
     pub fn new(host: Arc<dyn Host>) -> Self {
-        Self { host }
+        Self {
+            inner: Arc::new(AppHandleInner {
+                host,
+                listeners: Mutex::new(Vec::new()),
+                channel_interceptor: Mutex::new(None),
+            }),
+        }
     }
 
     pub fn null() -> Self {
-        Self { host: Arc::new(NullHost) }
+        Self::new(Arc::new(NullHost))
     }
 
     pub fn emit_raw(&self, event: &str, payload: &str) {
-        self.host.emit(event, payload);
+        self.inner.host.emit(event, payload);
+        let matching: Vec<EventListener> = self
+            .inner
+            .listeners
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .iter()
+            .filter(|(ev, _)| ev == event)
+            .map(|(_, f)| Arc::clone(f))
+            .collect();
+        for f in matching {
+            f(payload);
+        }
+    }
+
+    /// Subscribe to emitted events by name. The callback receives the raw JSON
+    /// payload string.
+    pub fn listen(&self, event: impl Into<String>, handler: impl Fn(&str) + Send + Sync + 'static) {
+        self.inner
+            .listeners
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .push((event.into(), Arc::new(handler)));
+    }
+
+    /// Intercept streaming channel messages before they reach the host. When
+    /// the interceptor returns `true`, the message is consumed and not passed
+    /// to `Host::send_channel`.
+    pub fn set_channel_interceptor(&self, f: impl Fn(u64, usize, &InvokeResponseBody) -> bool + Send + Sync + 'static) {
+        *self.inner.channel_interceptor.lock().unwrap_or_else(|p| p.into_inner()) = Some(Arc::new(f));
     }
 
     pub fn send_channel(&self, id: u64, body: InvokeResponseBody) -> bool {
-        self.host.send_channel(id, body)
+        self.inner.host.send_channel(id, body)
+    }
+
+    pub fn send_channel_indexed(&self, id: u64, index: usize, body: InvokeResponseBody) -> bool {
+        let interceptor = self.inner.channel_interceptor.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        if let Some(f) = interceptor {
+            if f(id, index, &body) {
+                return true;
+            }
+        }
+        self.inner.host.send_channel(id, body)
     }
 
     pub fn close_channel(&self, id: u64) {
-        self.host.close_channel(id);
+        self.inner.host.close_channel(id);
     }
 
     pub fn host_op(&self, op: &str, arg_json: &str) -> Option<String> {
-        self.host.host_op(op, arg_json)
+        self.inner.host.host_op(op, arg_json)
     }
 
     pub fn asset(&self, path: &str) -> Option<(&'static str, &'static [u8])> {
-        self.host.asset(path)
+        self.inner.host.asset(path)
     }
 }
 
@@ -105,7 +160,7 @@ pub trait Emitter {
 impl Emitter for AppHandle {
     fn emit<S: Serialize + Clone>(&self, event: &str, payload: S) -> Result<(), String> {
         let json = serde_json::to_string(&payload).map_err(|e| e.to_string())?;
-        self.host.emit(event, &json);
+        self.emit_raw(event, &json);
         Ok(())
     }
 }
@@ -118,6 +173,7 @@ pub mod ipc {
 
     struct ChannelInner {
         id: u64,
+        index: AtomicUsize,
         app: AppHandle,
     }
 
@@ -140,17 +196,18 @@ pub mod ipc {
 
     impl<T> Channel<T> {
         pub fn new(id: u64, app: AppHandle) -> Self {
-            Self { inner: Arc::new(ChannelInner { id, app }), _marker: PhantomData }
+            Self { inner: Arc::new(ChannelInner { id, index: AtomicUsize::new(0), app }), _marker: PhantomData }
         }
 
-        pub fn id(&self) -> u64 {
-            self.inner.id
+        pub fn id(&self) -> u32 {
+            self.inner.id as u32
         }
     }
 
     impl Channel<InvokeResponseBody> {
         pub fn send(&self, body: InvokeResponseBody) -> Result<(), String> {
-            if self.inner.app.send_channel(self.inner.id, body) {
+            let idx = self.inner.index.fetch_add(1, Ordering::Relaxed);
+            if self.inner.app.send_channel_indexed(self.inner.id, idx, body) {
                 Ok(())
             } else {
                 Err("channel closed".into())
@@ -161,7 +218,8 @@ pub mod ipc {
     impl<T: Serialize> Channel<T> {
         pub fn send(&self, value: T) -> Result<(), String> {
             let json = serde_json::to_string(&value).map_err(|e| e.to_string())?;
-            if self.inner.app.send_channel(self.inner.id, InvokeResponseBody::Json(json)) {
+            let idx = self.inner.index.fetch_add(1, Ordering::Relaxed);
+            if self.inner.app.send_channel_indexed(self.inner.id, idx, InvokeResponseBody::Json(json)) {
                 Ok(())
             } else {
                 Err("channel closed".into())

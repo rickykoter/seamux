@@ -284,13 +284,13 @@ pub async fn pty_resize(id: u32, cols: u16, rows: u16) -> Result<(), String> {
 /// line. With `cols` and `rows` the phone sets it (Fit to phone); without, the
 /// window goes back to the Mac's and the phone's client follows that. Asked
 /// again every moment, since the Mac may resize its own.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn pty_fit(id: u32, cols: Option<u16>, rows: Option<u16>) -> Result<(u16, u16), String> {
     let live = get(id)?;
     if live.phone.is_none() {
         return Err("only a phone's terminal is fitted".into());
     }
-    tauri::async_runtime::spawn_blocking(move || {
+    seamux_ipc::async_runtime::spawn_blocking(move || {
         {
             let mut fit = live.fit.lock().unwrap();
             match (cols.zip(rows), fit.as_mut()) {
@@ -316,12 +316,12 @@ pub async fn pty_fit(id: u32, cols: Option<u16>, rows: Option<u16>) -> Result<(u
 /// The rows above a terminal's screen, the newest `lines` of them, as text
 /// with its colours. A full-screen Claude has none in tmux: its transcript's
 /// rows are given. Reading them moves nobody's screen.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn pty_history(id: u32, lines: u64) -> Result<String, String> {
     let live = get(id)?;
     let surface = live.surface.clone();
     let said: seamux_app::share::server::TranscriptOf = Arc::new(move || crate::share_app::transcript_of(&surface));
-    tauri::async_runtime::spawn_blocking(move || seamux_app::share::server::history(&live.target, lines.min(5000), Some(&said)).0).await.map_err(|e| e.to_string())
+    seamux_ipc::async_runtime::spawn_blocking(move || seamux_app::share::server::history(&live.target, lines.min(5000), Some(&said)).0).await.map_err(|e| e.to_string())
 }
 
 /// Detach: the client ends, the session lives on in tmux. The map's lock is

@@ -48,7 +48,7 @@ step() {
         -import-objc-header app/macos/include/seamux_ffi.h \
         app/macos/*.swift app/target/debug/libseamux_app.a \
         -framework AppKit -framework WebKit -framework UserNotifications \
-        -framework Security -framework CoreGraphics -framework CoreFoundation \
+        -framework Security -framework SystemConfiguration -framework CoreGraphics -framework CoreFoundation \
         -lsqlite3 -liconv -o "$tmp"
       rm -f "$tmp" ;;
     # A missing tmux fails its tests instead of skipping them.

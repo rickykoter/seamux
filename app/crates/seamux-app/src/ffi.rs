@@ -335,6 +335,8 @@ pub extern "C" fn seamux_shutdown() {
     crate::review_app::stop_all();
     crate::chat_online_app::quit();
     crate::share::tunnel::stop_all();
+    crate::pty_app::quit();
+    crate::phone_app::quit();
 }
 
 /// Free a NUL-terminated string allocated and returned by this FFI module.

@@ -11,9 +11,9 @@ use seamux_app::phone::pages::{Kept, Local, PageHost};
 use seamux_app::phone::store::Store;
 use seamux_app::phone::{Options, Phone, View};
 use seamux_app::share::chat::VISUAL_CSP;
-use serde_json::{json, Value};
-use tauri::ipc::{CallbackFn, InvokeBody, InvokeResponse, InvokeResponseBody};
-use tauri::{Emitter, Listener, Manager};
+use seamux_ipc::ipc::InvokeResponseBody;
+use seamux_ipc::Emitter;
+use serde_json::Value;
 
 static PHONE: OnceLock<Phone> = OnceLock::new();
 
@@ -45,30 +45,17 @@ fn built_file(get: impl Fn(&str) -> Option<(Vec<u8>, String)>, path: &str) -> Op
 struct App(AppHandle);
 
 impl Host for App {
-    /// Through the Mac window's own handler, as its page would send it.
+    /// Through the app's canonical command dispatcher, as the Mac page calls it.
     fn run(&self, cmd: &str, args: Value, answer: Answer) {
-        let Some(w) = self.0.get_webview_window("main") else {
-            return answer(Err(json!("Regatta's window is not up yet.")));
-        };
-        let req = tauri::webview::InvokeRequest {
-            cmd: cmd.into(),
-            callback: CallbackFn(0),
-            error: CallbackFn(0),
-            url: "tauri://localhost".parse().expect("a fixed url"),
-            body: InvokeBody::Json(args),
-            headers: Default::default(),
-            invoke_key: self.0.invoke_key().to_string(),
-        };
-        w.as_ref().clone().on_message(
-            req,
-            Box::new(move |_, _, r, _, _| {
-                answer(match r {
-                    InvokeResponse::Ok(InvokeResponseBody::Json(s)) => Ok(s),
-                    InvokeResponse::Ok(InvokeResponseBody::Raw(b)) => Ok(json!(b).to_string()),
-                    InvokeResponse::Err(e) => Err(e.0),
-                })
-            }),
-        );
+        let app = self.0.clone();
+        let cmd = cmd.to_string();
+        seamux_ipc::async_runtime::spawn(async move {
+            let res = crate::dispatch_command(app, &cmd, args).await;
+            answer(match res {
+                Ok(v) => Ok(v.to_string()),
+                Err(e) => Err(e),
+            });
+        });
     }
 
     fn reset(&self, link: u64, cmd: &str) {
@@ -115,7 +102,7 @@ impl PageHost for Pages {
             let headers = [("content-type", "text/html; charset=utf-8"), ("content-security-policy", VISUAL_CSP)];
             return Local { code: 200, headers: headers.map(|(k, v)| (k.into(), v.into())).into(), body: page.into_bytes() };
         }
-        let mut req = tauri::http::Request::builder().uri(format!("regatta://localhost/{path}"));
+        let mut req = seamux_ipc::http::Request::builder().uri(format!("regatta://localhost/{path}"));
         if let Some(r) = range {
             req = req.header("Range", r);
         }
@@ -131,10 +118,11 @@ impl PageHost for Pages {
     }
 }
 
-/// Every message a command streams passes here first (Tauri's channel
-/// interceptor): a phone's is taken, and the Mac page's goes on to it.
-pub fn stream(id: CallbackFn, index: usize, body: &InvokeResponseBody) -> bool {
-    ipc::deliver(id.0, index, match body {
+/// Every message a command streams passes here first (channel interceptor):
+/// a phone's is taken, and the Mac page's goes on to it.
+pub fn stream(id: u64, index: usize, body: &InvokeResponseBody) -> bool {
+    let Ok(id) = u32::try_from(id) else { return false };
+    ipc::deliver(id, index, match body {
         InvokeResponseBody::Json(s) => Body::Json(s),
         InvokeResponseBody::Raw(b) => Body::Raw(b),
     })
@@ -154,15 +142,18 @@ pub fn looking() -> bool {
 /// Make the one `Phone`, and start its server if the person left it on. Off
 /// the calling thread: the first read of Keychain may wait on the person.
 pub fn start(app: AppHandle) {
+    app.set_channel_interceptor(stream);
     let mut opts = options();
     let assets = app.clone();
-    opts.assets = Some(Arc::new(move |path: &str| built_file(|p| assets.asset_resolver().get(p.to_string()).map(|a| (a.bytes, a.mime_type)), path)));
+    opts.assets = Some(Arc::new(move |path: &str| {
+        built_file(|p| assets.asset(p).or_else(|| crate::rt::assets::get(p)).map(|(m, b)| (b.to_vec(), m.to_string())), path)
+    }));
     opts.host = Some(Arc::new(App(app.clone())));
     opts.pages = Some(Arc::new(Pages));
     for &event in ipc::EVENTS {
-        app.listen_any(event, move |e| {
+        app.listen(event, move |payload| {
             if let Some(p) = PHONE.get() {
-                p.tell(event, e.payload());
+                p.tell(event, payload);
             }
         });
     }
@@ -195,7 +186,7 @@ pub fn quit() {
 
 /// Run `f` off the main thread: a start waits on Keychain, a stop on a port.
 async fn with(f: impl FnOnce(&Phone) -> Result<(), String> + Send + 'static) -> Result<View, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    seamux_ipc::async_runtime::spawn_blocking(move || {
         let p = PHONE.get().ok_or("Phone access is still starting. Try again in a moment.")?;
         f(p)?;
         Ok(p.view())
@@ -204,19 +195,19 @@ async fn with(f: impl FnOnce(&Phone) -> Result<(), String> + Send + 'static) -> 
     .map_err(|e| e.to_string())?
 }
 
-#[tauri::command]
+#[seamux_ipc::command]
 pub fn phone_state() -> View {
     PHONE.get().map(Phone::view).unwrap_or_default()
 }
 
 /// The person's switch.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn phone_on(on: bool) -> Result<View, String> {
     with(move |p| p.set_on(on)).await
 }
 
 /// The setup sheet is open (said again every minute while it is) or closed.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn phone_setup(open: bool) -> Result<View, String> {
     with(move |p| {
         p.setup(open);
@@ -226,18 +217,18 @@ pub async fn phone_setup(open: bool) -> Result<View, String> {
 }
 
 /// The person's Allow or Deny for a waiting phone.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn phone_answer(id: u64, allow: bool) -> Result<View, String> {
     with(move |p| p.answer(id, allow)).await
 }
 
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn phone_remove(id: String) -> Result<View, String> {
     with(move |p| p.remove(&id)).await
 }
 
 /// Make a new certificate, for a Mac that was renamed.
-#[tauri::command]
+#[seamux_ipc::command]
 pub async fn phone_new_certificate() -> Result<View, String> {
     with(Phone::new_certificate).await
 }
