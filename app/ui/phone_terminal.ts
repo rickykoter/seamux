@@ -15,9 +15,9 @@ import { button, el, icon, say as put, sheet } from "./phone_dom";
 import { screenRows } from "./termrows";
 import { say } from "./tuck";
 
-/** How often the Mac is asked how wide the terminal is now. */
 /** Less than this is the browser's own bar coming and going. */
 const KEYBOARD = 120;
+/** How often the Mac is asked how wide the terminal is now. */
 const SIZE_MS = 2000;
 /** Between tries to attach again. */
 const AGAIN_MS = 1000;
@@ -48,12 +48,12 @@ export function ctrlOf(c: string): string | null {
   return c.length === 1 && n >= 64 && n < 96 ? String.fromCharCode(n - 64) : null;
 }
 
-/** The last character put into `was` to make it `now`; "" when none was. */
+/** What was put into `was` to make it `now`. */
 export function added(was: string, now: string): string {
   let a = 0, z = 0;
   while (a < was.length && was[a] === now[a]) a++;
   while (z < was.length - a && was[was.length - 1 - z] === now[now.length - 1 - z]) z++;
-  return [...now.slice(a, now.length - z)].pop() ?? "";
+  return now.slice(a, now.length - z);
 }
 
 /** What the screen says by itself: answers to tmux, and focus. */
@@ -168,6 +168,8 @@ export class PhoneTerminal {
       if (!this.ctrl) return;
       const { text, at } = this.was, c = added(text, this.line.value);
       if (!c) return;
+      // More than a letter is a paste or a word picked: text, not a key.
+      if ([...c].length > 1) return this.setCtrl(false);
       this.line.value = text;
       this.line.setSelectionRange(at, at);
       this.typed(c);

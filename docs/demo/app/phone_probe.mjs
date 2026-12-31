@@ -619,6 +619,10 @@ const parts = [
     await word("loc");
     check(await b.got("\x03\x03") && (await line.inputValue()) === "cat clo" && (await held()) === "false", `${w}: ctrl then c in the middle of a word takes that c, and no other`, [await line.inputValue(), await b.shell()]);
     await line.fill("");
+    await ctrl.tap();
+    await page.evaluate(() => document.execCommand("insertText", false, "main"));
+    check((await line.inputValue()) === "main" && (await held()) === "false" && (await b.shell()).got.endsWith("\x03\x03"), `${w}: a word put in while ctrl is held stays in the line, and ctrl lets go`, [await line.inputValue(), await b.shell()]);
+    await line.fill("");
     // Scrolled back on the Mac, it still takes keys.
     await b.mac((m) => m.scroll("docs-copy"));
     await key("Tab").tap();

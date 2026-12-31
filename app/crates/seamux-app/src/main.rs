@@ -480,8 +480,10 @@ fn main() {
                 review_app::stop_all();
                 chat_online_app::quit();
                 seamux_app::share::tunnel::stop_all();
-                phone_app::quit();
+                // While its phones are still here: a socket that closes takes
+                // its terminals off the list by itself.
                 pty_app::quit();
+                phone_app::quit();
             }
             // seamux://focus links (crew-resume, the sweep, a board in a browser).
             #[cfg(target_os = "macos")]

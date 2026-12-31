@@ -3510,6 +3510,9 @@ const handlers = {
   pty_write: ({ id, data }) => (labPtys.has(id) ? labWrite(id, data ?? "") : (write(id, data ?? ""), null)),
   pty_resize: ({ id, cols, rows }) => (labPtys.has(id) ? labPtys.get(id).resize(cols, rows) : resize(id, cols), null),
   pty_scroll: () => null,
+  // The phone's alone (docs/demo/app/phone_mac.mjs has its own).
+  pty_fit: () => [120, 40],
+  pty_history: () => "",
   pty_leave_scroll: () => null,
   pty_line_key: () => null,
   pty_seen: () => null,

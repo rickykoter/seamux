@@ -86,7 +86,11 @@ pub async fn pty_attach(surface_id: String, cols: u16, rows: u16, frames: Option
             seamux_app::frames::pump(r, whole, |b| on_data.send(InvokeResponseBody::Raw(b)).is_ok());
             let _ = on_data.send(InvokeResponseBody::Json(r#"{"exit":true}"#.into()));
             ipc::ended(on_data.id());
-            ptys().lock().unwrap().remove(&id);
+            let gone = ptys().lock().unwrap().remove(&id);
+            if let Some(l) = gone {
+                let fit = l.fit.lock().unwrap().take();
+                give_back(&l.target, fit);
+            }
         });
         Ok(id)
     })
@@ -220,6 +224,19 @@ fn take(which: impl Fn(&Live) -> bool) -> Vec<Arc<Live>> {
     ptys().lock().unwrap().extract_if(|_, l| which(l)).map(|(_, l)| l).collect()
 }
 
+/// A phone lets go of a window's size. The phones' clients on that window go
+/// back first: with the Mac's own window shut, tmux sizes it by them, and a
+/// phone in a pocket does not ask for the size again.
+fn give_back(t: &Target, fit: Option<Fit>) {
+    let Some(fit) = fit else { return };
+    let ((cols, rows), status) = (fit.was(), window_size(t).map_or(0, |s| s.2));
+    let all: Vec<Arc<Live>> = ptys().lock().unwrap().values().filter(|l| l.phone.is_some() && l.target.socket == t.socket && l.target.session == t.session).cloned().collect();
+    for l in all {
+        let _ = l.pty.lock().unwrap().resize(cols, rows + status);
+    }
+    drop(fit);
+}
+
 /// End terminals already off the list.
 fn end(all: Vec<Arc<Live>>) {
     for l in &all {
@@ -230,6 +247,8 @@ fn end(all: Vec<Arc<Live>>) {
     }
     for l in all {
         l.pty.lock().unwrap().close();
+        let fit = l.fit.lock().unwrap().take();
+        give_back(&l.target, fit);
     }
 }
 
@@ -255,7 +274,8 @@ pub fn quit() {
         unsafe {
             libc::kill(l.pid as libc::pid_t, libc::SIGKILL);
         }
-        *l.fit.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        let fit = l.fit.lock().unwrap_or_else(|p| p.into_inner()).take();
+        give_back(&l.target, fit);
     }
 }
 
@@ -288,13 +308,7 @@ pub async fn pty_fit(id: u32, cols: Option<u16>, rows: Option<u16>) -> Result<(u
                         None => *fit = Some(Fit::new(&live.target, c, r)?),
                     }
                 }
-                // Its own client first: with the Mac's window shut, tmux
-                // sizes the window by it.
-                (None, Some(f)) => {
-                    let ((c, r), status) = (f.was(), window_size(&live.target)?.2);
-                    live.pty.lock().unwrap().resize(c, r + status)?;
-                    *fit = None;
-                }
+                (None, Some(_)) => give_back(&live.target, fit.take()),
                 (None, None) => {}
             }
         }
@@ -325,11 +339,7 @@ pub async fn pty_history(id: u32, lines: u64) -> Result<String, String> {
 #[tauri::command]
 pub async fn pty_detach(id: u32) {
     let Some(live) = ptys().lock().unwrap().remove(&id) else { return };
-    // SAFETY: kill(2) on our own child's pid; it is reaped below.
-    unsafe {
-        libc::kill(live.pid as libc::pid_t, libc::SIGKILL);
-    }
-    let _ = tauri::async_runtime::spawn_blocking(move || live.pty.lock().unwrap().close()).await;
+    let _ = tauri::async_runtime::spawn_blocking(move || end(vec![live])).await;
 }
 
 /// Start Claude as a native session in a workspace (resuming `resume` when

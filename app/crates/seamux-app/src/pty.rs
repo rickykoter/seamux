@@ -433,7 +433,7 @@ impl Fit {
         let size = (cols.clamp(20, 500), rows.clamp(5, 300));
         let mut all = fits();
         let holds = all.entry((self.t.socket.clone(), self.t.session.clone())).or_default();
-        if holds.iter().any(|h| *h == (self.id, size)) {
+        if holds.contains(&(self.id, size)) {
             return Ok(());
         }
         resize_window(&self.t, size)?;
