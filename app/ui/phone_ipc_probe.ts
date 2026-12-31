@@ -177,6 +177,20 @@ function chat() {
   return { ...s, got, id, attach, say, again, seqs: () => got.flatMap((l) => l.event ? [l.event.seq] : []) };
 }
 const line = (seq: number) => ({ event: { seq } });
+// Followed from now on, with nothing said since: what comes while there is no
+// connection is asked for after it.
+for (const [next, after] of [[5, 4], [0, null]]) {
+  const s = setup();
+  s.hello();
+  void invoke("chat_attach", { after: Number.MAX_SAFE_INTEGER, onLine: new Channel() });
+  const a = s.macs[0].calls("chat_attach")[0];
+  s.macs[0].say({ t: "chan", c: s.macs[0].chan(a), i: 0, m: { op: "hello", started: 1, next_seq: next } });
+  s.macs[0].ok(a, 3);
+  s.macs[0].drop();
+  await until("a new connection", () => s.macs.length === 2);
+  s.hello();
+  assert.equal(s.macs[1].calls("chat_attach")[0].args.after, after);
+}
 {
   const c = chat();
   c.say(c.attach(), 0, { op: "hello", started: 1 });

@@ -33,6 +33,7 @@
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { QUESTION, HOME, REPO, TREES, GH, WORKSPACES, byKey, treeOf, HELD_UI, HELD_DOCS, VOYAGES, boardCast } from "./world.mjs";
 import { FakeClaude } from "./scrollclaude.mjs";
+import { phoneMac } from "./phone_mac.mjs";
 // A chat pane's events, as crew-core's chat::model made them from recorded
 // claude sessions (app/crates/crew-core/tests/fixtures/chat): the chat
 // commands below play them back.
@@ -1413,9 +1414,13 @@ const landedReport = (t) => ({
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 function emit(event, payload) {
+  // The phone's page hears its Mac over the link, and that Mac has a world
+  // of its own (phone_mac.mjs).
+  if (demoCfg.phone) return void window.__seamuxDemo?.mac?.emit(event, payload);
   return window.__TAURI_INTERNALS__.invoke("plugin:event|emit", { event, payload });
 }
 const push = () => {
+  if (demoCfg.phone) return;
   void emit("wall:frame", wallFrame());
   void emit("views:frame", viewsFrame());
 };
@@ -4285,3 +4290,5 @@ chat.dies = () => {
   for (const on of c.listeners.values()) on({ op: "relay_gone" });
 };
 window.__seamuxDemo = { chat, answer, reply, push, ws, panes, handlers, opened, print, knock, prompt, turn, guestsPrompting, serverDies, monitor, phone: phoneDemo };
+// The phone's own page, with a Mac to talk to.
+if (demoCfg.phone) window.__seamuxDemo.mac = phoneMac({ handlers, chatOf, chatEmit });

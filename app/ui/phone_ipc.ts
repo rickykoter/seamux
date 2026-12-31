@@ -380,7 +380,7 @@ export class PhoneLink {
 
   private line(f: Follow, i: number, m: unknown): void {
     if (f.dropped) return;
-    const lines = (Array.isArray(m) ? m : [m]) as { op?: string; started?: unknown; event?: { seq?: unknown } }[];
+    const lines = (Array.isArray(m) ? m : [m]) as { op?: string; started?: unknown; next_seq?: unknown; event?: { seq?: unknown } }[];
     for (const l of lines) {
       if (l?.op === "hello") {
         // Another relay counts its lines from 0, so "after" asked it for the
@@ -393,6 +393,10 @@ export class PhoneLink {
           return this.again(k, f);
         }
         f.started = l.started;
+        // Followed from now on: "now" is this line, not wherever the chat is
+        // when the connection is back.
+        const next = l.next_seq;
+        if (typeof next === "number" && f.last !== null && f.last >= next) f.last = next > 0 ? next - 1 : null;
       }
       if (typeof l?.event?.seq === "number") f.last = l.event.seq;
     }

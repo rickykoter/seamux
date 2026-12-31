@@ -2,10 +2,12 @@
 // (crates/seamux-app/src/phone/server.rs). A phone that is not paired gets
 // this door: it asks to pair and shows a code, the person compares it with
 // the Mac's and presses Allow there, and the server gives the phone its
-// token in a cookie this page never sees.
+// token in a cookie this page never sees. A paired one gets the app
+// (phone_shell.ts) in place of the door.
 import "./everforest.css";
 import "./phone.css";
 import { spaced } from "./phone_code";
+import { install } from "./phone_ipc";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const [title, text, code, form, name, again] = [$("door-title"), $("door-text"), $<HTMLOutputElement>("door-code"), $<HTMLFormElement>("door-form"), $<HTMLInputElement>("door-name"), $<HTMLButtonElement>("door-again")];
@@ -43,10 +45,26 @@ async function post(path: string, body: unknown): Promise<Record<string, unknown
 async function look(): Promise<void> {
   try {
     const me = (await (await fetch("/api/me")).json()) as { paired: boolean; name: string; pairing: boolean };
-    show(me.paired ? { title: "This phone is paired", text: `${me.name} can reach Regatta on ${mac}.` } : me.pairing ? PAIR : CLOSED);
+    if (me.paired) return await enter();
+    show(me.pairing ? PAIR : CLOSED);
   } catch {
     show(LOST);
   }
+}
+
+/** Paired: the app takes the door's place. Its modules load only now, with
+ *  the link to the Mac already under them. */
+async function enter(): Promise<void> {
+  const { openApp } = await import("./phone_shell");
+  const link = install();
+  link.watch((s) => {
+    // Removed on the Mac: a fresh page, at the door.
+    if (s !== "out") return;
+    history.replaceState(null, "", location.pathname + location.search);
+    location.reload();
+  });
+  $("door").hidden = true;
+  await openApp($("app"), link);
 }
 
 const REFUSED: Record<string, Door> = {

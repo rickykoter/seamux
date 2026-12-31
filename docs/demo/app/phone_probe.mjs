@@ -2,7 +2,10 @@
 // Phone access on the demo: the Mac's setup sheet (phone_setup.ts) by mouse
 // and by keyboard, what news from a phone may not take from the person, its
 // look in dark, light and Touch; and the page a phone opens to pair
-// (phone.ts), by touch at two widths, with the phone server's answers faked.
+// (phone.ts), by touch at two widths, with the phone server's answers faked;
+// and the app a paired phone gets (phone_shell.ts), with a stand-in for its
+// Mac (phone_mac.mjs): each kind of ask answered, an answer that is lost on
+// the way, the Mac answering first, and the Mac away.
 //
 //   node docs/demo/app/phone_probe.mjs [--shots DIR]
 import { mkdirSync } from "node:fs";
@@ -44,10 +47,10 @@ async function mac({ dark = true, touch = false, width = 1440, height = 900 } = 
 
 /** The phone's page on a phone's screen. `api` answers the phone server's
  *  routes: a value, or a function of the request's body. */
-async function phone({ width = 390, height = 844, dark = true, api }) {
+async function phone({ width = 390, height = 844, dark = true, calm = false, demo = false, api = {} }) {
   const { chromium } = require("playwright-core");
   const browser = await chromium.launch();
-  const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2, hasTouch: true, isMobile: true, colorScheme: dark ? "dark" : "light" });
+  const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2, hasTouch: true, isMobile: true, colorScheme: dark ? "dark" : "light", reducedMotion: calm ? "reduce" : "no-preference" });
   const page = await context.newPage();
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
@@ -57,8 +60,28 @@ async function phone({ width = 390, height = 844, dark = true, api }) {
     if (a === undefined) return route.abort();
     await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(a) });
   });
-  await page.goto(new URL("/phone.html", srv.url).href);
+  await page.goto(new URL(`/phone.html${demo ? "?demo" : ""}`, srv.url).href);
   return { browser, page, errors, title: (t) => page.getByRole("heading", { name: t }).waitFor({ timeout: 5000 }).then(() => true, () => false) };
+}
+
+/** The app on a paired phone, its board loaded. */
+async function board(o = {}) {
+  const p = await phone({ ...o, demo: true });
+  const { page } = p, card = page.locator(".askbox");
+  await card.locator(".opt").first().waitFor({ timeout: 15000 });
+  return {
+    ...p, card,
+    row: (name) => page.locator(".ws", { hasText: name }),
+    opt: (name) => card.locator(".opt", { hasText: name }),
+    send: card.locator(".go"),
+    over: page.locator(".ans"),
+    away: page.locator(".off"),
+    note: card.locator(".note"),
+    /** Drive the Mac: a function of it, and what it needs from here. */
+    mac: (fn, arg) => page.evaluate(`(${fn})(window.__seamuxDemo.mac, ${JSON.stringify(arg ?? null)})`),
+    sent: (cmd) => page.evaluate((c) => window.__seamuxDemo.mac.calls.filter((x) => x.cmd === c).map((x) => x.args), cmd),
+    says: (loc, re) => loc.filter({ hasText: re }).first().waitFor({ timeout: 5000 }).then(() => true, () => false),
+  };
 }
 
 /** What is too small to press, and how far the content runs past its box. */
@@ -214,7 +237,7 @@ const parts = [
     check(await p.title("Compare the code") && (await page.locator("#door-code").innerText()) === "204 817" && asked?.name === "Kitchen phone", `phone ${w}: it shows the code the Mac shows`, asked);
     check(await page.locator("#door-title").evaluate((e) => e === document.activeElement), `phone ${w}: a screen reader is taken to what is new`);
     await shot(page, `phone-${w}-code`);
-    check(await p.title("This phone is paired"), `phone ${w}: once allowed, it says so`);
+    check(await p.title("Regatta") && await page.locator("#door").isHidden(), `phone ${w}: once allowed, the app takes the door's place`);
     await shot(page, `phone-${w}-paired`);
     check(p.errors.length === 0, `phone ${w}: no errors in the page`, p.errors);
     await p.browser.close();
@@ -248,6 +271,127 @@ const parts = [
     check(await p.title("Can't reach your Mac"), "a Mac that is away is told");
     check(p.errors.length === 0, "no errors on the way", p.errors);
     await p.browser.close();
+  },
+  // The board: every ask in turn, each answered from its card.
+  ...[{ width: 390 }, { width: 360, height: 640, dark: false, calm: true }].map((o) => async () => {
+    const b = await board(o), { page } = b, w = `board ${o.width}`;
+    check(await b.title("4 need you") && /checkout-flow/.test(await b.card.locator(".who").innerText()), `${w}: the longest wait is open in place`);
+    check((await page.locator(".tabs button").first().getAttribute("aria-label")) === "Dock, 4 need you", `${w}: the tab counts them`);
+    const f = await fits(page, "#app", 44);
+    check(f.small.length === 0 && f.wide <= 0, `${w}: it fits, and a finger can press all of it`, f);
+    await shot(page, `${o.width}-board`);
+    await b.send.tap({ force: true });
+    check((await b.sent("chat_answer")).length === 0 && /Pick an answer/.test(await b.send.innerText()), `${w}: nothing is sent before an answer is picked`);
+    await b.opt("400 Bad").tap();
+    await b.opt("422 Unp").tap();
+    check((await b.opt("422").getAttribute("aria-checked")) === "true" && (await b.opt("400").getAttribute("aria-checked")) === "false", `${w}: one pick replaces the other`);
+    await shot(page, `${o.width}-picked`);
+    await b.send.tap();
+    check(await b.says(b.over, /checkout-flow: answered 422/), `${w}: it says what was answered`);
+    const a = await b.sent("chat_answer");
+    check(a.length === 1 && a[0].requestId.startsWith("ask-1") && a[0].by === "phone" && Object.values(a[0].response.updatedInput.answers)[0] === "422 Unprocessable Entity", `${w}: the chat got that answer, once`, a);
+    check(await b.title("3 need you") && /receipt-email/.test(await b.card.locator(".who").innerText()), `${w}: the next one opens`);
+    await shot(page, `${o.width}-permission`);
+    check(/npm run build\nnode scripts\/send-receipt/.test(await b.card.locator(".cmd").innerText()), `${w}: a permission shows the whole command`);
+    await page.waitForTimeout(400);
+    await b.opt("Deny").tap();
+    await b.card.locator(".own").fill("Not to that address");
+    await shot(page, `${o.width}-deny`);
+    await b.send.tap();
+    check(await b.says(b.over, /receipt-email: Denied/), `${w}: a permission is denied with its reason`);
+    check((await b.sent("chat_answer"))[1]?.response.message === "Not to that address", `${w}: Claude gets the reason`);
+    // The terminal's question is only text here: it opens, and is not answered.
+    check(/docs-copy/.test(await b.card.locator(".who").innerText()) && (await b.card.locator(".opt").count()) === 0, `${w}: a terminal's question has no choices here`);
+    await page.waitForTimeout(400);
+    await b.card.getByRole("button", { name: "Answer in its terminal" }).tap();
+    check(await b.title("docs-copy") && await page.locator(".tabs").isHidden(), `${w}: it opens its workspace`);
+    await page.goBack();
+    check(await b.title("2 need you"), `${w}: Android's back returns to the board`);
+    await b.row("coupons-ui").tap();
+    check(await b.says(b.card.locator("h2"), /Start increment 1/) && await b.card.locator("h2").evaluate((e) => e === document.activeElement), `${w}: a row opens in place and takes the reader along`);
+    await shot(page, `${o.width}-go`);
+    await b.send.tap();
+    check(await b.says(b.over, /coupons-ui: started increment 1/) && await b.title("1 needs you"), `${w}: Go starts the increment`);
+    const g = await b.sent("board_act");
+    check(g.length === 1 && g[0].action === "go" && g[0].extra === "1", `${w}: it is sent once`, g);
+    // Nothing left: the board says so and stays calm.
+    await b.mac((m) => m.set("docs-copy", { kind: "running", badge: "working", terminal: 0 }));
+    check(await b.title("Nothing needs you") && await page.locator(".tabs .n").isHidden(), `${w}: with nothing left, it says so`);
+    await shot(page, `${o.width}-calm`);
+    if (o.calm) check(await page.evaluate(() => [...document.querySelectorAll("#app, #app *")].every((e) => { const s = getComputedStyle(e); return s.transitionDuration === "0s" && s.animationName === "none"; })), `${w}: with reduced motion, nothing moves`);
+    check(b.errors.length === 0, `${w}: no errors in the page`, b.errors);
+    await b.browser.close();
+  }),
+  // News while the person writes, and the Mac being first.
+  async () => {
+    const b = await board(), { page } = b;
+    await b.card.getByRole("button", { name: "Answer in your own words" }).tap();
+    const own = b.card.locator(".own");
+    await own.fill("Use 410");
+    await b.mac((m) => m.set("nightly-reindex", { kind: "attend", badge: "asked you", since: 1, said: "Rerun it?" }));
+    check(await b.title("5 need you"), "a new ask arrives");
+    check((await own.inputValue()) === "Use 410" && await own.evaluate((e) => e === document.activeElement), "what is being typed stays, with the keyboard");
+    await b.mac((m) => m.ask("checkout-flow", [{ question: "Log it too?", header: "", multiSelect: false, options: [{ label: "Yes", description: "" }] }], "later"));
+    await page.waitForTimeout(700);
+    check((await own.inputValue()) === "Use 410", "a second question in the same chat waits its turn");
+    await b.mac((m) => m.answer("checkout-flow", "400 Bad Request"));
+    check(await b.says(b.over, /checkout-flow was answered on your Mac: 400 Bad Request/), "the Mac was first, and the phone says so");
+    check(await b.says(b.card.locator("h2"), /Log it too/) && (await b.sent("chat_answer")).length === 0, "the next question comes up, and nothing was sent");
+    await page.waitForTimeout(400);
+    await b.card.getByRole("button", { name: "Answer in your own words" }).tap();
+    await own.fill("Only the first");
+    await b.send.tap();
+    check(await b.says(b.over, /answered Only the first/), "an answer in one's own words is sent");
+    await b.browser.close();
+  },
+  // The connection goes: before the answer ran, after it ran, and for long.
+  async () => {
+    const b = await board(), { page } = b;
+    await b.opt("422").tap();
+    await b.mac((m) => m.lose("chat_answer", false));
+    await b.send.tap();
+    check(await b.says(b.note, /didn't arrive/), "an answer that was lost says so once the Mac is back");
+    check((await b.opt("422").getAttribute("aria-checked")) === "true", "the pick is still there");
+    await shot(page, "390-missed");
+    await b.mac((m) => m.lose("chat_answer", true));
+    await b.send.tap();
+    check(await b.says(b.over, /checkout-flow: answered 422/), "one that arrived is told as answered, though nobody confirmed it");
+    check((await b.sent("chat_answer")).length === 2, "the phone never sends twice by itself");
+    await page.waitForTimeout(400);
+    await b.mac((m) => m.away(true));
+    check(await b.says(b.away, /Can't reach your Mac/) && /from moments ago/.test(await b.away.innerText()), "with the Mac away, it says so and how old the board is");
+    check(await b.title("3 need you") && await b.opt("Allow").first().isDisabled() && /Can't send/.test(await b.send.innerText()), "the last board stays, and nothing can be sent");
+    await shot(page, "390-away");
+    await b.away.getByRole("button", { name: "Try again" }).tap();
+    check(/Trying again/.test(await b.away.innerText()), "Try again tries");
+    await b.mac((m) => { m.set("coupons-api", { kind: "done", badge: "done" }); m.away(false); });
+    await b.away.waitFor({ state: "hidden", timeout: 12000 });
+    check(await b.says(b.row("coupons-api"), /done/) && !(await b.opt("Allow").first().isDisabled()), "back again: what was missed is there, and answers can be sent");
+    await b.mac((m) => m.unpair());
+    check(await b.title("Not paired yet"), "a phone that was removed is back at the door");
+    await b.browser.close();
+  },
+  // Finding a workspace, and the other tabs.
+  async () => {
+    const b = await board(), { page } = b;
+    await page.getByRole("button", { name: "Find a workspace" }).tap();
+    await page.getByRole("searchbox").fill("reindex");
+    check((await page.locator(".ws:visible").count()) === 1 && await b.row("nightly-reindex").isVisible() && await b.title("4 need you"), "search leaves what matches, and the count as it was");
+    await page.getByRole("searchbox").fill("zebra");
+    check(await page.getByText("No workspace matches.").isVisible(), "nothing found is said");
+    await page.keyboard.press("Escape");
+    check(await b.card.isVisible() && await page.getByRole("searchbox").isHidden(), "Escape puts the board back");
+    for (const t of ["Bosun", "Lookout", "More"]) {
+      await page.locator(".tabs button", { hasText: t }).tap();
+      check(await b.title(t) && (await page.locator(".tabs [aria-current]").innerText()) === t, `the ${t} tab opens`);
+    }
+    await page.locator(".tabs button", { hasText: "Dock" }).tap();
+    await b.row("search-index").tap();
+    await b.title("search-index");
+    await page.getByRole("button", { name: "Back" }).tap();
+    check(await b.title("4 need you") && await b.row("search-index").evaluate((e) => e === document.activeElement), "Back returns to the row that was left");
+    check(b.errors.length === 0, "no errors in the page", b.errors);
+    await b.browser.close();
   },
 ];
 

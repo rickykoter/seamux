@@ -273,10 +273,12 @@ function demo() {
     },
     transformIndexHtml(_html, ctx) {
       // The phone's page is a plain web page: it talks to the phone server,
-      // not to Tauri (phone_probe.mjs answers it).
-      if (ctx.path === "/phone.html") return [];
+      // not to Tauri (phone_probe.mjs answers it). With ?demo it gets a Mac to
+      // talk to (phone_mac.mjs).
+      const phone = ctx.path === "/phone.html";
+      if (phone && !/[?&]demo\b/.test(ctx.originalUrl ?? "")) return [];
       return [
-        { tag: "script", injectTo: "head-prepend", children: `window.__SEAMUX_DEMO__ = ${JSON.stringify({ intentPort: intent.port })};` },
+        { tag: "script", injectTo: "head-prepend", children: `window.__SEAMUX_DEMO__ = ${JSON.stringify({ intentPort: intent.port, phone })};` },
         { tag: "script", injectTo: "head-prepend", attrs: { type: "module", src: `/@fs${join(HERE, SHIM)}` } },
       ];
     },
