@@ -15,21 +15,24 @@ export const FILE_SCOPES: { id: Scope; name: string; title: string }[] = [
  *  so only a press sends anything there. By the name of what answers. */
 export type Online = "notion" | "drive" | "slack" | "artifact";
 export const ONLINE: Record<Online, string> = { notion: "Notion", drive: "Google Drive", slack: "Slack", artifact: "claude.ai" };
+/** What a page of `kind` opens in. */
+export const homeOf = (kind: string): string => (kind === "github" ? "GitHub" : ONLINE[kind as Online] ?? "your browser");
 export const isOnline = (p: Place): p is Online => p in ONLINE;
 
-/** Every place the menu lists down its side: the files', the sessions, then
- *  the online ones. */
-export type Place = Scope | "sessions" | Online;
+/** Every place the menu lists down its side: the files', the sessions,
+ *  GitHub, which costs nothing, then the online ones. */
+export type Place = Scope | "sessions" | "github" | Online;
 export const PLACES: { id: Place; name: string; title: string }[] = [
   ...FILE_SCOPES,
   { id: "sessions", name: "Sessions", title: "Sessions open in other workspaces, and past ones by their titles and prompts" },
+  { id: "github", name: "GitHub", title: "Pull requests, issues and branches of the repos in your code folder, through gh, for free" },
   { id: "notion", name: ONLINE.notion, title: "Searches online through Claude" },
   { id: "drive", name: ONLINE.drive, title: "Searches online through Claude" },
   { id: "slack", name: ONLINE.slack, title: "Searches Slack messages through Claude: public channels, and the private ones when you ask" },
   { id: "artifact", name: "Artifacts", title: "Artifacts published from this Mac, and the rest of yours on claude.ai, searched through Claude" },
 ];
 /** Whether a search in `p` reads the words after the @, spaces and all. */
-export const wordy = (p: Place): boolean => p === "sessions" || isOnline(p);
+export const wordy = (p: Place): boolean => p === "sessions" || p === "github" || isOnline(p);
 
 /** The place after `p`, or before it, around the ends. */
 export function step(p: Place, by: 1 | -1): Place {
@@ -135,8 +138,9 @@ export type PageRef = Ref & { url: string; edited: string; snippet: string; slug
 export type OnlineAnswer = { hits?: PageRef[]; why?: "signin" | "slow" | "stopped" | "said"; said?: string; ms: number; cost: number | null; sent: boolean; more?: boolean; wide?: boolean };
 
 /** `ask` is the row that sends an online search, below what was found here;
- *  `wide` is Slack's search of private messages too. */
-export type Row = { k: "file"; f: FileHit } | { k: "ref"; r: Ref } | { k: "session"; r: SessRef } | { k: "page"; r: PageRef } | { k: "ask"; title: string; wide?: boolean };
+ *  `wide` is Slack's search of private messages too, and `free` GitHub's, which
+ *  no Claude makes. */
+export type Row = { k: "file"; f: FileHit } | { k: "ref"; r: Ref } | { k: "session"; r: SessRef } | { k: "page"; r: PageRef } | { k: "ask"; title: string; wide?: boolean; free?: boolean };
 /** `paid` is what an online search found, `note` a line under the rows. */
 export type Section = { title: string; rows: Row[]; more: number; paid?: boolean; note?: string };
 
@@ -246,6 +250,49 @@ export function slackSections(a: OnlineAnswer | null): Section[] {
   return a.wide ? [found] : [found, { title: "Not searched yet", rows: [{ k: "ask", title: SLACK_WIDE, wide: true }], more: 0 }];
 }
 export const SLACK_WIDE = "Search private channels and DMs too";
+
+// ---- GitHub ----
+
+/** What chat_github lists: `note` says why GitHub's own part is missing. */
+export type GithubList = { items: PageRef[]; branches: PageRef[]; repos: number; note: string };
+/** What a search of GitHub answered, or why it did not. */
+export type GithubFound = { hits: PageRef[]; error?: string };
+const HUB_BARE = [8, 4];
+const HUB_MAX = [20, 10];
+
+/** Those of `all` with every word of `q` in their number, title, repo, state,
+ *  author or branch. One whose number is `q` comes first. */
+export function githubMatches(all: PageRef[], q: string): PageRef[] {
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  const hit = all.filter((r) => {
+    const hay = `${r.id} ${r.title} ${r.detail} ${r.snippet}`.toLowerCase();
+    return words.every((w) => hay.includes(w));
+  });
+  const n = /^#?(\d+)$/.exec(q.trim())?.[1];
+  return n ? [...hit].sort((a, b) => Number(b.id.endsWith(`#${n}`)) - Number(a.id.endsWith(`#${n}`))) : hit;
+}
+
+/** GitHub's sections: what a search found, then the recent pull requests and
+ *  issues, then the branches, then the row that searches all of GitHub's. */
+export function githubSections(q: string, l: GithubList, found: GithubFound | null, out: boolean): Section[] {
+  const rows = (list: PageRef[]): Row[] => list.map((r) => ({ k: "page", r }));
+  const words = q.trim();
+  const secs: Section[] = [];
+  const list = (title: string, all: PageRef[], i: 0 | 1) => {
+    const here = githubMatches(all, words).filter((r) => !found?.hits.some((h) => h.id === r.id));
+    const shown = here.slice(0, (words ? HUB_MAX : HUB_BARE)[i]);
+    if (shown.length) secs.push({ title, rows: rows(shown), more: words ? here.length - shown.length : 0 });
+  };
+  if (l.note) secs.push({ title: `Only branches are listed. gh said: ${l.note}`, rows: [], more: 0 });
+  if (found?.hits.length) secs.push({ title: `${found.hits.length} found by searching GitHub`, rows: rows(found.hits), more: 0 });
+  list("Recent pull requests and issues", l.items, 0);
+  list("Branches, as last fetched", l.branches, 1);
+  if (words.length < ONLINE_MIN) return secs;
+  if (out) secs.push({ title: `Searching GitHub for “${words}”…`, rows: [], more: 0 });
+  else if (!found || found.error) secs.push({ title: found?.error ?? "Older ones, and your other repos", rows: [{ k: "ask", title: found ? "Try again" : `Search GitHub for “${words}”`, free: true }], more: 0 });
+  else if (!found.hits.length) secs.push({ title: `GitHub's search found nothing for “${words}”`, rows: [], more: 0 });
+  return secs;
+}
 
 /** What an online search came to, for the line over its results. */
 export function paidText(p: Online, a: OnlineAnswer): string {

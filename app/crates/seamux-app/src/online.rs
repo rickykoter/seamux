@@ -82,7 +82,7 @@ impl Place {
     }
 }
 
-fn line(s: &str, max: usize) -> String {
+pub(crate) fn line(s: &str, max: usize) -> String {
     let one: String = s.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
     let one = one.split_whitespace().collect::<Vec<_>>().join(" ");
     if one.chars().count() > max {
@@ -219,7 +219,7 @@ fn artifact_id(url: &str) -> Option<String> {
 }
 
 /// A title as the words of a Markdown link.
-fn words(title: &str) -> String {
+pub(crate) fn words(title: &str) -> String {
     title.replace('[', "(").replace(']', ")").replace(['`', '\\'], "")
 }
 

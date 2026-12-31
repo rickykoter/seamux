@@ -1,18 +1,18 @@
 // The composer's @ menu: places to search down its side (this chat's
-// worktree, every repo, the whole Mac, the sessions, then Notion, Google
+// worktree, every repo, the whole Mac, the sessions, GitHub, then Notion, Google
 // Drive, Slack and claude.ai's artifacts), what the one shown found, and a look at the picked row. A file goes
 // into the sentence as @path (Claude Code reads it, lines and all); a plan, a
 // PR, a session or an online page becomes a chip. What to list is
 // chat_files_model.ts's; the searches are chat_files_app.rs's,
-// chat_sessions_app.rs's and chat_online_app.rs's. An online one sends the
+// chat_sessions_app.rs's, chat_github_app.rs's and chat_online_app.rs's. An online one sends the
 // words off the machine and uses Claude, so it runs only when pressed.
 import { follow, invoke, listen, transport } from "./chat_transport";
 import type { ChatHost } from "./chat";
 import { atQuery, dropAt, refMatches, REF_KINDS, sizeText, type Ref } from "./chat_turns_model";
 import {
-  addPicked, artifactSections, centsText, claudeFiles, countText, estimate, failText, fileIcon, intoDir, isOnline, isPath, localMatches, mention, MORE, ONLINE, ONLINE_MIN, ONLINE_Q_MAX, pageSays, paidText, PICKED_KEY, PLACES, putAt, readPicked, runs, secsText,
+  addPicked, artifactSections, centsText, claudeFiles, countText, estimate, failText, fileIcon, githubMatches, githubSections, homeOf, intoDir, isOnline, isPath, localMatches, mention, MORE, ONLINE, ONLINE_MIN, ONLINE_Q_MAX, pageSays, paidText, PICKED_KEY, PLACES, putAt, readPicked, runs, secsText,
   sections, sessionSays, sessionSections, sessionWord, SLACK_WIDE, slackSections, STATUS, step, stillWords, unfound, whenText, wordOf, wordRuns, wordy,
-  type FileAnswer, type FileHit, type Lines, type Online, type OnlineAnswer, type PageRef, type Place, type Row, type Run, type Scope, type Section, type SessAnswer, type SessRef,
+  type FileAnswer, type FileHit, type GithubFound, type GithubList, type Lines, type Online, type OnlineAnswer, type PageRef, type Place, type Row, type Run, type Scope, type Section, type SessAnswer, type SessRef,
 } from "./chat_files_model";
 import "./chat_files.css";
 
@@ -28,12 +28,16 @@ const ICONS: Record<ReturnType<typeof fileIcon>, string> = {
 /** A session with someone to ask, and a past one. */
 const TALK = "M1.5 2.5h9v6H6L3.5 10.5v-2h-2z";
 const PAST = "M6 1.5a4.5 4.5 0 1 0 .1 0M6 3.5V6l2 1";
+/** A pull request, and an issue. */
+const PULL = "M3 4.4v3.2M3 4.4a1.4 1.4 0 1 0 0-2.8 1.4 1.4 0 0 0 0 2.8M3 10.4a1.4 1.4 0 1 0 0-2.8 1.4 1.4 0 0 0 0 2.8M9 7.6V5c0-1.3-.7-2-2-2H6M7.4 1.6 6 3l1.4 1.4M9 10.4a1.4 1.4 0 1 0 0-2.8 1.4 1.4 0 0 0 0 2.8";
+const ISSUE = "M6 1.5a4.5 4.5 0 1 0 .01 0M6 5.2a.8.8 0 1 0 .01 0";
 /** Each place's icon. */
 const PLACE_ICONS: Record<Exclude<Place, Online>, string> = {
   worktree: "M3.5 1.5v6.2M3.5 10.5a1.4 1.4 0 1 0 0-2.8 1.4 1.4 0 0 0 0 2.8M8.5 4.3a1.4 1.4 0 1 0 0-2.8 1.4 1.4 0 0 0 0 2.8M8.5 4.3c0 2.2-5 1.4-5 3.4",
   repos: "M1.5 3h3l1 1.2h5v5.3h-9z",
   mac: "M1.5 2.5h9v5.5h-9zM4.5 10h3M6 8v2",
   sessions: TALK,
+  github: PULL,
 };
 /** Goes out through Claude: its sparkle, and an arrow leaving. 16 wide. */
 const OUT_SPARK = "M6 4.2C6.5 7.6 7.9 9 11.3 9.5 7.9 10 6.5 11.4 6 14.8 5.5 11.4 4.1 10 .7 9.5 4.1 9 5.5 7.6 6 4.2z";
@@ -48,6 +52,8 @@ const SIGNED_FOR_MS = 60_000;
 /** How long the artifacts published from this Mac are kept before they are
  *  read again. */
 const LOCAL_FOR_MS = 30_000;
+/** How long GitHub's list is kept: the app keeps it a minute itself. */
+const HUB_FOR_MS = 60_000;
 /** How long typing must rest before the other places are counted. */
 const COUNT_MS = 300;
 /** How long the list of plans and PRs is kept before it is asked for again. */
@@ -197,6 +203,11 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
   /** The artifacts published from this Mac, and when they were read. */
   let local: { at: number; all: PageRef[] } = { at: 0, all: [] };
   let warm = false;
+  /** GitHub's list for a chat's folder, what its searches answered by their
+   *  words, and the words of the one that is out. */
+  let hub: { at: number; cwd: string; list: GithubList } | null = null;
+  const hubFound = new Map<string, { at: number; a: GithubFound }>();
+  let hubOut = "";
 
   const app = () => transport().kind === "app";
   const caretAt = () => host.box.selectionStart ?? host.box.value.length;
@@ -207,7 +218,7 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
     if (document.activeElement !== box) return null;
     const next = atQuery(box.value, caretAt());
     if (!m || next) return next;
-    const online = isOnline(m.place);
+    const online = isOnline(m.place) || m.place === "github";
     const q = sessionWord(box.value, m.from, caretAt(), online ? ONLINE_Q_MAX : undefined);
     return q !== null && (online || stillWords(q, m.place !== "sessions")) ? { from: m.from, q } : null;
   };
@@ -305,6 +316,7 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
     window.clearTimeout(count);
     moved = false;
     if (place === "sessions") return searchSessions(cwd, q, mine);
+    if (place === "github") return searchGithub(cwd, mine);
     if (isOnline(place)) {
       // Enter before what is here is listed sends nothing: it is for a match.
       if (place === "artifact") await readLocal();
@@ -419,6 +431,65 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
     paint();
     settle();
     countOthers(cwd, mine);
+  };
+
+  // ---- GitHub ----
+
+  const hubKey = (q: string) => q.trim().replace(/\s+/g, " ");
+  const hubAnswer = (q: string): GithubFound | null => {
+    const k = hubFound.get(hubKey(q));
+    return k && Date.now() - k.at < ONLINE_FOR_MS ? k.a : null;
+  };
+
+  /** List GitHub's recent ones: only the repos' names are sent. */
+  const searchGithub = async (cwd: string, mine: number) => {
+    let error = "";
+    if (hub?.cwd !== cwd || Date.now() - hub.at > HUB_FOR_MS) {
+      const list = await invoke<GithubList>("chat_github", { cwd }).catch((e) => {
+        error = String(e instanceof Error ? e.message : e);
+        return null;
+      });
+      // Its failure is not kept, so the next look asks again.
+      if (list) hub = { at: list.note ? 0 : Date.now(), cwd, list };
+    }
+    if (mine !== turn || !m) return;
+    showGithub(error);
+    settle();
+    countOthers(cwd, mine);
+  };
+
+  const showGithub = (error = "") => {
+    if (!m) return;
+    const keep = moved ? m.rows[m.at] : undefined;
+    const now = hub?.cwd === host.chat().cwd ? hub.list : { items: [], branches: [], repos: 0, note: "" };
+    Object.assign(m, { files: null, refs: [], widened: false, busy: false, part: false, error, idle: false, paid: false });
+    m.secs = error ? [] : githubSections(m.q, now, hubAnswer(m.q), !!hubOut && hubOut === hubKey(m.q));
+    m.rows = m.secs.flatMap((s) => s.rows);
+    m.at = keep ? Math.max(0, m.rows.findIndex((r) => idOf(r) === idOf(keep))) : 0;
+    if (!now.repos && !error) m.error = "No repo in your code folder is on GitHub";
+    list.setAttribute("aria-busy", "false");
+    paint();
+  };
+
+  /** Send the words to GitHub: only ever from a press. */
+  const searchHub = () => {
+    const cwd = host.chat().cwd;
+    if (!m || m.place !== "github" || !cwd) return;
+    const q = hubKey(m.q);
+    if (q.length < ONLINE_MIN || hubOut === q) return;
+    hubOut = q;
+    // What it finds comes first, and is what Enter means then.
+    moved = false;
+    showGithub();
+    void invoke<PageRef[]>("chat_github_search", { cwd, q })
+      .then((hits): GithubFound => ({ hits }), (e): GithubFound => ({ hits: [], error: String(e instanceof Error ? e.message : e) }))
+      .then((a) => {
+        if (hubOut === q) hubOut = "";
+        hubFound.delete(q);
+        hubFound.set(q, { at: Date.now(), a });
+        if (hubFound.size > ONLINE_KEPT) hubFound.delete(hubFound.keys().next().value!);
+        if (m?.place === "github" && !m.busy && hubKey(m.q) === q) showGithub();
+      });
   };
 
   // ---- the online places ----
@@ -721,7 +792,7 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
     b.tabIndex = -1;
     b.dataset.k = `at-place:${p.id}`;
     const n = el("small");
-    if (p.id === "notion") rail.append(el("hr", "at-line"));
+    if (p.id === "github") rail.append(el("hr", "at-line"));
     b.append(isOnline(p.id) ? outIcon() : icon(PLACE_ICONS[p.id], "at-i"), el("span", "", p.name), n);
     b.addEventListener("click", () => setPlace(p.id));
     rail.append(b);
@@ -740,6 +811,10 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
       p.b.setAttribute("aria-pressed", String(!typed() && p.id === m.place));
       p.b.title = c?.of ? `${p.title}: ${c.of}` : p.title;
       p.n.textContent = c?.n ?? "";
+      if (p.id === "github" && hub?.cwd === host.chat().cwd && m.q.trim()) {
+        const all = [...(hubAnswer(m.q)?.hits ?? []), ...githubMatches([...hub.list.items, ...hub.list.branches], m.q)];
+        p.n.textContent = String(new Set(all.map((r) => r.id)).size);
+      }
       if (isOnline(p.id)) {
         const hits = answerOf(p.id, m.q)?.hits;
         p.b.classList.toggle("out", out?.place === p.id);
@@ -783,14 +858,15 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
   };
 
   const pageRow = (r: PageRef): Node[] => [
-    icon(r.kind === "slack" ? TALK : ICONS[r.detail === "Folder" ? "dir" : /^(?:Sheet|Database)$/.test(r.detail) ? "data" : r.detail === "Image" ? "image" : "doc"], "at-i"),
+    icon(r.kind === "slack" ? TALK : r.kind === "github" ? (r.url.includes("/pull/") ? PULL : r.url.includes("/issues/") ? ISSUE : PLACE_ICONS.worktree) : ICONS[r.detail === "Folder" ? "dir" : /^(?:Sheet|Database)$/.test(r.detail) ? "data" : r.detail === "Image" ? "image" : "doc"], "at-i"),
     marked(el("span", "at-name"), wordRuns(r.title, m?.q ?? "")),
     el("span", "at-dir", r.detail),
     el("span", "at-tag", whenText(Date.parse(r.edited) || 0, Date.now())),
     ...(m?.added.has(r.id) ? [el("span", "at-tag", "added")] : []),
   ];
 
-  const askRow = (title: string): Node[] => {
+  const askRow = ({ title, free }: Row & { k: "ask" }): Node[] => {
+    if (free) return [icon(PULL, "at-i"), el("span", "at-name", title), el("span", "at-dir", "free")];
     const est = estimate(warm);
     return [outIcon(), el("span", "at-name", title), el("span", "at-dir", `${est.cost} · ${est.secs} s`)];
   };
@@ -804,10 +880,11 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
 
   const none = (): string => {
     if (!m) return "";
-    if (m.busy) return "Looking…";
+    if (m.busy) return m.place === "github" ? "Reading GitHub…" : "Looking…";
     if (m.error) return m.error;
     if (typed()) return "Nothing here by that name";
     if (m.place === "sessions") return m.q ? `No session matches “${m.q}”` : "No other sessions yet";
+    if (m.place === "github") return "No pull requests, issues or branches here yet";
     if (!m.q) return "No files, plans, PRs or sessions here yet";
     if (m.place === "worktree") return app() ? `Nothing matches “${m.q}” in your repos. ⇥ twice searches this Mac` : `Nothing here matches “${m.q}”`;
     return m.place === "repos" ? `No repo has “${m.q}”. ⇥ searches this Mac` : `Nothing on this Mac matches “${m.q}”`;
@@ -816,7 +893,7 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
   const paintList = () => {
     if (!m) return;
     const secs = m.secs;
-    list.setAttribute("aria-label", m.place === "sessions" ? "Sessions" : m.place === "artifact" ? "Artifacts" : isOnline(m.place) ? `Results from ${ONLINE[m.place]}` : "Files, plans, reviews, charts, PRs and sessions");
+    list.setAttribute("aria-label", m.place === "sessions" ? "Sessions" : m.place === "artifact" ? "Artifacts" : m.place === "github" ? "Pull requests, issues and branches" : isOnline(m.place) ? `Results from ${ONLINE[m.place]}` : "Files, plans, reviews, charts, PRs and sessions");
     const parts: Node[] = [];
     let i = 0;
     for (const s of secs) {
@@ -844,7 +921,7 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
         row.setAttribute("role", "option");
         row.dataset.k = `at:${idOf(r)}`;
         row.title = r.k === "file" ? r.f.abs : r.k === "ask" ? r.title : r.r.title;
-        row.append(...(r.k === "file" ? fileRow(r.f) : r.k === "session" ? sessionRow(r.r) : r.k === "page" ? pageRow(r.r) : r.k === "ask" ? askRow(r.title) : refRow(r.r)));
+        row.append(...(r.k === "file" ? fileRow(r.f) : r.k === "session" ? sessionRow(r.r) : r.k === "page" ? pageRow(r.r) : r.k === "ask" ? askRow(r) : refRow(r.r)));
         // Moved, not just under a resting pointer as the list scrolls.
         row.addEventListener("mousemove", () => m && m.at !== n && go(n, false));
         row.addEventListener("click", (e) => (e.altKey ? openHit(n) : take(n, e.metaKey || e.ctrlKey)));
@@ -960,6 +1037,10 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
       const h = el("div", "at-look-h");
       if (r.k === "ask") {
         h.append(el("b", "", r.title));
+        if (r.free) {
+          look.replaceChildren(h, el("p", "at-look-gives", "Your gh sends these words to GitHub. Nothing has been sent yet."), el("p", "at-look-say", "It looks in the titles, text and comments of every pull request and issue of the same owners. No Claude runs, so it costs nothing. is:open, author:name and repo:owner/name narrow it."));
+          return;
+        }
         if (r.wide) {
           look.replaceChildren(h, el("p", "at-look-gives", "Only public channels were searched. Nothing has been sent for the private ones yet."), el("p", "at-look-say", `Claude sees the messages it finds. Only one you pick goes into this chat. It uses ${estimate(warm).cost} of Claude usage.`));
           return;
@@ -974,7 +1055,7 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
       }
       if (r.k === "page") {
         const at = m.at;
-        h.append(pressButton(`Open in ${ONLINE[r.r.kind as Online]}`, "⌥↵", () => openHit(at), "quiet"));
+        h.append(pressButton(`Open in ${homeOf(r.r.kind)}`, "⌥↵", () => openHit(at), "quiet"));
         look.replaceChildren(h, el("p", "at-look-by", pageSays(r.r, Date.now())), ...(r.r.snippet ? [marked(el("p", "at-look-said"), wordRuns(r.r.snippet, m.q))] : []));
         look.scrollTop = 0;
         return;
@@ -1052,6 +1133,7 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
     const now = m;
     const r = now?.rows[i];
     if (!now || !r) return;
+    if (r.k === "ask" && r.free) return searchHub();
     if (r.k === "ask") return void ((more && !r.wide) || searchOnline(!!r.wide));
     const box = host.box;
     const caret = caretAt();

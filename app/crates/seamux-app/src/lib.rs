@@ -12,6 +12,7 @@ pub mod backend;
 pub use crew_core::codeowners;
 pub mod frames;
 pub mod ghostty;
+pub mod github;
 pub mod pane;
 pub mod park;
 pub mod pty;

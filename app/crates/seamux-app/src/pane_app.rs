@@ -65,7 +65,7 @@ pub async fn open_in_editor(path: String, line: Option<u32>, col: Option<u32>) -
 }
 
 /// gh, from PATH or the usual places.
-fn gh_bin() -> String {
+pub(crate) fn gh_bin() -> String {
     let home = crew_core::py::home();
     let local = home.join(".local/bin").to_string_lossy().into_owned();
     for dir in std::env::var("PATH").unwrap_or_default().split(':').chain([local.as_str(), "/opt/homebrew/bin", "/usr/local/bin"]) {

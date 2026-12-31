@@ -1,0 +1,78 @@
+//! GitHub in a chat's @ menu (seamux_app::github): the recent pull requests,
+//! issues and branches of the repos in the code folder, and a search the
+//! person pressed. The person's app only: a guest has no route here, since it
+//! reads what the person's gh can.
+
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use seamux_app::github::{self, Repo};
+use seamux_app::online::Hit;
+use serde_json::{json, Value};
+
+/// How long a read of GitHub is shown again before the next.
+const FRESH: Duration = Duration::from_secs(60);
+const LIMIT: Duration = Duration::from_secs(15);
+
+fn gh(args: &[&str]) -> Result<String, String> {
+    let path = crate::shell::login_path();
+    let (code, out, err) = crew_core::py::run_env(&crate::pane_app::gh_bin(), args, &[("PATH", &path), ("GH_PROMPT_DISABLED", "1")], LIMIT).ok_or("gh is not here, or did not answer in 15 seconds")?;
+    // It exits 1 when one repo of many cannot be read, with the rest printed.
+    if code == 0 || out.trim_start().starts_with('{') {
+        return Ok(out);
+    }
+    Err(err.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("gh failed").to_string())
+}
+
+/// The GitHub repos with a checkout here, each once: the chat's own, then the
+/// latest used.
+fn repos(cwd: &str) -> Vec<Repo> {
+    let p = Path::new(cwd);
+    let top = crew_core::githead::toplevel(p).unwrap_or_else(|| p.to_path_buf());
+    let mut roots: Vec<PathBuf> = crate::chat_files_app::checkouts(&top);
+    let used = |r: &PathBuf| std::fs::metadata(r.join(".git")).and_then(|m| m.modified()).ok();
+    if roots.len() > 1 {
+        roots[1..].sort_by_key(|r| std::cmp::Reverse(used(r)));
+    }
+    let mut out: Vec<Repo> = Vec::new();
+    for r in roots.iter().filter_map(|r| github::repo_at(r)) {
+        if out.len() < github::REPOS_MAX && out.iter().all(|o| o.slug != r.slug) {
+            out.push(r);
+        }
+    }
+    out
+}
+
+/// What is listed as the person types: `note` says why GitHub's own part is
+/// missing, when it is.
+#[tauri::command]
+pub async fn chat_github(cwd: String) -> Result<Value, String> {
+    static KEPT: Mutex<Option<(Instant, String, Value)>> = Mutex::new(None);
+    tauri::async_runtime::spawn_blocking(move || {
+        // Held while it reads: two asks at once make one read.
+        let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, _, v)) = kept.as_ref().filter(|(at, c, _)| at.elapsed() < FRESH && *c == cwd) {
+            return Ok(v.clone());
+        }
+        let repos = repos(&cwd);
+        let (items, branches): (Result<Vec<Hit>, String>, Vec<Hit>) = std::thread::scope(|s| {
+            let items = s.spawn(|| github::recent(&repos, &gh));
+            let branches = repos.iter().flat_map(github::branches).collect();
+            (items.join().unwrap_or_else(|_| Err("the read of GitHub broke".into())), branches)
+        });
+        let ok = items.is_ok();
+        let (items, note) = items.map_or_else(|e| (Vec::new(), e), |i| (i, String::new()));
+        let v = json!({"items": items, "branches": branches, "repos": repos.len(), "note": note});
+        *kept = ok.then(|| (Instant::now(), cwd, v.clone()));
+        Ok(v)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Search GitHub for `q`: only ever from a press.
+#[tauri::command]
+pub async fn chat_github_search(cwd: String, q: String) -> Result<Vec<Hit>, String> {
+    tauri::async_runtime::spawn_blocking(move || github::search(&q, &repos(&cwd), &gh)).await.map_err(|e| e.to_string())?
+}

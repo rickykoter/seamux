@@ -2624,6 +2624,42 @@ async function chatOnline({ id, place, q }) {
   const words = q.toLowerCase().split(/\s+/);
   return { hits: ONLINE[place.replace("-all", "")].filter((h) => (!h.private || place === "slack-all") && words.every((w) => `${h.title} ${h.snippet}`.toLowerCase().includes(w))), ms: set.says ?? Date.now() - from, cost, sent: true };
 }
+// GitHub from the @ menu. A walk may set window.__github: {note, fail}.
+const GITHUB = (() => {
+  const at = (h) => new Date(Date.now() - h * 3_600_000).toISOString();
+  const item = (repo, kind, n, title, state, who, h, branch = "") => {
+    const url = `https://github.com/acme/${repo}/${kind === "PR" ? "pull" : "issues"}/${n}`;
+    return { kind: "github", id: `acme/${repo}#${n}`, title: `#${n} ${title}`, url, detail: `${repo} · ${kind} · ${state} · ${who}`, edited: at(h), snippet: branch, text: `The GitHub ${kind === "PR" ? "pull request" : "issue"} [#${n} ${title}](${url}) in acme/${repo}: read it with gh ${kind === "PR" ? "pr" : "issue"} view ${n} -R acme/${repo}.` };
+  };
+  const branch = (repo, name, who, h, last) => ({ kind: "github", id: `acme/${repo}@${name}`, title: name, url: `https://github.com/acme/${repo}/tree/${name}`, detail: `${repo} · branch · ${who}`, edited: at(h), snippet: last, text: `The branch ${name} of acme/${repo}.` });
+  return {
+    items: [
+      item("shop", "PR", 412, "Coupons stack with sales", "draft", "mina", 1, "dev/coupon-stacking"),
+      item("shop-admin", "issue", 88, "Coupon table forgets its month", "open", "theo", 5),
+      item("shop", "PR", 398, "Cart total rounds down", "merged", "mina", 30, "dev/cart-round"),
+      item("design-tokens", "PR", 41, "A warmer attention yellow", "open", "ana", 50, "ana/yellow"),
+    ],
+    branches: [
+      branch("shop", "dev/coupon-stacking", "Mina Park", 1, "Stack a coupon after the sale price"),
+      branch("shop", "main", "Theo Grant", 30, "Cart total rounds down (#398)"),
+      branch("design-tokens", "ana/yellow", "Ana", 50, "Try a warmer yellow"),
+    ],
+    older: [item("shop", "PR", 120, "First coupon field", "merged", "ana", 9000), item("coupons-api", "issue", 7, "Coupon codes are case sensitive", "closed", "theo", 4000)],
+    asked: [],
+  };
+})();
+const chatGithub = async () => {
+  await wait(120);
+  const { note = "" } = window.__github ?? {};
+  return { items: note ? [] : GITHUB.items, branches: GITHUB.branches, repos: 3, note };
+};
+const chatGithubSearch = async ({ q }) => {
+  GITHUB.asked.push(q);
+  window.__githubAsked = GITHUB.asked;
+  await wait(250);
+  if (window.__github?.fail) throw window.__github.fail;
+  return [...GITHUB.items, ...GITHUB.older].filter((r) => q.toLowerCase().split(" ").every((w) => r.title.toLowerCase().includes(w)));
+};
 const chatArtifacts = () => ONLINE.artifact.filter((a) => a.local);
 const fileDirs = (list) => [...new Set(list.flatMap((p) => p.split("/").slice(0, -1).map((_, i, a) => a.slice(0, i + 1).join("/"))))];
 function fileMatch(q, path) {
@@ -2942,6 +2978,8 @@ const chatHandlers = {
   chat_sessions: chatSessions,
   chat_online: chatOnline,
   chat_artifacts: chatArtifacts,
+  chat_github: chatGithub,
+  chat_github_search: chatGithubSearch,
   chat_online_state: async () => {
     await wait(80);
     return { signin: window.__online?.signin ?? [], down: window.__online?.down ?? [], warm: ONLINE.up };
