@@ -5,7 +5,10 @@
 //! push and never stored, so any new pane write brings the row back. A row
 //! with no pane file is not settled: no write time is not an old one.
 
-use serde_json::Value;
+use std::collections::{HashMap, HashSet};
+
+use crew_core::{landed::Tree, status::Pane, tucked::Quiet};
+use serde_json::{json, Value};
 
 use crate::pyval::{get, py_str};
 
@@ -49,6 +52,53 @@ pub fn mark_live(rows: &mut [Value], files: &[crew_core::status::Pane]) {
     mark(rows, crew_core::history::now_ms(), hours(), of);
 }
 
+/// The merged shelf's numbers, from `trees`, the worktrees that landed: `n`
+/// of them, `none` with no workspace. A settled row in one gets `"merged"`:
+/// its worktree, and sits on that shelf. Left out are the ones the person put
+/// away (`quiet`), and any with a workspace that is working, was used in the
+/// last `hours`, or never said when it was. `root` gives a row's worktree.
+pub fn shelf(rows: &mut [Value], trees: &[Tree], quiet: &HashMap<String, Quiet>, now_ms: u64, hours: f64, files: &[Pane], root: impl Fn(&str) -> String) -> Value {
+    let idle_ms = (hours * 3_600_000.0) as u64;
+    let (mut n, mut none) = (0, 0);
+    let mut at: HashMap<String, Vec<usize>> = HashMap::new();
+    for (i, r) in rows.iter().enumerate() {
+        if let Some(cwd) = get(r, "cwd").as_str().filter(|c| !c.is_empty()) {
+            at.entry(root(cwd)).or_default().push(i);
+        }
+    }
+    let mut seen = HashSet::new();
+    for path in trees.iter().map(|t| crew_store::wskey(&t.path)) {
+        if quiet.contains_key(&path) || !seen.insert(path.clone()) || !std::path::Path::new(&path).is_dir() {
+            continue;
+        }
+        let here = at.get(&path).cloned().unwrap_or_default();
+        let resting = here.iter().all(|i| {
+            let ws = py_str(get(&rows[*i], "id"));
+            let mine: Vec<&Pane> = files.iter().filter(|p| p.ws.eq_ignore_ascii_case(&ws)).collect();
+            !mine.is_empty() && mine.iter().all(|p| p.state != "working" && now_ms.saturating_sub(p.at) >= idle_ms)
+        });
+        if !resting {
+            continue;
+        }
+        n += 1;
+        none += usize::from(here.is_empty());
+        for i in here {
+            if get(&rows[i], "settled").as_bool() == Some(true) {
+                rows[i]["merged"] = json!(path);
+            }
+        }
+    }
+    json!({"n": n, "none": none})
+}
+
+/// `shelf`, from crew-sync's list and the person's store, as they are now.
+pub fn shelf_live(rows: &mut [Value], files: &[Pane]) -> Value {
+    let trees: Vec<Tree> = crew_core::landed::list_at(&crew_core::landed::list_path()).into_values().flat_map(|r| r.trees).collect();
+    let now = crew_core::history::now_ms();
+    let text = std::fs::read_to_string(crate::tucked::file()).unwrap_or_default();
+    shelf(rows, &trees, &crate::tucked::levels(&text, now), now, hours(), files, crate::tucked::root_of)
+}
+
 /// A row put away (snoozed) or finished (settled): it stays out of the tallies.
 pub fn away(r: &Value) -> bool {
     get(r, "tuck").as_str() == Some("snooze") || get(r, "settled").as_bool() == Some(true)
@@ -57,7 +107,6 @@ pub fn away(r: &Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     const H: u64 = 3_600_000;
 
@@ -66,6 +115,32 @@ mod tests {
         p.state = state.into();
         p.at = at;
         p
+    }
+
+    #[test]
+    fn the_merged_shelf_holds_idle_landed_worktrees_the_person_has_not_put_away() {
+        let d = std::env::temp_dir().join(format!("shelf-{}", std::process::id()));
+        let names = ["bare", "settled", "card", "busy", "fresh", "hid", "nofile"];
+        let tree = |n: &str| Tree { path: d.join(n).to_string_lossy().into_owned(), branch: n.into(), head: String::new(), pr: 1, url: String::new() };
+        let mut trees: Vec<Tree> = names.iter().map(|n| tree(n)).collect();
+        for t in &trees {
+            std::fs::create_dir_all(&t.path).unwrap();
+        }
+        trees.extend([tree("gone"), tree("bare")]); // removed since, and listed twice
+        let key = |n: &str| crew_store::wskey(&d.join(n).to_string_lossy());
+        let now = 10 * H;
+        let mut rows: Vec<Value> = names[1..].iter().map(|n| json!({"id": n, "cwd": format!("{}/sub", key(n))})).collect();
+        rows[0]["settled"] = json!(true);
+        rows.push(json!({"id": "other", "cwd": "/w/other", "settled": true}));
+        let files = [pane("settled", "idle", now - 3 * H), pane("card", "idle", now - 3 * H), pane("busy", "working", now - 3 * H),
+            pane("fresh", "idle", now - H), pane("hid", "idle", now - 3 * H), pane("other", "idle", now - 3 * H)];
+        let text = json!({"entries": [{"path": key("hid"), "level": "mute"}]}).to_string();
+        let root = |c: &str| c.trim_end_matches("/sub").to_string();
+        let got = shelf(&mut rows, &trees, &crate::tucked::levels(&text, now), now, 2.0, &files, root);
+        assert_eq!(got, json!({"n": 3, "none": 1}), "bare, settled and card");
+        let on: Vec<&str> = rows.iter().filter(|r| r.get("merged").is_some()).filter_map(|r| r["id"].as_str()).collect();
+        assert_eq!(on, ["settled"], "a card still on the board, and a settled row GitHub does not back, stay where they are");
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

@@ -27,7 +27,7 @@ pub use crew_core::tucked::{levels, Quiet};
 
 /// The worktree a row's cwd is in, keyed as tuck.rs keys it: git's top level
 /// (else the cwd), through crew_store::wskey. Cached per cwd.
-fn root_of(cwd: &str) -> String {
+pub(crate) fn root_of(cwd: &str) -> String {
     crew_store::wskey(&crew_core::githead::toplevel(std::path::Path::new(cwd)).map(|t| t.to_string_lossy().into_owned()).unwrap_or_else(|| cwd.to_string()))
 }
 

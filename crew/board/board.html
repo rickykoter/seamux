@@ -966,6 +966,18 @@ details.away>.row>.top>.nm{font-weight:500;font-size:var(--fs-3);color:var(--fg2
 .lg:disabled{color:var(--grey);cursor:default;background:none}
 .lg.all{position:absolute;right:0;top:2px}
 
+/* Merged: the shelf of worktrees whose work landed. Its rows are the hidden
+   shelf's; its header is the unanswered section's, with Reclaim where that has
+   Dismiss all. An app that has no window for it (can) shows no button. */
+.mrg{position:relative;margin-bottom:6px}
+.mrg summary{min-height:24px;padding-right:80px;display:flex;align-items:center}
+.mrg details.away>summary::before{content:"\25B8";width:12px}
+.mrg details.away[open]>summary::before{content:"\25BE"}
+.mrg summary:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
+.mrg .lg{display:none}
+#rows[data-app-can~="reclaims"] .mrg .lg{display:block}
+.mrgx{margin:0;padding:4px 5px;color:var(--grey);font:400 var(--fs-2)/1.3 system-ui}
+
 /* What else a card holds beside the state it leads with. */
 .also{display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin-top:6px;padding-top:6px;border-top:1px solid var(--line);
   font-size:var(--fs-3);line-height:1.4;color:var(--fg2)}
@@ -1115,7 +1127,7 @@ span.caret.num{cursor:default}
 :root[data-density="touch"] .row:not(:hover):not(:focus-within):not(.tkopen) .tk{opacity:1;width:44px;margin:-10px -8px -10px 4px;overflow:visible}
 :root[data-density="touch"] .tki{padding:13px 14px}
 :root[data-density="touch"] #shelf{height:44px}
-:root[data-density="touch"] :is(details.away>summary,.unans summary){min-height:44px;display:flex;align-items:center}
+:root[data-density="touch"] :is(details.away>summary,.unans summary,.mrg summary){min-height:44px;display:flex;align-items:center}
 :root[data-density="touch"] .lg{min-height:44px;padding:0 12px}
 :root[data-density="touch"] .lg.all{top:2px}
 :root[data-density="touch"] .also .chip{min-height:44px;padding:0 12px;display:inline-flex;align-items:center}
@@ -1127,7 +1139,7 @@ span.caret.num{cursor:default}
 .row:not(:hover):not(:focus-within):not(.tkopen) .tk{opacity:1;width:44px;margin:-10px -8px -10px 4px;overflow:visible}
 .tki{padding:13px 14px}
 #shelf{height:44px}
-:is(details.away>summary,.unans summary){min-height:44px;display:flex;align-items:center}
+:is(details.away>summary,.unans summary,.mrg summary){min-height:44px;display:flex;align-items:center}
 .lg{min-height:44px;padding:0 12px}
 .lg.all{top:2px}
 .also .chip{min-height:44px;padding:0 12px;display:inline-flex;align-items:center}

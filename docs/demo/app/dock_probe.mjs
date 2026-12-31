@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // The Dock's board in the app's own page (headless Chromium, demo world):
-// the unanswered section and its dismissals, the "Also" lines, and Next up by
-// menu, by drag and across a reload.
+// the unanswered section and its dismissals, the "Also" lines, the merged
+// shelf, and Next up by menu, by drag and across a reload.
 //
 //   node docs/demo/app/dock_probe.mjs [--out DIR]     DIR: screenshots too
 import { mkdirSync } from "node:fs";
@@ -111,6 +111,38 @@ try {
   check(await board.locator(".lg.all").isEnabled(), "whose button works again");
   await push();
   await board.locator(".unans summary").click();
+
+  // The merged shelf.
+  const landed = structuredClone(BOARD);
+  landed.rows.push(row(extra("m1", "coupon-copy"), "done", "merged", { chips: ["reclaim", "jump"], settled: true, merged: "/w/m1" }),
+    row(extra("m2", "a-merged-worktree-with-a-long-name-of-its-own"), "done", "merged", { chips: ["reclaim", "jump"], settled: true, merged: "/w/m2" }),
+    row(extra("h1", "put-away"), "quiet", "idle", { tuck: "tuck" }));
+  landed.merged = { n: 151, none: 85 };
+  await push(landed);
+  const mrg = board.locator(".mrg");
+  check(/^merged · 151$/i.test((await mrg.locator("summary").innerText()).trim()), "the merged shelf counts every landed worktree");
+  check(!(await card("m1").isVisible()), "and is shut at first");
+  check(!(await mrg.locator(".lg").isVisible()), "an app with no window for it shows no Reclaim button");
+  await board.locator("#rows").evaluate((r) => r.setAttribute("data-app-can", r.getAttribute("data-app-can") + " reclaims"));
+  check(await mrg.locator(".lg").isVisible(), "one that has it does");
+  await shot("5-merged-shut");
+  await mrg.locator("summary").focus();
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(100);
+  await push(landed);
+  check(await card("m1").isVisible(), "opened from the keyboard, it stays open across a push");
+  check((await mrg.innerText()).includes("85 more have no workspace"), "and says how many have no workspace");
+  const lay = await board.evaluate((b) => {
+    const r = b.querySelector(".dock-board-host").shadowRoot, box = (q) => r.querySelector(q).getBoundingClientRect(), mid = (x) => x.top + x.height / 2;
+    const rows = r.querySelector("#rows");
+    return { off: Math.abs(mid(box(".mrg .lg")) - mid(box(".mrg summary"))), over: rows.scrollWidth - rows.clientWidth, above: box(".mrg").bottom <= box("#rows > details.away").top };
+  });
+  check(lay.off <= 2.5 && lay.over <= 0 && lay.above, `Reclaim sits on the header's line, above the hidden shelf, nothing past the edge (${JSON.stringify(lay)})`);
+  check((await small(24, ".mrg .lg, .mrg summary")).length === 0, "its header and button are 24px or more");
+  await shot("6-merged-open");
+  await mrg.locator("summary").click();
+  await push();
+  check((await mrg.count()) === 0, "with none, there is no shelf");
 
   await menu(a, "Pin to top");
   await menu("q1", "Pin to top");

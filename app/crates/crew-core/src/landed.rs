@@ -9,7 +9,13 @@
 //!   { "<owner/repo>#<branch>": { "at": <epoch s>, "prs": [ { n, url, head,
 //!     merge } ] } }
 //! crew-cli's landed.rs asks (`seamux merged`); this reads, judges and keeps.
+//!
+//! merged.json beside it is the list crew-sync makes of every worktree whose
+//! work landed, in the repos the open workspaces are in (ADR 0162):
+//!   { "repos": { "<git common dir>": { "at": <epoch s>, "trees": [ { path,
+//!     branch, head, pr, url } ] } } }
 
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -165,6 +171,101 @@ pub fn keep_at(p: &Path, repo: &str, said: &[(String, Vec<Pr>)], now: f64) -> st
     py::write_atomic(p, serde_json::to_string(&Value::Object(all)).unwrap_or_default().as_bytes())
 }
 
+// --- the worktrees that landed -----------------------------------------------
+
+/// A worktree whose branch landed, at the commit it was judged by.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tree {
+    pub path: String,
+    pub branch: String,
+    pub head: String,
+    pub pr: u64,
+    pub url: String,
+}
+
+/// A repo's landed worktrees, and when they were last looked for.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Repo {
+    pub at: f64,
+    pub trees: Vec<Tree>,
+}
+
+pub fn list_path() -> PathBuf {
+    xdg_cache().join("merged.json")
+}
+
+/// The list by git common dir; one that cannot be read is empty.
+pub fn list_at(p: &Path) -> BTreeMap<String, Repo> {
+    let tree = |t: &Value| {
+        let s = |k: &str| t.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+        let t = Tree { path: s("path"), branch: s("branch"), head: s("head"), pr: t.get("pr")?.as_u64()?, url: s("url") };
+        (!t.path.is_empty()).then_some(t)
+    };
+    let all = load(p);
+    let repos = all.get("repos").and_then(Value::as_object);
+    repos
+        .into_iter()
+        .flatten()
+        .map(|(k, r)| {
+            let trees = r.get("trees").and_then(Value::as_array).into_iter().flatten().filter_map(tree).collect();
+            (k.clone(), Repo { at: r.get("at").and_then(Value::as_f64).unwrap_or(0.0), trees })
+        })
+        .collect()
+}
+
+pub fn keep_list_at(p: &Path, list: &BTreeMap<String, Repo>) -> std::io::Result<()> {
+    if let Some(dir) = p.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let tree = |t: &Tree| json!({"path": t.path, "branch": t.branch, "head": t.head, "pr": t.pr, "url": t.url});
+    let repos: Map<String, Value> =
+        list.iter().map(|(k, r)| (k.clone(), json!({"at": r.at, "trees": r.trees.iter().map(tree).collect::<Vec<_>>()}))).collect();
+    py::write_atomic(p, json!({"repos": repos}).to_string().as_bytes())
+}
+
+/// The linked worktrees `git worktree list --porcelain` names that are on a
+/// branch and still there, as (path, head, branch). The first is the primary
+/// checkout, never one to reclaim.
+fn linked(text: &str) -> Vec<(String, String, String)> {
+    text.split("\n\n")
+        .skip(1)
+        .filter_map(|block| {
+            let of = |k: &str| block.lines().find_map(|l| l.strip_prefix(k));
+            let (path, head, branch) = (of("worktree ")?, of("HEAD ")?, of("branch refs/heads/")?);
+            Path::new(path).is_dir().then(|| (path.to_string(), head.to_string(), branch.to_string()))
+        })
+        .collect()
+}
+
+/// The worktrees of `root`'s repo whose work landed. One listed in `old` at
+/// the commit it is still at stays, unasked: a merge is final. `ask` says what
+/// GitHub has of the other branches' merged PRs; `fetch` runs once, when a
+/// merge it named is not here yet. None when git did not answer, which a repo
+/// that had some and now has no GitHub remote counts as.
+pub fn trees(root: &str, old: &[Tree], ask: impl Fn(&str, &[&str]) -> HashMap<String, Vec<Pr>>, fetch: impl Fn()) -> Option<Vec<Tree>> {
+    let (rc, text) = git(root, &["worktree", "list", "--porcelain"]);
+    if rc != 0 {
+        return None;
+    }
+    let base = crate::workspaces::default_base(root)?;
+    let Some(repo) = repo_of(root, &base) else { return old.is_empty().then(Vec::new) };
+    let trunk = base.split_once('/').map_or("", |(_, b)| b);
+    let all: Vec<_> = linked(&text).into_iter().filter(|(_, _, b)| b != trunk).collect();
+    let was = |path: &str, head: &str, branch: &str| old.iter().find(|t| t.path == path && t.head == head && t.branch == branch).cloned();
+    let new: Vec<&str> = all.iter().filter(|(p, h, b)| was(p, h, b).is_none()).map(|(_, _, b)| b.as_str()).collect();
+    let said = if new.is_empty() { HashMap::new() } else { ask(&repo, &new) };
+    if said.values().flatten().any(|p| git(root, &["cat-file", "-e", &format!("{}^{{commit}}", p.merge)]).0 != 0) {
+        fetch();
+    }
+    let judge = |(path, head, branch): (String, String, String)| {
+        was(&path, &head, &branch).or_else(|| {
+            let l = prove(root, &head, &base, said.get(&branch)?)?;
+            Some(Tree { path, branch, head, pr: l.pr.n, url: l.pr.url })
+        })
+    };
+    Some(all.into_iter().filter_map(judge).collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -224,6 +325,57 @@ mod tests {
         assert_eq!(prove(d, &last, "main", &[Pr { merge: aside, ..pr.clone() }]), None);
         assert_eq!(prove(d, &last, "main", &[Pr { merge: "0".repeat(40), ..pr }]), None, "a merge git has not fetched");
         assert_eq!(prove(d, "", "main", &prs), None);
+    }
+
+    #[test]
+    fn the_list_is_the_linked_worktrees_that_landed_and_asks_only_about_new_ones() {
+        use std::cell::{Cell, RefCell};
+        let t = tmp("list");
+        let main = t.0.join("shop");
+        let d = main.to_str().unwrap();
+        std::fs::create_dir_all(&main).unwrap();
+        let g = |cwd: &str, a: &[&str]| {
+            let mut v = vec!["-c", "user.name=t", "-c", "user.email=t@t"];
+            v.extend_from_slice(a);
+            assert_eq!(git(cwd, &v).0, 0, "{a:?}");
+        };
+        g(d, &["init", "-q", "-b", "main"]);
+        g(d, &["commit", "-q", "--allow-empty", "-m", "base"]);
+        g(d, &["remote", "add", "origin", "https://github.com/o/r.git"]);
+        let mut said = HashMap::new();
+        let wt = |b: &str| t.0.join(b).to_str().unwrap().to_string();
+        for b in ["one", "two", "open"] {
+            g(d, &["worktree", "add", "-q", "-b", b, &wt(b)]);
+            g(&wt(b), &["commit", "-q", "--allow-empty", "-m", b]);
+        }
+        g(d, &["worktree", "add", "-q", "--detach", &wt("loose")]);
+        g(d, &["commit", "-q", "--allow-empty", "-m", "one (#1)"]);
+        let pr = |n: u64, b: &str, merge: &str| Pr { n, url: format!("u{n}"), head: head(&wt(b)), merge: merge.into() };
+        said.insert("one".to_string(), vec![pr(1, "one", &head(d))]);
+        said.insert("two".to_string(), vec![pr(2, "two", &"0".repeat(40))]);
+        g(d, &["update-ref", "refs/remotes/origin/main", "main"]);
+        let (asked, fetched) = (RefCell::new(Vec::new()), Cell::new(0));
+        let ask = |repo: &str, bs: &[&str]| {
+            assert_eq!(repo, "o/r");
+            asked.borrow_mut().push(bs.join(" "));
+            said.clone()
+        };
+        let first = trees(d, &[], ask, || fetched.set(fetched.get() + 1)).unwrap();
+        assert_eq!(first.iter().map(|t| (t.branch.as_str(), t.pr)).collect::<Vec<_>>(), [("one", 1)], "a merge main does not have is not in");
+        assert_eq!((asked.take(), fetched.get()), (vec!["one open two".to_string()], 1), "a merge not here yet is fetched for, once");
+        let again = trees(d, &first, |_, bs| { asked.borrow_mut().push(bs.join(" ")); HashMap::new() }, || {}).unwrap();
+        assert_eq!((again, asked.take()), (first.clone(), vec!["open two".to_string()]), "one that landed stays, unasked");
+        g(&wt("one"), &["commit", "-q", "--allow-empty", "-m", "more"]);
+        assert_eq!(trees(d, &first, |_, _| said.clone(), || {}).unwrap(), [], "a commit made since is not in");
+        assert_eq!(trees(t.0.join("gone").to_str().unwrap(), &first, |_, _| HashMap::new(), || {}), None);
+        g(d, &["remote", "remove", "origin"]);
+        assert_eq!(trees(d, &first, |_, _| HashMap::new(), || {}), None, "no base to judge by is no answer, not an empty list");
+
+        let p = t.0.join("c").join("merged.json");
+        assert!(list_at(&p).is_empty());
+        let list = BTreeMap::from([("/r/.git".to_string(), Repo { at: 5.0, trees: first })]);
+        keep_list_at(&p, &list).unwrap();
+        assert_eq!(list_at(&p), list);
     }
 
     #[test]

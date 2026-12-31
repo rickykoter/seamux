@@ -484,7 +484,9 @@ with open(os.path.join(ASKBIN, "gh"), "w") as fh:
     fh.write("""#!/usr/bin/env python3
 import json, os, re, sys
 a = sys.argv[1:]
-open(os.environ["ASKLOG"], "a").write(" ".join(a[:2]) + " " + os.path.basename(os.getcwd()) + "\\n")
+# The merged-worktree list's own question (landed.rs) is counted apart.
+kind = "merged x" if "states: MERGED" in " ".join(a) else " ".join(a[:2])
+open(os.environ["ASKLOG"], "a").write(kind + " " + os.path.basename(os.getcwd()) + "\\n")
 pr = lambda n, c: {"number": n, "state": "OPEN", "isDraft": False, "reviewDecision": None, "mergeable": "MERGEABLE",
                    "mergeStateStatus": "CLEAN", "baseRefName": "main", "url": f"https://github.com/o/r/pull/{n}",
                    "isCrossRepository": False, "closingIssuesReferences": {"nodes": []},

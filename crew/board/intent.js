@@ -759,6 +759,20 @@ function __boardIntent(cfg) {
         }
         return;
       }
+      // Reclaim, on the merged shelf: the app's window for all of them.
+      var rs = ev.target.closest && ev.target.closest('[data-a="reclaims"]');
+      if (rs) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (framed() && (" " + (host.getAttribute("data-app-can") || "") + " ").indexOf(" reclaims ") >= 0) tell({ crew: "reclaims" });
+        return;
+      }
+      // The merged shelf's header: open or shut for the next push too.
+      var ms = ev.target.closest && ev.target.closest(".mrg summary");
+      if (ms) {
+        setTimeout(function () { host.setAttribute("data-merged-open", ms.parentNode.open ? "1" : "0"); }, 0);
+        return;
+      }
       // The unanswered section's header: open or shut for the next push too.
       var us = ev.target.closest && ev.target.closest(".unans summary");
       if (us) {

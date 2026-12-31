@@ -9,12 +9,14 @@
 //! when it landed, 1 when not, 2 for a usage error. GitHub is asked only when
 //! what is kept does not prove it, and not at all with --cached.
 
+use std::collections::BTreeMap;
+use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
 use crew_core::landed::{self, Landed, Pr};
-use crew_core::{py, workspaces};
+use crew_core::{githead, py, workspaces};
 use serde_json::{json, Value};
 
 use crate::proc;
@@ -110,6 +112,50 @@ fn look(cwd: &str, head: &str, base: &str, cached: bool) -> Result<Landed, Strin
         return Err("GitHub could not be asked".into());
     }
     prove().ok_or_else(|| format!("no merged pull request put it in {base}"))
+}
+
+/// Bring crew's list of landed worktrees up to date for the repos `roots` are
+/// in, each looked at every `ttl` seconds. A repo no root is in leaves it;
+/// with no root at all it stays: a registry or a git that did not answer
+/// looks the same as no repo being open.
+pub fn refresh_list(roots: &[String], ttl: f64) {
+    if roots.is_empty() {
+        return;
+    }
+    let now = py::now();
+    let old = landed::list_at(&landed::list_path());
+    let mut list = BTreeMap::new();
+    for root in roots {
+        let Some(dir) = githead::git_dir(Path::new(root)) else { continue };
+        let common = githead::common_dir(&dir);
+        let common = std::fs::canonicalize(&common).unwrap_or(common).to_string_lossy().into_owned();
+        if list.contains_key(&common) {
+            continue;
+        }
+        let mut repo = old.get(&common).cloned().unwrap_or_default();
+        if now - repo.at >= ttl {
+            let answers = |name: &str, branches: &[&str]| {
+                ask(name, branches);
+                let kept = |b: &&str| Some((b.to_string(), landed::kept_at(&landed::path(), name, b)?.1));
+                branches.iter().filter_map(kept).collect()
+            };
+            let fetch = || {
+                let argv = ["git", "-C", root, "fetch", "--quiet", "origin"];
+                proc::run(&argv, None, &[("GIT_TERMINAL_PROMPT", "0")], Some(Duration::from_secs(60)));
+            };
+            // What git could not say leaves the last list, until the next look.
+            if let Some(trees) = landed::trees(root, &repo.trees, answers, fetch) {
+                repo.trees = trees;
+            }
+            repo.at = now;
+        }
+        list.insert(common, repo);
+    }
+    if list != old {
+        if let Err(e) = landed::keep_list_at(&landed::list_path(), &list) {
+            eprintln!("crew-sync: could not keep the merged worktrees: {e}");
+        }
+    }
 }
 
 pub fn main(args: &[String]) -> i32 {

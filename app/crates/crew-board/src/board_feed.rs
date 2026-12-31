@@ -227,6 +227,7 @@ impl Feed {
         w.folders("board", vec![
             Folder::new(dp_state(), json),
             named(crate::tucked::file()),
+            named(crew_core::landed::list_path()),
             named(crate::state::resume_file()),
             Folder::new(crate::state::state_dir(), |n| n.starts_with("pane-") && n.ends_with(".json")),
             Folder::new(crew_core::backend::tmux::state_dir(), |n| n == "workspaces.json"),
