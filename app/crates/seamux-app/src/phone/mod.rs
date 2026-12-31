@@ -201,7 +201,10 @@ struct Running {
 
 #[derive(Default)]
 struct State {
+    /// What phone.json should say. Once the file has been read this is what
+    /// counts, not the file: a removal that could not be written stands.
     saved: Saved,
+    read: bool,
     names: Names,
     running: Option<Running>,
     starting: bool,
@@ -239,7 +242,7 @@ impl Phone {
     pub fn new(opts: Options) -> Phone {
         let mut st = State::default();
         match opts.store.load() {
-            Ok(s) => st.saved = s,
+            Ok(s) => (st.saved, st.read) = (s, true),
             Err(e) => st.message = e,
         }
         Phone { inner: Arc::new(Inner { opts, st: Mutex::new(st), life: Mutex::new(()), next: AtomicU64::new(1) }) }
@@ -394,12 +397,15 @@ impl Inner {
         (self.opts.on_change)();
     }
 
-    /// Save the switch, on disk first and then in memory. The file is read
-    /// again for it: one that can't be read is not written over, and one the
-    /// person mended since launch keeps the phones it names.
+    /// Save the switch, on disk first and then in memory. A file that could
+    /// not be read at launch is read now: it is not written over while it
+    /// can't be, and once the person mends it its phones are kept.
     fn save_switch(&self, on: bool) -> Result<(), String> {
         let mut st = self.lock();
-        let next = Saved { on, ..self.opts.store.load()? };
+        if !st.read {
+            (st.saved, st.read) = (self.opts.store.load()?, true);
+        }
+        let next = Saved { on, ..st.saved.clone() };
         self.opts.store.save(&next)?;
         st.saved = next;
         Ok(())

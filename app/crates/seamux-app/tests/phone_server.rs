@@ -546,3 +546,22 @@ fn phones_allowed_together_stay_within_the_limit() {
     assert!(p.answer(asks[1].id, true).unwrap_err().contains("Remove one first"));
     p.answer(asks[1].id, false).unwrap();
 }
+
+#[test]
+fn a_removal_that_could_not_be_written_still_stands() {
+    use std::os::unix::fs::PermissionsExt;
+    let rig = Rig::new();
+    let p = rig.open();
+    let mut c = Client::new(&p);
+    c.pair(&p, "Lost phone");
+    let mode = |m| std::fs::set_permissions(&rig.dir, std::fs::Permissions::from_mode(m)).unwrap();
+    mode(0o500);
+    assert!(p.remove(&p.view().phones[0].id).is_err());
+    assert_eq!(c.get("/api/me").json()["paired"], false);
+    mode(0o700);
+    // The switch writes the file next, and must not bring the phone back.
+    p.set_on(false).unwrap();
+    p.set_on(true).unwrap();
+    assert!(p.view().phones.is_empty());
+    assert!(rig.store().load().unwrap().phones.is_empty());
+}
