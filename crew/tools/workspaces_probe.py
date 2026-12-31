@@ -40,6 +40,12 @@ What is asserted:
     checkout's), on another registry workspace in the worktree (which
     --fix close-others closes) and on a backend that cannot list, and
     otherwise closes the workspace and removes the worktree;
+  - it takes GitHub's record of a merged PR (a stand-in gh, a github.com
+    remote git reads from a temp folder) as proof the branch landed after main
+    edits the same lines, but not with a commit made since, a PR merged into
+    another branch, or no answer; it deletes a branch that ends at that PR's
+    last commit and keeps any other; and it takes regatta's own agy hooks
+    file and tauri's gen/schemas for what they are;
   - crew-worktree opens its worktree through seamux workspace-open --command
     on the app's tmux, and says why and prints the command when that fails
     or there is no regatta app;
@@ -52,6 +58,7 @@ What is asserted:
 import glob
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -1010,6 +1017,158 @@ put_landed()
 rc, out = reclaim("--yes", WS_L)
 check("an idle agent is force-closed and the worktree removed",
       rc == 0 and not M.workspaces() and not M.alive(PL) and not os.path.isdir(landed), out)
+
+# --- crew-reclaim: a branch landed by GitHub's record --------------------------
+print("crew-reclaim (merged PRs)")
+M.clear()
+gd = os.path.join(T, "gh")
+gmain, gorigin, gbin = os.path.join(gd, "shop"), os.path.join(gd, "shop.git"), os.path.join(gd, "bin")
+os.makedirs(gbin)
+subprocess.run(["git", "init", "-q", "--bare", "-b", "main", gorigin], check=True)
+subprocess.run(["git", "clone", "-q", gorigin, gmain], check=True, capture_output=True)
+git(gmain, "remote", "set-url", "origin", "https://github.com/acme/shop.git")
+git(gmain, "config", "url.%s.insteadOf" % gorigin, "https://github.com/acme/shop.git")
+GH_PRS, GH_LOG = os.path.join(gd, "prs.json"), os.path.join(gd, "gh.log")
+with open(os.path.join(gbin, "gh"), "w") as fh:
+    fh.write("#!%s\n" % sys.executable + r"""import json, os, re, sys
+open(os.environ["GH_LOG"], "a").write("asked\n")
+if os.environ.get("GH_DOWN"):
+    sys.exit(1)
+prs, q = json.load(open(os.environ["GH_PRS"])), " ".join(sys.argv)
+assert "states: MERGED" in q
+print(json.dumps({"data": {"repository": {k: {"nodes": prs.get(b, [])}
+                 for k, b in re.findall(r'(b\d+): pullRequests\(headRefName: "([^"]*)"', q)}}}))
+""")
+os.chmod(os.path.join(gbin, "gh"), 0o755)
+prs = {}
+
+
+def put(cwd, name, body):
+    os.makedirs(os.path.dirname(os.path.join(cwd, name)), exist_ok=True)
+    with open(os.path.join(cwd, name), "w") as fh:
+        fh.write(body)
+    git(cwd, "add", "-A")
+    git(cwd, "commit", "-qm", name)
+    return git(cwd, "rev-parse", "HEAD")
+
+
+def pr(branch, n, into="main"):
+    """A worktree on `branch` whose PR #n was squash-merged into `into`, and main then edits the same line."""
+    wt = os.path.join(gd, "shop.worktrees", branch.replace("/", "-"))
+    git(gmain, "worktree", "add", "-q", "-b", branch, wt, "origin/main")
+    put(wt, "f%d" % n, "one\n")
+    last = put(wt, "f%d" % n, "two\n")
+    git(gmain, "fetch", "-q")
+    git(gmain, "checkout", "-q", "--detach", "origin/" + into)
+    git(gmain, "merge", "-q", "--squash", branch)
+    git(gmain, "commit", "-qm", "%s (#%d)" % (branch, n))
+    merge = git(gmain, "rev-parse", "HEAD")
+    put(gmain, "f%d" % n, "three\n")
+    git(gmain, "push", "-q", "origin", "HEAD:" + into)
+    prs[branch] = [{"number": n, "url": "https://github.com/acme/shop/pull/%d" % n, "headRefOid": last,
+                    "mergeCommit": {"oid": merge}}]
+    json.dump(prs, open(GH_PRS, "w"))
+    return wt
+
+
+def gh_reclaim(*argv, **extra):
+    open(GH_LOG, "w").close()
+    rc, out = reclaim(*argv, PATH=gbin + os.pathsep + os.environ["PATH"], GH_PRS=GH_PRS, GH_LOG=GH_LOG, **extra)
+    return rc, out, len(open(GH_LOG).read().split())
+
+
+def has_branch(b):
+    return subprocess.run(["git", "-C", gmain, "show-ref", "-q", "--verify", "refs/heads/" + b]).returncode == 0
+
+
+put(gmain, "base", "1\n")
+git(gmain, "push", "-q", "origin", "HEAD:main", "HEAD:stack")
+git(gmain, "fetch", "-q")
+git(gmain, "remote", "set-head", "origin", "main")
+gone = pr("dev/gone", 7)
+rc, out, asked = gh_reclaim("--dry-run", gone, GH_DOWN="1")
+check("with no answer from GitHub, a squash merge main has edited since is still not merged",
+      rc == 1 and "2 commit(s) not in origin/main" in out and asked == 1, out)
+rc, out, asked = gh_reclaim("--dry-run", "--no-fetch", gone)
+check("--no-fetch does not ask GitHub", rc == 1 and "not merged" in out and asked == 0, out)
+rc, out, asked = gh_reclaim("--dry-run", gone)
+check("GitHub's record of its merged PR passes the merged check, and says the branch goes too",
+      rc == 0 and "merged: PR #7 landed it in origin/main" in out and "GitHub keeps its last commit, in PR #7" in out
+      and asked == 1, out)
+rc, out, asked = gh_reclaim("--dry-run", "--no-fetch", gone, GH_DOWN="1")
+check("…and a merge once known is not asked about again, with --no-fetch too",
+      rc == 0 and "PR #7" in out and asked == 0, out)
+put(gone, "later", "1\n")
+rc, out, asked = gh_reclaim("--yes", gone)
+check("a commit made after the merge is not merged, and nothing goes",
+      rc == 1 and "not merged" in out and os.path.isdir(gone) and has_branch("dev/gone"), out)
+git(gone, "reset", "-q", "--hard", "HEAD~2")
+rc, out, asked = gh_reclaim("--yes", gone)
+check("a worktree behind its merged PR goes, and its branch is kept: GitHub has the commit under another's name",
+      rc == 0 and "merged: PR #7" in out and not os.path.isdir(gone) and has_branch("dev/gone")
+      and "kept branch dev/gone" in out, out)
+exact = pr("dev/exact", 8)
+git(gmain, "config", "branch.dev/exact.note", "x")
+rc, out, asked = gh_reclaim("--yes", exact)
+check("a branch that ends at its merged PR's last commit is deleted with its worktree, and its config",
+      rc == 0 and not os.path.isdir(exact) and not has_branch("dev/exact")
+      and "branch.dev/exact" not in git(gmain, "config", "--list", "--local"), out)
+stacked = pr("dev/stacked", 9, into="stack")
+rc, out, asked = gh_reclaim("--dry-run", stacked)
+check("a PR merged into another branch did not land it", rc == 1 and "not merged" in out and asked == 1, out)
+twice = pr("dev/twice", 10)
+git(gmain, "worktree", "add", "-q", "--force", os.path.join(gd, "again"), "dev/twice")
+# Enough others after it that git is still listing them when a reader stops at the match.
+adm = git(gmain, "rev-parse", "--path-format=absolute", "--git-common-dir")
+for i in range(400):
+    shutil.copytree(os.path.join(adm, "worktrees", "again"), os.path.join(adm, "worktrees", "z%d" % i))
+    with open(os.path.join(adm, "worktrees", "z%d" % i, "HEAD"), "w") as fh:
+        fh.write("ref: refs/heads/dev/none-%d\n" % i)
+rc, out, asked = gh_reclaim("--yes", twice)
+check("a branch another worktree has checked out is kept",
+      rc == 0 and not os.path.isdir(twice) and has_branch("dev/twice"), out)
+for i in range(400):
+    shutil.rmtree(os.path.join(adm, "worktrees", "z%d" % i))
+# Files regatta and tauri write themselves.
+files = pr("dev/files", 11)
+with open(os.path.join(git(gmain, "rev-parse", "--path-format=absolute", "--git-common-dir"),
+                       "info", "exclude"), "a") as fh:
+    fh.write(".agents/hooks.json\n/app/gen/schemas\n/web/gen/schemas\n")
+
+
+def hooks_file(**others):
+    """What agy_hooks_json writes, the path quoted for a space in it, with `others` beside it."""
+    def cmd(e):
+        return {"type": "command", "command": "'/opt/a b/seamux' crew-hook --agent agy " + e, "timeout": 10}
+    d = dict({"seamux": {"Stop": [cmd("Stop")], "PreToolUse": [{"matcher": ".*", "hooks": [cmd("PreToolUse")]}]}}, **others)
+    os.makedirs(os.path.join(files, ".agents"), exist_ok=True)
+    json.dump(d, open(os.path.join(files, ".agents", "hooks.json"), "w"))
+    return d
+
+
+def lost():
+    rc, out, _ = gh_reclaim("--json", files)
+    return next(c for c in json.loads(out)["checks"] if c["id"] == "ignored")["items"]
+
+
+hooks_file()
+check("regatta's own agy hooks file is not a file that would be lost", lost() == [], str(lost()))
+os.makedirs(os.path.join(files, "sub", ".agents"))
+shutil.copy(os.path.join(files, ".agents", "hooks.json"), os.path.join(files, "sub", ".agents", "hooks.json"))
+check("…nor is one in the folder below that agy opened in", lost() == [], str(lost()))
+hooks_file(mine={"Stop": [{"type": "command", "command": "say done"}]})
+check("…but one with somebody's own hooks beside them is", lost() == [".agents/hooks.json"], str(lost()))
+d = hooks_file()
+d["seamux"]["Stop"].append({"type": "command", "command": "seamux crew-hook --agent agy Stop; say done"})
+json.dump(d, open(os.path.join(files, ".agents", "hooks.json"), "w"))
+check("…and so is one with another command under regatta's name", lost() == [".agents/hooks.json"], str(lost()))
+hooks_file()
+for d in ("app", "web"):
+    os.makedirs(os.path.join(files, d, "gen", "schemas"))
+    open(os.path.join(files, d, "gen", "schemas", "acl.json"), "w").write("{}")
+open(os.path.join(files, "app", "tauri.conf.json"), "w").write("{}")
+check("an ignored gen/schemas beside a tauri.conf.json is build output, and one without it is not",
+      lost() == ["web/gen/schemas/acl.json"], str(lost()))
 
 # --- crew-worktree (plan cmux-shell-tools) -----------------------------------
 # A temp repo with a local bare origin and a stub seamux that logs its calls.

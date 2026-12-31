@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# crew-reclaim [-n|--dry-run] [-y|--yes] [--family-ok] [--json] [--fix <action>] [<workspace-id>|<path>]
+# crew-reclaim [-n|--dry-run] [-y|--yes] [--no-fetch] [--family-ok] [--json] [--fix <action>] [<workspace-id>|<path>]
 #
 # The board's Merged bucket knows a worktree can go; this is the tap that
 # actually removes it. Invoked from the regatta app's reclaim wizard, or by hand.
@@ -9,11 +9,14 @@
 #
 #   * the path is a git worktree, and NOT the primary checkout
 #   * HEAD is an ancestor of the default branch (origin/HEAD, else origin/main
-#     or origin/master), i.e. the work really did land
+#     or origin/master), or GitHub's record of the branch's merged PR says it
+#     landed there (`seamux merged`, ADR 0160), or merging it would change
+#     nothing: i.e. the work really did land
 #   * the tree is clean and there are no unpushed commits
 #   * no ignored file would be lost with it (.env, local settings, databases):
 #     git status does not show them and git worktree remove deletes them;
-#     build output, caches, symlinks and copies of the primary checkout's aside
+#     build output, caches, symlinks, copies of the primary checkout's and the
+#     hooks file regatta writes for agy aside
 #   * nothing live is standing in it — not this shell, not another workspace
 #   * the workspace being closed has no agent mid-turn (an idle Claude is
 #     closed with it: the close takes any running process down, and this
@@ -47,6 +50,13 @@
 # first, naming the files. The rest keep it (a stash outlives the worktree,
 # it lives in the shared repo; files moved aside go to
 # ~/.cache/cmux-crew/reclaimed/).
+#
+# --no-fetch asks nothing over the network: a caller with many worktrees to
+# check fetches once and asks GitHub about every branch itself, first.
+#
+# The branch goes too when nothing on it is only here: git's safe delete says
+# so, or its last commit is the merged PR's, which GitHub keeps. A branch that
+# moved since the check is kept.
 #
 # --family-ok turns the deep-plan guard from a blocker into a question: a y/N
 # that names the family, asked at a terminal only (refused without one, and
@@ -124,6 +134,7 @@ EMIT
 
 dry=""
 assume_yes=""
+no_fetch=""
 family_ok=""
 fix=""
 arg=""
@@ -131,10 +142,11 @@ while [ "$#" -gt 0 ]; do
   case "$1" in
     -n|--dry-run) dry=1 ;;
     -y|--yes)     assume_yes=1 ;;
+    --no-fetch)   no_fetch=1 ;;
     --family-ok)  family_ok=1 ;;
     --json)       json=1; dry=1 ;;
     --fix)        shift; fix="${1:-}"; [ -n "$fix" ] || die "--fix needs an action" ;;
-    -h|--help)    sed -n '2,56p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help)    sed -n '2,/^set -uo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 0 ;;
     --)           shift; arg="${1:-}"; break ;;
     -*)           die "unknown option: $1" ;;
     *)            arg="$1" ;;
@@ -181,10 +193,28 @@ default_base() {
 }
 
 say "checking $top"
-if [ -n "$branch" ] && [ -z "$fix" ]; then
+if [ -n "$branch" ] && [ -z "$fix" ] && [ -z "$no_fetch" ]; then
   say "fetching origin"
   git -C "$top" fetch --quiet origin 2>/dev/null
 fi
+
+# What GitHub's record says of this branch: pr_n the merged PR that landed it,
+# and pr_head its last commit when that is HEAD (then the branch holds nothing
+# GitHub does not). Both stay empty when it did not land, or there is nobody to
+# ask: no seamux, one from before `merged`, no gh, no GitHub remote.
+pr_n=""
+pr_head=""
+pr_landed() {
+  [ -x "$SEAMUX" ] || return 0
+  local said
+  said="$("$SEAMUX" merged "$top" --json ${no_fetch:+--cached} 2>/dev/null | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+if d.get("landed") in ("exact", "within"):
+    print("%d %s" % (d["pr"], d["head"] if d["landed"] == "exact" else ""))' 2>/dev/null)"
+  pr_n="${said%% *}"
+  pr_head="${said#* }"
+}
 
 ahead=""
 landed=""
@@ -192,9 +222,12 @@ base="$(default_base)"
 if [ -n "$branch" ]; then
   ahead="$(git -C "$top" rev-list --count "$base..HEAD" 2>/dev/null)"
   # A squash or rebase merge lands the work as new commits, so HEAD is never
-  # an ancestor of the base. The work is in when merging HEAD into the base
-  # changes nothing: the merged tree is the base's own.
-  if [ "${ahead:-1}" != "0" ]; then
+  # an ancestor of the base. GitHub's record of the merged PR settles it. With
+  # none to be had, the work is in when merging HEAD into the base changes
+  # nothing (the merged tree is the base's own), which stops being so once the
+  # base changes the same lines.
+  if [ "${ahead:-1}" != "0" ] && [ -z "$fix" ]; then
+    pr_landed
     mtree="$(git -C "$top" merge-tree --write-tree "$base" HEAD 2>/dev/null | head -1)"
     btree="$(git -C "$top" rev-parse -q --verify "$base^{tree}" 2>/dev/null)"
     [ -n "$mtree" ] && [ "$mtree" = "$btree" ] && landed=1
@@ -214,7 +247,7 @@ caller_top="$(git -C "$PWD" rev-parse --show-toplevel 2>/dev/null)"
 # the report treats as a blocker: "could not tell" is not "none".
 lost_ignored() {
   python3 - "$top" "$common" <<'IGNORED'
-import filecmp, fnmatch, os, subprocess, sys
+import filecmp, fnmatch, json, os, shlex, subprocess, sys
 top, common = sys.argv[1], sys.argv[2]
 main = os.path.dirname(common.rstrip("/")) if os.path.basename(common.rstrip("/")) == ".git" else ""
 REGEN = {"node_modules", "target", "dist", "build", ".next", ".nuxt", ".turbo", ".parcel-cache",
@@ -248,13 +281,38 @@ def regen(rel):
         return True
     for i, p in enumerate(parts):
         d = "/".join(parts[:i + 1])
-        if p in REGEN and os.path.isdir(os.path.join(top, d)) and dir_ignored(d):
+        if (p in REGEN or tauri_schemas(parts[:i + 1])) and os.path.isdir(os.path.join(top, d)) and dir_ignored(d):
             return True
     return False
 
+def tauri_schemas(parts):
+    # tauri-build writes gen/schemas beside its config on every build.
+    return parts[-2:] == ["gen", "schemas"] and os.path.isfile(os.path.join(top, *parts[:-2], "tauri.conf.json"))
+
+def agy_hooks(rel):
+    # The hooks file regatta writes for agy (agy_hooks_json in crew-core's
+    # harness.rs), with nothing of anybody else's in it.
+    # It sits in the folder the agy pane opened in, the worktree's or one below.
+    if not ("/" + rel).endswith("/.agents/hooks.json"):
+        return False
+    def ours(event, h):
+        exe, *said = shlex.split(h["command"])
+        return (set(h) <= {"type", "command", "timeout"} and os.path.basename(exe) == "seamux"
+                and said == ["crew-hook", "--agent", "agy", event])
+    def entry(event, e):
+        if "hooks" not in e:
+            return ours(event, e)
+        return set(e) == {"matcher", "hooks"} and e["matcher"] == ".*" and all(ours(event, h) for h in e["hooks"])
+    try:
+        with open(os.path.join(top, rel)) as fh:
+            d = json.load(fh)
+        return list(d) == ["seamux"] and all(entry(ev, e) for ev, es in d["seamux"].items() for e in es)
+    except Exception:
+        return False
+
 def kept(rel):
     full = os.path.join(top, rel)
-    if os.path.islink(full) or regen(rel):
+    if os.path.islink(full) or regen(rel) or agy_hooks(rel):
         return True
     twin = os.path.join(main, rel) if main else ""
     try:
@@ -550,6 +608,8 @@ if [ -z "$branch" ]; then
   skip "merge check skipped: no branch"
 elif [ "${ahead:-1}" = "0" ]; then
   pass "merged: HEAD is an ancestor of $base"
+elif [ -n "$pr_n" ]; then
+  pass "merged: PR #$pr_n landed it in $base"
 elif [ -n "$landed" ]; then
   pass "merged: every change on it is already in $base (a squash or rebase merge)"
 else
@@ -675,7 +735,8 @@ fi
 
 [ -n "$json" ] || printf '\033[1mWould remove\033[0m\n'
 removes worktree "$top" "${size:-?}"
-removes branch "$branch" "safe delete; kept if git declines"
+if [ -n "$pr_head" ]; then removes branch "$branch" "GitHub keeps its last commit, in PR #$pr_n"
+else removes branch "$branch" "safe delete; kept if git declines"; fi
 [ -n "$ws" ] && removes workspace "${ws_title:-$ws}" "closed first, with whatever runs in it"
 [ -n "$sandboxed" ] && removes sandbox "the microVM and its image cache" "destroyed before the directory goes"
 
@@ -776,8 +837,18 @@ git -C "$common" worktree remove "$top" \
   || die "git refused to remove $top (reason above) — nothing was forced"
 ok "removed worktree $top"
 
-# The branch is merged, so -d (safe delete) is enough; never -D.
-if git -C "$common" branch -d "$branch" >/dev/null 2>&1; then
+# Never -D. After a squash merge -d declines, so a branch that ended at the
+# merged PR's last commit is deleted by naming that commit: git refuses when the
+# branch has moved since. update-ref would also take a branch another worktree
+# has checked out, so that is asked first; no answer keeps the branch. Not
+# through a pipe: grep -q stops at the match, git dies writing the rest, and
+# pipefail calls that no match.
+if [ -n "$pr_head" ] && held="$(git -C "$common" worktree list --porcelain)" \
+  && ! grep -Fxq "branch refs/heads/$branch" <<< "$held" \
+  && git -C "$common" update-ref -d "refs/heads/$branch" "$pr_head" 2>/dev/null; then
+  git -C "$common" config --remove-section "branch.$branch" 2>/dev/null
+  ok "deleted branch $branch (its last commit is in PR #$pr_n)"
+elif git -C "$common" branch -d "$branch" >/dev/null 2>&1; then
   ok "deleted branch $branch"
 else
   say "kept branch $branch (git declined a safe delete)"

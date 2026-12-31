@@ -1515,7 +1515,8 @@ fn mark(args: &[&str]) -> i32 {
 /// agy's six events, each to `seamux crew-hook --agent agy <Event>`, as the
 /// named set "seamux" beside whatever sets `existing` already holds. The
 /// four events without a matcher take the command directly; the tool
-/// events wrap it (docs/HARNESSES.md).
+/// events wrap it (docs/HARNESSES.md). crew-reclaim deletes a file of just this
+/// with its worktree, by its shape: change both together.
 pub fn agy_hooks_json(existing: Option<Value>, seamux: &str) -> Value {
     let cmd = |e: &str| format!("{} crew-hook --agent agy {e}", sh_quote(seamux));
     let direct = |e: &str| json!([{"type": "command", "command": cmd(e), "timeout": 10}]);
