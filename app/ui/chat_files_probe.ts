@@ -123,9 +123,11 @@ eq("github: nothing typed lists them, with no search", hubSecs("", hubList, null
 eq("github: the search is the last row", hubSecs("stack", hubList, null, false), ["Recent pull requests and issues: o/shop#412", "Branches, as last fetched: o/shop@dev/stack", "Older ones, and your other repos: [Search GitHub for “stack”] free"]);
 eq("github: what it found is first, each once", hubSecs("stack", hubList, { hits: [hubItem("o/old#1", "#1 Stack"), hubItem("o/shop#412", "x")] }, false), ["2 found by searching GitHub: o/old#1,o/shop#412", "Branches, as last fetched: o/shop@dev/stack"]);
 eq("github: none, out, and failed", [hubSecs("zq", hubList, { hits: [] }, false), hubSecs("zq", hubList, null, true), hubSecs("zq", hubList, { hits: [], error: "rate limited" }, false)], [["GitHub's search found nothing for “zq”: "], ["Searching GitHub for “zq”…: "], ["rate limited: [Try again] free"]]);
-eq("github: with no gh the branches still list", hubSecs("", { ...hubList, items: [], note: "not signed in" }, null, false), ["Only branches are listed. gh said: not signed in: ", "Branches, as last fetched: o/shop@dev/stack"]);
-eq("github: some repos not read says so", hubSecs("theo", { ...hubList, note: "timed out" }, null, false)[0], "Some repos’ pull requests and issues are missing. gh said: timed out: ");
+eq("github: with no gh the branches still list", hubSecs("", { ...hubList, items: [], note: "not signed in" }, null, false), ["Only branches are listed: ", "Branches, as last fetched: o/shop@dev/stack"]);
+eq("github: some repos not read says so", hubSecs("theo", { ...hubList, note: "timed out" }, null, false)[0], "Some repos’ pull requests and issues are missing: ");
 eq("github: with no repo there, no search to press", hubSecs("coupon", { items: [], branches: [], repos: 0, note: "" }, null, false), []);
+eq("github: gh's reason is a line of its own", githubSections("", { ...hubList, note: "timed out" }, null, false)[0].note, "gh said: timed out");
+eq("github: but words that name one can be searched", hubSecs("x repo:o/n", { items: [], branches: [], repos: 0, note: "" }, null, false), ["Older ones, and your other repos: [Search GitHub for “x repo:o/n”] free"]);
 eq("a page's home", ["github", "slack", "artifact"].map(homeOf), ["GitHub", "Slack", "claude.ai"]);
 
 // ---- words with spaces, or the sentence going on ----

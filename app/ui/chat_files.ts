@@ -483,7 +483,7 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
     m.secs = error ? [] : githubSections(m.q, now, hubAnswer(m.q), !!hubOut && hubOut === hubKey(m.q));
     m.rows = m.secs.flatMap((s) => s.rows);
     m.at = keep ? Math.max(0, m.rows.findIndex((r) => idOf(r) === idOf(keep))) : 0;
-    if (!now.repos && !error) m.error = "No repo in your code folder is on GitHub";
+    if (!now.repos && !error && !m.secs.length) m.error = "No repo in your code folder is on GitHub";
     list.setAttribute("aria-busy", "false");
     paint();
   };
@@ -954,7 +954,7 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
     list.scrollTop = 0;
     if (isOnline(m.place) && !m.rows.length) return;
     const listed = m.rows.filter((r) => r.k !== "ask").length;
-    said.textContent = m.busy ? "" : listed ? [`${listed} listed`, ...m.secs.flatMap((s) => (s.note ? [s.rows[0].k === "ask" ? `${s.title}. ${s.note}` : s.note] : []))].join(". ") : none();
+    said.textContent = m.busy ? "" : listed ? [`${listed} listed`, ...m.secs.flatMap((s) => (s.note ? [s.rows[0]?.k !== "page" ? `${s.title}. ${s.note}` : s.note] : []))].join(". ") : none();
   };
 
   const paintFoot = () => {
