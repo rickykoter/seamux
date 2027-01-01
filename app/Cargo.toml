@@ -18,6 +18,13 @@ publish = false
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 crew-core = { path = "crates/crew-core" }
 
+# Leave symbols in. By default a release build strips them, and the strip rustc
+# carries can leave a dylib's string table misaligned, which macOS 27 refuses to
+# load: every proc macro (serde_derive first) then fails the build that
+# install.sh makes for macOS 13.
+[profile.release]
+strip = "none"
+
 # CI refuses any clippy warning (probes.yml). Every crate opts in with
 # [lints] workspace = true.
 [workspace.lints.clippy]
