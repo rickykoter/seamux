@@ -1143,7 +1143,7 @@ export class ReviewView {
     };
 
     items.push(el("h3", "r-sec", "Reviewed here"));
-    if (!this.jobs.length) items.push(el("p", "r-none", "Nothing yet. Paste a pull request above."));
+    if (!this.jobs.length) items.push(el("p", "r-none", openers().mac ? "Nothing yet. Paste a pull request above." : "Nothing yet. Add a pull request with the plus."));
     for (const j of [...this.jobs].reverse()) {
       const line = el("span", "r-item-line");
       let dot = j.status;

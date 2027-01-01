@@ -9,11 +9,11 @@ import { listen } from "@tauri-apps/api/event";
 import type { BosunPane } from "./bosun";
 import { setOpeners } from "./openers";
 import { phoneTransport } from "./phone_chat_transport";
-import { button, el, icon, say as put } from "./phone_dom";
+import { button, el, icon, say as put, sheet } from "./phone_dom";
 import { leads, pages, type Target } from "./phone_pages";
 import type { Row as Kept } from "./wake";
 import { PhoneTerminal } from "./phone_terminal";
-import { phoneChat } from "./phone_workspace";
+import { outlineOf, phoneChat } from "./phone_workspace";
 import { say } from "./tuck";
 import type { ChatView } from "./chat";
 import type { Place, SyncSession } from "./voyages_model";
@@ -114,6 +114,11 @@ class PhonePane implements BosunPane {
 export class PhoneMore {
   readonly el = el("section", "page more");
   private readonly title = el("h1");
+  private readonly top = el("header", "top");
+  /** Lookout's form for a new review, folded until it is wanted. */
+  private readonly add = button("ic", "", () => this.adding(this.add.getAttribute("aria-expanded") !== "true"));
+  /** The Bosun's few actions, by name: one of them restarts it. */
+  private readonly acts = button("ic", "", () => this.bosunActs());
   private readonly back1 = button("ic", "", () => this.back());
   private readonly parts = el("div", "parts");
   private readonly picks: [string, HTMLButtonElement][] = [];
@@ -140,9 +145,14 @@ export class PhoneMore {
       this.picks.push([at, b]);
       this.parts.append(b);
     }
-    const top = el("header", "top");
-    top.append(this.back1, this.title);
-    this.el.append(top, this.parts, this.tools, this.body);
+    this.add.append(icon("plus"));
+    this.add.setAttribute("aria-label", "New review");
+    this.add.hidden = true;
+    this.acts.append(icon("dots"));
+    this.acts.setAttribute("aria-label", "Bosun actions");
+    this.acts.hidden = true;
+    this.top.append(this.back1, this.title, this.parts, this.add, this.acts);
+    this.el.append(this.top, this.tools, this.body);
     // The app's own pages ask for one another this way (main.ts).
     window.addEventListener("seamux:bosun-asked", () => void this.to("bosun", "bosun").then((v) => (v as BosunPage).asked()));
     window.addEventListener("seamux:review-in-lookout", (e) => this.lookout((e as CustomEvent<{ id?: string }>).detail?.id, (v, id) => v.focus(id, "")));
@@ -165,6 +175,13 @@ export class PhoneMore {
     const m = PLACE.exec(at)!, was = this.at, name = (m[1].startsWith("more") ? m[2] : m[1]) as Name | "phone" | undefined;
     this.at = at;
     const one = !!m[4];
+    this.add.hidden = at !== "lookout";
+    this.acts.hidden = at !== "bosun";
+    // These two views' tools are short: they share the title's row.
+    const beside = name === "bosun" || name === "lookout";
+    if (beside) this.title.after(this.tools);
+    else this.top.after(this.tools);
+    this.top.dataset.of = name ?? "";
     this.back1.hidden = !!placed(at)?.tab;
     this.parts.hidden = m[1] !== "bosun" || one;
     for (const [p, b] of this.picks) b.setAttribute("aria-pressed", String(p === at));
@@ -200,8 +217,40 @@ export class PhoneMore {
     }
     if (was.endsWith("/one") && !one) v.back?.();
     this.tools.hidden = !v.tools || (name === "bosun" && at !== "bosun") || (name === "lookout" && !one);
-    if (one && v.one) put(this.title, v.one);
+    if (one && v.one) put(this.title, (name === "voyages" && v.root.querySelector(".vy-title")?.textContent) || v.one);
     this.title.focus({ preventScroll: true });
+  }
+
+  /** Lookout's form for a new review, there or folded away. */
+  private adding(on: boolean): void {
+    this.add.setAttribute("aria-expanded", String(on));
+    this.shown?.root.classList.toggle("adding", on);
+    if (on) this.shown?.root.querySelector<HTMLElement>(".r-form .r-input")?.focus();
+  }
+
+  /** The Bosun's switch to chat or terminal, with what it does. */
+  private bosunActs(): void {
+    const b = this.tools.querySelector<HTMLButtonElement>(".bosun-view");
+    if (!b) return;
+    sheet("Bosun", (into, close) => {
+      const act = button("act", "", () => {
+        close();
+        b.click();
+      });
+      // The button has no words until the Bosun's state is known.
+      const known = !!b.textContent;
+      act.append(el("b", "", b.textContent || "Switch to chat or terminal"), el("span", "", !known ? "Still asking your Mac how the Bosun runs" : b.disabled ? b.title : "Its Claude restarts, on the same conversation"));
+      act.disabled = this.away || !known || b.disabled;
+      into.append(act);
+      const outline = outlineOf(this.body);
+      if (!outline) return;
+      const go = button("act", "", () => {
+        close();
+        outline.click();
+      });
+      go.append(el("b", "", "Outline"), el("span", "", "Go to a place in this chat"));
+      into.append(go);
+    });
   }
 
   leave(): void {
@@ -322,6 +371,10 @@ export class PhoneMore {
       (c as ConnectionsPage).view.choose("notion");
       this.go("more/connections/one");
     });
+    // An open voyage's name is the page's title.
+    new MutationObserver(() => {
+      if (this.at === "more/voyages/one") put(this.title, root.querySelector(".vy-title")?.textContent || "Voyage");
+    }).observe(root, { childList: true, subtree: true });
     // Its two sync sessions, as main.ts follows them.
     const follow = async (place: Place, event: string, cmd: string) => {
       const read = async () => {

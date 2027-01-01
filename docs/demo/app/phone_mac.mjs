@@ -253,7 +253,7 @@ export function phoneMac({ handlers, chatOf, chatEmit }) {
   handlers.tuck_set = () => "";
   const wall = () => ({ tiles: [...world.map((r) => ({
     surface: r.surface, workspace: r.id, workspace_title: r.name, label: "", cwd: `~/code/${r.name}`, agent: "claude", since: r.since, view: r.terminal ? null : "chat",
-    state: r.terminal || (r.asks && chatFor(r).pending.size) ? "needs_input" : "idle",
+    state: r.terminal || (r.asks && chatFor(r).pending.size) ? "needs_input" : state(r).kind === "running" ? "working" : "idle",
   })), ...more.map(({ asks, ...p }) => (asks && chatOf(p.surface).pending.size ? { ...p, state: "needs_input" } : p))], error: null });
   handlers.wall_frame = wall;
   // ---- its pages ----

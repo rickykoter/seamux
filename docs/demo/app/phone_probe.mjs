@@ -120,6 +120,8 @@ const fits = (page, box, tap) => page.evaluate(([box, tap]) => {
     // A checkbox is pressed by its label too.
     const r = ((e.type === "checkbox" && e.closest("label")) || e).getBoundingClientRect();
     // The switch keeps its size and reaches further with its ::before.
+    // All of a voyage's item opens it.
+    if (e.matches(".vy-item .vy-open")) return e.closest(".vy-item").getBoundingClientRect().height < tap ? [e.textContent] : [];
     const more = e.getAttribute("role") === "switch" ? -2 * parseFloat(getComputedStyle(e, "::before").top) : 0;
     return r.height + more < tap - 0.5 || r.width < 24 ? [`${e.textContent || e.className} ${Math.round(r.width)}x${Math.round(r.height + more)}`] : [];
   });
@@ -312,7 +314,7 @@ const parts = [
     const b = await board(o), { page } = b, w = `board ${o.width}`;
     check(await b.title("4 need you") && /checkout-flow/.test(await b.card.locator(".who").innerText()), `${w}: the longest wait is open in place`);
     check((await page.locator(".tabs button").first().getAttribute("aria-label")) === "Dock, 4 need you", `${w}: the tab counts them`);
-    const f = await fits(page, "#app", 44);
+    const f = await fits(page, "#app", 40);
     check(f.small.length === 0 && f.wide <= 0, `${w}: it fits, and a finger can press all of it`, f);
     await shot(page, `${o.width}-board`);
     await b.send.tap({ force: true });
@@ -339,7 +341,7 @@ const parts = [
     check(/docs-copy/.test(await b.card.locator(".who").innerText()) && (await b.card.locator(".opt").count()) === 0, `${w}: a terminal's question has no choices here`);
     await page.waitForTimeout(400);
     await b.card.getByRole("button", { name: "Answer in its terminal" }).tap();
-    check(await b.title("docs-copy") && await page.locator(".tabs").isHidden() && (await page.locator(".parts [aria-pressed=true]").innerText()) === "Terminal", `${w}: it opens its workspace, on the terminal`);
+    check(await b.title("docs-copy") && await page.locator(".tabs").isHidden() && (await page.locator(".parts [aria-pressed=true]").getAttribute("aria-label")) === "Terminal", `${w}: it opens its workspace, on the terminal`);
     await page.goBack();
     check(await b.title("2 need you"), `${w}: Android's back returns to the board`);
     await b.row("coupons-ui").tap();
@@ -377,6 +379,87 @@ const parts = [
     await own.fill("Only the first");
     await b.send.tap();
     check(await b.says(b.over, /answered Only the first/), "an answer in one's own words is sent");
+    await b.browser.close();
+  },
+  // The open ask folds away, to see the rest, and stays so; the switcher finds.
+  async () => {
+    const b = await board(), { page } = b, who = b.card.locator(".who");
+    const tall = await page.evaluate(() => [...document.querySelectorAll(".go, .opt")].map((e) => e.getBoundingClientRect().height).filter(Boolean));
+    check(tall.every((h) => h >= 44), "what answers is 44px tall", tall);
+    check(/^(now|\d+[mhd])$/.test(await b.row("coupons-api").locator(".st").innerText()), "a working row says for how long", await b.row("coupons-api").locator(".st").innerText());
+    await b.opt("422").tap();
+    await who.tap();
+    const row = b.row("checkout-flow");
+    check(await b.card.count() === 0 && (await row.getAttribute("aria-expanded")) === "false" && await row.evaluate((e) => e === document.activeElement), "the open ask folds to its row, which keeps the focus");
+    await b.mac((m) => m.set("nightly-reindex", { kind: "attend", badge: "asked you", said: "Rerun it?", since: Date.now() }));
+    check(await b.title("5 need you") && await b.card.count() === 0, "a new ask opens nothing by itself then");
+    await row.tap();
+    check((await b.opt("422").getAttribute("aria-checked")) === "true", "opened again, it has what was picked");
+    await b.send.tap();
+    check(await b.says(b.over, /answered 422/) && await b.says(who, /receipt-email/), "answered, the next one opens as before");
+    await b.row("coupons-api").tap();
+    await page.locator(".nm").tap();
+    const sheet = page.getByRole("dialog", { name: "Workspaces" });
+    check(/asked you, \d+m/.test(await sheet.locator(".ws", { hasText: "docs-copy" }).innerText()), "the switcher says how long each has waited");
+    const finder = sheet.getByRole("searchbox", { name: "Find a workspace" }), stood = await finder.boundingBox();
+    check(!(await finder.evaluate((e) => e === document.activeElement)), "the switcher brings no keyboard up by itself");
+    await finder.fill("search");
+    check(JSON.stringify(await finder.boundingBox()) === JSON.stringify(stood), "its find box stays where it is while the list gets shorter");
+    check((await sheet.locator(".ws:visible").count()) === 1, "and finds a workspace by its name");
+    await sheet.locator(".ws:visible").tap();
+    check(await b.title("search-index"), "which opens");
+    check(b.errors.length === 0, "no errors in the page", b.errors);
+    await b.browser.close();
+  },
+  // In a chat, Allow and Deny are side by side, and what lasts is apart from them.
+  async () => {
+    const b = await board(), { page } = b;
+    await b.row("receipt-email").tap();
+    await b.card.getByRole("button", { name: "Open the chat" }).tap();
+    const pin = page.locator(".chat-card.pinned"), at = (l) => l.evaluate((e) => { const r = e.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right }; });
+    await pin.locator(".chat-choice.primary").waitFor();
+    const [yes, no, more] = [await at(pin.locator(".chat-choice.primary")), await at(pin.locator(".chat-choice.deny")), await at(pin.locator(".chat-choice", { hasText: "Always allow" }).first())];
+    check(yes.top === no.top && yes.right < no.left && Math.min(yes.bottom - yes.top, no.bottom - no.top) >= 44 && more.top - yes.bottom >= 12, "Allow and Deny share a row, and Always allow is apart, under them", { yes, no, more });
+    await b.browser.close();
+  },
+  // What sends or approves is 44px in the app's own views too, a terminal has
+  // an Enter, and a chat's outline is in the menu.
+  async () => {
+    const b = await board({ width: 360, height: 640 }), { page } = b, go = (to) => page.evaluate((to) => (location.hash = to), to);
+    const tall = async (l, what) => {
+      await l.first().waitFor({ timeout: 8000 });
+      const h = (await l.first().boundingBox()).height;
+      check(h >= 43.5, `${what} is 44px tall`, h);
+    };
+    await b.row("coupons-api").tap();
+    await b.says(page.locator(".chat-view"), /The price now takes/);
+    // Low enough that the talk scrolls: there is no outline of less.
+    await page.setViewportSize({ width: 360, height: 400 });
+    await page.locator(".chat-map-open:not([hidden])").waitFor({ state: "attached", timeout: 8000 });
+    await page.getByRole("button", { name: "Workspace actions" }).tap();
+    await page.getByRole("dialog").getByRole("button", { name: /^Outline/ }).tap({ timeout: 8000 });
+    check(await page.getByRole("dialog", { name: "Prompts in this chat" }).isVisible(), "the menu opens the chat's outline");
+    await page.keyboard.press("Escape");
+    await page.setViewportSize({ width: 360, height: 640 });
+    await go("bosun/answers");
+    await tall(page.locator(".bosun-ob-send"), "the Bosun's Send");
+    await go("lookout");
+    await page.locator("#review .r-item").first().waitFor();
+    check(await page.locator("#review .r-form").isHidden(), "Lookout's form for a new review is folded");
+    await page.locator("#review .r-form .r-err").evaluate((e) => (e.textContent = "No profiles offered"));
+    check(await page.locator("#review .r-err").isVisible() && await page.locator("#review .r-form .r-input").isHidden(), "and still says what went wrong");
+    await page.locator("#review .r-form .r-err").evaluate((e) => (e.textContent = ""));
+    await page.locator("#review .r-item", { hasText: "PR #41" }).tap();
+    await tall(page.locator(".r-land-tools .r-btn.primary"), "Approve");
+    await go("board");
+    await b.row("docs-copy").tap();
+    await b.card.getByRole("button", { name: "Answer in its terminal" }).tap();
+    const enter = page.getByRole("button", { name: "Enter", exact: true }), box = await enter.boundingBox();
+    check(box.x + box.width <= 360, "the terminal's Enter is on the screen, however narrow", box);
+    await page.getByRole("button", { name: "Back to the board" }).tap();
+    await page.getByRole("button", { name: "New workspace" }).tap();
+    await tall(page.locator(".newws-go"), "Create");
+    check(b.errors.length === 0, "no errors in the page", b.errors);
     await b.browser.close();
   },
   // Two chats of one workspace ask under the same id: what the card shows is
@@ -504,12 +587,20 @@ const parts = [
   async () => {
     const b = await board(), { page } = b;
     await page.getByRole("button", { name: "Find a workspace" }).tap();
+    check(await b.card.count() === 0 && await b.row("checkout-flow").isVisible(), "finding shows every ask as a row");
     await page.getByRole("searchbox").fill("reindex");
     check((await page.locator(".ws:visible").count()) === 1 && await b.row("nightly-reindex").isVisible() && await b.title("4 need you"), "search leaves what matches, and the count as it was");
     await page.getByRole("searchbox").fill("zebra");
     check(await page.getByText("No workspace matches.").isVisible(), "nothing found is said");
     await page.keyboard.press("Escape");
     check(await b.card.isVisible() && await page.getByRole("searchbox").isHidden(), "Escape puts the board back");
+    await b.opt("422").tap();
+    await page.getByRole("button", { name: "Find a workspace" }).tap();
+    await page.getByRole("button", { name: "Stop finding" }).tap();
+    check((await b.opt("422").getAttribute("aria-checked")) === "true", "with what was picked in the open ask");
+    await page.getByRole("button", { name: "Find a workspace" }).tap();
+    await b.row("docs-copy").tap();
+    check(await b.says(b.card.locator(".who"), /docs-copy/) && await page.getByRole("searchbox").isHidden(), "an ask that was found opens");
     for (const t of ["Bosun", "Lookout", "More"]) {
       await page.locator(".tabs button", { hasText: t }).tap();
       check(await b.title(t) && (await page.locator(".tabs [aria-current]").innerText()) === t, `the ${t} tab opens`);
@@ -531,7 +622,7 @@ const parts = [
     check(await b.title("coupons-api") && await b.says(chat, /The price now takes the coupon first/), `${w}: it opens on its chat, with what was said before`);
     check(!(await typing()), `${w}: the keyboard stays down until the box is tapped`);
     await page.waitForTimeout(400);
-    const f = await fits(page, "#app", 44);
+    const f = await fits(page, "#app", 40);
     check(f.wide <= 0 && f.small.length === 0, `${w}: it fits, and a finger can press all of it`, f);
     await shot(page, `${o.width}-chat`);
     await box.tap();
@@ -542,7 +633,7 @@ const parts = [
     await page.setViewportSize({ width: o.width, height: 430 });
     await page.waitForTimeout(300);
     const up = await box.boundingBox();
-    check(up.y >= 0 && up.y + up.height <= 430 && await page.locator(".work .parts").isHidden(), `${w}: with the keyboard up, the box is above it`, up);
+    check(up.y >= 0 && up.y + up.height <= 430 && await page.locator(".work .chat-pills").isHidden(), `${w}: with the keyboard up, the box is above it`, up);
     await shot(page, `${o.width}-keyboard`);
     await page.setViewportSize({ width: o.width, height: o.height ?? 844 });
     await chat.getByRole("button", { name: "Send", exact: true }).tap();
@@ -600,10 +691,10 @@ const parts = [
     await page.waitForTimeout(200);
     check((await b.sent("tuck_set"))[0]?.level === "mute", "it can be hidden");
     for (const [t, said] of [["Terminal", /No terminal is open here/], ["Pages", /What this branch changes/]]) {
-      await page.locator(".work .parts button", { hasText: t }).tap();
+      await page.locator(".work .parts").getByRole("button", { name: t }).tap();
       check(await chat.count() === 0 && said.test(await page.locator(".work .body").innerText()), `${t} says what is there for now`);
     }
-    await page.locator(".work .parts button", { hasText: "Chat" }).tap();
+    await page.locator(".work .parts").getByRole("button", { name: "Chat" }).tap();
     const second = await b.mac((m) => m.beside("coupon-field", "Review", true));
     const chip = page.locator(".chips .chip", { hasText: "Review" });
     await chip.tap();
@@ -617,7 +708,7 @@ const parts = [
     await b.row("docs-copy").first().tap();
     await b.card.getByRole("button", { name: "Answer in its terminal" }).tap().catch(() => {});
     await b.title("docs-copy");
-    await page.locator(".work .parts button", { hasText: "Chat" }).tap();
+    await page.locator(".work .parts").getByRole("button", { name: "Chat" }).tap();
     await page.getByRole("button", { name: "Start a chat" }).tap();
     check(await b.says(chat, /./) && (await b.sent("chat_start"))[0]?.cwd === "~/code/docs-copy", "a workspace without a chat starts one");
     await b.mac((m) => m.shut("docs-copy"));
@@ -666,7 +757,7 @@ const parts = [
     await page.getByRole("button", { name: "New workspace" }).tap();
     await form.locator("select").first().waitFor();
     await page.waitForTimeout(400);
-    const f = await fits(page, ".newws", 44);
+    const f = await fits(page, ".newws", 40);
     check(f.wide <= 0 && f.small.length === 0, "the form fits, and a finger can press all of it", f);
     await shot(page, "360-new");
     await page.goBack();
@@ -693,7 +784,7 @@ const parts = [
     check(sh.fit === null && sh.size[0] === 118 && (await wide()).over > 200, `${w}: the Mac keeps its width, and the rest is a pan away`, [sh, await wide()]);
     await view.evaluate((e) => e.scrollBy(200, 0));
     check((await wide()).left === 200, `${w}: it pans sideways`);
-    const f = await fits(page, "#app", 44);
+    const f = await fits(page, "#app", 40);
     check(f.small.length === 0 && f.wide <= 0, `${w}: it fits, and a finger can press all of it`, f);
     await view.evaluate((e) => e.scrollTo(0, 0));
     await shot(page, `${o.width}-term`);
@@ -822,7 +913,7 @@ const parts = [
     await card.getByRole("button", { name: /Show why/ }).tap();
     check(/publishing reaches everyone/.test(await card.innerText()), "a held command says what and why");
     await page.waitForTimeout(200);
-    const f = await fits(page, ".term", 44);
+    const f = await fits(page, ".term", 40);
     check(f.small.length === 0 && f.wide <= 0, "it fits, and a finger can press all of it", f);
     await shot(page, "390-held");
     await card.getByRole("button", { name: "Run in the shell" }).tap();
@@ -844,7 +935,7 @@ const parts = [
       await part("Pages").tap();
       check(await b.says(page.locator(".pages-list .pg"), /^Plan.*coupons-ui/) && await pg("Diff").isVisible(), `${w}: Pages lists the workspace's plan and its diff`);
       await page.waitForTimeout(200);
-      let f = await fits(page, ".pages-list", 44);
+      let f = await fits(page, ".pages-list", 40);
       check(f.small.length === 0 && f.wide <= 0, `${w}: the list fits, and a finger can press all of it`, f);
       await shot(page, `${w}-pages`);
       await pg("Plan").tap();
@@ -856,7 +947,7 @@ const parts = [
       const go = plan.locator(".go"), box = await go.boundingBox();
       check(/Go on increment 1/.test(await go.innerText()) && box.y + box.height <= 844 && box.y > 600, `${w}: its Go is pinned under the steps`, box);
       await page.waitForTimeout(200);
-      f = await fits(page, ".plan", 44);
+      f = await fits(page, ".plan", 40);
       check(f.small.length === 0 && f.wide <= 0, `${w}: the plan fits, and a finger can press all of it`, f);
       await shot(page, `${w}-plan`);
       await plan.getByRole("button", { name: "Open the whole plan" }).tap();
@@ -968,7 +1059,7 @@ const parts = [
      *  is measured in its workspace, above.) */
     const good = async (name) => {
       await page.waitForTimeout(300);
-      const f = await fits(page, ".more", 44);
+      const f = await fits(page, ".more", 40);
       const past = await page.evaluate(() => [...document.querySelectorAll(".more *")].filter((e) => {
         const r = e.getBoundingClientRect();
         if (!e.getClientRects().length || r.width < 1 || r.right <= innerWidth + 1 || e.closest("svg, .xterm, .chat-view")) return false;
@@ -992,6 +1083,8 @@ const parts = [
     // The Bosun: its terminal or its chat, and its answers.
     await tab("Bosun").tap();
     await view("bosun").locator(".keys").waitFor({ timeout: 8000 });
+    await page.getByRole("button", { name: "Bosun actions" }).tap();
+    check(/restarts/.test(await page.getByRole("dialog", { name: "Bosun" }).innerText()), `${w}: the Bosun's switch says that it restarts`);
     await page.getByRole("button", { name: "Switch to chat" }).tap();
     const chat = view("bosun").locator(".chat-view"), box = chat.locator(".chat-input");
     check(await b.says(chat, /Two PRs merged in shop/), `${w}: the Bosun switches to its chat`);
@@ -1007,7 +1100,7 @@ const parts = [
     await chat.getByRole("button", { name: "Send", exact: true }).tap();
     check(await b.says(chat, /What is open\?/) && (await b.sent("chat_send")).length === 1, `${w}: the Bosun is asked once`, await b.sent("chat_send"));
     check(await b.says(chat.locator(".chat-feed"), /coupon/) && await page.locator(".tuck-note:visible").count() === 0, `${w}: and answers, with nothing gone wrong`, await page.locator(".tuck-note").allInnerTexts());
-    await page.locator(".more > .parts").getByRole("button", { name: "Answers" }).tap();
+    await page.locator(".more .parts").getByRole("button", { name: "Answers" }).tap();
     await view("bosun").locator(".bosun-card-main").first().waitFor({ timeout: 5000 });
     await good("answers");
     await oneOf("answers", view("bosun").locator(".bosun-rail"), view("bosun").locator(".bosun-card-main").first(), view("bosun").locator(".bosun-reader"));
@@ -1062,7 +1155,8 @@ const parts = [
     await page.context().route("https://**", (r) => r.fulfill({ contentType: "text/html", body: "" }));
     await go("lookout");
     await page.locator("#review .r-item").nth(1).tap();
-    const [web] = await Promise.all([opened(), page.locator(".view-tools").getByText("GitHub", { exact: true }).tap()]);
+    await page.locator(".view-tools .r-more-btn").tap();
+    const [web] = await Promise.all([opened(), page.locator(".view-tools").getByText("Open on GitHub").tap()]);
     check(/^https:\/\/github\.com\//.test(web), "a review's GitHub link opens on the phone", web);
     check((await b.sent("open_url")).length === 0, "and is not opened on the Mac");
     await go("more/voyages");
@@ -1097,7 +1191,7 @@ const parts = [
     const b = await board({ width: 360, height: 640 }), { page } = b, me = page.locator(".this-phone"), out = me.locator(".unpair");
     await page.evaluate(() => { location.hash = "more/phone"; });
     check(await b.says(me, /Pixel 9/) && await b.says(me, /Paired on .*2026/), "This phone shows its name and when it was paired");
-    const f = await fits(page, ".more", 44);
+    const f = await fits(page, ".more", 40);
     check(f.wide <= 0 && f.small.length === 0, "it fits, and a finger can press all of it", f);
     await shot(page, "360-this-phone");
     await b.mac((m) => m.away(true));

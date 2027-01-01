@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { askButton } from "./bosun_ask";
 import { workspaceAsk } from "./bosun_model";
+import { openers } from "./openers";
 
 // The shape of radar_frame (crates/seamux-app/src/radar.rs).
 type Planned = { path: string; plan: string; inc: number; title: string };
@@ -415,6 +416,7 @@ export class RadarView {
   private drawTools(repo: Repo | undefined): void {
     this.tools.replaceChildren();
     const has = !!repo?.owners;
+    this.deck.dataset.owners = has ? "some" : "none";
     const seg = (mode: "off" | "folders" | "teams", label: string, tip: string) => {
       const b = h("button", "radar-tool", label);
       b.type = "button";
@@ -1004,7 +1006,8 @@ export class RadarView {
     row.append(item(ed, "editing"), item(pl, "planned"), item(starIcon(), "both editing"), item(hollow, "meets a plan"));
     d.append(h("summary", "", "Key"), row,
       h("p", "radar-legend-note", "Center: files two workspaces edit now. Middle band: one edits, another plans to. Outer band: files only one workspace touches. Letters name the workspaces."));
-    d.open = hot;
+    // On the phone it is a tap away: the list comes first there.
+    d.open = hot && openers().mac;
     return d;
   }
 

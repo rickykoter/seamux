@@ -27,7 +27,13 @@ const PATHS = {
   close: "M6 6l12 12M18 6L6 18",
   tick: "M5 12l5 5 9-10",
   down: "M6 9l6 6 6-6",
+  up: "M6 15l6-6 6 6",
   right: "M9 6l6 6-6 6",
+  chat: "M5 5h14a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-8l-4 4v-4H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z",
+  terminal: "M5 7l5 5-5 5M12 18h7",
+  pages: "M7 4h7l4 4v12H7zM14 4v4h4",
+  fit: "M4 6v12M20 6v12M7 12h10M10 9l-3 3 3 3M14 9l3 3-3 3",
+  past: "M5 12a7 7 0 1 0 2.200-5.100M5 4v4h4M12 8v4l3 2",
   search: "M17 11a6 6 0 1 1-12 0 6 6 0 0 1 12 0M16 16l4 4",
   dock: "M6 4h12a2 2 0 0 1 2 2v2a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM6 14h12a2 2 0 0 1 2 2v2a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-2a2 2 0 0 1 2-2z",
   bosun: "M19 12a7 7 0 1 1-14 0 7 7 0 0 1 14 0M14 12a2 2 0 1 1-4 0 2 2 0 0 1 4 0M12 3v7M12 14v7M3 12h7M14 12h7",
@@ -62,19 +68,25 @@ export function arrange(box: HTMLElement, want: HTMLElement[]): void {
   if (mine >= 0) for (let i = mine + 1, last: Element = want[mine]; i < want.length; last = want[i++]) if (last.nextElementSibling !== want[i]) last.after(want[i]);
 }
 
-/** A sheet from the bottom of the screen, over the rest. A dialog, so the
+/** A sheet from the bottom of the screen, over the rest, with `head` in its
+ *  title's place when given: it stays in view, and the sheet keeps its height
+ *  while what is under it comes and goes. A dialog, so the
  *  page behind it is out of reach, and Escape and Android's back close it. */
-export function sheet(title: string, fill: (into: HTMLElement, close: () => void) => void): void {
+export function sheet(title: string, fill: (into: HTMLElement, close: () => void) => void, head?: HTMLElement): void {
   const d = el("dialog", "sheet"), top = el("header", "top"), h = el("h2", "", title), body = el("div", "scroll");
   const x = button("ic", "", () => d.close());
   x.setAttribute("aria-label", "Close");
   x.append(icon("close"));
   d.setAttribute("aria-label", title);
-  top.append(h, x);
+  // The title takes the focus, not a box that would bring the keyboard up.
+  h.tabIndex = -1;
+  h.autofocus = !!head;
+  top.append(h, ...(head ? [head] : []), x);
   d.append(top, body);
   fill(body, () => d.close());
   d.addEventListener("click", (e) => e.target === d && d.close());
   d.addEventListener("close", () => d.remove());
   document.getElementById("app")!.append(d);
   d.showModal();
+  if (head) d.style.height = `min(86dvh, ${d.offsetHeight}px)`;
 }

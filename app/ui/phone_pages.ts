@@ -298,7 +298,7 @@ export class PhonePlan {
     this.drawn = now;
     const at = this.steps.contains(document.activeElement) ? document.activeElement!.closest("li")?.dataset.n : "";
     this.steps.replaceChildren(...p.increments.map((i) => {
-      const li = el("li"), [words, kind] = stands(i, i.n === ready), st = el("span", "st", words), more = el("details"), sum = el("summary", "", checksOf(i.checks)), list = el("ul");
+      const li = el("li"), [words, kind] = stands(i, i.n === ready), st = el("span", "st", words), more = el("details"), sum = el("summary"), both = el("div"), list = el("ul");
       li.dataset.n = String(i.n);
       st.dataset.kind = kind;
       for (const c of i.checks) {
@@ -307,10 +307,16 @@ export class PhonePlan {
         x.append(el("span", "", c.name), s);
         list.append(x);
       }
+      // Its name, then how it stands; its checks are behind both.
+      const under = el("div", "under");
+      under.append(st);
+      if (i.checks.length) under.append(el("span", "", checksOf(i.checks)));
+      both.append(el("b", "", `${i.n}. ${i.title}`), under);
+      sum.append(both);
       more.append(sum, list);
       more.open = this.open.has(i.n);
       more.addEventListener("toggle", () => (more.open ? this.open.add(i.n) : this.open.delete(i.n)));
-      li.append(el("b", "", `${i.n}. ${i.title}`), st, ...(i.checks.length ? [more] : []));
+      li.append(i.checks.length ? more : both);
       return li;
     }));
     if (at) this.steps.querySelector<HTMLElement>(`li[data-n="${at}"] summary`)?.focus({ preventScroll: true });

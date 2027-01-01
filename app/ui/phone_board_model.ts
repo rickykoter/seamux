@@ -9,7 +9,7 @@ export type Row = {
   branch: string; chips: string[]; since: number; held: { command: string; reason: string } | null;
 };
 /** A pane of one, as the wall gives it. */
-export type Pane = { surface: string; workspace: string; chat: boolean; asks: boolean; since: number; label: string; cwd: string; held: boolean };
+export type Pane = { surface: string; workspace: string; chat: boolean; asks: boolean; works: boolean; since: number; label: string; cwd: string; held: boolean };
 
 const text = (v: unknown): string => (typeof v === "string" ? v : "");
 const num = (v: unknown): number => (typeof v === "number" ? v : 0);
@@ -33,7 +33,7 @@ export function rowsOf(board: unknown): Row[] {
 
 export function panesOf(wall: unknown): Pane[] {
   return list((wall as Obj | null)?.tiles).map((t) => ({
-    surface: text(t.surface), workspace: text(t.workspace), chat: t.view === "chat", asks: t.state === "needs_input", since: num(t.since),
+    surface: text(t.surface), workspace: text(t.workspace), chat: t.view === "chat", asks: t.state === "needs_input", works: t.state === "working", since: num(t.since),
     label: text(t.topic) || text(t.label), cwd: text(t.cwd), held: t.held === true,
   }));
 }
@@ -76,6 +76,13 @@ export function title(need: number): string {
 export function ago(ms: number): string {
   const m = Math.floor(Math.max(0, ms) / 60_000);
   return m < 1 ? "now" : m < 60 ? `${m}m` : m < 1440 ? `${Math.floor(m / 60)}h` : `${Math.floor(m / 1440)}d`;
+}
+
+/** When the wall first saw the longest of its turns under way, or 0. The turn
+ *  can be older: the app may have started, or a bell been seen, since. */
+export function worksSince(r: Row, panes: Pane[]): number {
+  const at = panes.filter((p) => p.workspace === r.id && p.works && p.since).map((p) => p.since);
+  return at.length ? Math.min(...at) : 0;
 }
 
 /** "moments ago", "2 minutes ago", for a board that is not live. */
