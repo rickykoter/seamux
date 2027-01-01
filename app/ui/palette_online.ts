@@ -9,7 +9,7 @@ import {
   answerOf, askOf, hear, hubCount, hubRepos, hubSections, lookSigned, needHub, needsSignIn, onlineCount, onlineSections, outNow, pressOf, readLocal, searchHub, searchOnline, signIn, stopOut,
   type Ask,
 } from "./chat_online";
-import { againButton, askLook, askParts, askRow, el, pageLook, pageRow, placeButton, saysAsk, tick, type Ticks } from "./chat_online_view";
+import { askLook, askParts, askRow, el, pageLook, pageRow, placeButton, saysAsk, sectionBox, tick, type Ticks } from "./chat_online_view";
 
 export type PalPlace = "sessions" | "github" | Online;
 const HERE = PLACES.filter((p): p is (typeof PLACES)[number] & { id: PalPlace } => p.id === "sessions" || p.id === "github" || isOnline(p.id));
@@ -143,7 +143,10 @@ export class PalettePlaces {
     this.moved = false;
     // What is on this Mac is counted beside the sessions; GitHub's once read.
     if (this.q.trim()) void readLocal(this.host.say).then(() => this.shown() && this.drawRail());
-    if (this.place === "github" && !this.busy) void needHub(CWD);
+    if (this.place !== "github" || this.busy) return;
+    // A read that failed is tried again; else an old list is made new.
+    if (this.error) void this.load("github", ++this.turn);
+    else void needHub(CWD);
   }
 
   /** `n` sessions match what is typed. */
@@ -209,8 +212,9 @@ export class PalettePlaces {
   }
 
   private none(): string {
+    const q = this.q.trim();
     return this.busy ? (this.place === "github" ? "Reading GitHub…" : "Looking…")
-      : this.error || (this.place === "github" && !hubRepos(CWD) ? "No repo in your code folder is on GitHub" : "No pull requests, issues or branches here yet");
+      : this.error || (this.place === "github" && !hubRepos(CWD) ? "No repo in your code folder is on GitHub" : q ? `Nothing recent on GitHub matches “${q}”` : "No pull requests, issues or branches here yet");
   }
 
   private says(): string {
@@ -223,13 +227,7 @@ export class PalettePlaces {
     this.list.setAttribute("aria-label", place === "github" ? "Pull requests, issues and branches" : place === "artifact" ? "Artifacts" : `Results from ${ONLINE[place as Online]}`);
     let i = 0;
     const parts: Node[] = this.secs.map((s) => {
-      const g = el("div", "at-sec");
-      g.setAttribute("role", "group");
-      g.setAttribute("aria-label", s.title);
-      const h = el("div", "at-h", s.title);
-      h.setAttribute("aria-hidden", "true");
-      if (s.paid && isOnline(place)) h.append(againButton(() => this.search(!!answerOf(place, q)?.wide)));
-      g.append(h);
+      const rows: Node[] = [];
       for (const r of s.rows) {
         const n = i++;
         const row = el("div", "at-row");
@@ -241,11 +239,9 @@ export class PalettePlaces {
         // Moved, not just under a resting pointer as the list scrolls.
         row.addEventListener("mousemove", () => this.at !== n && this.pick(n, false));
         row.addEventListener("click", (e) => this.take(n, e.altKey));
-        g.append(row);
+        rows.push(row);
       }
-      if (s.more) g.append(el("div", "at-more", `${s.more.toLocaleString("en-US")} more: type on to narrow them`));
-      if (s.note) g.append(el("div", "at-more", s.note));
-      return g;
+      return sectionBox(s, rows, () => this.search(isOnline(place) && !!answerOf(place, q)?.wide));
     });
     const was = this.list.scrollTop;
     this.list.replaceChildren(...(parts.length ? parts : [el("div", "at-none", this.none())]));

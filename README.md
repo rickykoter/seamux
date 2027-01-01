@@ -806,8 +806,8 @@ a profile keeps its own model.
   goes to GitHub, Notion, Google Drive, Slack and your artifacts, and keeps
   what you typed. Enter opens the picked result in your browser, and ⌥↵ opens
   it and leaves ⌘K up. What is free and what waits for a press is the same as
-  in the `@` menu, and words you searched for in one show in the other for
-  ten minutes at no cost ([ADR 0171](docs/adr/0171-cmd-k-searches-the-same-places-as-the-at-menu-and-opens-what-it-finds.md)).
+  in the `@` menu, and what Claude found in one shows in the other for ten
+  minutes at no extra cost ([ADR 0171](docs/adr/0171-cmd-k-searches-the-same-places-as-the-at-menu-and-opens-what-it-finds.md)).
 
   ![⌘K on its Notion place: the places down the side, four results for "coupon launch" with what the search cost, and the picked page's text with an Open in Notion button](docs/demo/media/app-palette-online.png)
 - **↑ brings back what you sent.** In an empty composer, ↑ and ↓ walk your

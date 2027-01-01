@@ -199,15 +199,18 @@ export const signIn = (say: (m: string) => void): void => void invoke("open_url"
 // ---- GitHub ----
 
 /** GitHub's list for a chat's folder ("" for none in particular), what its
- *  searches answered by their words, and the words of the one that is out. */
+ *  searches answered by folder and words, and the one that is out. */
 const hubs = new Map<string, { at: number; list: GithubList }>();
 const hubFound = new Map<string, { at: number; a: GithubFound }>();
 /** The reads of GitHub that are out: letters typed meanwhile wait for them. */
 const hubReads = new Map<string, Promise<string>>();
 let hubOut = "";
 
-const hubAnswer = (q: string): GithubFound | null => {
-  const k = hubFound.get(tidy(q));
+/** Which repos are searched goes by the folder, so an answer is its own. */
+const hubKey = (cwd: string, q: string) => `${cwd}\n${tidy(q)}`;
+
+const hubAnswer = (cwd: string, q: string): GithubFound | null => {
+  const k = hubFound.get(hubKey(cwd, q));
   return k && Date.now() - k.at < ONLINE_FOR_MS ? k.a : null;
 };
 
@@ -239,28 +242,29 @@ export async function needHub(cwd: string): Promise<string> {
 export const hasHub = (cwd: string): boolean => hubs.has(cwd);
 
 export function hubSections(cwd: string, q: string): Section[] {
-  return githubSections(q, hubs.get(cwd)?.list ?? { items: [], branches: [], repos: 0, note: "" }, hubAnswer(q), !!hubOut && hubOut === tidy(q));
+  return githubSections(q, hubs.get(cwd)?.list ?? { items: [], branches: [], repos: 0, note: "" }, hubAnswer(cwd, q), !!hubOut && hubOut === hubKey(cwd, q));
 }
 export const hubRepos = (cwd: string): number => hubs.get(cwd)?.list.repos ?? 0;
 
 export function hubCount(cwd: string, q: string): string {
   const list = hubs.get(cwd)?.list;
   if (!list || !q.trim()) return "";
-  const all = [...(hubAnswer(q)?.hits ?? []), ...githubMatches([...list.items, ...list.branches], q)];
+  const all = [...(hubAnswer(cwd, q)?.hits ?? []), ...githubMatches([...list.items, ...list.branches], q)];
   return String(new Set(all.map((r) => r.id)).size);
 }
 
 /** Send the words to GitHub: only ever from a press. False when none was. */
 export function searchHub(cwd: string, words: string): boolean {
   const q = tidy(words);
-  if (q.length < ONLINE_MIN || hubOut === q) return false;
-  hubOut = q;
+  const key = hubKey(cwd, q);
+  if (q.length < ONLINE_MIN || hubOut === key) return false;
+  hubOut = key;
   void invoke<PageRef[]>("chat_github_search", { cwd, q })
     .then((hits): GithubFound => ({ hits }), (e): GithubFound => ({ hits: [], error: why(e) }))
     .then((a) => {
-      if (hubOut === q) hubOut = "";
-      hubFound.delete(q);
-      hubFound.set(q, { at: Date.now(), a });
+      if (hubOut === key) hubOut = "";
+      hubFound.delete(key);
+      hubFound.set(key, { at: Date.now(), a });
       if (hubFound.size > ONLINE_KEPT) hubFound.delete(hubFound.keys().next().value!);
       tell("hub");
     });

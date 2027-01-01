@@ -17,7 +17,7 @@ import {
   answerOf, askOf, hasHub, hear, hubCount, hubRepos, hubSections, lookSigned, needHub, needsSignIn, onlineCount, onlineSections, outNow, pressOf, readLocal, searchHub, searchOnline, signIn, stopOut,
   type Ask,
 } from "./chat_online";
-import { againButton, askLook, askParts, askRow, el, icon, ICONS, marked, pageLook, pageRow, PAST, placeButton, saysAsk, TALK, tick, type Ticks } from "./chat_online_view";
+import { askLook, askParts, askRow, el, icon, ICONS, marked, pageLook, pageRow, PAST, placeButton, saysAsk, sectionBox, TALK, tick, type Ticks } from "./chat_online_view";
 import "./chat_files.css";
 
 /** How long typing must rest before the other places are counted. */
@@ -578,7 +578,7 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
     if (m.error) return m.error;
     if (typed()) return "Nothing here by that name";
     if (m.place === "sessions") return m.q ? `No session matches “${m.q}”` : "No other sessions yet";
-    if (m.place === "github") return "No pull requests, issues or branches here yet";
+    if (m.place === "github") return m.q.trim() ? `Nothing recent on GitHub matches “${m.q.trim()}”` : "No pull requests, issues or branches here yet";
     if (!m.q) return "No files, plans, PRs or sessions here yet";
     if (m.place === "worktree") return app() ? `Nothing matches “${m.q}” in your repos. ⇥ twice searches this Mac` : `Nothing here matches “${m.q}”`;
     return m.place === "repos" ? `No repo has “${m.q}”. ⇥ searches this Mac` : `Nothing on this Mac matches “${m.q}”`;
@@ -591,16 +591,8 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
     const parts: Node[] = [];
     let i = 0;
     for (const s of secs) {
-      const g = el("div", "at-sec");
-      g.setAttribute("role", "group");
-      g.setAttribute("aria-label", s.title);
-      const h = el("div", "at-h", s.title);
-      h.setAttribute("aria-hidden", "true");
-      if (s.paid) {
-        const { place, q } = m;
-        h.append(againButton(() => askOnline(isOnline(place) && !!answerOf(place, q)?.wide)));
-      }
-      g.append(h);
+      const { place, q } = m;
+      const rows: Node[] = [];
       for (const r of s.rows) {
         const n = i++;
         const row = el("div", "at-row");
@@ -612,11 +604,9 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
         // Moved, not just under a resting pointer as the list scrolls.
         row.addEventListener("mousemove", () => m && m.at !== n && go(n, false));
         row.addEventListener("click", (e) => (e.altKey ? openHit(n) : take(n, e.metaKey || e.ctrlKey)));
-        g.append(row);
+        rows.push(row);
       }
-      if (s.more) g.append(el("div", "at-more", `${s.more.toLocaleString("en-US")} more: type on to narrow them`));
-      if (s.note) g.append(el("div", "at-more", s.note));
-      parts.push(g);
+      parts.push(sectionBox(s, rows, () => askOnline(isOnline(place) && !!answerOf(place, q)?.wide)));
     }
     if (!parts.length) parts.push(el("div", "at-none", none()));
     else if (m.files?.note) parts.push(el("div", "at-more", m.files.note));

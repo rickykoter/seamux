@@ -4,7 +4,7 @@
 // what there is to draw is chat_online.ts's.
 import {
   centsText, estimate, failText, homeOf, isOnline, MORE, ONLINE, pageSays, PLACES, secsText, SLACK_WIDE, whenText, wordRuns,
-  type Online, type PageRef, type Place, type Row, type Run, type fileIcon,
+  type Online, type PageRef, type Place, type Row, type Run, type Section, type fileIcon,
 } from "./chat_files_model";
 import { answerOf, canWiden, isWarm, outNow, type Ask } from "./chat_online";
 import "./chat_files.css";
@@ -96,7 +96,7 @@ export const askRow = ({ title, free }: Row & { k: "ask" }): Node[] => {
 };
 
 /** "Search again" over what was paid for. */
-export function againButton(does: () => void): HTMLButtonElement {
+function againButton(does: () => void): HTMLButtonElement {
   const again = el("button", "at-again", "Search again");
   again.type = "button";
   again.tabIndex = -1;
@@ -105,6 +105,21 @@ export function againButton(does: () => void): HTMLButtonElement {
   again.disabled = !!outNow();
   again.addEventListener("click", does);
   return again;
+}
+
+/** A section of a menu's list: its heading, `rows`, and what it says below
+ *  them. `search` is what "Search again" does over what was paid for. */
+export function sectionBox(s: Section, rows: Node[], search: () => void): HTMLElement {
+  const g = el("div", "at-sec");
+  g.setAttribute("role", "group");
+  g.setAttribute("aria-label", s.title);
+  const h = el("div", "at-h", s.title);
+  h.setAttribute("aria-hidden", "true");
+  if (s.paid) h.append(againButton(search));
+  g.append(h, ...rows);
+  if (s.more) g.append(el("div", "at-more", `${s.more.toLocaleString("en-US")} more: type on to narrow them`));
+  if (s.note) g.append(el("div", "at-more", s.note));
+  return g;
 }
 
 export function pressButton(label: string, key: string, does: () => void, cls = ""): HTMLButtonElement {

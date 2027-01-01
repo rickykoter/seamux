@@ -65,6 +65,19 @@ try {
   check((await place()) === "Artifacts", "⇧⇥ goes round to the last place", await place());
   await page.keyboard.press("Tab");
 
+  // ---- a first read of GitHub that fails ----
+  await page.evaluate(() => {
+    const was = window.__TAURI_INTERNALS__.invoke;
+    let once = true;
+    window.__TAURI_INTERNALS__.invoke = (c, a, o) => (c === "chat_github" && once ? ((once = false), Promise.reject("the read broke")) : was(c, a, o));
+  });
+  await to("GitHub");
+  await pal.locator(".at-none", { hasText: "the read broke" }).waitFor();
+  await q.pressSequentially("c");
+  await rows.first().waitFor();
+  check(true, "a read of GitHub that failed is tried again on the next letter");
+  await to("Sessions");
+
   // ---- GitHub: free matches, then a press ----
   await q.fill("coupon");
   check(Number(await count("Sessions")) > 0, "the sessions that match are counted", await count("Sessions"));
@@ -81,6 +94,9 @@ try {
   await page.waitForFunction(() => (window.__githubAsked ?? []).length === 1);
   check(true, "the last row searches GitHub, once");
   await pal.getByText(/found by searching GitHub/).waitFor();
+
+  await q.fill("z");
+  check(/Nothing recent on GitHub matches “z”/.test(await pal.locator(".at-list").innerText()), "a letter that matches nothing says so, not that there are none", await pal.locator(".at-list").innerText());
 
   // ---- Notion: nothing leaves until Enter ----
   await q.fill("coupon launch");

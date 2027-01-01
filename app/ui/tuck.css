@@ -90,6 +90,7 @@
 .palette .at-menu.pal .at-row { min-height: 30px; }
 .palette .at-menu.pal:not(.row) .at-place { min-height: 30px; font-size: var(--fs-2); }
 .palette .at-menu.pal:not(.beside) .at-list { flex: 1 1 auto; }
+:root[data-density="touch"] .palette .at-menu.pal :is(.at-place, .at-row, .at-press, .at-again) { min-height: var(--tap); }
 .palette .at-menu.pal .search-body { min-width: 0; }
 /* One line a row: the name, what else is worth seeing (muted, cut short
    first), the time on the right. */

@@ -20,7 +20,7 @@ The chat's `@` menu searches GitHub, Notion, Google Drive, Slack and artifacts. 
 
 **The rule about sending words is unchanged.** Typing, or going to a place, sends none of them. A press does, and says what it costs first. Escape stops a search before it closes ⌘K, and closing ⌘K stops its search.
 
-**Both menus share one search.** `chat_online.ts` holds the search that is out, the answers and the sign-ins, and `chat_online_view.ts` draws them. One search runs at a time across both. An answer is kept for ten minutes, so the same words in the other menu cost nothing.
+**Both menus share one search.** `chat_online.ts` holds the search that is out, the answers and the sign-ins, and `chat_online_view.ts` draws them. One search runs at a time across both. What Claude found is kept for ten minutes, so the same words in the other menu cost nothing. A GitHub search is free, and which repos it covers goes by the chat's folder, so its answers are not shared.
 
 ## Consequences
 
