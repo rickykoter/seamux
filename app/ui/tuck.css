@@ -80,6 +80,18 @@
 .palette-card.search { width: min(860px, calc(100vw - 32px)); height: min(520px, 70vh); max-height: none; }
 .search-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); }
 .search-body > .palette-list { border-right: 1px solid var(--line); }
+.search-body[hidden] { display: none; }
+/* The places down the side, drawn as the chat's @ menu draws them
+   (chat_files.css), filling the card in place of floating. */
+.palette .at-menu.pal { position: static; flex: 1; min-height: 0; max-height: none; border: 0; border-radius: 0; background: none; box-shadow: none; font-size: inherit; }
+.palette .at-menu.pal.places .at-mid { flex: 1; }
+.palette .at-menu.pal .at-body { font-size: var(--fs-3); }
+.palette .at-menu.pal .at-body[hidden] { display: none; }
+.palette .at-menu.pal .at-row { min-height: 30px; }
+.palette .at-menu.pal:not(.row) .at-place { min-height: 30px; font-size: var(--fs-2); }
+.palette .at-menu.pal:not(.beside) .at-list { flex: 1 1 auto; }
+:root[data-density="touch"] .palette .at-menu.pal :is(.at-place, .at-row, .at-press, .at-again) { min-height: var(--tap); }
+.palette .at-menu.pal .search-body { min-width: 0; }
 /* One line a row: the name, what else is worth seeing (muted, cut short
    first), the time on the right. */
 .search-row { display: flex; align-items: baseline; gap: 8px; padding: 5px 10px; cursor: pointer; }

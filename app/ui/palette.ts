@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { Decision } from "./decisions";
 import { catSvg } from "./panecat";
+import { PalettePlaces } from "./palette_online";
 import { asideOf, noteHits, rowsOf, search, tailOf, type FamilyIn, type Field, type Hit, type Inputs, type NoteHit, type NoteIn, type PlanIn, type Pr, type Row, type TileIn } from "./search";
 import { ago } from "./tiles";
 import { say, UNTIL_SHORT, untilSaid, wakesAt, type Level, type TuckRow } from "./tuck";
@@ -93,7 +94,7 @@ function noteDot(n: NoteIn): SVGSVGElement {
 
 /** Session search: every open session, tucked and muted ones below, ranked by
  *  match then priority (search.ts); a preview of the one selected beside the
- *  list. ⌘K (a shell.rs sheet key, so it works in a framed page too) or
+ *  list, and the places off this Mac down its side (palette_online.ts). ⌘K (a shell.rs sheet key, so it works in a framed page too) or
  *  ⌥⇧Space from any app opens it; the Search chip in the strip does too. */
 export class Palette {
   chip = el("button", "tuck-chip");
@@ -107,6 +108,8 @@ export class Palette {
   /** Notifications matching the query, listed after the sessions. */
   private notes: NoteHit[] = [];
   private foot = el("div", "palette-foot");
+  /** The places down the side, and what one off this Mac has. */
+  private places: PalettePlaces;
   private tiles: TileIn[] = [];
   private views: ViewsIn = {};
   private rows: Row[] = [];
@@ -129,24 +132,30 @@ export class Palette {
   constructor() {
     this.chip.type = "button";
     this.chip.hidden = true;
-    this.chip.title = "Search sessions (⌘K)";
+    this.chip.title = "Search sessions, GitHub and your connected services (⌘K)";
     this.chip.addEventListener("click", () => this.open());
     this.el.hidden = true;
     this.card.setAttribute("role", "dialog");
-    this.card.setAttribute("aria-label", "Search sessions");
+    this.card.setAttribute("aria-label", "Search");
     this.input.type = "search";
-    this.input.placeholder = "Search sessions: name, branch, topic, plan, question";
     this.input.spellcheck = false;
-    this.input.setAttribute("aria-label", "Search sessions");
-    this.input.setAttribute("aria-controls", "search-list");
-    this.input.addEventListener("input", () => { this.sel = 0; this.selKey = ""; this.draw(); });
+    this.input.addEventListener("input", () => { this.sel = 0; this.selKey = ""; this.places.typed(); this.draw(); });
     this.input.addEventListener("keydown", (e) => this.key(e));
     this.list.id = "search-list";
     this.list.setAttribute("role", "listbox");
     this.preview.setAttribute("aria-live", "polite");
     const body = el("div", "search-body");
     body.append(this.list, this.preview);
-    this.card.append(this.input, this.strip, body, this.foot);
+    this.places = new PalettePlaces(this.input, body, { close: () => this.close(), redraw: () => this.draw(), keys: () => this.keycaps(this.places.keys()), say: (m) => say(m, undefined, true) });
+    this.places.start();
+    this.card.append(this.input, this.strip, this.places.el, this.foot);
+    // → put the focus on the preview's links and panes: Escape brings it back.
+    this.preview.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      this.input.focus();
+    });
     this.el.append(this.card);
     this.el.addEventListener("click", (e) => e.target === this.el && this.close());
     document.body.append(this.el);
@@ -214,7 +223,7 @@ export class Palette {
     this.chip.hidden = false;
     this.chip.replaceChildren(document.createTextNode("Search ⌘K"));
     const n = tucked.length;
-    this.chip.title = n ? `Search sessions, ${n} hidden ${n === 1 ? "one" : "ones"} too (⌘K)` : "Search sessions (⌘K)";
+    this.chip.title = n ? `Search sessions, ${n} hidden ${n === 1 ? "one" : "ones"} too, GitHub and your connected services (⌘K)` : "Search sessions, GitHub and your connected services (⌘K)";
     if (waiting) {
       const d = el("i", "tuck-dot");
       d.setAttribute("aria-label", "a hidden workspace needs you");
@@ -223,7 +232,9 @@ export class Palette {
     this.chip.classList.toggle("waiting", waiting);
     if (!this.el.hidden) {
       this.rows = rowsOf(this.inputs());
-      this.draw();
+      // A place off this Mac shows nothing a frame changes, but the count.
+      if (this.places.online) this.places.count(search(this.rows, this.input.value).length);
+      else this.draw();
     }
   }
 
@@ -244,11 +255,13 @@ export class Palette {
     this.selKey = "";
     this.scrolledTo = "";
     this.rows = rowsOf(this.inputs());
+    this.places.start();
     this.draw();
     this.input.focus();
   }
 
   close(): void {
+    this.places.stop();
     this.el.hidden = true;
     this.input.blur();
   }
@@ -260,6 +273,13 @@ export class Palette {
   private draw(): void {
     this.shown = search(this.rows, this.input.value);
     this.notes = noteHits(this.views.notes ?? [], this.input.value);
+    this.places.count(this.shown.length);
+    if (this.places.online) {
+      this.strip.hidden = true;
+      this.places.draw();
+      this.keycaps(this.places.keys());
+      return;
+    }
     this.drawStrip();
     // The selection follows its row through a re-rank; a row that left the
     // list leaves the selection where it was, kept in range. Sessions come
@@ -402,7 +422,12 @@ export class Palette {
     if (muted) keys.push(["⇧⌘↵", "show the ones hidden until needed"]);
     const recent = Math.min(STRIP, (this.views.notes ?? []).length);
     if (recent) keys.push([recent === 1 ? "⌥1" : `⌥1-${recent}`, recent === 1 ? "newest notification" : "recent notifications"]);
-    keys.push(["esc", "close"]);
+    if (this.preview.querySelector("a, button")) keys.push(["→", "its links"]);
+    keys.push(["⇥", "next place"], ["esc", "close"]);
+    this.keycaps(keys);
+  }
+
+  private keycaps(keys: [string, string][]): void {
     this.foot.replaceChildren(...keys.map(([k, what]) => {
       const item = el("span", "palette-key");
       item.append(el("kbd", "", k), ` ${what}`);
@@ -634,9 +659,17 @@ export class Palette {
 
   private key(e: KeyboardEvent): void {
     e.stopPropagation(); // the views' keys stay out of the search box
-    if (e.key === "Escape") {
+    if (this.places.key(e)) e.preventDefault();
+    else if (e.key === "Escape") {
       e.preventDefault();
       this.close();
+    } else if (this.places.online) {
+      // The rest of the keys here are the sessions'.
+    } else if (e.key === "ArrowRight" && !e.metaKey && !e.altKey && !e.shiftKey && this.input.selectionStart === this.input.value.length) {
+      // Tab is for the places, so → at the end of the words goes to these.
+      const first = this.preview.querySelector<HTMLElement>("a, button");
+      if (first) e.preventDefault();
+      first?.focus();
     } else if (e.altKey && !e.metaKey && /^Digit[1-3]$/.test(e.code)) {
       // By code: ⌥1 types ¡ on a Mac, which must not reach the query.
       e.preventDefault();
