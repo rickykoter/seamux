@@ -151,6 +151,7 @@ code. Each row names the shot that covers it: a screenshot in
 | The Wake (⌘E in the Dock; a picker for any workspace's) | wake.ts | S-app-wake |
 | Lookout tab: review jobs with live steps, findings | review.ts | S-app-lookout |
 | Search chip, ⌘K palette, undo toast | palette.ts, tuck.ts | S-app-palette |
+| ⌘K's places: GitHub, Notion, Google Drive, Slack and artifacts, opened in the browser | palette_online.ts, chat_online.ts | docs/demo/app/palette_probe.mjs |
 | Open as chat in the New workspace form, with the work already filed in Beads | newws.ts | S-app-newws-chat |
 | A session as a Claude Code terminal with a Chat tab beside it | dock.ts | S-app-terminal-pair |
 | Chat pane: gate and bash-guard refusals as cards, the checks card, the plan page beside it | chat.ts, chat_cards.ts | S-app-chat-plan |

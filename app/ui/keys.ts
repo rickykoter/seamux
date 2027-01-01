@@ -24,7 +24,7 @@ export const SHEET: Row[] = [
   { keys: "⌘⇧A", what: "Its ask tabs", sheet: "group:ask" },
   { keys: "⌘⇧O", what: "Its other tabs", sheet: "group:other" },
   { keys: "⌘.", what: "The next workspace that needs you", sheet: "attention" },
-  { keys: "⌘K", what: "Search sessions", sheet: "search" },
+  { keys: "⌘K", what: "Search sessions, GitHub and connected services", sheet: "search" },
   { keys: "⌘B", what: "The Bosun, dropped down over any view", sheet: "bosun" },
   { keys: "⌘/", what: "This sheet", sheet: "keys" },
 ];

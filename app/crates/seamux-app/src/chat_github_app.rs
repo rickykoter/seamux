@@ -1,4 +1,4 @@
-//! GitHub in a chat's @ menu (seamux_app::github): the recent pull requests,
+//! GitHub in a chat's @ menu and in ⌘K (seamux_app::github): the recent pull requests,
 //! issues and branches of the repos in the code folder, and a search the
 //! person pressed. The person's app only: a guest has no route here, since it
 //! reads what the person's gh can.
@@ -28,16 +28,24 @@ fn gh(args: &[&str]) -> Result<String, String> {
     Err(err.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("gh failed").to_string())
 }
 
+/// `roots` by when each was last used; the first is the chat's own and stays
+/// there, or with no `own` is no checkout and goes.
+fn latest_first(mut roots: Vec<PathBuf>, own: bool) -> Vec<PathBuf> {
+    let used = |r: &PathBuf| std::fs::metadata(r.join(".git")).and_then(|m| m.modified()).ok();
+    if !own && !roots.is_empty() {
+        roots.remove(0);
+    }
+    let from = usize::from(own).min(roots.len());
+    roots[from..].sort_by_key(|r| std::cmp::Reverse(used(r)));
+    roots
+}
+
 /// The GitHub repos with a checkout here, each once: the chat's own, then the
-/// latest used.
+/// latest used. No `cwd`, as ⌘K asks, has none of its own.
 fn repos(cwd: &str) -> Vec<Repo> {
     let p = Path::new(cwd);
     let top = crew_core::githead::toplevel(p).unwrap_or_else(|| p.to_path_buf());
-    let mut roots: Vec<PathBuf> = crate::chat_files_app::checkouts(&top);
-    let used = |r: &PathBuf| std::fs::metadata(r.join(".git")).and_then(|m| m.modified()).ok();
-    if roots.len() > 1 {
-        roots[1..].sort_by_key(|r| std::cmp::Reverse(used(r)));
-    }
+    let roots = latest_first(crate::chat_files_app::checkouts(&top), !cwd.is_empty());
     let mut out: Vec<Repo> = Vec::new();
     for r in roots.iter().filter_map(|r| github::repo_at(r)) {
         if out.len() < github::REPOS_MAX && out.iter().all(|o| o.slug != r.slug) {
@@ -76,4 +84,25 @@ pub async fn chat_github(cwd: String) -> Result<Value, String> {
 #[seamux_ipc::command]
 pub async fn chat_github_search(cwd: String, q: String) -> Result<Vec<Hit>, String> {
     seamux_ipc::async_runtime::spawn_blocking(move || github::search(&q, &repos(&cwd), &gh)).await.map_err(|e| e.to_string())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_chats_own_repo_leads_and_without_one_the_latest_used_does() {
+        let dir = std::env::temp_dir().join(format!("rg-hub-{}", std::process::id()));
+        let at = |n: &str, age: u64| {
+            let git = dir.join(n).join(".git");
+            std::fs::create_dir_all(&git).unwrap();
+            std::fs::File::open(&git).unwrap().set_modified(std::time::SystemTime::now() - Duration::from_secs(age)).unwrap();
+            dir.join(n)
+        };
+        let (own, old, new) = (at("own", 900), at("old", 600), at("new", 60));
+        assert_eq!(latest_first(vec![own.clone(), old.clone(), new.clone()], true), [own, new.clone(), old.clone()]);
+        assert_eq!(latest_first(vec![PathBuf::new(), old.clone(), new.clone()], false), [new, old]);
+        assert!(latest_first(vec![PathBuf::new()], false).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

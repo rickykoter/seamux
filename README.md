@@ -802,6 +802,14 @@ a profile keeps its own model.
   same. Enter on a match never sends anything ([ADR 0158](docs/adr/0158-the-artifacts-place-lists-this-mac-s-for-free-and-searches-claude-ai-from-a-row.md)).
 
   ![the @ menu's Artifacts place: two artifacts published from this Mac that match "coupon", then a row that searches claude.ai, with its cost](docs/demo/media/app-chat-artifacts.png)
+- **⌘K searches the same places.** It opens on your sessions, as before. Tab
+  goes to GitHub, Notion, Google Drive, Slack and your artifacts, and keeps
+  what you typed. Enter opens the picked result in your browser, and ⌥↵ opens
+  it and leaves ⌘K up. What is free and what waits for a press is the same as
+  in the `@` menu, and words you searched for in one show in the other for
+  ten minutes at no cost ([ADR 0171](docs/adr/0171-cmd-k-searches-the-same-places-as-the-at-menu-and-opens-what-it-finds.md)).
+
+  ![⌘K on its Notion place: the places down the side, four results for "coupon launch" with what the search cost, and the picked page's text with an Open in Notion button](docs/demo/media/app-palette-online.png)
 - **↑ brings back what you sent.** In an empty composer, ↑ and ↓ walk your
   earlier prompts. A queued message has an **Edit** button that takes it back
   into the composer.
