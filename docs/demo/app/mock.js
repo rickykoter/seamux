@@ -3646,7 +3646,8 @@ const handlers = {
   }),
   // The person's models profiles, listed after Claude's aliases.
   review_profiles: () => ["local-qwen"],
-  review_start: ({ input: inp, depth, model }) => {
+  review_start: async ({ input: inp, depth, model }) => {
+    if (window.__reviewStart?.ms) await wait(window.__reviewStart.ms);
     if (window.__reviewStart?.fail) throw window.__reviewStart.fail;
     const id = `j-${jobs.length + 50}`;
     jobs = [...jobs, { ...jobs[1], id, input: inp, depth, model, status: "resolving", started: secs(Date.now()), stage_at: secs(Date.now()), activity: "Asking GitHub", log: [`resolving ${inp}`] }];

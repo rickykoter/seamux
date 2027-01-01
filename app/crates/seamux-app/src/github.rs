@@ -154,7 +154,11 @@ fn commits_of(repo: &Repo, said: &str) -> Vec<Hit> {
             return None;
         }
         let url = format!("https://github.com/{}/commit/{sha}", repo.slug);
-        let title = line(if subject.is_empty() { &sha[..9] } else { subject }, 160);
+        let mut title = line(if subject.is_empty() { &sha[..9] } else { subject }, 160);
+        // Its pull request is how its review is found (review_app::review_of).
+        if let Some(n) = crate::review::merged_pr(subject).filter(|_| title.ends_with('\u{2026}')) {
+            title.push_str(&format!(" (#{n})"));
+        }
         let text = format!("The commit [{} {}]({url}) of {}: read it with git -C {} show {sha}, or gh api repos/{}/commits/{sha}.", &sha[..9], words(&title), repo.slug, repo.root.display(), repo.slug);
         let detail = [name(&repo.slug), &format!("commit {}", &sha[..9]), &line(who, 40)].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" \u{b7} ");
         Some(Hit { kind: "github", id: format!("{}@{sha}", repo.slug), slug: String::new(), title, url, detail, edited: crew_store::iso(at.parse().ok()?), snippet: String::new(), text })
@@ -308,6 +312,8 @@ mod tests {
         assert_eq!(c.iter().map(|h| (h.title.as_str(), h.detail.as_str())).collect::<Vec<_>>(), [("Stack [coupons] (#7)", "shop \u{b7} commit a41c9e2b0 \u{b7} Mina"), ("a41c9e2b0", "shop \u{b7} commit a41c9e2b0")]);
         assert_eq!(c[0].url, format!("https://github.com/octo/shop/commit/{sha}"));
         assert!(c[0].text.contains(&format!("git -C /code/x show {sha}")));
+        let long = commits_of(&repo("octo/shop"), &format!("{sha}\t1\tMina\t{} (#512)", "word ".repeat(40)));
+        assert!(long[0].title.ends_with("\u{2026} (#512)"), "a cut title keeps its pull request");
     }
 
     #[test]

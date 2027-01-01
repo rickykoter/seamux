@@ -900,13 +900,13 @@ fn pipeline(id: &str, input: &str) -> Result<(), String> {
         &clone,
         &["fetch", "--quiet", &remote, &format!("+{head_ref}:{kh}")],
     )?;
-    match &alone {
-        Some((_, from)) => git(&clone, &["update-ref", &kb, from])?,
-        None => git(&clone, &["fetch", "--quiet", &remote, &format!("+refs/heads/{base}:{kb}")])?,
+    let fetch_base = |from: &str| git(&clone, &["fetch", "--quiet", &remote, &format!("+{from}:{kb}")]);
+    match (&alone, &was) {
+        (Some((_, from)), _) => git(&clone, &["update-ref", &kb, from])?,
+        // Its base's branch may be deleted too, as a stack's parent is.
+        (_, Some(oid)) if !oid.is_empty() && fetch_base(oid).is_ok() => String::new(),
+        _ => fetch_base(&format!("refs/heads/{base}"))?,
     };
-    if let Some(oid) = was.filter(|o| git(&clone, &["cat-file", "-e", &format!("{o}^{{commit}}")]).is_ok()) {
-        git(&clone, &["update-ref", &kb, &oid])?;
-    }
     let head_sha = git(&clone, &["rev-parse", &kh])?.trim().to_string();
     let base_sha = git(&clone, &["rev-parse", &kb])?.trim().to_string();
     let wt = base_dir().join(id).join("wt");
@@ -1819,7 +1819,8 @@ fn same_target(j: &Job, t: &Target) -> bool {
         return false;
     }
     match &t.what {
-        What::Pr(n) => j.pr == Some(*n),
+        // Not known to be one until GitHub answers; until then, as it was asked for.
+        What::Pr(n) => j.pr == Some(*n) || (j.pr.is_none() && j.branch.is_empty() && parse_target(&j.input).is_ok_and(|o| o.what == t.what)),
         What::Branch(b) => {
             j.branch == *b
                 || (j.branch.is_empty() && parse_target(&j.input).is_ok_and(|o| o.what == t.what))
@@ -2086,10 +2087,17 @@ const COVERING_MAX: usize = 3;
 pub async fn review_of(url: String, branch: String, subject: String) -> Result<Coverings, String> {
     seamux_ipc::async_runtime::spawn_blocking(move || {
         let t = parse_target(&url)?;
-        let w = Wanted { branch, merged: merged_pr(&subject).filter(|_| matches!(t.what, What::Commit(_))), t };
+        let mut w = Wanted { branch, merged: merged_pr(&subject).filter(|_| matches!(t.what, What::Commit(_))), t };
         let slug = |root: &str| repo_of(Path::new(root));
-        let mut list: Vec<Covering> = snapshot().iter().filter_map(|j| covering_job(j, &w)).collect();
-        list.extend(others().iter().filter_map(|o| covering(o, &w, &slug)));
+        let (jobs, others) = (snapshot(), others());
+        let find = |w: &Wanted| -> Vec<Covering> { jobs.iter().filter_map(|j| covering_job(j, w)).chain(others.iter().filter_map(|o| covering(o, w, &slug))).collect() };
+        let mut list = find(&w);
+        // GitHub's search leaves a pull request's branch out, and a review not
+        // linked to its pull request yet is known only by that.
+        if let (true, true, What::Pr(n)) = (list.is_empty(), w.branch.is_empty(), &w.t.what) {
+            w.branch = gh(&["pr", "view", &n.to_string(), "-R", &w.t.repo, "--json", "headRefName", "--jq", ".headRefName"], None)?.trim().to_string();
+            list = find(&w);
+        }
         Ok(newest(list))
     })
     .await
@@ -2664,6 +2672,8 @@ mod tests {
         assert!(same_target(&j, &t("RickyKoter/seamux@app-open-at-login")));
         assert!(!same_target(&j, &t("rickykoter/seamux#101")));
         assert!(!same_target(&j, &t("rickykoter/other#100")));
+        let early = Job { input: "https://github.com/o/n/pull/7".into(), repo: "o/n".into(), status: "failed".into(), ..Default::default() };
+        assert!(same_target(&early, &t("o/n#7")) && !same_target(&early, &t("o/n#8")), "one GitHub has not answered for");
         let c = Job { repo: "o/n".into(), commit: "a41c9e2b00".into(), input: "x".into(), ..Default::default() };
         assert!(same_target(&c, &t("https://github.com/o/n/commit/a41c9e2")) && !same_target(&c, &t("https://github.com/o/n/commit/a41c9e3")) && !same_target(&j, &t("https://github.com/rickykoter/seamux/commit/a41c9e3")));
     }

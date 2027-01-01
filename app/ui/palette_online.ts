@@ -126,6 +126,7 @@ export class PalettePlaces {
 
   private set(p: PalPlace): void {
     this.place = p;
+    this.lookout.of(null);
     const mine = ++this.turn;
     Object.assign(this, { secs: [], rows: [], at: 0, moved: false, error: "", busy: false });
     this.input.placeholder = ASKS[p];

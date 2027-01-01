@@ -150,6 +150,17 @@ try {
   await page.keyboard.press("Meta+Enter");
   await pal.waitFor({ state: "hidden" });
   check(/coupon|412|shop/.test(await lookout()), "and ⌘K goes back to it while it runs", await lookout());
+  await again("yellow");
+  await say("No Lookout review of this pull request");
+  await page.evaluate(() => { window.__reviewStart = { ms: 500 }; });
+  await page.keyboard.press("Meta+Enter");
+  await say("Starting");
+  await to("Sessions");
+  await page.waitForTimeout(900);
+  check(await pal.isVisible(), "a start that ends once the person went elsewhere leaves them there");
+  await page.keyboard.press("Escape");
+  await pal.waitFor({ state: "hidden" });
+  await page.evaluate(() => { window.__reviewStart = {}; });
   await again("a41c9e2");
   await say("No Lookout review of this commit");
   check((await rows.first().innerText()).includes("Stack a coupon"), "a commit is found by its sha", await rows.first().innerText());
