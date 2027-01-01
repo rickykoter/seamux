@@ -1,5 +1,5 @@
 //! GitHub in a chat's @ menu and in ⌘K (seamux_app::github): the recent pull requests,
-//! issues and branches of the repos in the code folder, and a search the
+//! issues, branches and commits of the repos in the code folder, and a search the
 //! person pressed. The person's app only: a guest has no route here, since it
 //! reads what the person's gh can.
 
@@ -67,12 +67,13 @@ pub async fn chat_github(cwd: String) -> Result<Value, String> {
             return Ok(v.clone());
         }
         let repos = repos(&cwd);
-        let ((items, note), branches) = std::thread::scope(|s| {
+        let ((items, note), branches, commits) = std::thread::scope(|s| {
             let items = s.spawn(|| github::recent(&repos, &gh));
+            let commits = s.spawn(|| github::commits(&repos));
             let branches = github::branches(&repos);
-            (items.join().unwrap_or_else(|_| (Vec::new(), "the read of GitHub broke".into())), branches)
+            (items.join().unwrap_or_else(|_| (Vec::new(), "the read of GitHub broke".into())), branches, commits.join().unwrap_or_default())
         });
-        let v = json!({"items": items, "branches": branches, "repos": repos.len(), "note": note});
+        let v = json!({"items": items, "branches": branches, "commits": commits, "repos": repos.len(), "note": note});
         *kept = Some((Instant::now(), cwd, v.clone()));
         Ok(v)
     })

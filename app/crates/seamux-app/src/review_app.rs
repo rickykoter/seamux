@@ -19,8 +19,8 @@ use crate::rt::AppHandle;
 use seamux_ipc::Emitter;
 
 use seamux_app::review::{
-    branch_ok, depth_guide, gh_summary, panel_phase, panel_prompt, panel_tools, parse_target,
-    remote_for, review_id, model_ok, profile_of, GhSummary, What, DEPTHS, REVIEWERS,
+    branch_ok, depth_guide, gh_summary, merged_pr, panel_phase, panel_prompt, panel_tools, parse_target,
+    remote_for, review_id, model_ok, profile_of, GhSummary, Target, What, DEPTHS, REVIEWERS,
 };
 
 const REVIEW_TIME: Duration = Duration::from_secs(45 * 60);
@@ -51,8 +51,10 @@ pub struct Job {
     pub id: String,
     pub input: String,
     pub repo: String,
-    /// The branch under review (a pull request's head branch).
+    /// The branch under review (a pull request's head branch), or "" for a commit.
     pub branch: String,
+    /// The commit under review when it is one alone, else "".
+    pub commit: String,
     pub pr: Option<u32>,
     pub base: String,
     /// A pull request from a fork: pushing is not ours to do.
@@ -738,6 +740,11 @@ fn pipeline(id: &str, input: &str) -> Result<(), String> {
         "resolving",
         "asking GitHub which branch and base this is",
     );
+    // A merged or closed pull request's base as it was, since its branch may
+    // be deleted and its base may hold its commits by now.
+    let mut was = None;
+    // A commit, and the one it came after.
+    let mut alone = None;
     let (branch, pr, base, cross) = match &t.what {
         What::Pr(n) => {
             let v = gh(
@@ -748,7 +755,7 @@ fn pipeline(id: &str, input: &str) -> Result<(), String> {
                     "-R",
                     &t.repo,
                     "--json",
-                    "headRefName,baseRefName,isCrossRepository,state",
+                    "headRefName,baseRefName,baseRefOid,isCrossRepository,state",
                 ],
                 None,
             )?;
@@ -762,6 +769,7 @@ fn pipeline(id: &str, input: &str) -> Result<(), String> {
                         s("state").to_lowercase()
                     ),
                 );
+                was = Some(s("baseRefOid"));
             }
             (
                 s("headRefName"),
@@ -814,9 +822,21 @@ fn pipeline(id: &str, input: &str) -> Result<(), String> {
                         ],
                         None,
                     )?;
+                    if d.trim() == b {
+                        return Err(format!("{b} is {}'s default branch: there is nothing to compare it with", t.repo));
+                    }
                     (b.clone(), None, d.trim().to_string(), false)
                 }
             }
+        }
+        What::Commit(c) => {
+            let said = gh(&["api", &format!("repos/{}/commits/{c}", t.repo), "--jq", "[.sha, .parents[0].sha // \"\"] | join(\" \")"], None)?;
+            let (sha, from) = said.trim().split_once(' ').unwrap_or((said.trim(), ""));
+            if from.is_empty() {
+                return Err("it is the repository's first commit: there is nothing to compare it with".into());
+            }
+            alone = Some((sha.to_string(), from.to_string()));
+            (String::new(), None, from.chars().take(9).collect(), false)
         }
         What::Default => {
             return Err(
@@ -824,7 +844,7 @@ fn pipeline(id: &str, input: &str) -> Result<(), String> {
             )
         }
     };
-    if !branch_ok(&branch) || !branch_ok(&base) {
+    if (alone.is_none() && !branch_ok(&branch)) || !branch_ok(&base) {
         return Err(format!(
             "GitHub returned a branch name git won't take: {branch} / {base}"
         ));
@@ -832,6 +852,7 @@ fn pipeline(id: &str, input: &str) -> Result<(), String> {
     update(id, |j| {
         j.repo = t.repo.clone();
         j.branch = branch.clone();
+        j.commit = alone.as_ref().map(|(sha, _)| sha.clone()).unwrap_or_default();
         j.pr = pr;
         j.base = base.clone();
         j.cross = cross;
@@ -865,9 +886,10 @@ fn pipeline(id: &str, input: &str) -> Result<(), String> {
     };
     note(id, &format!("using {} (remote {remote})", clone.display()));
 
-    stage(id, "fetching", "fetching the branch and its base");
-    let head_ref = match pr {
-        Some(n) if cross => format!("refs/pull/{n}/head"),
+    stage(id, "fetching", if alone.is_some() { "fetching the commit" } else { "fetching the branch and its base" });
+    let head_ref = match (pr, &alone) {
+        (_, Some((sha, _))) => sha.clone(),
+        (Some(n), _) if cross || was.is_some() => format!("refs/pull/{n}/head"),
         _ => format!("refs/heads/{branch}"),
     };
     let (kh, kb) = (
@@ -878,15 +900,13 @@ fn pipeline(id: &str, input: &str) -> Result<(), String> {
         &clone,
         &["fetch", "--quiet", &remote, &format!("+{head_ref}:{kh}")],
     )?;
-    git(
-        &clone,
-        &[
-            "fetch",
-            "--quiet",
-            &remote,
-            &format!("+refs/heads/{base}:{kb}"),
-        ],
-    )?;
+    match &alone {
+        Some((_, from)) => git(&clone, &["update-ref", &kb, from])?,
+        None => git(&clone, &["fetch", "--quiet", &remote, &format!("+refs/heads/{base}:{kb}")])?,
+    };
+    if let Some(oid) = was.filter(|o| git(&clone, &["cat-file", "-e", &format!("{o}^{{commit}}")]).is_ok()) {
+        git(&clone, &["update-ref", &kb, &oid])?;
+    }
     let head_sha = git(&clone, &["rev-parse", &kh])?.trim().to_string();
     let base_sha = git(&clone, &["rev-parse", &kb])?.trim().to_string();
     let wt = base_dir().join(id).join("wt");
@@ -903,9 +923,10 @@ fn pipeline(id: &str, input: &str) -> Result<(), String> {
     )?;
     let rid = review_id(
         &t.repo,
-        &match pr {
-            Some(n) => format!("pr{n}"),
-            None => branch.clone(),
+        &match (pr, &alone) {
+            (_, Some((sha, _))) => format!("commit-{}", &sha[..sha.len().min(12)]),
+            (Some(n), _) => format!("pr{n}"),
+            _ => branch.clone(),
         },
     );
     update(id, |j| {
@@ -921,7 +942,11 @@ fn pipeline(id: &str, input: &str) -> Result<(), String> {
     let title = format!(
         "{} · {}",
         t.repo,
-        pr.map(|n| format!("PR #{n}")).unwrap_or(branch.clone())
+        match (pr, &alone) {
+            (_, Some((sha, _))) => format!("commit {}", &sha[..sha.len().min(9)]),
+            (Some(n), _) => format!("PR #{n}"),
+            _ => branch.clone(),
+        }
     );
     // --pr links the review to its pull request for `lookout gh sync`.
     let pr_ref = pr.map(|n| format!("{}#{n}", t.repo));
@@ -1483,7 +1508,7 @@ pub async fn review_start(input: String, depth: String, model: String, reviewer:
 fn start_review(input: String, depth: String, model: String, reviewer: String) -> Result<String, String> {
     let t = parse_target(&input)?;
     if t.what == What::Default {
-        return Err("name a branch or a pull request: owner/repo@branch, owner/repo#123, or a /tree/ or /pull/ URL".into());
+        return Err("name a branch, a pull request or a commit: owner/repo@branch, owner/repo#123, or a /tree/, /pull/ or /commit/ URL".into());
     }
     if !DEPTHS.contains(&depth.as_str()) || !model_ok(&model) || !REVIEWERS.contains(&reviewer.as_str()) {
         return Err("unknown depth, model or reviewer".into());
@@ -1632,7 +1657,7 @@ pub fn review_post(
 ) -> Result<(), String> {
     let j = get(&id)?;
     if j.pr.is_none() {
-        return Err("this branch has no open pull request to comment on".into());
+        return Err(if j.commit.is_empty() { "this branch has no open pull request to comment on" } else { "a commit has no pull request to comment on" }.into());
     }
     if ids.is_empty() {
         return Err("pick at least one finding or comment".into());
@@ -1714,6 +1739,9 @@ pub fn review_push(id: String) -> Result<(), String> {
     if j.cross {
         return Err("this pull request is from a fork; the fixes stay local".into());
     }
+    if j.branch.is_empty() {
+        return Err("this review is of one commit, not a branch; the fixes stay local".into());
+    }
     if j.ahead == 0 {
         return Err("there are no fix commits to push".into());
     }
@@ -1784,8 +1812,9 @@ fn remove_review(id: &str, files: u32, commits: u32, unreadable: bool) -> Result
     Ok(())
 }
 
-/// Whether job `j` reviews what `t` names: the same pull request, or branch.
-fn same_target(j: &Job, t: &seamux_app::review::Target) -> bool {
+/// Whether job `j` reviews what `t` names: the same pull request, branch or
+/// commit.
+fn same_target(j: &Job, t: &Target) -> bool {
     if !j.repo.eq_ignore_ascii_case(&t.repo) {
         return false;
     }
@@ -1795,6 +1824,7 @@ fn same_target(j: &Job, t: &seamux_app::review::Target) -> bool {
             j.branch == *b
                 || (j.branch.is_empty() && parse_target(&j.input).is_ok_and(|o| o.what == t.what))
         }
+        What::Commit(c) => j.commit.starts_with(c.as_str()) || parse_target(&j.input).is_ok_and(|o| o.what == t.what),
         What::Default => false,
     }
 }
@@ -1993,16 +2023,155 @@ pub struct Other {
     pub open: std::collections::BTreeMap<String, u32>,
     /// Its pull request, once `lookout gh sync` has linked it.
     pub gh: Option<GhSummary>,
+    /// What `covers` goes by: how its diff was named, the ref it was compared
+    /// with, the last commit it read, and its pull request's branch.
+    #[serde(skip)]
+    kind: String,
+    #[serde(skip)]
+    base: String,
+    #[serde(skip)]
+    head: String,
+    #[serde(skip)]
+    head_ref: String,
 }
 
-/// The newest terminal reviews. Each record is re-read only when it changes.
+/// The newest terminal reviews, and `also`, one asked for by its id, however
+/// old it is. Each record is re-read only when it changes.
 #[seamux_ipc::command]
-pub async fn review_others() -> Vec<Other> {
-    seamux_ipc::async_runtime::spawn_blocking(others)
-        .await
-        .unwrap_or_default()
+pub async fn review_others(also: Option<String>) -> Vec<Other> {
+    seamux_ipc::async_runtime::spawn_blocking(move || {
+        let mut n = 0;
+        others()
+            .into_iter()
+            .filter(|o| {
+                n += 1;
+                n <= 12 || also.as_deref() == Some(o.id.as_str())
+            })
+            .collect()
+    })
+    .await
+    .unwrap_or_default()
 }
 
+/// A review that covers a pull request, a branch or a commit.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Covering {
+    /// As the Lookout tab names it: job:<id>, or other:<review id>.
+    pub key: String,
+    pub title: String,
+    /// running, failed or done.
+    pub state: String,
+    pub open: std::collections::BTreeMap<String, u32>,
+    pub updated: u64,
+    /// The pull request it is of, when a commit was asked about and this is
+    /// the review of the pull request it merged.
+    pub merged: Option<u32>,
+    /// Commits the pull request has gained since, when known.
+    pub behind: Option<u64>,
+}
+
+#[derive(Serialize, Default)]
+pub struct Coverings {
+    pub list: Vec<Covering>,
+    pub more: usize,
+}
+
+/// How many reviews of one thing are listed.
+const COVERING_MAX: usize = 3;
+
+/// The reviews on this Mac of what the GitHub page at `url` shows, the ones
+/// running and then the newest first. `branch` is a pull request's branch,
+/// when the caller knows it, and `subject` a commit's first line.
+#[seamux_ipc::command]
+pub async fn review_of(url: String, branch: String, subject: String) -> Result<Coverings, String> {
+    seamux_ipc::async_runtime::spawn_blocking(move || {
+        let t = parse_target(&url)?;
+        let w = Wanted { branch, merged: merged_pr(&subject).filter(|_| matches!(t.what, What::Commit(_))), t };
+        let slug = |root: &str| repo_of(Path::new(root));
+        let mut list: Vec<Covering> = snapshot().iter().filter_map(|j| covering_job(j, &w)).collect();
+        list.extend(others().iter().filter_map(|o| covering(o, &w, &slug)));
+        Ok(newest(list))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// What a review is looked for of.
+struct Wanted {
+    t: Target,
+    branch: String,
+    merged: Option<u32>,
+}
+
+fn newest(mut list: Vec<Covering>) -> Coverings {
+    list.sort_by_key(|c| (c.state != "running", std::cmp::Reverse(c.updated)));
+    let more = list.len().saturating_sub(COVERING_MAX);
+    list.truncate(COVERING_MAX);
+    Coverings { list, more }
+}
+
+fn covering_job(j: &Job, w: &Wanted) -> Option<Covering> {
+    let here = j.repo.eq_ignore_ascii_case(&w.t.repo);
+    let same = same_target(j, &w.t) || here && match &w.t.what {
+        // Reviewed by its branch, before it was a pull request.
+        What::Pr(_) => j.pr.is_none() && !w.branch.is_empty() && j.branch == w.branch,
+        What::Commit(c) => j.head_sha.starts_with(c.as_str()),
+        _ => false,
+    };
+    let merged = (!same && here).then_some(w.merged).flatten().filter(|n| j.pr == Some(*n));
+    if !same && merged.is_none() {
+        return None;
+    }
+    let state = match j.status.as_str() {
+        "ready" => "done",
+        "failed" => "failed",
+        _ => "running",
+    };
+    let name = match (j.pr, j.commit.get(..9)) {
+        (Some(n), _) => format!("PR #{n}"),
+        (_, Some(c)) => format!("commit {c}"),
+        _ if j.branch.is_empty() => j.input.clone(),
+        _ => j.branch.clone(),
+    };
+    Some(Covering { key: format!("job:{}", j.id), title: format!("{} \u{b7} {name}", j.repo), state: state.into(), open: j.open.clone(), updated: j.stage_at.max(j.started), merged, behind: None })
+}
+
+/// Whether terminal review `o` is one of what `w` names. A branch is matched
+/// by its name, so then `slug` says which repo the review's checkout is of.
+fn covering(o: &Other, w: &Wanted, slug: &dyn Fn(&str) -> Option<String>) -> Option<Covering> {
+    let gh = o.gh.as_ref();
+    let linked = gh.is_some_and(|g| g.repo.eq_ignore_ascii_case(&w.t.repo));
+    let of_pr = |n: u32| linked && gh.is_some_and(|g| g.pr == u64::from(n));
+    let of_branch = |b: &str| {
+        !b.is_empty()
+            && (linked && o.head_ref == b
+                // A review of main against origin/main is not one of the branch.
+                || gh.is_none_or(|_| linked) && o.kind == "base" && o.branch == b && o.base.strip_prefix("origin/").unwrap_or(&o.base) != b
+                    && (linked || slug(&o.root).is_some_and(|s| s.eq_ignore_ascii_case(&w.t.repo))))
+    };
+    let same = match &w.t.what {
+        // A branch's name can be used again: another pull request's is not it.
+        What::Pr(n) => of_pr(*n) || gh.is_none() && of_branch(&w.branch),
+        What::Branch(b) => of_branch(b),
+        What::Commit(c) => o.head.starts_with(c.as_str()),
+        What::Default => false,
+    };
+    let merged = (!same).then_some(w.merged).flatten().filter(|n| of_pr(*n));
+    (same || merged.is_some()).then(|| Covering { key: format!("other:{}", o.id), title: o.title.clone(), state: "done".into(), open: o.open.clone(), updated: o.updated, merged, behind: gh.and_then(|g| g.behind) })
+}
+
+/// The GitHub repo of a checkout. A worktree that is gone stood in
+/// `<checkout>.worktrees`, so its checkout still says.
+fn repo_of(root: &Path) -> Option<String> {
+    let at = if root.is_dir() {
+        root.to_path_buf()
+    } else {
+        root.ancestors().find_map(|a| Some(a.with_file_name(a.file_name()?.to_str()?.strip_suffix(".worktrees")?)))?
+    };
+    seamux_app::github::repo_at(&at).map(|r| r.slug)
+}
+
+/// Every terminal review, the newest first.
 fn others() -> Vec<Other> {
     type Seen = std::collections::HashMap<PathBuf, (std::time::SystemTime, Option<Other>)>;
     static SEEN: OnceLock<Mutex<Seen>> = OnceLock::new();
@@ -2044,7 +2213,6 @@ fn others() -> Vec<Other> {
         }
     }
     out.sort_by_key(|o| std::cmp::Reverse(o.updated));
-    out.truncate(12);
     out
 }
 
@@ -2075,6 +2243,15 @@ fn read_other(path: &Path, id: &str) -> Option<Other> {
         updated: iso_secs(&s(&d, "updatedAt")),
         open,
         gh: gh_summary(&d),
+        kind: s(src, "kind"),
+        base: s(src, "base"),
+        // A diff from its own HEAD is of the work after that commit.
+        head: match s(src, "kind").as_str() {
+            "base" if s(src, "oldRev") != s(src, "head") => s(src, "head"),
+            "range" => s(src, "newRev"),
+            _ => String::new(),
+        },
+        head_ref: d.get("github").map(|g| s(g, "headRef")).unwrap_or_default(),
     })
 }
 
@@ -2487,5 +2664,67 @@ mod tests {
         assert!(same_target(&j, &t("RickyKoter/seamux@app-open-at-login")));
         assert!(!same_target(&j, &t("rickykoter/seamux#101")));
         assert!(!same_target(&j, &t("rickykoter/other#100")));
+        let c = Job { repo: "o/n".into(), commit: "a41c9e2b00".into(), input: "x".into(), ..Default::default() };
+        assert!(same_target(&c, &t("https://github.com/o/n/commit/a41c9e2")) && !same_target(&c, &t("https://github.com/o/n/commit/a41c9e3")) && !same_target(&j, &t("https://github.com/rickykoter/seamux/commit/a41c9e3")));
+    }
+
+    #[test]
+    fn a_review_is_found_by_its_pull_request_branch_or_commit() {
+        let gh = |pr: u64| Some(GhSummary { repo: "Octo/shop".into(), pr, behind: Some(2), ..Default::default() });
+        let o = |id: &str, branch: &str, gh: Option<GhSummary>| Other { id: id.into(), title: id.into(), root: "/shop".into(), branch: branch.into(), updated: 5, open: Default::default(), gh, kind: "base".into(), base: "origin/main".into(), head: "a41c9e2b00".into(), head_ref: String::new() };
+        let slug = |root: &str| (root == "/shop").then(|| "octo/shop".to_string());
+        let ask = |o: &Other, url: &str, branch: &str, merged: Option<u32>| covering(o, &Wanted { t: parse_target(url).unwrap(), branch: branch.into(), merged }, &slug).map(|c| (c.merged, c.behind));
+        let (linked, bare) = (o("a", "dev/x", gh(7)), o("b", "dev/x", None));
+        let (pr7, pr8, dev, main, sha) = ("octo/shop#7", "octo/shop#8", "octo/shop@dev/x", "octo/shop@main", "https://github.com/octo/shop/commit/a41c9e2b");
+        assert_eq!(ask(&linked, pr7, "", None), Some((None, Some(2))));
+        assert_eq!(ask(&linked, pr8, "dev/x", None), None, "its branch's name was used again");
+        assert_eq!((ask(&linked, dev, "", None), ask(&linked, "octo/api@dev/x", "", None)), (Some((None, Some(2))), None));
+        assert_eq!((ask(&bare, pr8, "dev/x", None), ask(&bare, pr8, "", None)), (Some((None, None)), None), "reviewed before its pull request was known");
+        assert_eq!((ask(&bare, dev, "", None), ask(&bare, "octo/api@dev/x", "", None)), (Some((None, None)), None), "and only in its own repo");
+        assert_eq!(ask(&o("c", "main", None), main, "", None), None, "main against origin/main is work not pushed");
+        assert_eq!(ask(&bare, sha, "", None), Some((None, None)));
+        assert_eq!(ask(&linked, "https://github.com/octo/shop/commit/fffffff", "", Some(7)), Some((Some(7), Some(2))), "the squash of a reviewed pull request");
+        assert_eq!(ask(&linked, "https://github.com/octo/shop/commit/fffffff", "", Some(8)), None);
+
+        let job = |status: &str, pr: Option<u32>| Job { id: "j".into(), repo: "octo/shop".into(), branch: "dev/x".into(), status: status.into(), pr, started: 9, ..Default::default() };
+        let of = |j: &Job, url: &str, branch: &str| covering_job(j, &Wanted { t: parse_target(url).unwrap(), branch: branch.into(), merged: None }).map(|c| c.state);
+        assert_eq!((of(&job("reviewing", Some(7)), pr7, ""), of(&job("ready", None), pr7, "dev/x"), of(&job("failed", None), dev, "")), (Some("running".into()), Some("done".into()), Some("failed".into())));
+        assert_eq!(of(&job("ready", Some(8)), pr7, "dev/x"), None);
+    }
+
+    #[test]
+    fn the_last_commit_a_review_read_is_not_the_one_its_work_sits_on() {
+        let d = scratch("heads");
+        let head = |source: Value| {
+            let p = d.join("r.json");
+            std::fs::write(&p, serde_json::json!({ "source": source }).to_string()).unwrap();
+            read_other(&p, "r").unwrap().head
+        };
+        assert_eq!(head(serde_json::json!({"kind": "base", "head": "b", "oldRev": "a", "newRev": "tree"})), "b");
+        assert_eq!(head(serde_json::json!({"kind": "base", "head": "b", "oldRev": "b", "newRev": "tree"})), "");
+        assert_eq!(head(serde_json::json!({"kind": "worktree", "head": "b", "oldRev": "b", "newRev": "tree"})), "");
+        assert_eq!(head(serde_json::json!({"kind": "range", "head": "c", "oldRev": "a", "newRev": "b"})), "b");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn what_runs_is_first_then_the_newest_and_the_rest_are_counted() {
+        let c = |key: &str, state: &str, updated: u64| Covering { key: key.into(), title: String::new(), state: state.into(), open: Default::default(), updated, merged: None, behind: None };
+        let n = newest(vec![c("a", "done", 1), c("b", "done", 9), c("c", "running", 2), c("d", "failed", 5)]);
+        assert_eq!((n.list.iter().map(|c| c.key.as_str()).collect::<Vec<_>>(), n.more), (vec!["c", "b", "d"], 1));
+    }
+
+    #[test]
+    fn a_deleted_worktree_is_still_of_its_checkouts_repo() {
+        let d = scratch("gone");
+        let shop = d.join("shop");
+        std::fs::create_dir_all(&shop).unwrap();
+        for a in [&["init", "-q"][..], &["remote", "add", "origin", "https://github.com/octo/shop.git"]] {
+            git(&shop, a).unwrap();
+        }
+        assert_eq!(repo_of(&shop).as_deref(), Some("octo/shop"));
+        assert_eq!(repo_of(&d.join("shop.worktrees/dev-x")).as_deref(), Some("octo/shop"));
+        assert_eq!(repo_of(&d.join("other/dev-x")), None);
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

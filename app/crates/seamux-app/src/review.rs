@@ -20,9 +20,11 @@ pub enum What {
     Default,
     Branch(String),
     Pr(u32),
+    /// One commit, by its sha or the start of it.
+    Commit(String),
 }
 
-const WHAT: &str = "paste a GitHub URL (repo, /tree/<branch> or /pull/<n>), or owner/repo@branch, or owner/repo#123";
+const WHAT: &str = "paste a GitHub URL (repo, /tree/<branch>, /pull/<n> or /commit/<sha>), or owner/repo@branch, or owner/repo#123";
 
 fn repo_ok(r: &str) -> bool {
     let mut it = r.split('/');
@@ -48,6 +50,15 @@ pub fn branch_ok(b: &str) -> bool {
         && !b.contains("//")
         && !b.contains("@{")
         && !b.chars().any(|c| c.is_control() || " ~^:?*[\\".contains(c))
+}
+
+fn sha_ok(s: &str) -> bool {
+    (7..=40).contains(&s.len()) && s.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+/// The pull request a squash merge's first line ends with: "Stack (#12)".
+pub fn merged_pr(subject: &str) -> Option<u32> {
+    subject.trim_end().strip_suffix(')')?.rsplit_once("(#")?.1.parse().ok()
 }
 
 pub fn parse_target(input: &str) -> Result<Target, String> {
@@ -85,6 +96,7 @@ pub fn parse_target(input: &str) -> Result<Target, String> {
         let what = match segs.get(2).copied() {
             None => What::Default,
             Some("pull") => What::Pr(segs.get(3).and_then(|n| n.parse().ok()).ok_or_else(bad)?),
+            Some("commit") => What::Commit(segs.get(3).filter(|s| sha_ok(s)).ok_or_else(bad)?.to_lowercase()),
             Some("tree") | Some("commits") if segs.len() > 3 => What::Branch(segs[3..].join("/")),
             Some(_) => What::Default,
         };
@@ -397,6 +409,8 @@ mod tests {
         );
         assert_eq!(parse_target("  acme/app#7 "), t("acme/app", What::Pr(7)));
         assert_eq!(parse_target("acme/app"), t("acme/app", What::Default));
+        assert_eq!(parse_target("https://github.com/acme/app/commit/A41C9E2f"), t("acme/app", What::Commit("a41c9e2f".into())));
+        assert_eq!(["Stack (#12)", "Stack (#12) again", "Stack #12", "(#x)"].map(merged_pr), [Some(12), None, None, None]);
     }
 
     #[test]
@@ -410,6 +424,8 @@ mod tests {
             "acme/app@a..b",
             "a b/c",
             "https://github.com/a/b/pull/x",
+            "https://github.com/a/b/commit/--all",
+            "https://github.com/a/b/commit/abc",
             "x/y/z",
         ] {
             assert!(

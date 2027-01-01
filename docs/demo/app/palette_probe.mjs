@@ -98,6 +98,63 @@ try {
   await q.fill("z");
   check(/Nothing recent on GitHub matches “z”/.test(await pal.locator(".at-list").innerText()), "a letter that matches nothing says so, not that there are none", await pal.locator(".at-list").innerText());
 
+  // ---- a page's Lookout review ----
+  const lo = pal.locator(".pal-lo");
+  const say = (t) => lo.getByText(t).first().waitFor();
+  const lookout = () => page.evaluate(() => document.querySelector(".r-mhead")?.textContent ?? "");
+  const again = async (words) => {
+    await open();
+    await q.fill(words);
+    await to("GitHub");
+    await rows.first().waitFor();
+  };
+  await q.fill("398");
+  await say("1 minor open");
+  check(/1 minor open · .*2 commits since/.test(await lo.innerText()) && /increment 1/.test(await lo.innerText()) && /1 older/.test(await lo.innerText()), "a pull request shows its reviews, newest first", await lo.innerText());
+  check(/open its review/.test(await foot()), "and the foot says ⌘↵ opens it", await foot());
+  await shoot("lookout-found");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  await say("of PR #398, which this commit merged");
+  check(true, "a squash commit shows the review of its pull request");
+  await page.keyboard.press("Meta+Enter");
+  await pal.waitFor({ state: "hidden" });
+  await page.waitForFunction(() => /cart-round/.test(document.querySelector(".r-mhead")?.textContent ?? ""));
+  check(true, "⌘↵ opens it in the Lookout tab, however old it is");
+
+  await again("rounds main");
+  await say("default branch");
+  check((await lo.locator(".at-press").count()) === 0 && !/⌘/.test(await foot()), "the default branch offers none to start", await foot());
+  await q.fill("88");
+  await pal.locator(".at-look-h", { hasText: "#88" }).waitFor();
+  await page.waitForTimeout(200);
+  check((await lo.count()) === 0, "nor does an issue");
+  await q.fill("412");
+  await say("No Lookout review of this pull request");
+  check(/uses your Claude usage/.test(await lo.innerText()) && /start a review/.test(await foot()), "with none, it says what starting one uses", await lo.innerText());
+  check((await page.evaluate(() => window.__reviewOfAsked.at(-1).branch)) === "dev/coupon-stacking", "its branch is looked for too");
+  await shoot("lookout-none");
+  await page.evaluate(() => { window.__reviewStart = { fail: "gh is not signed in" }; });
+  await page.keyboard.press("Meta+Enter");
+  await say("gh is not signed in");
+  check((await pal.isVisible()) && /Try again/.test(await lo.innerText()), "one that did not start says why, here", await lo.innerText());
+  await page.waitForTimeout(200);
+  await page.evaluate(() => { window.__reviewStart = {}; });
+  await lo.locator(".at-press").click();
+  await pal.waitFor({ state: "hidden" });
+  await page.waitForFunction(() => document.querySelector(".r-item.on"));
+  check(/Find it on GitHub|Asking GitHub/.test(await page.locator(".review").innerText()), "starting one opens it in the Lookout tab as it runs", (await page.locator(".review").innerText()).slice(0, 300));
+  await shoot("lookout-started");
+  await again("412");
+  await say("Running now");
+  await page.keyboard.press("Meta+Enter");
+  await pal.waitFor({ state: "hidden" });
+  check(/coupon|412|shop/.test(await lookout()), "and ⌘K goes back to it while it runs", await lookout());
+  await again("a41c9e2");
+  await say("No Lookout review of this commit");
+  check((await rows.first().innerText()).includes("Stack a coupon"), "a commit is found by its sha", await rows.first().innerText());
+  await shoot("lookout-commit");
+
   // ---- Notion: nothing leaves until Enter ----
   await q.fill("coupon launch");
   await to("Notion");

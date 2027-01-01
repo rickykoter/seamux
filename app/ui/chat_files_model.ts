@@ -25,7 +25,7 @@ export type Place = Scope | "sessions" | "github" | Online;
 export const PLACES: { id: Place; name: string; title: string }[] = [
   ...FILE_SCOPES,
   { id: "sessions", name: "Sessions", title: "Sessions open in other workspaces, and past ones by their titles and prompts" },
-  { id: "github", name: "GitHub", title: "Pull requests, issues and branches of the repos in your code folder, through gh, for free" },
+  { id: "github", name: "GitHub", title: "Pull requests, issues, branches and commits of the repos in your code folder, through gh, for free" },
   { id: "notion", name: ONLINE.notion, title: "Searches online through Claude" },
   { id: "drive", name: ONLINE.drive, title: "Searches online through Claude" },
   { id: "slack", name: ONLINE.slack, title: "Searches Slack messages through Claude: public channels, and the private ones when you ask" },
@@ -255,41 +255,46 @@ export const SLACK_WIDE = "Search private channels and DMs too";
 
 /** What chat_github lists: `note` says why GitHub's own part, or some of it,
  *  is missing. */
-export type GithubList = { items: PageRef[]; branches: PageRef[]; repos: number; note: string };
+export type GithubList = { items: PageRef[]; branches: PageRef[]; commits: PageRef[]; repos: number; note: string };
 /** What a search of GitHub answered, or why it did not. */
 export type GithubFound = { hits: PageRef[]; error?: string };
-const HUB_BARE = [8, 4];
-const HUB_MAX = [20, 10];
+const HUB_BARE = [8, 4, 4];
+const HUB_MAX = [20, 10, 10];
+/** As much of a commit's sha as names it. */
+const SHA = /^[0-9a-f]{7,40}$/;
 
 /** Those of `all` with every word of `q` in their number, title, repo, state,
- *  author or branch. One whose number is `q` comes first. */
+ *  author or branch. One whose number is `q` comes first. A commit's sha is
+ *  matched only by its start: any digits are somewhere in one. */
 export function githubMatches(all: PageRef[], q: string): PageRef[] {
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
   const hit = all.filter((r) => {
-    const hay = `${r.id} ${r.title} ${r.detail} ${r.snippet}`.toLowerCase();
-    return words.every((w) => hay.includes(w));
+    const sha = /\/commit\/([0-9a-f]+)$/.exec(r.url)?.[1];
+    const hay = `${sha ? r.id.split("@")[0] : r.id} ${r.title} ${sha ? r.detail.replace(sha.slice(0, 9), "") : r.detail} ${r.snippet}`.toLowerCase();
+    return words.every((w) => hay.includes(w) || (sha && SHA.test(w) && sha.startsWith(w)));
   });
   const n = /^#?(\d+)$/.exec(q.trim())?.[1];
   return n ? [...hit].sort((a, b) => Number(b.id.endsWith(`#${n}`)) - Number(a.id.endsWith(`#${n}`))) : hit;
 }
 
 /** GitHub's sections: what a search found, then the recent pull requests and
- *  issues, then the branches, then the row that searches all of GitHub's. */
+ *  issues, then the branches and commits, then the row that searches all of GitHub's. */
 export function githubSections(q: string, l: GithubList, found: GithubFound | null, out: boolean): Section[] {
   const rows = (list: PageRef[]): Row[] => list.map((r) => ({ k: "page", r }));
   const words = q.trim();
   // The menu says there is none, unless the words name one to search.
   if (!l.repos && !/(?:^|\s)(?:repo|user|org):\S/i.test(words)) return [];
   const secs: Section[] = [];
-  const list = (title: string, all: PageRef[], i: 0 | 1) => {
+  const list = (title: string, all: PageRef[], i: 0 | 1 | 2) => {
     const here = githubMatches(all, words).filter((r) => !found?.hits.some((h) => h.id === r.id));
     const shown = here.slice(0, (words ? HUB_MAX : HUB_BARE)[i]);
     if (shown.length) secs.push({ title, rows: rows(shown), more: words ? here.length - shown.length : 0 });
   };
-  if (l.note) secs.push({ title: `${l.items.length ? "Some repos’ pull requests and issues are missing" : "Only branches are listed"}`, rows: [], more: 0, note: `gh said: ${l.note}` });
+  if (l.note) secs.push({ title: `${l.items.length ? "Some repos’ pull requests and issues are missing" : "Only branches and commits are listed"}`, rows: [], more: 0, note: `gh said: ${l.note}` });
   if (found?.hits.length) secs.push({ title: `${found.hits.length} found by searching GitHub`, rows: rows(found.hits), more: 0 });
   list("Recent pull requests and issues", l.items, 0);
   list("Branches, as last fetched", l.branches, 1);
+  list("Commits, as last fetched", l.commits, 2);
   if (words.length < ONLINE_MIN) return secs;
   if (out) secs.push({ title: `Searching GitHub for “${words}”…`, rows: [], more: 0 });
   else if (!found || found.error) secs.push({ title: found?.error ?? "Older ones, and your other repos", rows: [{ k: "ask", title: found ? "Try again" : `Search GitHub for “${words}”`, free: true }], more: 0 });

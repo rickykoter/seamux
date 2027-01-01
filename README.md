@@ -771,11 +771,12 @@ a profile keeps its own model.
   open one ([ADR 0156](docs/adr/0156-the-at-menu-lists-places-and-a-session-goes-to-claude-as-a-pointer.md)).
 
   ![the @ menu's Sessions place: an open session waiting for you and three past ones that match "coupon", with what the picked one last said](docs/demo/media/app-chat-sessions.png)
-- **`@` finds pull requests, issues and branches.** **GitHub** lists the recent
-  ones from every repo in your code folder. Type a number, or words from a
-  title, repo, author or branch. The last row searches GitHub for older ones,
-  and for repos you haven't cloned. All of it goes through your own `gh`, so no
-  Claude runs and it costs nothing. ⌥↵ opens one in your browser
+- **`@` finds pull requests, issues, branches and commits.** **GitHub** lists
+  the recent ones from every repo in your code folder. Type a number, words
+  from a title, repo, author or branch, or the start of a commit's sha. The
+  last row searches GitHub for older pull requests and issues, and for repos
+  you haven't cloned. All of it goes through your own `gh`, so no Claude runs
+  and it costs nothing. ⌥↵ opens one in your browser
   ([ADR 0164](docs/adr/0164-the-github-place-goes-through-gh-and-is-free.md)).
 
   ![the @ menu's GitHub place: a draft pull request and an issue from two repos that match "coupon", a branch, and a row that searches GitHub for free](docs/demo/media/app-chat-github.png)
@@ -810,6 +811,14 @@ a profile keeps its own model.
   minutes at no extra cost ([ADR 0171](docs/adr/0171-cmd-k-searches-the-same-places-as-the-at-menu-and-opens-what-it-finds.md)).
 
   ![⌘K on its Notion place: the places down the side, four results for "coupon launch" with what the search cost, and the picked page's text with an Open in Notion button](docs/demo/media/app-palette-online.png)
+- **⌘K shows a pull request's Lookout review.** Pick a pull request, branch or
+  commit on the GitHub place, and the right side says whether this Mac has a
+  review of it, with its open findings. ⌘↵ opens it in the Lookout tab. With
+  none, ⌘↵ starts one and opens it there as it runs. A review uses your Claude
+  usage, so it waits for that press
+  ([ADR 0172](docs/adr/0172-cmd-k-shows-a-github-pages-lookout-review-and-can-start-one.md)).
+
+  ![⌘K on its GitHub place: a merged pull request with its Lookout review on the right, one minor finding open, and a button that opens it](docs/demo/media/app-palette-lookout.png)
 - **↑ brings back what you sent.** In an empty composer, ↑ and ↓ walk your
   earlier prompts. A queued message has an **Edit** button that takes it back
   into the composer.

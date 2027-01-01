@@ -412,11 +412,11 @@ try {
   await type("see @");
   await online("GitHub");
   await still();
-  check((await names()).length === 7 && (await names())[0] === "#412 Coupons stack with sales" && (await names()).at(-1) === "ana/yellow", "GitHub lists recent PRs and issues, then branches", await names());
+  check((await names()).length === 9 && (await names())[0] === "#412 Coupons stack with sales" && (await names()).at(-1) === "Cart total rounds down (#398)", "GitHub lists recent PRs and issues, then branches, then commits", await names());
   await shoot("github");
   await box.pressSequentially("coupon shop");
   await page.waitForTimeout(80);
-  check((await names()).join() === "#412 Coupons stack with sales,#88 Coupon table forgets its month,dev/coupon-stacking,Search GitHub for “coupon shop”" && (await n("GitHub")) === "3", "words match titles, repos and branches", [await names(), await n("GitHub")]);
+  check((await names()).join() === "#412 Coupons stack with sales,#88 Coupon table forgets its month,dev/coupon-stacking,Stack a coupon after the sale price,Search GitHub for “coupon shop”" && (await n("GitHub")) === "4", "words match titles, repos, branches and commits", [await names(), await n("GitHub")]);
   await box.press("Backspace");
   for (let i = 0; i < 4; i++) await box.press("Backspace");
   await page.waitForTimeout(80);
