@@ -397,6 +397,14 @@ async function rests(quiet = false) {
     return { halo: op(".lane-ring.running .lane-ring-halo"), glow: op(".chat-map-mark.run", "::before"), bead: op(".chat-map-mark.run > i"), dot: ring(".chat-act-dot"), word: document.querySelector(".chat-view .chat-word:not(.gone)").textContent };
   });
   check(looks.halo > 0.3 && looks.glow > 0.8 && looks.bead > 0.9 && looks.dot !== "none" && looks.word === "Laying planks…", `and what runs still shows it${how}`, looks);
+  // A new word in the same scene, while it holds still: it must still fade in.
+  await o.tool("Read");
+  check((await o.scene("sail")) && (await stills(true)), `sailing rests too${how}`);
+  await o.tool("");
+  await o.send([{ kind: "text_delta", message_id: "tx", index: 0, text: "Well" }]);
+  await o.wait(2600);
+  const said = await page.evaluate(() => { const w = document.querySelector(".chat-view .chat-word:not(.gone)"); return { word: w.textContent, seen: +getComputedStyle(w).opacity }; });
+  check(said.word !== "Reading the charts…" && said.seen === 1, `a new word shows while the strip rests${how}`, said);
   // Away and back: the loops start over, and do not hold their first frame.
   await page.evaluate(() => (document.querySelector(".chat-view").style.display = "none"));
   await o.wait(100);
@@ -406,6 +414,26 @@ async function rests(quiet = false) {
   await o.tool("Grep");
   check(await o.scene("search", 1500), `at rest, the next scene comes on at once${how}`);
   check((await stills(false, 200)) && (await moving(".chat-seabox")).length > 0, `and moves${how}`, await sea.getAttribute("class"));
+  // Another chat in the same scene, in the same view: it gets six seconds too, not no end.
+  const swap = await page.evaluate(async () => {
+    const { ChatSea } = await import("/chat_sea.ts");
+    const sea = new ChatSea();
+    document.querySelector(".chat-view .chat-seabox").append(sea.el, sea.lead);
+    const state = { running: true, waiting: false, scene: "run", word: "Hauling anchor", mates: 0, buoy: false, ended: null };
+    const held = () => sea.el.classList.contains("still");
+    sea.update(state);
+    await new Promise((r) => setTimeout(r, 3000));
+    sea.swapped();
+    sea.update(state);
+    await new Promise((r) => setTimeout(r, 4500));
+    const early = held();
+    await new Promise((r) => setTimeout(r, 2200));
+    const out = { early, late: held() };
+    sea.el.remove();
+    sea.lead.remove();
+    return out;
+  });
+  check(!swap.early && swap.late, `a chat swapped in mid-scene moves for its own six seconds${how}`, swap);
   check(!o.errors.length, "no page errors", o.errors);
   await o.browser.close();
 }

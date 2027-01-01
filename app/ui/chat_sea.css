@@ -74,7 +74,7 @@
   -webkit-mask-image: var(--w); mask-image: var(--w);
 }
 /* Held still until the next scene (chat_sea.ts REST_MS). */
-.chat-sea.still *, .chat-sea.still *::before, .chat-sea.still *::after, .chat-lead.still * { animation-play-state: paused !important; }
+.chat-sea.still *, .chat-sea.still *::before, .chat-sea.still *::after, .chat-lead.still .chat-busy-c { animation-play-state: paused !important; }
 @keyframes chat-sea-drift { to { transform: translateX(-40px); } }
 
 /* Between the words and the gauges, in the chat's column. */

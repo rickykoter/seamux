@@ -643,7 +643,7 @@ export class RadarView {
       el("title", {}, g).textContent = `${d.path}\n${who}`;
       if (d.risk) {
         g.classList.add("hot", d.risk === 2 ? "now" : "later");
-        // Only a new collision moves: a ripple when it lands, then a throb until it is no longer new.
+        // Only a new collision moves: a ripple when it lands and a few throbs, then a still ring until it is no longer new.
         if (this.isNew(repo, d.path)) {
           g.classList.add("new");
           el("circle", { r: 4, class: "radar-ping" }, g);
