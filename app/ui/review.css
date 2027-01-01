@@ -56,7 +56,8 @@
 .r-dot.ready, .r-dot.closed { background: var(--good); opacity: 1; }
 .r-dot.open { background: var(--accent); opacity: 1; }
 .r-dot.failed { background: var(--bad); opacity: 1; }
-.r-dot.running { background: var(--accent); opacity: 1; animation: r-pulse 1.4s ease-in-out infinite; }
+/* The ring tells it from an open review once it stops pulsing. */
+.r-dot.running { background: var(--accent); opacity: 1; outline: 1px solid var(--accent); outline-offset: 1px; animation: r-pulse 1.4s ease-in-out 4; }
 @keyframes r-pulse { 50% { opacity: 0.25; } }
 
 /* ---- the main side: head, controls, then the page ---- */
@@ -220,12 +221,12 @@ button.r-link:hover { text-decoration: underline; }
 .r-mark { width: 16px; height: 16px; border-radius: 50%; border: 1.5px solid var(--line); box-sizing: border-box; display: grid; place-items: center; flex: none; }
 .r-steps li.done .r-mark { border-color: var(--good); background: var(--good); }
 .r-steps li.done .r-mark svg { width: 10px; height: 10px; fill: none; stroke: #fff; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.r-steps li.now .r-mark { border-color: var(--accent); border-top-color: transparent; animation: r-spin 0.9s linear infinite; }
-@keyframes r-spin { to { transform: rotate(360deg); } }
+.r-steps li.now .r-mark { border-color: var(--accent); }
+/* The step under way is a dot in a ring; one to come is an empty ring. */
+.r-steps li.now .r-mark::after { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); animation: r-pulse 1.4s ease-in-out 4; }
 .r-clock { font: var(--fs-2) ui-monospace, Menlo, monospace; font-variant-numeric: tabular-nums; color: var(--muted); font-weight: 400; }
 @media (prefers-reduced-motion: reduce) {
-  .r-steps li.now .r-mark, .r-dot.running { animation: none; }
-  .r-steps li.now .r-mark { border-top-color: var(--accent); }
+  .r-steps li.now .r-mark::after, .r-dot.running { animation: none; }
   .rw-stop { transition: none; }
 }
 

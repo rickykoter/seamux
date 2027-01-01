@@ -56,7 +56,8 @@
 .flow-check i { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--ef-line2); }
 .flow-check.ok i { background: var(--ef-green); }
 .flow-check.bad i { background: var(--ef-red); }
-.flow-check.run i { background: var(--role-attend); animation: flow-pulse 1.2s ease-in-out infinite; }
+/* Running has a ring, so it is not told from the others by colour alone. */
+.flow-check.run i { background: var(--role-attend); outline: 1px solid var(--role-attend); outline-offset: 1px; animation: flow-pulse 1.2s ease-in-out 5; }
 .flow-check-n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .flow-check-v { color: var(--ef-text-faint); font-size: var(--fs-1); }
 .flow-check.ok .flow-check-v { color: var(--ef-text-green); }

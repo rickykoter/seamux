@@ -36,7 +36,7 @@
 .mini { width: 18px; height: 18px; flex: none; }
 .mini-ring { fill: none; stroke: var(--radar-line); stroke-width: 1; opacity: 0.6; }
 .mini-sweep { fill: var(--radar-line); opacity: 0.35; transform-origin: 0 0; }
-.radar-repo.on .mini-sweep { animation: radar-turn 8s linear infinite; }
+.radar-repo.on .mini-sweep { animation: radar-turn 8s linear; }
 .mini-hot { fill: var(--radar-hot); }
 
 /* The card is first in the DOM (Tab reaches it first) but sits right of the scope on wide windows. */
@@ -87,7 +87,7 @@
 .radar-empty { font-size: 7px; fill: var(--muted); text-anchor: middle; font-family: var(--ef-mono); }
 .radar-clear { font-size: 7px; font-weight: 600; fill: var(--good-t); text-anchor: middle; font-family: var(--ef-mono); letter-spacing: 0.08em; text-transform: uppercase; }
 
-.radar-sweep { transform-origin: 0 0; animation: radar-turn 8s linear infinite; pointer-events: none; }
+.radar-sweep { transform-origin: 0 0; animation: radar-turn 8s linear; pointer-events: none; }
 .radar-sweep.off { display: none; }
 /* Crowded: the beam keeps turning but its trail fades, so it never reads as a selection. */
 .radar-sweep.quiet .radar-trail { opacity: 0.12; }
@@ -98,7 +98,7 @@
 
 /* A blip glows as the beam passes, then rests near full strength. */
 .radar-file { cursor: pointer; }
-.radar-blip { fill: var(--c); stroke: var(--radar-ground); stroke-width: 0.5; animation: radar-flash 8s linear infinite; animation-delay: var(--flash, 0ms); }
+.radar-blip { fill: var(--c); stroke: var(--radar-ground); stroke-width: 0.5; animation: radar-flash 8s linear 1.4 forwards; animation-delay: var(--flash, 0ms); }
 .radar-blip.planned { fill: var(--radar-ground); stroke: var(--c); stroke-width: 1.1; }
 @keyframes radar-flash { 0% { opacity: 1; filter: brightness(1.4); } 40% { opacity: 0.85; filter: none; } 100% { opacity: 0.85; } }
 /* Crowded: lone files go quiet and still, so the collisions carry the picture. */
@@ -145,7 +145,7 @@
 .radar-who-l tspan { fill: var(--c); }
 .radar-who-l .radar-who-sep { fill: var(--muted); }
 /* Only a new collision moves, so motion always means "this just changed". */
-.radar-pulse { fill: none; stroke: var(--radar-hot); stroke-width: 0.7; transform-box: fill-box; transform-origin: center; animation: radar-throb 2.4s ease-in-out infinite; }
+.radar-pulse { fill: none; stroke: var(--radar-hot); stroke-width: 0.7; transform-box: fill-box; transform-origin: center; animation: radar-throb 2.4s ease-in-out 2.5 forwards; }
 @keyframes radar-throb { 0%, 100% { opacity: 0.2; transform: scale(0.9); } 50% { opacity: 0.8; transform: scale(1.15); } }
 /* A collision new since the tab opened sends ripples out across the scope. */
 .radar-ping { fill: none; stroke: var(--radar-hot); stroke-width: 0.6; transform-box: fill-box; transform-origin: center; animation: radar-ping 2.4s ease-out 3 forwards; }
@@ -156,10 +156,10 @@
 .sub-hull { fill: var(--ef-yellow); stroke: var(--radar-ground); stroke-width: 0.8; stroke-linejoin: round; }
 .sub-scope { fill: none; stroke: var(--ef-yellow); stroke-width: 1.4; stroke-linecap: round; }
 .sub-port { fill: var(--radar-ground); stroke: var(--ef-orange); stroke-width: 0.8; }
-.sub-bubble { fill: none; stroke: var(--radar-line); stroke-width: 0.5; animation: radar-bubble 3s ease-in infinite; }
+.sub-bubble { fill: none; stroke: var(--radar-line); stroke-width: 0.5; animation: radar-bubble 3s ease-in 2 forwards; }
 .sub-bubble:nth-of-type(2) { animation-delay: 0.6s; }
 .sub-bubble:nth-of-type(3) { animation-delay: 1.2s; }
-.sub-bob { animation: radar-bob 3.2s ease-in-out infinite; }
+.sub-bob { animation: radar-bob 3.2s ease-in-out 2; }
 @keyframes radar-bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-2px); } }
 @keyframes radar-bubble { 0% { opacity: 0; transform: translateY(2px); } 30% { opacity: 1; } 100% { opacity: 0; transform: translateY(-6px); } }
 

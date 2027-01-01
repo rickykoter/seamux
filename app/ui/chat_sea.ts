@@ -6,13 +6,16 @@
 // The art is built once and kept: a redraw only changes `data-scene` and a
 // few classes, so nothing restarts. A change of scene never snaps: what a
 // scene was moving is carried to where the next one has it.
+//
+// A scene moves for about six seconds and then holds still until the next
+// (REST_MS): the strip being there, and its word, say that Claude works.
 import "./chat_sea.css";
 import "./chat_sea_quiet.css";
 import "./layers.css";
 import { PaneCat } from "./panecat";
 import type { Chat } from "./chat_model";
 import { quietSea } from "./chat_sea_look";
-import { MAX_MATES, PORT_MS, Pacer, portWord, skyAt, type Cue, type Scene } from "./chat_sea_model";
+import { MAX_MATES, PORT_MS, Pacer, REST_MS, portWord, skyAt, type Cue, type Scene } from "./chat_sea_model";
 import { vignette } from "./chat_sea_quiet";
 import { layered } from "./layers";
 
@@ -35,9 +38,9 @@ export type SeaState = {
 export const SEA_S = 3.2;
 /** A negative animation delay that puts a new animation at the phase the
  *  page clock is at, so a word drawn now moves in step with the boat drawn
- *  earlier. */
-export function seaPhase(): string {
-  return `${(-((performance.now() / 1000) % SEA_S)).toFixed(3)}s`;
+ *  earlier. `behind` is how long that boat has held still since, ms. */
+export function seaPhase(behind = 0): string {
+  return `${(-(((performance.now() - behind) / 1000) % SEA_S)).toFixed(3)}s`;
 }
 
 /** A word's letters, each riding the swell a beat after the one before. */
@@ -129,6 +132,12 @@ export class ChatSea {
   private rest = 0;
   private hide = 0;
   private hop = 0;
+  /** Until what moves holds still. */
+  private calm = 0;
+  /** When it began to hold still (0 while it moves), and for how long it has
+   *  in all since its loops began: they are that far behind the page clock. */
+  private heldAt = 0;
+  private behind = 0;
   private linger = new Map<Scene, number>();
   /** The state as of the last update; null before one (a chat just shown). */
   private was: { running: boolean; ended: SeaState["ended"] } | null = null;
@@ -149,6 +158,34 @@ export class ChatSea {
     this.words.setAttribute("aria-hidden", "true");
     this.said.className = "chat-sr";
     this.lead.append(this.words, this.said);
+    // Shown again (its pane was hidden, or the look was switched), every loop
+    // starts over, the water's with them, and so do the six seconds: one that
+    // starts held would show its first frame.
+    this.el.addEventListener("animationstart", (e) => {
+      if (!e.animationName.endsWith("-drift")) return;
+      this.move(this.el.dataset.scene as Scene);
+      this.behind = 0;
+      for (const x of [this.el, this.word]) x?.style.setProperty("--sea", seaPhase());
+    });
+  }
+
+  /** What moves for `scene` moves from now, and then holds still. */
+  private move(scene: Scene): void {
+    clearTimeout(this.calm);
+    this.calm = 0;
+    this.hold(false);
+    if (scene) this.calm = window.setTimeout(() => this.hold(true), REST_MS[scene]);
+  }
+
+  private hold(on: boolean): void {
+    const now = performance.now();
+    if (on && !this.heldAt) this.heldAt = now;
+    if (!on && this.heldAt) {
+      this.behind += now - this.heldAt;
+      this.heldAt = 0;
+    }
+    this.el.classList.toggle("still", on);
+    this.lead.classList.toggle("still", on);
   }
 
   /** Another chat is about to show in this view: forget the last one's turn. */
@@ -157,6 +194,8 @@ export class ChatSea {
     this.pace.reset();
     for (const t of [this.turn, this.rest, this.hop]) clearTimeout(t);
     this.turn = this.rest = this.hop = 0;
+    // The next chat may be in the same scene, which then plays on: for its own six seconds.
+    this.move(this.el.dataset.scene as Scene);
     this.cat.reset();
   }
 
@@ -239,7 +278,7 @@ export class ChatSea {
       const w = document.createElement("span");
       const plain = cue.scene === "needs" || cue.scene === "port";
       w.className = `chat-word ${cue.scene === "needs" ? "chat-wait-st" : cue.scene === "port" ? "chat-port-st" : "chat-busy-w"}`;
-      w.style.setProperty("--sea", seaPhase());
+      w.style.setProperty("--sea", seaPhase(this.behind + (this.heldAt ? performance.now() - this.heldAt : 0)));
       if (plain) w.textContent = cue.word;
       else w.append(...seaLetters(cue.word));
       if (first) w.classList.add("now");
@@ -271,16 +310,19 @@ export class ChatSea {
         for (const t of this.linger.values()) clearTimeout(t);
         this.linger.clear();
         el.className = "chat-sea";
+        this.move("");
         this.syncSeaIn(false);
       };
       if (first || still()) done();
       else this.hide = window.setTimeout(done, OUT_MS);
       return;
     }
+    this.move(scene);
     el.dataset.sky = skyAt(new Date().getHours());
     const fresh = el.hidden;
     if (fresh) {
       el.hidden = false;
+      this.behind = 0;
       el.style.setProperty("--sea", seaPhase());
     }
     const old = el.dataset.scene as Scene;

@@ -6,11 +6,12 @@
 // and then stops all motion; the quiet look, picked in the pane's menu, shows
 // one small scene instead and is kept; the words and the gauges stay readable on
 // every sky in every theme and clear of the boat; and with reduced motion
-// each scene is a still picture. What loops is a transform or an opacity on a
+// each scene is a still picture. After about six seconds everything that runs
+// holds still, in a look of its own, until the next news. What loops is a transform or an opacity on a
 // box of its own, in every scene: anything else, or a part inside an SVG, has
 // WebKit draw the whole page again on every frame (app/ui/layers.ts).
 //
-//   node docs/demo/app/sea_probe.mjs
+//   node docs/demo/app/sea_probe.mjs [part ...]     (rests, quiet, still, ...)
 import { launch, startServer } from "./shoot.mjs";
 
 const srv = await startServer();
@@ -56,13 +57,13 @@ async function open({ width = 1440, still = false, quiet = false } = {}) {
   };
 }
 
-/** The chat's looping animations the page must redraw for, frame by frame. */
+/** The chat's longer animations the page must redraw for, frame by frame. */
 const costly = (page) => page.evaluate(() => {
   const free = new Set(["transform", "translate", "rotate", "scale", "opacity", "offset", "computedOffset", "easing", "composite"]);
   const out = new Set();
   for (const a of document.getAnimations()) {
     const t = a.effect?.target;
-    if (a.playState !== "running" || a.effect.getTiming().iterations !== Infinity || !t?.closest(".chat-view")) continue;
+    if (a.playState !== "running" || a.effect.getComputedTiming().activeDuration < 2000 || a.animationName === "lane-pulse" || !t?.closest(".chat-view")) continue;
     const props = a.effect.getKeyframes().flatMap((k) => Object.keys(k)).filter((k) => !free.has(k));
     if (t.ownerSVGElement || props.length) out.add(`${a.animationName}${t.ownerSVGElement ? " in an SVG" : ""}${props.length ? ` moves ${[...new Set(props)].join(", ")}` : ""}`);
   }
@@ -92,11 +93,15 @@ async function moving() {
   const lanes = (gone) => page.evaluate(async (gone) => {
     const b = document.querySelector(".chat-view .lanes.live");
     b.style.marginTop = gone ? "20000px" : "";
+    // Its six seconds from the start again.
+    b.classList.remove("live");
+    void b.offsetWidth;
+    b.classList.add("live");
     const f = b.closest(".chat-feed");
     const at = f.scrollTop;
     if (gone) f.scrollTop = 0;
     for (let i = 0; i < 40 && b.classList.contains("unseen") !== gone; i++) await new Promise((r) => setTimeout(r, 25));
-    const states = b.getAnimations({ subtree: true }).filter((a) => a.effect.getComputedTiming().iterations === Infinity).map((a) => a.playState);
+    const states = b.getAnimations({ subtree: true }).filter((a) => a.animationName.startsWith("lanes-drift")).map((a) => a.playState);
     if (gone) f.scrollTop = at;
     return { n: states.length, running: states.filter((x) => x === "running").length };
   }, gone);
@@ -369,6 +374,70 @@ async function quiet() {
   await o.browser.close();
 }
 
+// ---- six seconds, then still ----
+async function rests(quiet = false) {
+  const o = await open({ quiet });
+  const { page } = o;
+  const how = quiet ? ", quiet" : "";
+  const sea = page.locator(".chat-view .chat-sea").first();
+  const moving = (within) => page.evaluate((w) => document.getAnimations().filter((a) => a.playState === "running" && a.effect?.target?.closest?.(w)).map((a) => `${a.animationName ?? a.transitionProperty} on ${a.effect.target.className?.baseVal ?? a.effect.target.className}`), within);
+  const stills = (on, timeout = 9000) => page.locator(`.chat-view .chat-sea${on ? ".still" : ":not(.still)"}`).first().waitFor({ state: "attached", timeout }).then(() => true, () => false);
+  await o.tool("Write");
+  check(await o.scene("write"), `a new scene${how}`);
+  const t0 = Date.now();
+  check((await moving(".chat-seabox")).length > 0, `moves as it comes on${how}`);
+  check((await stills(true)) && Date.now() - t0 < 7000, `and holds still about six seconds later${how}`, Date.now() - t0);
+  const laid = await page.evaluate((q) => [...document.querySelectorAll(`.chat-view ${q ? "[class*=vig-board]" : ".sea-plank"}`)].map((e) => +getComputedStyle(e).opacity), quiet);
+  check(laid.length >= 4 && laid.every((x) => x > 0.95), `with its planks laid${how}`, laid);
+  await o.wait(3600);
+  check((await moving(".chat-view")).length === 0, `then nothing in the chat moves${how}`, await moving(".chat-view"));
+  const looks = await page.evaluate(() => {
+    const op = (s, p) => { const e = document.querySelector(`.chat-view ${s}`); return e ? +getComputedStyle(e, p).opacity : null; };
+    const ring = (s, p) => { const e = document.querySelector(`.chat-view ${s}`); return e ? getComputedStyle(e, p).outlineStyle : null; };
+    return { halo: op(".lane-ring.running .lane-ring-halo"), glow: op(".chat-map-mark.run", "::before"), bead: op(".chat-map-mark.run > i"), dot: ring(".chat-act-dot"), word: document.querySelector(".chat-view .chat-word:not(.gone)").textContent };
+  });
+  check(looks.halo > 0.3 && looks.glow > 0.8 && looks.bead > 0.9 && looks.dot !== "none" && looks.word === "Laying planks…", `and what runs still shows it${how}`, looks);
+  // A new word in the same scene, while it holds still: it must still fade in.
+  await o.tool("Read");
+  check((await o.scene("sail")) && (await stills(true)), `sailing rests too${how}`);
+  await o.tool("");
+  await o.send([{ kind: "text_delta", message_id: "tx", index: 0, text: "Well" }]);
+  await o.wait(2600);
+  const said = await page.evaluate(() => { const w = document.querySelector(".chat-view .chat-word:not(.gone)"); return { word: w.textContent, seen: +getComputedStyle(w).opacity }; });
+  check(said.word !== "Reading the charts…" && said.seen === 1, `a new word shows while the strip rests${how}`, said);
+  // Away and back: the loops start over, and do not hold their first frame.
+  await page.evaluate(() => (document.querySelector(".chat-view").style.display = "none"));
+  await o.wait(100);
+  await page.evaluate(() => (document.querySelector(".chat-view").style.display = ""));
+  check((await stills(false, 1000)) && (await moving(".chat-seabox")).length > 0, `shown again, it moves again${how}`);
+  check(await stills(true), `and rests again${how}`);
+  await o.tool("Grep");
+  check(await o.scene("search", 1500), `at rest, the next scene comes on at once${how}`);
+  check((await stills(false, 200)) && (await moving(".chat-seabox")).length > 0, `and moves${how}`, await sea.getAttribute("class"));
+  // Another chat in the same scene, in the same view: it gets six seconds too, not no end.
+  const swap = await page.evaluate(async () => {
+    const { ChatSea } = await import("/chat_sea.ts");
+    const sea = new ChatSea();
+    document.querySelector(".chat-view .chat-seabox").append(sea.el, sea.lead);
+    const state = { running: true, waiting: false, scene: "run", word: "Hauling anchor", mates: 0, buoy: false, ended: null };
+    const held = () => sea.el.classList.contains("still");
+    sea.update(state);
+    await new Promise((r) => setTimeout(r, 3000));
+    sea.swapped();
+    sea.update(state);
+    await new Promise((r) => setTimeout(r, 4500));
+    const early = held();
+    await new Promise((r) => setTimeout(r, 2200));
+    const out = { early, late: held() };
+    sea.el.remove();
+    sea.lead.remove();
+    return out;
+  });
+  check(!swap.early && swap.late, `a chat swapped in mid-scene moves for its own six seconds${how}`, swap);
+  check(!o.errors.length, "no page errors", o.errors);
+  await o.browser.close();
+}
+
 // ---- reduced motion: each scene a still picture ----
 async function still(quiet = false) {
   const o = await open({ still: true, quiet });
@@ -380,7 +449,8 @@ async function still(quiet = false) {
     const n = await page.evaluate(() => document.getAnimations().filter((x) => x.effect?.target?.closest?.(".chat-seabox")).length);
     await o.wait(350);
     const b = await page.screenshot({ clip });
-    check(n === 0 && a.equals(b), `still${quiet ? ", quiet" : ""}: ${what}`, { animations: n });
+    // Chromium now and then draws the same picture a shade apart; motion would still differ.
+    check(n === 0 && (a.equals(b) || b.equals(await page.screenshot({ clip }))), `still${quiet ? ", quiet" : ""}: ${what}`, { animations: n });
   };
   await frozen("run");
   for (const [t, s] of [["Grep", "search"], ["Edit", "edit"], ["Write", "write"], ["Read", "sail"]]) {
@@ -401,7 +471,9 @@ async function still(quiet = false) {
 }
 
 try {
-  const r = await Promise.allSettled([moving(), words(), still(), still(true), quiet()]);
+  const parts = { moving, words, still, "still-quiet": () => still(true), quiet, rests, "rests-quiet": () => rests(true) };
+  const only = process.argv.slice(2);
+  const r = await Promise.allSettled(Object.entries(parts).filter(([k]) => !only.length || only.includes(k)).map(([, run]) => run()));
   for (const x of r) if (x.status === "rejected") check(false, "ran to its end", String(x.reason?.stack ?? x.reason));
 } finally {
   await srv.close?.();

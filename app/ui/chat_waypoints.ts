@@ -83,6 +83,9 @@ function pinIcon(): SVGSVGElement {
 export class ChatWaypoints {
   /** The minimap rail, on the feed's right edge. */
   readonly rail = el("div", "chat-map");
+  /** When each run on the rail first showed, in whole breaths of the page
+   *  clock, so all of them breathe as one. */
+  private began = new Map<string, number>();
   private marksEl = el("div", "chat-map-marks");
   private tip = el("div", "chat-map-tip");
   readonly pinBtn = el("button", "chat-pin-btn");
@@ -429,6 +432,10 @@ export class ChatWaypoints {
       if (!a) continue;
       placed.push({ y: pad + railY(a.getBoundingClientRect().top - fr.top + f.scrollTop, f.scrollHeight, track), wp });
     }
+    const now = performance.now();
+    const runs = new Set(this.wps.filter((w) => w.kind === "run").map((w) => w.key));
+    for (const k of this.began.keys()) if (!runs.has(k)) this.began.delete(k);
+    for (const k of runs) if (!this.began.has(k)) this.began.set(k, now - (now % BREATH_MS));
     const marks = marksOf(placed, tap || 4);
     this.marksEl.replaceChildren(...marks.map((m) => this.markEl(m)));
   }
@@ -450,9 +457,9 @@ export class ChatWaypoints {
       // The lanes' own waymarkers (chat_lanes.ts): an agent's shows over a command's.
       const kinds = runs.map((w) => markKind(w.tool ?? ""));
       b.dataset.run = kinds.find((k) => k === "spawn") ?? kinds[0];
-      // Marks are built again as the chat draws: start each at the page
-      // clock's phase, so the breathing never jumps, and all breathe as one.
-      b.style.setProperty("--breath", `${-Math.round(performance.now() % BREATH_MS)}ms`);
+      // Marks are built again as the chat draws: each goes on from when its
+      // newest run began, so the breathing never jumps and does end.
+      b.style.setProperty("--breath", `${-Math.round(performance.now() - Math.max(...runs.map((w) => this.began.get(w.key) ?? 0)))}ms`);
     }
     b.addEventListener("pointerenter", () => this.showTip(b, m.label));
     b.addEventListener("pointerleave", () => {
