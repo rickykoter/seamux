@@ -784,6 +784,9 @@ pub struct Parser {
     goal: Option<String>,
     /// What the main thread's last request read, this turn.
     last_input: u64,
+    /// The chat runs on Ollama, whose results don't list their requests:
+    /// the context is then `last_input`.
+    pub local: bool,
 }
 
 impl Parser {
@@ -847,7 +850,10 @@ impl Parser {
                 let info = v.get("rate_limit_info")?.clone();
                 Some(vec![Body::RateLimit { status: s(&info, "status"), info }])
             }
-            "result" => Some(result(v, std::mem::take(&mut self.last_input))),
+            "result" => {
+                let read = std::mem::take(&mut self.last_input);
+                Some(result(v, if self.local { read } else { 0 }))
+            }
             "prompt_suggestion" => Some(vec![Body::Suggestion { text: s(v, "suggestion") }]),
             "command_lifecycle" => Some(vec![Body::Command { command_uuid: s(v, "command_uuid"), state: s(v, "state") }]),
             "tool_progress" => tool_progress(v, parent),
@@ -1201,8 +1207,8 @@ fn read_tokens(u: &Value) -> u64 {
     n(u, "input_tokens") + n(u, "cache_read_input_tokens") + n(u, "cache_creation_input_tokens")
 }
 
-/// `last_input` is what the main thread's last request read, for a server
-/// (Ollama) whose result doesn't list the requests.
+/// `last_input` stands in for the context where the result doesn't list its
+/// requests.
 fn result(v: &Value, last_input: u64) -> Vec<Body> {
     let u = v.get("usage").cloned().unwrap_or(Value::Null);
     let mut out = Vec::new();

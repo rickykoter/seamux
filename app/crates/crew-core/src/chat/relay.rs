@@ -911,6 +911,7 @@ impl Relay {
                             st.nap.set_mode(&m);
                         }
                         let local_window = crate::ollama::relayed_window();
+                        st.parser.local = local_window.is_some();
                         let events = st.parser.line(&line);
                         for mut e in events {
                             if let Some(w) = local_window {
@@ -1700,7 +1701,12 @@ fn serve(conn: UnixStream, state: Arc<Mutex<State>>, stdin: Arc<Mutex<ChildStdin
         // turns hook: the before snapshot for a send that starts a turn;
         // one the send did not use (it was queued) is let go.
         let token = if matches!(op.as_str(), "send" | "send_now") { turn_prepare(&state) } else { 0 };
-        let r = handle(&op, &v, &state, &stdin, &*log);
+        // Asks Ollama, so before handle takes the chat's lock.
+        let ready = match v.get("model").and_then(Value::as_str) {
+            Some(m) if op == "set" => make_local(m),
+            _ => Ok(()),
+        };
+        let r = ready.and_then(|()| handle(&op, &v, &state, &stdin, &*log));
         band_ask(&mut state.lock().unwrap(), &stdin, &*log);
         if token != 0 {
             let mut st = state.lock().unwrap();
@@ -1926,7 +1932,6 @@ fn handle(op: &str, v: &Value, state: &Mutex<State>, stdin: &Mutex<ChildStdin>, 
                 }
             }
             let (sub, key, val) = if let Some(m) = s("model") {
-                make_local(&m)?;
                 ("set_model", "model", m)
             } else if let Some(m) = s("permission_mode") {
                 ("set_permission_mode", "mode", m)
@@ -2106,7 +2111,12 @@ fn local_models() -> Vec<super::acp::ModelOption> {
     if std::env::var_os(crate::ollama::MARK).is_none() {
         return Vec::new();
     }
-    crate::ollama::models().unwrap_or_default().into_iter().map(|m| super::acp::ModelOption { id: crate::ollama::ours(&m.tag), name: m.tag }).collect()
+    let Ok(have) = crate::ollama::models() else {
+        // Its own model only: with none, the page would offer Claude's.
+        let id = std::env::var("ANTHROPIC_MODEL").unwrap_or_default();
+        return vec![super::acp::ModelOption { name: crate::ollama::shown(&id).to_string(), id }];
+    };
+    have.into_iter().map(|m| super::acp::ModelOption { id: crate::ollama::ours(&m.tag), name: m.tag }).collect()
 }
 
 /// A local chat's usage as it is: the model's own window, not the larger one
@@ -2346,6 +2356,7 @@ mod local_tests {
     #[test]
     fn a_local_turn_says_its_real_window_and_costs_nothing() {
         let mut p = Parser::starting_at(1);
+        p.local = true;
         p.line(r#"{"type":"assistant","message":{"id":"m","role":"assistant","content":[{"type":"text","text":"hi"}],"usage":{"input_tokens":6100}}}"#);
         let end = r#"{"type":"result","subtype":"success","total_cost_usd":0.12,"usage":{"input_tokens":15110,"output_tokens":9},"modelUsage":{"regatta/a:1":{"inputTokens":15110,"contextWindow":45768}}}"#;
         let mut of = |w: u64| {

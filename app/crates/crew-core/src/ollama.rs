@@ -194,6 +194,11 @@ pub fn ours(tag: &str) -> String {
     format!("{OURS}{}", full_tag(tag).replace('/', "-"))
 }
 
+/// An entry's name as a person reads it: without our prefix.
+pub fn shown(id: &str) -> &str {
+    id.strip_prefix(OURS).unwrap_or(id)
+}
+
 fn send(base: &str, method: &str, path: &str, body: &Value) -> Result<(), String> {
     let req = ureq::http::Request::builder().method(method).uri(format!("{base}{path}")).header("Content-Type", "application/json").body(body.to_string()).map_err(|e| e.to_string())?;
     agent(MAKE).run(req).map(|_| ()).map_err(|e| e.to_string())
@@ -346,6 +351,7 @@ mod tests {
         let v = json!({"models": [e("a:1", ""), e("regatta/a:1", "a:1"), e("regatta/b:latest", "b"), e("regatta/hf.co-x-y:Q4", "hf.co/x/y:Q4"), e("regatta/mine:1", "gone:1"), e("regatta/typed:1", ""), e("other/c:1", "c:1")]});
         assert_eq!(orphans(&v), ["regatta/b:latest", "regatta/hf.co-x-y:Q4"]);
         assert_eq!(ours("b"), "regatta/b:latest");
+        assert_eq!((shown("regatta/b:1"), shown("b:1")), ("b:1", "b:1"));
     }
 
     #[test]

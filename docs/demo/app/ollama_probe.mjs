@@ -61,6 +61,12 @@ try {
   await menu.locator(".sheet-local-say", { hasText: "doesn't answer" }).waitFor({ timeout: 3000 });
   check(!(await menu.getByText("Full setup").count()), "with Ollama off it says so, and offers nothing to start");
   await shot("off");
+  await page.evaluate(() => (window.__seamuxDemo.handlers.ollama_models = async () => [{ tag: "late:1b", bytes: 1e9, window: 32768, heavy: false }]));
+  await page.locator(".sheet-chat-more").first().click();
+  await page.locator(".sheet-chat-more").first().click();
+  await local.click();
+  await menu.getByText("late:1b").waitFor({ timeout: 3000 });
+  check(!(await menu.locator(".sheet-local-say").count()), "opening the menu again asks Ollama again");
 
   await openApp(page, "dock", { url: srv.url });
   await spy("new_ws_create");
@@ -68,11 +74,16 @@ try {
   const form = page.locator(".newws-card");
   const model = form.locator(".newws-model");
   await model.locator('option[value="profile:ollama:qwen3-coder:30b"]').waitFor({ state: "attached" });
+  await form.locator(".newws-more").evaluate((e) => (e.open = true));
+  await form.locator(".newws-mode").selectOption("plan");
   const full = form.getByText("Load plugins, skills and MCP servers");
   check(!(await full.isVisible()), "Claude's own row has no Full setup");
   await model.selectOption("profile:ollama:qwen3-coder:30b");
   check((await full.isVisible()) && /more than half this Mac's memory/.test(await form.locator(".newws-model-why").textContent()), "a big local model offers Full setup and warns about memory");
-  check((await form.locator(".newws-mode").inputValue()) === "default", "a local chat asks before edits");
+  check((await form.locator(".newws-mode").inputValue()) === "default", "a local chat asks before edits, whatever Claude's mode was");
+  await model.selectOption("");
+  check((await form.locator(".newws-mode").inputValue()) === "plan", "Claude keeps its own");
+  await model.selectOption("profile:ollama:qwen3-coder:30b");
   await shot("form");
   await form.locator(".newws-full input").check();
   await form.locator(".newws-name").fill("local try");

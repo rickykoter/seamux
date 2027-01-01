@@ -653,6 +653,13 @@ impl Pick<'_> {
         self.profile.filter(|p| p.source == Source::BuiltIn).and_then(|p| crate::ollama::parse(&p.name))
     }
 
+    /// A local session asks first, in a terminal and on a resume too: your
+    /// settings may start Claude in auto, whose safety check would be the
+    /// local model's own to make. "" for any other.
+    fn asks_first(&self) -> &'static str {
+        if self.ollama().is_some() { " --permission-mode default" } else { "" }
+    }
+
     /// A lean local session's flags, with a space before; "" for any other.
     fn lean_flags(&self) -> String {
         match self.ollama() {
@@ -724,7 +731,7 @@ impl Pick<'_> {
             remote = None;
             notes.push("Remote Control is off: Claude Code refuses it when ANTHROPIC_BASE_URL isn't Anthropic's".into());
         }
-        let mut cmd = format!("{}{}", sh_quote(&self.harness.command), self.lean_flags());
+        let mut cmd = format!("{}{}{}", sh_quote(&self.harness.command), self.lean_flags(), self.asks_first());
         if let Some(id) = resume {
             cmd.push_str(&format!(" --resume {}", sh_quote(id)));
         }
@@ -830,6 +837,7 @@ impl Pick<'_> {
             cmd.push_str(&format!(" --model {}", sh_quote(m)));
         }
         cmd.push_str(&self.lean_flags());
+        cmd.push_str(self.asks_first());
         // chat turns: a predicted next prompt after each turn (prompt_suggestion).
         // The flag alone is gated off for some accounts; the env turns it on.
         // Not on a local model: each would hold the GPU for another answer.
@@ -884,7 +892,7 @@ impl Pick<'_> {
         let h = self.harness;
         let p = sh_quote(prompt);
         let m = |flag: &str| model.map(|m| format!(" {flag} {}", sh_quote(m))).unwrap_or_default();
-        let ro = |flag: &str| if read_only { format!(" {flag} plan") } else { String::new() };
+        let ro = |flag: &str| if read_only { format!(" {flag} plan") } else { self.asks_first().to_string() };
         let line = match h.kind {
             Kind::Claude => format!("{}{} -p --output-format json{}{}{} -- {p}", self.exports(), sh_quote(&h.command), self.lean_flags(), m("--model"), ro("--permission-mode")),
             Kind::OpenCode => format!("{} run --format json{}{} {p}", sh_quote(&h.command), m("-m"), ro("--agent")),
@@ -1899,7 +1907,7 @@ pub fn main(args: &[String]) -> i32 {
                 for l in pick.export_lines() {
                     println!("{l}");
                 }
-                0
+                pick.ollama().map_or(0, |(tag, _)| crate::ollama::print_context(tag))
             }
             Ok(_) => {
                 eprintln!("seamux models: {name} is a harness; only a profile sets env");
@@ -2189,7 +2197,7 @@ export CLAUDE_CONFIG_DIR=/tmp/claude-router; export ANTHROPIC_MODEL=qwen3; expor
         assert!(lean.routed(), "no Remote Control");
         let chat = lean.chat_line(None, None).unwrap();
         for want in ["export ANTHROPIC_BASE_URL=http", "export ANTHROPIC_MODEL=regatta/qwen3:8b; ", "models context qwen3:8b)\"; ", "--mode default",
-            " --tools 'Bash,Read,Edit,Write,Glob,Grep' --strict-mcp-config", "--prompt-suggestions false"] {
+            " --tools 'Bash,Read,Edit,Write,Glob,Grep' --strict-mcp-config --permission-mode default", "--prompt-suggestions false"] {
             assert!(chat.line.contains(want), "{want}: {}", chat.line);
         }
         assert!(!chat.line.contains("--mcp-config ") && !chat.line.contains("PROMPT_SUGGESTION"), "{}", chat.line);
@@ -2201,7 +2209,9 @@ export CLAUDE_CONFIG_DIR=/tmp/claude-router; export ANTHROPIC_MODEL=qwen3; expor
         // A terminal and a headless run are lean too; the prompt stays last.
         let term = lean.launch_line(&Request { prompt: Some("go"), ..Default::default() }).line;
         assert!(term.contains("claude --tools ") && term.ends_with(" -- go"), "{term}");
-        assert!(lean.headless_line("q", None, true).unwrap().line.contains("--strict-mcp-config"));
+        assert!(term.contains(" --permission-mode default"), "{term}");
+        let plan = lean.headless_line("q", None, true).unwrap().line;
+        assert!(plan.contains("--strict-mcp-config") && plan.contains("--permission-mode plan") && !plan.contains("mode default"), "{plan}");
         // Nothing else is touched by it.
         assert!(!r.pick(None).unwrap().chat_line(None, None).unwrap().line.contains("models context"));
     }

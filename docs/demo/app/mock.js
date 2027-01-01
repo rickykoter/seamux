@@ -4121,9 +4121,9 @@ const handlers = {
   },
   // The Model row: Claude, a router profile and OpenCode (newws_app.rs ModelRow).
   new_ws_models: () => [
-    { value: "", label: "Claude Opus (your login)", slots: null, claude: true, routed: false },
-    { value: "profile:local", label: "local (profile)", slots: "haiku → qwen3, opus → qwen3", claude: true, routed: true },
-    { value: "harness:opencode", label: "OpenCode", slots: null, claude: false, routed: false },
+    { value: "", label: "Claude Opus (your login)", slots: null, claude: true, chat: true, routed: false },
+    { value: "profile:local", label: "local (profile)", slots: "haiku → qwen3, opus → qwen3", claude: true, chat: true, routed: true },
+    { value: "harness:opencode", label: "OpenCode", slots: null, claude: false, chat: false, routed: false },
     ...OLLAMA.map((m) => ({ value: `profile:ollama:${m.tag}`, label: `${m.tag} (Ollama, ${(m.bytes / 1e9).toFixed(1)} GB)`, slots: null, claude: true, chat: true, routed: true, local: true, heavy: m.heavy })),
   ],
   ollama_models: async () => {

@@ -191,7 +191,9 @@ export class NewWorkspace {
   private chat = el("input");
   /** A chat's first permission mode: auto unless picked. */
   private mode = el("select", "newws-mode");
-  private modeTouched = false;
+  /** The mode picked for Claude, kept between openings, and for a local
+   *  model, which asks first each time: auto's check would be its own to make. */
+  private modes = { claude: "auto", local: "default" };
   private modeRow = el("label", "newws-row");
   private sandbox = el("select", "newws-sandbox");
   private sandboxRow = el("label", "newws-row");
@@ -230,8 +232,7 @@ export class NewWorkspace {
     });
     this.model.setAttribute("aria-label", "Model");
     this.model.addEventListener("change", () => {
-      // A local model asks before edits: auto's check would be its own to make.
-      if (!this.modeTouched) this.mode.value = this.picked().local ? "default" : "auto";
+      this.mode.value = this.modes[this.picked().local ? "local" : "claude"];
       this.drawMore();
     });
     this.full.type = "checkbox";
@@ -317,7 +318,7 @@ export class NewWorkspace {
     this.mode.setAttribute("aria-label", "Permission mode");
     this.mode.title = "What the chat's Claude may do without asking, from its first turn; the chat's pill changes it later";
     this.mode.addEventListener("change", () => {
-      this.modeTouched = true;
+      this.modes[this.picked().local ? "local" : "claude"] = this.mode.value;
       this.drawMore();
     });
     this.modeRow.append(el("span", "newws-label", "Mode"), this.mode);
@@ -462,7 +463,7 @@ export class NewWorkspace {
     if (ask !== this.modelAsk) return;
     this.models = rows.length ? rows : [CLAUDE];
     this.fillModels(rememberedModel(this.repo.value) ?? keep);
-    if (!this.modeTouched) this.mode.value = this.picked().local ? "default" : "auto";
+    this.mode.value = this.modes[this.picked().local ? "local" : "claude"];
     this.drawMore();
   }
 
@@ -530,6 +531,8 @@ export class NewWorkspace {
     this.name.value = "";
     this.branch.value = "";
     this.prompt.value = "";
+    this.modes.local = "default";
+    this.full.checked = false;
     this.dismissed = "";
     this.beads = null;
     this.beadsRow.hidden = true;

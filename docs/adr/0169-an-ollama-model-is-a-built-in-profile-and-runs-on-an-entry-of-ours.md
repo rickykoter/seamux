@@ -25,7 +25,7 @@ Ollama now answers the Anthropic Messages API itself, so Claude Code can talk to
 
 **Claude Code is told a larger window than the real one.** Output is capped at a quarter of the window, and 13,000 is added to the size it is told. It then compacts at three quarters of the real window. The relay puts the real window and a cost of zero back into the chat's usage.
 
-**A local chat starts in Ask before edits.** Auto mode's safety check would be answered by the same local model.
+**A local session starts in Ask before edits**, in a chat or a terminal, and again on a resume. Auto mode's safety check would be answered by the same local model.
 
 **Cloud models are not offered.** Ollama lists them beside local ones, but they run on ollama.com.
 
@@ -36,5 +36,7 @@ The 13,000 was read off `/context` in Claude Code 2.1.355. If a later version ke
 `ollama list` shows the extra entries. Removing a model frees its disk space only once regatta next lists the models.
 
 The window is fixed at 32k. A larger one costs memory that a 32 GB Mac does not have beside a 30B model.
+
+The pill changes the chat's own model only. In a Full setup chat the subagents keep the model it started on until a restart, since Claude Code reads those names once.
 
 A model switched to in the pill keeps the window the chat started with. That is wrong only for a model whose maximum is under 32k.

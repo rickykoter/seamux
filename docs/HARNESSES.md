@@ -148,14 +148,19 @@ seamux delegate ollama:qwen3:8b --wait "Explain what src/lookup.js does"
   `ollama-full:` (Full setup in the app) loads everything. Your hooks run in
   both, so bash-guard and deep-plan's gate hold.
 - **It asks before edits.** Auto mode's safety check would be the local
-  model's own to make, so a local chat starts in Ask before edits. The mode
-  pill changes it.
+  model's own to make, so a local session starts in Ask before edits,
+  whatever mode your settings name. A chat's mode pill changes it.
+- **Switching model in the pill** changes the chat's own model. In a Full setup
+  chat, subagents keep the model the chat started on, which can hold two models
+  in memory. Restart the chat to move them too.
 - **The context window is 32k**, or the model's own if that is smaller.
   Ollama's default can be 4,096 tokens, less than Claude Code's first message.
   So the chat runs on an entry regatta makes in Ollama, `regatta/TAG`, which
   shares the model's files and sets the window. It shows in `ollama list` and
   takes about 40 KB. After `ollama rm TAG`, the files stay on disk until
-  regatta next lists the models and removes its entry too.
+  regatta next lists the models and removes its entry too. An older Ollama (0.24,
+  for one) doesn't say which model an entry came from, so regatta leaves it:
+  run `ollama rm regatta/TAG` yourself.
 - **Memory.** A model holds its whole size in memory while loaded, and Ollama
   unloads it after five idle minutes. The app marks a model that takes more
   than half the Mac's memory.

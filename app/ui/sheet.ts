@@ -262,6 +262,7 @@ class Chat {
   private get openMenu(): "none" | "history" | "more" | "kin" { return this._openMenu; }
   private set openMenu(v: "none" | "history" | "more" | "kin") {
     this._openMenu = v;
+    if (v !== "more") Object.assign(this.local, { open: false, models: null, why: "" });
     document.body.classList.toggle("sheet-menu-open", v !== "none");
   }
   /** Width tier of the toolbar, updated by ResizeObserver. */
