@@ -15,8 +15,8 @@ With a model set, in Planning step 3:
    about ten seconds, and the first also loads the model, so give Bash a
    timeout to match.
 3. Read each fact in `verifiedFacts`. Its `says` is the cited line. If that
-   line does not show the claim, scout the claim as usual. The model sometimes
-   confirms a claim by repeating it, and the line gives that away. Leave
+   line does not show the claim, scout the claim as usual. In trials two
+   of 13 confirmed claims were wrong, and the line gave both away. Leave
    `says` out of the spec.
 4. Scout what is in `questions` with Claude, as if nothing had been asked.
 

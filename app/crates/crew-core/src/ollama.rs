@@ -222,21 +222,34 @@ fn chosen_in(tag: Option<&str>, have: Vec<Model>) -> Result<Model, String> {
     }
 }
 
+/// In `ask`'s error when the prompt is more than the model's window.
+pub const TOO_LONG: &str = "too much to read at once";
+
 /// One question to `m`, its answer held to `schema`. It goes to the entry a
 /// chat uses, with the chat's window, so the two share one loaded model.
 pub fn ask(m: &Model, prompt: &str, schema: &Value, most: u64, wait: Duration) -> Result<String, String> {
     make(m)?;
-    let body = json!({"model": ours(&m.tag), "stream": false, "think": false, "format": schema,
+    let body = json!({"model": ours(&m.tag), "stream": false, "think": false, "truncate": false, "format": schema,
         "options": {"temperature": 0, "num_predict": most}, "messages": [{"role": "user", "content": prompt}]});
-    // A model that is just being unloaded answers with nothing: ask again.
+    let none = |e: String| format!("{} gave no answer: {e}", m.tag);
+    let until = std::time::Instant::now() + wait;
+    // A model that is just being unloaded answers with nothing: ask again,
+    // in the time that is left.
     for _ in 0..2 {
-        let v = agent(wait)
-            .post(format!("{}/api/chat", base_url()))
-            .header("Content-Type", "application/json")
-            .send(body.to_string())
-            .map_err(|e| e.to_string())
-            .and_then(|mut r| serde_json::from_reader::<_, Value>(r.body_mut().as_reader()).map_err(|e| e.to_string()))
-            .map_err(|e| format!("{} gave no answer: {e}", m.tag))?;
+        let left = until.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            break;
+        }
+        let http: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(left)).proxy(None).http_status_as_error(false).build().into();
+        let mut r = http.post(format!("{}/api/chat", base_url())).header("Content-Type", "application/json").send(body.to_string()).map_err(|e| none(e.to_string()))?;
+        let v: Value = serde_json::from_reader(r.body_mut().as_reader()).map_err(|e| none(e.to_string()))?;
+        let bad = text(&v, "/error");
+        if bad.contains("exceed") && bad.contains("context") {
+            return Err(format!("the matches are {TOO_LONG}: narrow --grep or add --in"));
+        }
+        if !bad.is_empty() || !r.status().is_success() {
+            return Err(none(format!("{} {bad}", r.status())));
+        }
         let said = text(&v, "/message/content").trim();
         if !said.is_empty() {
             return Ok(said.to_string());

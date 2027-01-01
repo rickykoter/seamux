@@ -14943,7 +14943,8 @@ const a = process.argv.slice(2), fs = require("fs");
 if (a[0] === "--tools") { console.log(${JSON.stringify(tools)}); process.exit(0); }
 fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify(a) + "\\n");
 const claim = a[a.length - 1], ev = [{ path: "a.rb", line: 4, says: "x = 1" }];
-if (claim === "down") { console.error("ask-local: Ollama doesn't answer"); process.exit(1); }
+if (claim === "down") { console.error("ask-local: Ollama doesn't answer"); process.exit(3); }
+if (claim === "broken") { console.error("ask-local: the search failed"); process.exit(1); }
 console.log(JSON.stringify({ verdict: claim === "bare" ? "confirmed" : claim, summary: "s", evidence: claim === "bare" ? [] : ev }));
 `, { mode: 0o755 });
   const run = (args, input) => spawnSync(process.execPath, [path.join(HERE, "deep_plan.mjs"), "scout", ...args],
@@ -14971,6 +14972,8 @@ console.log(JSON.stringify({ verdict: claim === "bare" ? "confirmed" : claim, su
   fs.rmSync(calls);
   o = JSON.parse(run(["-"], JSON.stringify([q("a", "down"), q("b", "confirmed")])).stdout);
   ok("scout local: with Ollama down it asks once and hands everything back", ids(o) === "a,b" && asked().length === 1);
+  o = JSON.parse(run(["-"], JSON.stringify([q("a", "broken"), q("b", "confirmed")])).stdout);
+  ok("scout local: a question that fails on its own doesn't stop the next", ids(o) === "a" && o.verifiedFacts.length === 1);
   r = run(["local", "off"]);
   ok("scout local: off again", /is off/.test(r.stdout) && !fs.readFileSync(set, "utf8").includes("scoutLocal"));
   fs.writeFileSync(set, "{");
