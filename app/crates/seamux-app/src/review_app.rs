@@ -2102,6 +2102,9 @@ pub async fn review_of(url: String, branch: String, subject: String) -> Result<C
     .map_err(|e| e.to_string())?
 }
 
+/// How long the reviews already found wait for a pull request's branch.
+const BRANCH_WAIT: Duration = Duration::from_secs(3);
+
 /// Pull request `n`'s branch, as gh says it, asked once: it never changes. ""
 /// when gh can't say, and then only the reviews linked to it are found.
 fn branch_of_pr(repo: &str, n: u32) -> String {
@@ -2110,7 +2113,8 @@ fn branch_of_pr(repo: &str, n: u32) -> String {
     if let Some(b) = KNOWN.lock().ok().and_then(|k| k.get(&key).cloned()) {
         return b;
     }
-    let Ok(said) = gh(&["pr", "view", &n.to_string(), "-R", repo, "--json", "headRefName", "--jq", ".headRefName"], None) else { return String::new() };
+    let args = ["pr", "view", &n.to_string(), "-R", repo, "--json", "headRefName", "--jq", ".headRefName"];
+    let Ok(said) = ok(exec("gh", &args, None, None, BRANCH_WAIT), "gh pr") else { return String::new() };
     let b = said.trim().to_string();
     if let Ok(mut k) = KNOWN.lock() {
         k.insert(key, b.clone());
