@@ -50,6 +50,9 @@
 .lanes-wave.r::before { animation: lanes-drift-y 6s linear infinite reverse; }
 .lanes-wave.l { left: -3px; }
 .lanes-wave.l::before { animation: lanes-drift-y 6s linear infinite; }
+/* Scrolled away: WebKit keeps the display link at full rate for a running
+   animation whether or not it is in view. */
+.lanes.unseen *, .lanes.unseen *::before { animation-play-state: paused; }
 @keyframes lanes-drift-x { to { transform: translateX(-11px); } }
 @keyframes lanes-drift-y { to { transform: translateY(-11px); } }
 /* The corners: the block's rounded border in the wave's colour, shown only

@@ -88,6 +88,22 @@ async function moving() {
   check(strip.hit === "row", "it takes no click", strip);
   check(strip.hidden === "true" && strip.said === "Working", "a reader hears one word, not the art", strip);
   check(await page.evaluate(() => !!document.querySelector(".chat-view .lanes.live .lane-ring-halo")), "an agent's lane is live beside it");
+  // Pushed out of the feed's view, the block's motion and times stop; back in view they go on.
+  const lanes = (gone) => page.evaluate(async (gone) => {
+    const b = document.querySelector(".chat-view .lanes.live");
+    b.style.marginTop = gone ? "20000px" : "";
+    const f = b.closest(".chat-feed");
+    const at = f.scrollTop;
+    if (gone) f.scrollTop = 0;
+    for (let i = 0; i < 40 && b.classList.contains("unseen") !== gone; i++) await new Promise((r) => setTimeout(r, 25));
+    const states = b.getAnimations({ subtree: true }).filter((a) => a.effect.getComputedTiming().iterations === Infinity).map((a) => a.playState);
+    if (gone) f.scrollTop = at;
+    return { n: states.length, running: states.filter((x) => x === "running").length };
+  }, gone);
+  const away = await lanes(true);
+  check(away.n > 0 && away.running === 0, "a live block out of view holds still", away);
+  const back = await lanes(false);
+  check(back.n > 0 && back.running === back.n, "and moves again in view", back);
   await cheap(o, "Bash");
   check(await page.evaluate(() => document.querySelectorAll(".chat-view .sea-mate.out").length === 1 && !!document.querySelector(".chat-view .sea-buoy.out")), "the agent out has a boat, the dev server a buoy");
 

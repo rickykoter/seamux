@@ -9,6 +9,7 @@
 import { invoke } from "./chat_transport";
 import type { Chat, Item, Tool } from "./chat_model";
 import { toolSummary } from "./chat_model";
+import { everyShown, isWindowHidden, onActivity } from "./seen";
 import {
   elapsed, isWorkflow, lanesOf, runningWorkflows, took,
   type Block, type Lane, type LanesEntry, type Mark, type Step,
@@ -200,13 +201,21 @@ export class LanesView {
     for (const e of es) {
       if (e.isIntersecting) this.seen.add(e.target);
       else this.seen.delete(e.target);
+      // WebKit spends as much on motion nobody can see (chat_lanes.css).
+      e.target.classList.toggle("unseen", !e.isIntersecting);
     }
+    // Its times stood still while it was away.
+    this.tick();
     for (const b of this.blocks.values()) this.pollRuns(b);
   });
-  private timer = 0;
+  private stopTick: (() => void) | null = null;
   private c: Chat | null = null;
 
-  constructor(private host: LanesHost) {}
+  constructor(private host: LanesHost) {
+    onActivity(() => {
+      for (const b of this.blocks.values()) this.pollRuns(b);
+    });
+  }
 
   /** The block for a lanes entry, drawn or patched to the chat's state. */
   sync(entry: LanesEntry, c: Chat): HTMLElement {
@@ -227,7 +236,7 @@ export class LanesView {
   private pollRuns(b: BlockSlots): void {
     if (!b.block) return;
     const live = new Set(runningWorkflows(b.block).map((t) => t.key));
-    const shown = this.seen.has(b.el) && !this.folded(b) && !document.hidden;
+    const shown = this.seen.has(b.el) && !this.folded(b) && !isWindowHidden();
     for (const t of b.entry.tools) {
       if (!isWorkflow(t)) continue;
       const polling = this.polls.get(t.key);
@@ -571,33 +580,38 @@ export class LanesView {
 
   /** While a block runs, its elapsed times count each second. */
   private tickOn(): void {
-    if (this.timer || ![...this.blocks.values()].some((b) => b.block && !b.block.finished)) return;
-    this.timer = window.setInterval(() => {
-      const now = Date.now();
-      let live = false;
-      for (const b of this.blocks.values()) {
-        if (!b.block || b.block.finished) continue;
-        // Live even while detached for a redraw: the timer keeps going.
-        live = true;
-        if (!b.el.isConnected) continue;
-        // Times only: the model is redrawn on the next event.
-        const fresh = lanesOf(b.entry.tools, now, { summarize: toolSummary, steps: this.steps, waiting: this.waiting() });
-        b.block = fresh;
-        this.drawSpan(b, now);
-        for (const l of fresh.lanes) {
-          const r = b.lanes.get(l.key);
-          if (!r) continue;
-          const t = elapsed(l, now);
-          if (r.took.textContent !== t) r.took.textContent = t;
-        }
-      }
-      if (!live) this.tickOff();
+    if (this.stopTick || ![...this.blocks.values()].some((b) => b.block && !b.block.finished)) return;
+    this.stopTick = everyShown(() => {
+      if (!this.tick()) this.tickOff();
     }, 1000);
   }
 
+  /** The times of the running blocks in view, as of now. Whether any block runs. */
+  private tick(): boolean {
+    const now = Date.now();
+    let live = false;
+    for (const b of this.blocks.values()) {
+      if (!b.block || b.block.finished) continue;
+      // Live even out of view, or detached for a redraw: the timer keeps going.
+      live = true;
+      if (!b.el.isConnected || !this.seen.has(b.el)) continue;
+      // Times only: the model is redrawn on the next event.
+      const fresh = lanesOf(b.entry.tools, now, { summarize: toolSummary, steps: this.steps, waiting: this.waiting() });
+      b.block = fresh;
+      this.drawSpan(b, now);
+      for (const l of fresh.lanes) {
+        const r = b.lanes.get(l.key);
+        if (!r) continue;
+        const t = elapsed(l, now);
+        if (r.took.textContent !== t) r.took.textContent = t;
+      }
+    }
+    return live;
+  }
+
   private tickOff(): void {
-    if (this.timer) window.clearInterval(this.timer);
-    this.timer = 0;
+    this.stopTick?.();
+    this.stopTick = null;
   }
 }
 

@@ -27,3 +27,31 @@ export function onShown(fn: () => void): void {
     if (!hidden) fn();
   });
 }
+
+/** Call `fn` every `ms` while the window shows; hidden, no timer is left, and
+ *  coming back calls it at once. Returns what stops it.
+ *
+ *  Ticks fall on whole multiples of `ms` on the clock, so tickers of one pace
+ *  change the page in the same frame: WebKit keeps its display link awake for
+ *  about half a second after any change (docs/PERF.md). */
+export function everyShown(fn: () => void, ms: number): () => void {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const next = () => {
+    timer = setTimeout(() => {
+      // Set before `fn`, so `fn` may stop it, and one that throws does not.
+      next();
+      fn();
+    }, ms - (Date.now() % ms));
+  };
+  const off = onActivity((hidden) => {
+    clearTimeout(timer);
+    if (hidden) return;
+    next();
+    fn();
+  });
+  if (!isWindowHidden()) next();
+  return () => {
+    clearTimeout(timer);
+    off();
+  };
+}
