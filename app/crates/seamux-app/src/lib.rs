@@ -313,6 +313,7 @@ pub fn dispatch_command(
         crate::newws_app::new_session_view_get,
         crate::newws_app::new_session_view_set,
         crate::newws_app::new_ws_models,
+        crate::newws_app::ollama_models,
         crate::newws_app::new_ws_beads_ready,
         crate::newws_app::new_ws_create,
         crate::newws_app::workspace_rename,

@@ -60,6 +60,9 @@ function mark(d: string): SVGSVGElement {
   return svg;
 }
 
+/** An installed Ollama model that can call tools (crew-core ollama.rs Model). */
+type LocalModel = { tag: string; bytes: number; heavy: boolean };
+
 /** Where the chat's share of the width was kept before splitter.ts. */
 const SPLIT_KEY = "seamux.sheet.chat";
 /** The chat pane at its full reading column: chat.css's 780px column, its two
@@ -599,15 +602,75 @@ class Chat {
     this.drawSessions(t);
   }
 
+  /** The More menu's "New local chat": its Ollama models open in place under
+   *  it, then the setup they start with. */
+  private local: { open: boolean; full: boolean; models: LocalModel[] | null; why: string } = { open: false, full: false, models: null, why: "" };
+  private localItems(t: Tile, btn: (d: string, label: string, title: string, run: () => void, opts?: { disabled?: boolean; checked?: boolean }) => HTMLButtonElement): HTMLElement[] {
+    const l = this.local;
+    // A press here keeps the menu open: it changes what the menu shows.
+    const stay = (b: HTMLButtonElement, act: () => void): HTMLButtonElement => {
+      b.addEventListener("click", (e) => {
+        e.stopImmediatePropagation();
+        act();
+        this.redrawKeepingFocus(t);
+      }, { capture: true });
+      return b;
+    };
+    const head = stay(btn("M2.5 2.5h5v5h-5zM4 1v1.5M6 1v1.5M4 7.5V9M6 7.5V9", "New local chat", "A chat on a model that runs on this Mac, through Ollama", () => {}, { disabled: this.starting }), () => {
+      l.open = !l.open;
+      if (l.open) void this.readLocal(t);
+    });
+    head.setAttribute("aria-expanded", String(l.open));
+    head.append(mark(l.open ? "M2.5 6.5 5 4l2.5 2.5" : "M2.5 4 5 6.5 7.5 4"));
+    if (!l.open) return [head];
+    const box = document.createElement("div");
+    box.className = "sheet-local";
+    box.setAttribute("role", "group");
+    box.setAttribute("aria-label", "Ollama models");
+    const say = l.why || (!l.models ? "Asking Ollama…" : l.models.length ? "" : "Ollama has no model here that can call tools. Get one with: ollama pull qwen3:8b");
+    if (say) {
+      const p = document.createElement("p");
+      p.className = "sheet-local-say";
+      p.textContent = say;
+      box.append(p);
+    }
+    for (const m of l.models ?? []) {
+      const size = `${(m.bytes / 1e9).toFixed(1)} GB`;
+      const b = btn("M2 2.5h6v4H5L3 8V6.5H2z", m.tag, `New chat on ${m.tag}: it takes at least ${size} of memory while loaded${m.heavy ? ", more than half of this Mac's: other apps may slow down" : ""}`,
+        () => void this.chat(t, `${l.full ? "ollama-full:" : "ollama:"}${m.tag}`), { disabled: this.starting });
+      const s = document.createElement("span");
+      s.className = `sheet-local-size${m.heavy ? " heavy" : ""}`;
+      s.textContent = size;
+      b.append(s);
+      box.append(b);
+    }
+    if (l.models?.length) {
+      box.append(stay(btn("M2 3h6M2 5h6M2 7h6", "Full setup (slower)", "Load your plugins, skills and MCP servers too. Off, the chat gets the file and shell tools only and answers much sooner; your hooks run either way.", () => {}, { checked: l.full }), () => (l.full = !l.full)));
+    }
+    return [head, box];
+  }
+
+  private async readLocal(t: Tile): Promise<void> {
+    const l = this.local;
+    try {
+      l.models = await invoke<LocalModel[]>("ollama_models");
+      l.why = "";
+    } catch (e) {
+      l.models = [];
+      l.why = String(e);
+    }
+    if (this.openMenu === "more" && this.shown?.surface === t.surface) this.redrawKeepingFocus(t);
+  }
+
   /** Start a chat (Claude headless, drawn as a feed here) in this
-   *  workspace. */
-  private async chat(t: Tile): Promise<void> {
+   *  workspace, on `profile` when given. */
+  private async chat(t: Tile, profile: string | null = null): Promise<void> {
     if (this.starting) return;
     this.starting = true;
     this.drawSessions(t);
     this.note.textContent = "Starting a chat…";
     try {
-      this.want = await invoke<string>("chat_start", { workspaceId: t.workspace, cwd: t.cwd, harness: null, profile: null, model: null, resume: null });
+      this.want = await invoke<string>("chat_start", { workspaceId: t.workspace, cwd: t.cwd, harness: null, profile, model: null, resume: null });
       this.note.textContent = "Started a chat";
       this.takeWant();
     } catch (e) {
@@ -840,7 +903,7 @@ class Chat {
 
     const tools: HTMLElement[] = [];
     const overflowPane: HTMLButtonElement[] = [];
-    const overflowNew: HTMLButtonElement[] = [];
+    const overflowNew: HTMLElement[] = [];
     const overflowWs: HTMLButtonElement[] = [];
 
     const menuBtn = (
@@ -1032,6 +1095,7 @@ class Chat {
     // across all widths so the toolbar stays calm and consistent.
     overflowNew.push(
       menuBtn("M2 2.5h6v4H5L3 8V6.5H2z", "New chat", "New chat: Claude as a conversation, with a composer", () => void this.chat(t), { disabled: this.starting }),
+      ...this.localItems(t, menuBtn),
       menuBtn("M5 2v6M2 5h6", "New terminal", "New native session: Claude in tmux, a real terminal here", () => void this.native(t), { disabled: this.starting }),
     );
     overflowWs.push(

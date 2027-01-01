@@ -42,6 +42,10 @@ pub struct ModelRow {
     chat: bool,
     /// A profile pointed at a router: Remote Control is off.
     routed: bool,
+    /// An Ollama model on this Mac: the form offers its full setup.
+    local: bool,
+    /// It takes more than half this Mac's memory while loaded.
+    heavy: bool,
 }
 
 /// The model the form starts plain Claude on, chat or terminal: a new
@@ -51,11 +55,11 @@ pub const CLAUDE_MODEL: &str = crew_core::harness::CHAT_MODEL;
 /// The Model row's choices for a repo: Claude on your login, then each
 /// profile, then each other harness that is installed (D7).
 pub fn model_rows(reg: &crew_core::harness::Registry, installed: &dyn Fn(&crew_core::harness::Harness) -> bool) -> Vec<ModelRow> {
-    let mut rows = vec![ModelRow { value: String::new(), label: "Claude Opus (your login)".into(), slots: None, claude: true, chat: true, routed: false }];
+    let mut rows = vec![ModelRow { value: String::new(), label: "Claude Opus (your login)".into(), slots: None, claude: true, chat: true, routed: false, local: false, heavy: false }];
     for p in &reg.profiles {
         let pick = crew_core::harness::Pick { harness: reg.harness("claude").unwrap_or(&reg.harnesses[0]), profile: Some(p) };
         let slots = p.slots.iter().map(|(s, m)| format!("{s} → {m}")).collect::<Vec<_>>().join(", ");
-        rows.push(ModelRow { value: format!("profile:{}", p.name), label: format!("{} (profile)", p.name), slots: (!slots.is_empty()).then_some(slots), claude: true, chat: true, routed: pick.routed() });
+        rows.push(ModelRow { value: format!("profile:{}", p.name), label: format!("{} (profile)", p.name), slots: (!slots.is_empty()).then_some(slots), claude: true, chat: true, routed: pick.routed(), local: false, heavy: false });
     }
     for h in reg.harnesses.iter().filter(|h| h.kind != crew_core::harness::Kind::Claude && installed(h)) {
         let pick = crew_core::harness::Pick { harness: h, profile: None };
@@ -64,9 +68,33 @@ pub fn model_rows(reg: &crew_core::harness::Registry, installed: &dyn Fn(&crew_c
             crew_core::harness::Kind::Agy => "Antigravity (agy)".to_string(),
             _ => h.name.clone(),
         };
-        rows.push(ModelRow { value: format!("harness:{}", h.name), label, slots: None, claude: false, chat: pick.supports_chat(), routed: false });
+        rows.push(ModelRow { value: format!("harness:{}", h.name), label, slots: None, claude: false, chat: pick.supports_chat(), routed: false, local: false, heavy: false });
     }
     rows
+}
+
+/// The installed Ollama models as rows, each on its lean profile.
+fn local_rows(models: &[crew_core::ollama::Model]) -> Vec<ModelRow> {
+    models
+        .iter()
+        .map(|m| ModelRow {
+            value: format!("profile:{}{}", crew_core::ollama::LEAN, m.tag),
+            label: format!("{} (Ollama, {:.1} GB)", m.tag, m.bytes as f64 / 1e9),
+            slots: None,
+            claude: true,
+            chat: true,
+            routed: true,
+            local: true,
+            heavy: m.heavy,
+        })
+        .collect()
+}
+
+/// The Ollama models a chat can start on. Err says why there are none to
+/// read (Ollama isn't running).
+#[seamux_ipc::command]
+pub async fn ollama_models() -> Result<Vec<crew_core::ollama::Model>, String> {
+    seamux_ipc::async_runtime::spawn_blocking(crew_core::ollama::models).await.map_err(|e| e.to_string())?
 }
 
 /// The Model row's choices for the repo at `path` (its own models file
@@ -76,7 +104,10 @@ pub async fn new_ws_models(path: String) -> Result<Vec<ModelRow>, String> {
     seamux_ipc::async_runtime::spawn_blocking(move || {
         let dir = (!path.is_empty()).then(|| std::path::PathBuf::from(&path));
         let reg = crew_core::harness::Registry::load(dir.as_deref())?;
-        Ok(model_rows(&reg, &crew_core::harness::installed))
+        let mut rows = model_rows(&reg, &crew_core::harness::installed);
+        // Ollama not running is no error here: it has nothing to offer.
+        rows.extend(local_rows(&crew_core::ollama::models().unwrap_or_default()));
+        Ok(rows)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -253,6 +284,13 @@ pub async fn workspace_rename(ws: String, title: String) -> Result<String, Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_ollama_model_is_a_lean_local_row() {
+        let rows = local_rows(&[crew_core::ollama::Model { tag: "qwen3:8b".into(), bytes: 5_225_388_164, window: 32_768, heavy: false }]);
+        assert_eq!((rows[0].value.as_str(), rows[0].label.as_str()), ("profile:ollama:qwen3:8b", "qwen3:8b (Ollama, 5.2 GB)"));
+        assert!(rows[0].local && rows[0].routed && rows[0].chat);
+    }
 
     #[test]
     fn the_model_row_lists_claude_then_profiles_then_installed_harnesses() {

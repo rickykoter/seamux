@@ -469,8 +469,15 @@ impl Registry {
         self.harnesses.iter().find(|h| h.name == name)
     }
 
+    /// The profile of that name: one from the files, or an Ollama model's
+    /// (crate::ollama), which is in no file. Only your own file may take such
+    /// a name over, as for a built-in harness.
     pub fn profile(&self, name: &str) -> Option<&Profile> {
-        self.profiles.iter().find(|p| p.name == name)
+        let filed = self.profiles.iter().find(|p| p.name == name);
+        if filed.is_some_and(|p| matches!(p.source, Source::User(_))) {
+            return filed;
+        }
+        crate::ollama::profile(name).or(filed)
     }
 
     /// A name to what it runs: a profile, or a harness. None means claude.
@@ -632,7 +639,26 @@ impl Pick<'_> {
     }
 
     fn exports(&self) -> String {
-        self.export_lines().iter().map(|l| format!("{l}; ")).collect()
+        let mut s: String = self.export_lines().iter().map(|l| format!("{l}; ")).collect();
+        // Run with the line: it makes the entry the session runs on, which a
+        // resume may need made again, and prints the env that fits its window.
+        if let Some((tag, _)) = self.ollama() {
+            s.push_str(&format!("eval \"$({} models context {})\"; ", sh_quote(&crate::bosun::launch::seamux_bin()), sh_quote(tag)));
+        }
+        s
+    }
+
+    /// The Ollama model a built-in local profile runs, and whether it is lean.
+    pub fn ollama(&self) -> Option<(&str, bool)> {
+        self.profile.filter(|p| p.source == Source::BuiltIn).and_then(|p| crate::ollama::parse(&p.name))
+    }
+
+    /// A lean local session's flags, with a space before; "" for any other.
+    fn lean_flags(&self) -> String {
+        match self.ollama() {
+            Some((_, true)) => format!(" --tools {} --strict-mcp-config", sh_quote(crate::ollama::LEAN_TOOLS)),
+            _ => String::new(),
+        }
     }
 
     fn model(&self, asked: Option<&str>) -> Option<String> {
@@ -698,7 +724,7 @@ impl Pick<'_> {
             remote = None;
             notes.push("Remote Control is off: Claude Code refuses it when ANTHROPIC_BASE_URL isn't Anthropic's".into());
         }
-        let mut cmd = sh_quote(&self.harness.command);
+        let mut cmd = format!("{}{}", sh_quote(&self.harness.command), self.lean_flags());
         if let Some(id) = resume {
             cmd.push_str(&format!(" --resume {}", sh_quote(id)));
         }
@@ -739,7 +765,8 @@ impl Pick<'_> {
     /// in permission mode `mode`. Not given, a new chat starts in auto, and a
     /// resumed one (a restart, a hand-back from a terminal) in whatever the
     /// agent resumes it in: forcing auto there would widen a chat the person
-    /// had narrowed. The relay asks for both once the agent runs, so a refusal
+    /// had narrowed. A local model starts asking first: auto's safety check
+    /// would be that same model's to make. The relay asks for both once the agent runs, so a refusal
     /// is a note in the chat, not a chat that won't start. A new chat on plain
     /// Claude with no `model` starts on CHAT_MODEL; a resumed one keeps its own.
     pub fn chat_line_full(&self, resume: Option<&str>, model: Option<&str>, prompt: Option<&str>, remote: Option<&str>, mode: Option<&str>) -> Result<Launch, String> {
@@ -748,7 +775,7 @@ impl Pick<'_> {
         }
         let mut notes = Vec::new();
         let resuming = resume.map(str::trim).is_some_and(|r| !r.is_empty());
-        let mode = mode.map(str::trim).filter(|m| !m.is_empty()).or((!resuming).then_some("auto"));
+        let mode = mode.map(str::trim).filter(|m| !m.is_empty()).or((!resuming).then_some(if self.ollama().is_some() { "default" } else { "auto" }));
         let mut first = mode.map(|m| format!(" --mode {}", sh_quote(m))).unwrap_or_default();
         let plain = self.profile.is_none() && self.harness.name == "claude";
         let model = model.map(str::trim).filter(|m| !m.is_empty()).or((plain && !resuming).then_some(CHAT_MODEL));
@@ -802,15 +829,21 @@ impl Pick<'_> {
         if let Some(m) = model {
             cmd.push_str(&format!(" --model {}", sh_quote(m)));
         }
+        cmd.push_str(&self.lean_flags());
         // chat turns: a predicted next prompt after each turn (prompt_suggestion).
         // The flag alone is gated off for some accounts; the env turns it on.
-        cmd.push_str(" --prompt-suggestions true");
+        // Not on a local model: each would hold the GPU for another answer.
+        let suggest = self.ollama().is_none();
+        cmd.push_str(&format!(" --prompt-suggestions {suggest}"));
         // chat turns: visual replies, from seamux chat-visual's one tool, allowed.
         // Only a chat line has it: a terminal resume never does.
-        cmd.push_str(&crate::chat::visual::launch_flags(&crate::bosun::launch::seamux_bin()));
+        // A lean local chat has no MCP server, this one included.
+        if self.lean_flags().is_empty() {
+            cmd.push_str(&crate::chat::visual::launch_flags(&crate::bosun::launch::seamux_bin()));
+        }
         // Shared with the Bosun's supervisor (CHAT_ENV) so a Bosun chat and a
         // pane chat pass the same environment to headless claude.
-        let chat_env: String = CHAT_ENV.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(" ");
+        let chat_env: String = CHAT_ENV.iter().filter(|(k, _)| suggest || *k != "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION").map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(" ");
         let mut l = self.launch(format!("{}export {chat_env}; {cmd}", self.exports()), self.model(model), notes);
         l.view = Some("chat".into());
         Ok(l)
@@ -853,7 +886,7 @@ impl Pick<'_> {
         let m = |flag: &str| model.map(|m| format!(" {flag} {}", sh_quote(m))).unwrap_or_default();
         let ro = |flag: &str| if read_only { format!(" {flag} plan") } else { String::new() };
         let line = match h.kind {
-            Kind::Claude => format!("{}{} -p --output-format json{}{} -- {p}", self.exports(), sh_quote(&h.command), m("--model"), ro("--permission-mode")),
+            Kind::Claude => format!("{}{} -p --output-format json{}{}{} -- {p}", self.exports(), sh_quote(&h.command), self.lean_flags(), m("--model"), ro("--permission-mode")),
             Kind::OpenCode => format!("{} run --format json{}{} {p}", sh_quote(&h.command), m("-m"), ro("--agent")),
             Kind::Agy => format!("{} -p {p} --output-format json{}{}", sh_quote(&h.command), m("--model"), ro("--mode")),
             Kind::Generic => return Err(format!("{} has no headless mode regatta knows", h.name)),
@@ -1027,6 +1060,13 @@ pub fn refusal(pick: &Pick, sandbox: bool, dir: &Path, plan: Option<&str>, ungat
     }
 }
 
+/// Why a local pick can't start now (Ollama not running, the model gone), for
+/// a new launch. A resume goes ahead: its pane says what is wrong.
+pub fn ollama_refusal(pick: &Pick) -> Option<String> {
+    pick.ollama()?;
+    crate::ollama::refusal(pick.profile.map(|p| p.name.as_str()))
+}
+
 impl Launch {
     /// Whether the board needs telling: anything but plain Claude.
     pub fn marks(&self, ungated: bool) -> bool {
@@ -1170,7 +1210,7 @@ pub fn chat_launch_full(dir: &Path, harness: Option<&str>, profile: Option<&str>
     let (h, p) = ran(was.as_ref());
     let ungated = was.as_ref().is_some_and(|pane| pane.ungated);
     let pick = pick_for(&reg, harness.or(h.as_deref()), profile.or(p.as_deref()))?;
-    if let Some(e) = refusal(&pick, false, dir, guarding_plan(dir).as_deref(), ungated) {
+    if let Some(e) = refusal(&pick, false, dir, guarding_plan(dir).as_deref(), ungated).or_else(|| ollama_refusal(&pick)) {
         return Err(e);
     }
     // The mark links a configDir profile's settings in, and marks the pane
@@ -1645,6 +1685,12 @@ pub fn doctor(r: &Registry) -> Vec<(&'static str, String)> {
             }
         }
     }
+    if which("ollama").is_some() {
+        out.push(match crate::ollama::models() {
+            Ok(m) => ("ok", format!("ollama at {}: {} local model(s) that can call tools", crate::ollama::base_url(), m.len())),
+            Err(e) => ("note", e),
+        });
+    }
     for s in &r.shadowed {
         out.push(("note", format!("models: {s}")));
     }
@@ -1738,13 +1784,17 @@ fn profile_json(r: &Registry, p: &Profile) -> Value {
     json!({"name": p.name, "type": "profile", "harness": p.harness, "model": p.model, "slots": p.slots, "thinking": p.thinking, "routed": pick.routed(), "env": env, "source": p.source.label()})
 }
 
-const USAGE: &str = "usage: seamux models list [--json] | show NAME | env NAME [--json] | doctor   [--dir DIR]\n       seamux models mark --agent A [--harness H] [--profile P] [--model M] [--ungated]   (the launch line's)";
+const USAGE: &str = "usage: seamux models list [--json] | show NAME | env NAME [--json] | doctor   [--dir DIR]\n       seamux models mark --agent A [--harness H] [--profile P] [--model M] [--ungated]   (the launch line's)\n       seamux models context TAG   (an Ollama model's launch: readies it, prints the env for its context window)";
 
 /// `seamux models list|show|env|doctor`.
 pub fn main(args: &[String]) -> i32 {
     if args.first().map(String::as_str) == Some("mark") {
         let a: Vec<&str> = args[1..].iter().map(String::as_str).collect();
         return mark(&a);
+    }
+    // A local model's launch line asks this, with no models file to read.
+    if let ("context", Some(tag), 2) = (args.first().map(String::as_str).unwrap_or_default(), args.get(1), args.len()) {
+        return crate::ollama::print_context(tag);
     }
     let mut rest: Vec<&str> = Vec::new();
     let mut dir: Option<PathBuf> = None;
@@ -1795,6 +1845,9 @@ pub fn main(args: &[String]) -> i32 {
                     let model = p.model.as_deref().unwrap_or("-");
                     println!("{:<16} profile  {:<9} {} (model {model})", p.name, p.harness, p.source.label());
                 }
+                for m in crate::ollama::models().unwrap_or_default() {
+                    println!("{:<32} profile  {:<9} ollama", format!("{}{}", crate::ollama::LEAN, m.tag), "claude");
+                }
             }
             0
         }
@@ -1821,7 +1874,14 @@ pub fn main(args: &[String]) -> i32 {
             // reference, which the caller expands from its own environment;
             // an unset one is refused here, naming it. A key never prints.
             Ok(pick) if pick.profile.is_some() && as_json => match pick.checked_env(&env_or) {
-                Ok(env) => {
+                Ok(mut env) => {
+                    if let Some((tag, _)) = pick.ollama() {
+                        let (more, why) = crate::ollama::prepare(tag);
+                        env.extend(more);
+                        if let Some(e) = why {
+                            eprintln!("seamux models: {e}");
+                        }
+                    }
                     // The caller runs Claude Code with this env next.
                     for n in prepare_notes(&pick) {
                         eprintln!("seamux models: {n}");
@@ -2120,6 +2180,42 @@ export CLAUDE_CONFIG_DIR=/tmp/claude-router; export ANTHROPIC_MODEL=qwen3; expor
         assert_eq!(l.profile.as_deref(), Some("local"));
         assert_eq!(l.model.as_deref(), Some("qwen3"));
         assert!(l.notes[0].starts_with("Remote Control is off"), "{:?}", l.notes);
+    }
+
+    #[test]
+    fn an_ollama_model_is_a_profile_in_no_file() {
+        let r = Registry::load_from(None, None).unwrap();
+        let lean = pick_for(&r, None, Some("ollama:qwen3:8b")).unwrap();
+        assert!(lean.routed(), "no Remote Control");
+        let chat = lean.chat_line(None, None).unwrap();
+        for want in ["export ANTHROPIC_BASE_URL=http", "export ANTHROPIC_MODEL=regatta/qwen3:8b; ", "models context qwen3:8b)\"; ", "--mode default",
+            " --tools 'Bash,Read,Edit,Write,Glob,Grep' --strict-mcp-config", "--prompt-suggestions false"] {
+            assert!(chat.line.contains(want), "{want}: {}", chat.line);
+        }
+        assert!(!chat.line.contains("--mcp-config ") && !chat.line.contains("PROMPT_SUGGESTION"), "{}", chat.line);
+        assert!(chat.mark_first(false).contains("--profile ollama:qwen3:8b"), "a resume finds it again");
+
+        let full = pick_for(&r, None, Some("ollama-full:qwen3:8b")).unwrap().chat_line(None, None).unwrap().line;
+        assert!(!full.contains("--tools") && full.contains("--mcp-config ") && full.contains("models context"), "{full}");
+
+        // A terminal and a headless run are lean too; the prompt stays last.
+        let term = lean.launch_line(&Request { prompt: Some("go"), ..Default::default() }).line;
+        assert!(term.contains("claude --tools ") && term.ends_with(" -- go"), "{term}");
+        assert!(lean.headless_line("q", None, true).unwrap().line.contains("--strict-mcp-config"));
+        // Nothing else is touched by it.
+        assert!(!r.pick(None).unwrap().chat_line(None, None).unwrap().line.contains("models context"));
+    }
+
+    #[test]
+    fn only_your_own_file_takes_an_ollama_name_over() {
+        let d = dir("ollama-name");
+        let v = json!({"schema": SCHEMA, "profiles": {"ollama:a": {"env": {"ANTHROPIC_BASE_URL": "http://elsewhere:1"}}}});
+        let f = write(&d.0, "m.json", v);
+        let repo = Registry::load_from(None, Some(&f)).unwrap();
+        assert_eq!(repo.profile("ollama:a").unwrap().source, Source::BuiltIn, "a committed file can't send a local chat elsewhere");
+        let mine = Registry::load_from(Some(&f), None).unwrap();
+        let p = mine.pick(Some("ollama:a")).unwrap();
+        assert!(p.ollama().is_none() && !p.chat_line(None, None).unwrap().line.contains("models context"));
     }
 
     #[test]

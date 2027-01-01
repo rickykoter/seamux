@@ -197,7 +197,7 @@ fn terminal_command(a: &Args, remote_name: Option<&str>, top: &Path) -> Result<(
 pub fn launch_for(a: &Args, remote_name: Option<&str>, top: &Path, pick: &crate::harness::Pick, plan: Option<&str>) -> Result<(String, Vec<String>), String> {
     // A worktree crew-sandbox holds runs only Claude on Anthropic (D8),
     // whichever way the launch comes in.
-    if let Some(e) = crate::harness::refusal(pick, crate::harness::sandboxed(top), top, plan, a.ungated) {
+    if let Some(e) = crate::harness::refusal(pick, crate::harness::sandboxed(top), top, plan, a.ungated).or_else(|| crate::harness::ollama_refusal(pick)) {
         return Err(e);
     }
     let l = pick.launch_line(&crate::harness::Request { prompt: a.prompt.as_deref(), remote: remote_name, ..Default::default() });

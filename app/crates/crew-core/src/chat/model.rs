@@ -782,6 +782,8 @@ pub struct Parser {
     /// The /goal set now, by its condition: its line comes again on every
     /// try.
     goal: Option<String>,
+    /// What the main thread's last request read, this turn.
+    last_input: u64,
 }
 
 impl Parser {
@@ -845,7 +847,7 @@ impl Parser {
                 let info = v.get("rate_limit_info")?.clone();
                 Some(vec![Body::RateLimit { status: s(&info, "status"), info }])
             }
-            "result" => Some(result(v)),
+            "result" => Some(result(v, std::mem::take(&mut self.last_input))),
             "prompt_suggestion" => Some(vec![Body::Suggestion { text: s(v, "suggestion") }]),
             "command_lifecycle" => Some(vec![Body::Command { command_uuid: s(v, "command_uuid"), state: s(v, "state") }]),
             "tool_progress" => tool_progress(v, parent),
@@ -1040,6 +1042,9 @@ impl Parser {
     /// (partial messages off) blocks are numbered in order.
     fn assistant(&mut self, m: &Value, parent: Option<String>) -> Vec<Body> {
         let message_id = s(m, "id");
+        if let Some(read) = m.get("usage").map(read_tokens).filter(|r| parent.is_none() && *r > 0) {
+            self.last_input = read;
+        }
         let blocks: Vec<&Value> = m.get("content").and_then(Value::as_array).into_iter().flatten().collect();
         let streamed = blocks.len() == 1 && self.current.get(&parent) == Some(&message_id);
         let mut out = Vec::new();
@@ -1191,7 +1196,14 @@ fn main_window(v: &Value) -> u64 {
         .unwrap_or(0)
 }
 
-fn result(v: &Value) -> Vec<Body> {
+/// What one request read: new tokens and cached ones.
+fn read_tokens(u: &Value) -> u64 {
+    n(u, "input_tokens") + n(u, "cache_read_input_tokens") + n(u, "cache_creation_input_tokens")
+}
+
+/// `last_input` is what the main thread's last request read, for a server
+/// (Ollama) whose result doesn't list the requests.
+fn result(v: &Value, last_input: u64) -> Vec<Body> {
     let u = v.get("usage").cloned().unwrap_or(Value::Null);
     let mut out = Vec::new();
     if v.get("local_command").is_none() {
@@ -1205,8 +1217,7 @@ fn result(v: &Value) -> Vec<Body> {
                 .get("iterations")
                 .and_then(Value::as_array)
                 .and_then(|it| it.last())
-                .map(|l| n(l, "input_tokens") + n(l, "cache_read_input_tokens") + n(l, "cache_creation_input_tokens"))
-                .unwrap_or(0),
+                .map_or(last_input, read_tokens),
             context_window: main_window(v),
         });
     }
