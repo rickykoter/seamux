@@ -4,7 +4,7 @@
 // try now, stop the retries, or log in again.
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { onShown } from "./seen";
+import { everyShown, isWindowHidden, onShown } from "./seen";
 
 type Stop = {
   error: string;
@@ -42,7 +42,7 @@ export class StopBanner {
   /** The stop (by its time) the person closed: hidden until a new one. */
   private closed = 0;
   private poller = 0;
-  private ticker = 0;
+  private stopTick: (() => void) | null = null;
   private gen = 0;
   private text = el("span", "ps-text");
   private when = el("span", "ps-when");
@@ -91,7 +91,7 @@ export class StopBanner {
 
   private async poll(): Promise<void> {
     const gen = this.gen;
-    const seen = this.el.isConnected && !document.hidden;
+    const seen = this.el.isConnected && !isWindowHidden();
     const got = seen ? await invoke<Stop | null>("pane_stop", { surface: this.surface }).catch(() => undefined) : undefined;
     if (gen !== this.gen) return;
     if (got !== undefined) {
@@ -114,7 +114,8 @@ export class StopBanner {
   }
 
   private draw(): void {
-    clearInterval(this.ticker);
+    this.stopTick?.();
+    this.stopTick = null;
     const s = this.stop;
     // A limit has its own place (the board's pill and the resume chip): the
     // banner is for the other API errors.
@@ -155,6 +156,6 @@ export class StopBanner {
       }
     };
     tick();
-    if (s.retry && !s.gave_up) this.ticker = window.setInterval(tick, 1000);
+    if (s.retry && !s.gave_up) this.stopTick = everyShown(tick, 1000);
   }
 }

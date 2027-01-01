@@ -106,3 +106,103 @@ pages could save together, and only with motion off. Hidden, the page is
 already 0.3 to 0.7%. Its memory, about 300 MB, is the larger prize, and a
 native terminal alone would save only xterm's share of it, which these runs
 do not measure.
+
+## What motion costs (2027-01-01)
+
+Measured in a bare `WKWebView` on macOS 27.3, on the built-in 120 Hz display,
+with the chat's own CSS and `ChatSea`, in runs of 3.5 to 6 s. "Host" is the
+process that holds the web view, which for the app is `seamux-app` itself.
+
+| The page | Host wakeups/s | Host CPU % | Page CPU % |
+|---|---|---|---|
+| nothing moves | 0 to 2 | 0.0 to 0.1 | 0.0 to 0.1 |
+| one pulsing dot | 286 to 293 | 2.1 to 3.3 | 0.0 to 0.1 |
+| the sea, `run` | 285 to 295 | 2.0 to 5.0 | 0.0 to 0.5 |
+| the quiet sea, `run` | 288 to 291 | 1.9 to 2.4 | 0.1 |
+| a lanes block scrolled out of view | 293 to 310 | 4.1 to 4.7 | 0.1 to 0.7 |
+| the same block, paused (`.unseen`) | 3 to 25 | 0.1 | 0.1 |
+| the sea, stepped by script 10 times a second | 290 | 1.4 to 2.1 | 2.1 to 3.9 |
+| text that changes once a second | 179 | 0.4 | 0.2 |
+| a 0.6 s pulse every 3 s | 115 | 0.5 | 0.3 |
+| a 0.6 s pulse every 6 s | 59 | 0.3 | 0.1 |
+
+- While any animation runs, WebKit keeps a display link at full rate in the
+  host. How many run, and how big they are, hardly matters. The quiet sea does
+  not wake the host any less than the full one.
+- Being out of sight does not help: scrolled away, `visibility: hidden` and
+  `opacity: 0` all cost the same as in view. `display: none` and a paused
+  animation cost nothing.
+- The link stays on for about half a second after any change to the page, so a
+  one-second ticker costs over half the wakeups of constant motion. Tickers
+  that change the page in the same frame share that (`everyShown` in
+  `app/ui/seen.ts`).
+- `steps()` and a lower frame rate by script do not let the link rest, and the
+  script makes the page repaint. Only motion that stops saves anything.
+- Animating inside an SVG costs the page more: a radar sweep took 3.7% in the
+  page and 2.9% in the GPU process, on top of the link.
+
+The app at `b759ed9c`, in 120 s runs, window on screen, other sessions
+working. Whether the window had focus was not recorded; behind another app its
+animations are paused, which every run but the fourth looks like.
+
+| Run | Own CPU | Children | App wakeups/s | Page MB |
+|---|---|---|---|---|
+| 1 | 8.5 | 4.0 | 58 | 810 |
+| 2 | 3.4 | 2.0 | 31 | 824 |
+| 3 | 2.2 | 2.6 | 30 | 784 |
+| 4 | 17.5 | 7.5 | 136 | 810 |
+| 5 | 7.8 | 2.8 | 53 | 779 |
+
+One more run with `--spawns`: `crew-sync` used at least 2.0% (one launch), the
+Python adapter 0.9% (6 a minute), `deep-plan status` 0.6% and `lookout gh sync`
+0.2%. `git status` ran once in the two minutes, against 55 a minute in
+November, and nothing else reached 0.1%.
+
+The page's memory is the furthest from its target: 806 MB 18 minutes after
+launch, 686 MB of it WebKit's own heap (JavaScript objects and the DOM) and
+75 MB graphics.
+
+**This branch (`b759ed9c` and the timer changes), 60 s runs, other sessions
+working.** In front is read from the app's focus log, which shows no loss of
+focus in those minutes.
+
+| Window | Runs | Own CPU | Children | App wakeups/s | Page MB |
+|---|---|---|---|---|---|
+| in front | 3 | 12.3 to 13.4 | 0.1 to 5.4 | 163 to 169 | 170 to 195 |
+| hidden | 3 | 1.2 to 2.0 | 0.1 to 0.7 | 8 to 9 | 523 to 547 |
+
+There is no in-front or hidden run of `b759ed9c` itself, so these do not say
+what the timer changes saved. Whether a turn ran in front was not recorded.
+
+**What the page kept was the text of scripts.** It held 164 to 201 MB at rest
+after a launch, went from 174 to 470 MB in the minute a long chat was opened,
+and kept 450 to 550 MB after the window was hidden. WebKit's low-memory signal
+(`notifyutil -p org.WebKit.lowMemory`) took it from 459 to 265 MB in 12 s.
+
+The shell handed every payload to the page inside a script
+(`evaluateJavaScript`), and WebKit keeps the text of the scripts it runs: a
+garbage collection does not free it, only memory pressure does. It now passes
+them as data to one fixed script (`hand` in `app/macos/WebShell.swift`).
+Measured with the real `WebShell` in a bare window, on 50,000 events (40 of 50
+batches, 32 MB, sent while it showed and the rest as it came back):
+
+| Payloads | Page before | 3 s after | 11 s after |
+|---|---|---|---|
+| inside a script | 12 MB | 94 MB | 92 MB |
+| as data | 12 MB | 12 MB | 12 MB |
+
+Small messages cost about 5 microseconds more each in the page.
+
+In the app, one session of each build, 7 to 15 minutes after launch, with long
+chats opened by hand and not the same ones:
+
+| | Inside a script | As data |
+|---|---|---|
+| Highest reading | 547 MB | 362 MB |
+| After the first climb | stayed at 450 MB or more | 335 MB, then about 240 MB by itself |
+| WebKit's heap, before and after the low-memory signal | 301, 129 MB | 228, 141 MB |
+| The page, before and after it | 459, 265 MB | 351, 250 MB |
+
+So less is left behind (87 MB of heap against 172), and some still is. What
+that is has not been traced. After the signal the page holds about 250 MB with
+a long chat open, 88 MB of it graphics, against the target of 150 MB.

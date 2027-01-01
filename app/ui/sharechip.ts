@@ -14,6 +14,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import "./share.css";
+import { everyShown, onShown } from "./seen";
 import { canRestart, chipCount, deliveryNote, doneText, firstLine, heldText, recent, RESTART_ASK, turnText, waiting } from "./share_model";
 import { bannerKnock, chip, knockText, levelText, normalize, OFF, ordered, pill, sharedHere, stale, statusLine, type ShareView, extrasSwitch } from "./share_model";
 
@@ -43,11 +44,14 @@ function button(cls: string, text: string, title: string, on: () => void): HTMLB
 
 // One view for every pane: the share is app-wide (one at a time).
 let view: ShareView = OFF;
+/** When `view.expiresInS` was right. */
+let viewAt = 0;
 const panes = new Set<ShareChip>();
 let listening = false;
 
 function take(v: unknown): void {
   view = normalize(v as Partial<ShareView>);
+  viewAt = Date.now();
   for (const p of panes) p.draw();
 }
 
@@ -55,7 +59,10 @@ function listenOnce(): void {
   if (listening) return;
   listening = true;
   void listen<ShareView>("share:state", (e) => take(e.payload));
-  void invoke<ShareView>("share_state").then(take, () => {});
+  const ask = () => void invoke<ShareView>("share_state").then(take, () => {});
+  ask();
+  // A state sent while the window was hidden arrives late, its time left out of date.
+  onShown(ask);
 }
 
 const PERSON = '<svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><circle cx="6" cy="4" r="2.2"/><path d="M1.8 11c.4-2.4 2.1-3.6 4.2-3.6s3.8 1.2 4.2 3.6"/></svg>';
@@ -109,7 +116,7 @@ export class ShareChip {
   private asking = false;
   /** The knock the banner was drawn for: an answer goes to it alone. */
   private knockId = -1;
-  private ticker = 0;
+  private stopTick: (() => void) | null = null;
 
   constructor(private pane: HTMLElement) {
     this.chip = button("share-chip", "", "", () => this.toggle());
@@ -204,9 +211,14 @@ export class ShareChip {
     this.open = true;
     this.note = "";
     // The countdown moves while the popover is open.
-    this.ticker = window.setInterval(() => {
-      if (view.status === "live" && view.expiresInS > 0) view = { ...view, expiresInS: view.expiresInS - 1 };
-      this.drawPop();
+    this.stopTick = everyShown(() => {
+      const was = statusLine(view, this.surface);
+      // By the clock: no tick is counted while the window is hidden.
+      const gone = Math.floor((Date.now() - viewAt) / 1000);
+      viewAt += gone * 1000;
+      if (view.status === "live") view = { ...view, expiresInS: Math.max(0, view.expiresInS - gone) };
+      // The words change once a minute.
+      if (statusLine(view, this.surface) !== was) this.drawPop();
     }, 1000);
     this.draw();
   }
@@ -215,7 +227,8 @@ export class ShareChip {
     this.open = false;
     this.keys = false;
     this.pop.style.right = "";
-    clearInterval(this.ticker);
+    this.stopTick?.();
+    this.stopTick = null;
     this.draw();
   }
 
@@ -304,7 +317,7 @@ export class ShareChip {
   private drawPop(): void {
     this.pop.hidden = !this.open || !this.surface;
     if (this.pop.hidden) return;
-    // Drawn again each second: the focus stays on the same button, known by
+    // Drawn again while it is open: the focus stays on the same button, known by
     // what it acts on and never by its place (a guest who left would hand it
     // the next guest's Kick). Off or gone, the popover itself holds it.
     const on = document.activeElement;

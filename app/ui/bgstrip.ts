@@ -3,7 +3,7 @@
 // a list above it on click, with each one's last output and Stop.
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { onShown } from "./seen";
+import { isWindowHidden, onShown } from "./seen";
 
 type Shell = {
   id: string;
@@ -145,7 +145,7 @@ export class BgStrip {
     const gen = this.gen;
     const surface = this.surface;
     // An unseen pane does not ask; it looks again on the next tick.
-    const seen = this.el.isConnected && !document.hidden;
+    const seen = this.el.isConnected && !isWindowHidden();
     const got = seen ? await invoke<Shell[]>("bg_shells", { surface, tails: this.open }).catch(() => null) : null;
     if (gen !== this.gen) return;
     if (got) {
@@ -159,7 +159,7 @@ export class BgStrip {
     // Only a shell still running, or the list open on its tails, is read
     // again on a timer, and only while the window shows.
     const live = this.open || this.shells.some((s) => s.state === "running");
-    this.timer = live && seen && !document.hidden ? window.setTimeout(() => void this.poll(), POLL_MS) : 0;
+    this.timer = live && seen && !isWindowHidden() ? window.setTimeout(() => void this.poll(), POLL_MS) : 0;
   }
 
   private toggle(to = !this.open): void {

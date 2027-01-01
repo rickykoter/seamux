@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { onShown } from "./seen";
+import { isWindowHidden, onShown } from "./seen";
 import { openShare, shareItem } from "./sharechip";
 import { follow, openFile } from "./openers";
 import type { BosunSide } from "./bosun_side";
@@ -563,7 +563,7 @@ export class BosunView {
     void (shown ? this.read() : this.readState(waiting)).finally(() => {
       // Shown, or a re-check waiting, it reads on a timer; unseen it waits to
       // be told (the constructor's hub:reg and hub:panes).
-      if (g === this.ticks && (this.visible() || waiting) && !document.hidden) this.timer = window.setTimeout(() => this.tick(), EVERY);
+      if (g === this.ticks && (this.visible() || waiting) && !isWindowHidden()) this.timer = window.setTimeout(() => this.tick(), EVERY);
     });
   }
 

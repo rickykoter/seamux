@@ -110,7 +110,7 @@ final class WebShell: NSObject, WKURLSchemeHandler, WKScriptMessageHandler, WKUI
     // Hidden-window IPC gating (all accessed exclusively on main queue).
     // While the overlay panel is hidden/occluded, coalesceable snapshot events
     // and ordered channel payloads are buffered in Swift memory instead of
-    // calling `evaluateJavaScript` and waking `WebKit.WebContent` out of App Nap.
+    // handing them to the page and waking `WebKit.WebContent` out of App Nap.
     private var isSuspended = false
     private var pendingEvents: [String: String] = [:]
     private var pendingEventOrder: [String] = []
@@ -230,9 +230,7 @@ final class WebShell: NSObject, WKURLSchemeHandler, WKScriptMessageHandler, WKUI
                 self.pendingEvents[name] = payloadJson
                 return
             }
-            let nameJs = Self.jsonStringLiteral(name)
-            let js = "window.__REGATTA_EVENT__&&window.__REGATTA_EVENT__(\(nameJs),\(payloadJson));"
-            self.webView.evaluateJavaScript(js, completionHandler: nil)
+            self.hand([.event(name: name, json: payloadJson)])
         }
     }
 
@@ -251,7 +249,7 @@ final class WebShell: NSObject, WKURLSchemeHandler, WKScriptMessageHandler, WKUI
                 self.enqueueChannelOp(.data(id: id, isBinary: isBinary, payload: data), byteCount: data.count)
                 return
             }
-            self.evalChannel(id: id, isBinary: isBinary, data: data)
+            self.hand([.channel(id: id, isBinary: isBinary, data: data)])
         }
     }
 
@@ -262,8 +260,7 @@ final class WebShell: NSObject, WKURLSchemeHandler, WKScriptMessageHandler, WKUI
                 self.enqueueChannelOp(.end(id: id), byteCount: 0)
                 return
             }
-            let js = "window.__REGATTA_CHANNEL_END__&&window.__REGATTA_CHANNEL_END__(\(id));"
-            self.webView.evaluateJavaScript(js, completionHandler: nil)
+            self.hand([.channelEnd(id: id)])
         }
     }
 
@@ -278,78 +275,99 @@ final class WebShell: NSObject, WKURLSchemeHandler, WKScriptMessageHandler, WKUI
         }
     }
 
-    private func evalChannel(id: UInt64, isBinary: Bool, data: Data) {
-        let js = Self.channelStatement(id: id, isBinary: isBinary, data: data)
-        webView.evaluateJavaScript(js, completionHandler: nil)
-    }
-
-    private static func channelStatement(id: UInt64, isBinary: Bool, data: Data) -> String {
-        if isBinary {
-            let b64 = data.base64EncodedString()
-            return "window.__REGATTA_CHANNEL__&&window.__REGATTA_CHANNEL__(\(id),true,\"\(b64)\");"
-        }
-        let payloadJson = String(data: data, encoding: .utf8) ?? "null"
-        return "window.__REGATTA_CHANNEL__&&window.__REGATTA_CHANNEL__(\(id),false,\(payloadJson));"
-    }
-
     private func flushPendingDeliveries() {
-        var statements: [String] = []
-        if !pendingEventOrder.isEmpty {
-            for name in pendingEventOrder {
-                if let payloadJson = pendingEvents[name] {
-                    let nameJs = Self.jsonStringLiteral(name)
-                    statements.append("window.__REGATTA_EVENT__&&window.__REGATTA_EVENT__(\(nameJs),\(payloadJson));")
-                }
+        var messages: [PageMessage] = []
+        for name in pendingEventOrder {
+            if let payloadJson = pendingEvents[name] {
+                messages.append(.event(name: name, json: payloadJson))
             }
-            pendingEvents.removeAll(keepingCapacity: true)
-            pendingEventOrder.removeAll(keepingCapacity: true)
         }
-
-        drainPendingChannelStatements(into: &statements)
-        evalStatementsInBatches(statements)
+        pendingEvents.removeAll(keepingCapacity: true)
+        pendingEventOrder.removeAll(keepingCapacity: true)
+        messages += drainPendingChannelOps()
+        hand(messages)
     }
 
     private func flushPendingChannelOps() {
-        var statements: [String] = []
-        drainPendingChannelStatements(into: &statements)
-        evalStatementsInBatches(statements)
+        hand(drainPendingChannelOps())
     }
 
-    private func drainPendingChannelStatements(into statements: inout [String]) {
-        guard !pendingChannelOps.isEmpty else { return }
-        statements.reserveCapacity(statements.count + pendingChannelOps.count)
-        for op in pendingChannelOps {
+    private func drainPendingChannelOps() -> [PageMessage] {
+        let messages = pendingChannelOps.map { op -> PageMessage in
             switch op {
             case .data(let id, let isBinary, let data):
-                statements.append(Self.channelStatement(id: id, isBinary: isBinary, data: data))
+                return .channel(id: id, isBinary: isBinary, data: data)
             case .end(let id):
-                statements.append("window.__REGATTA_CHANNEL_END__&&window.__REGATTA_CHANNEL_END__(\(id));")
+                return .channelEnd(id: id)
             }
         }
         pendingChannelOps.removeAll(keepingCapacity: true)
         pendingChannelBytes = 0
+        return messages
     }
 
-    private func evalStatementsInBatches(_ statements: [String]) {
-        guard !statements.isEmpty else { return }
-        // Execute in bounded batches (~256 KB) so the JS parser stays responsive on wake.
-        var batch = ""
-        for stmt in statements {
-            if !batch.isEmpty && batch.utf8.count + stmt.utf8.count > 262_144 {
-                webView.evaluateJavaScript(batch, completionHandler: nil)
-                batch = ""
+    /// One thing for the page: what `__REGATTA_TAKE__` in the shim reads, by place.
+    private enum PageMessage {
+        case reply(id: Int64, ok: Bool, json: String)
+        case event(name: String, json: String)
+        case channel(id: UInt64, isBinary: Bool, data: Data)
+        case channelEnd(id: UInt64)
+
+        var size: Int {
+            switch self {
+            case .reply(_, _, let json), .event(_, let json): return json.utf8.count
+            case .channel(_, _, let data): return data.count
+            case .channelEnd: return 0
             }
-            batch.append(stmt)
         }
-        if !batch.isEmpty {
-            webView.evaluateJavaScript(batch, completionHandler: nil)
+
+        var argument: [Any] {
+            switch self {
+            case .reply(let id, let ok, let json):
+                return ["reply", NSNumber(value: id), ok, json]
+            case .event(let name, let json):
+                return ["event", name, json]
+            case .channel(let id, true, let data):
+                return ["binary", NSNumber(value: id), data.base64EncodedString()]
+            case .channel(let id, false, let data):
+                return ["json", NSNumber(value: id), String(data: data, encoding: .utf8) ?? "null"]
+            case .channelEnd(let id):
+                return ["end", NSNumber(value: id)]
+            }
         }
+    }
+
+    /// Hand messages to the page, in order, as data for one fixed script. A
+    /// payload is never written into the script itself: WebKit keeps the text
+    /// of every script it runs, so a chat's history sent that way stayed in
+    /// memory long after the chat was left (docs/PERF.md). Main queue only.
+    private func hand(_ messages: [PageMessage]) {
+        var batch: [[Any]] = []
+        var size = 0
+        let send = {
+            guard !batch.isEmpty else { return }
+            self.webView.callAsyncJavaScript(
+                "window.__REGATTA_TAKE__ && window.__REGATTA_TAKE__(messages)",
+                arguments: ["messages": batch],
+                in: nil,
+                in: .page,
+                completionHandler: nil
+            )
+            batch = []
+            size = 0
+        }
+        for message in messages {
+            // Bounded batches (~256 KB), so the page stays responsive on wake.
+            if size + message.size > 262_144 { send() }
+            batch.append(message.argument)
+            size += message.size
+        }
+        send()
     }
 
     private func resolveInvoke(jsId: Int64, ok: Bool, json: String) {
-        let js = "window.__REGATTA_REPLY__&&window.__REGATTA_REPLY__(\(jsId),\(ok ? "true" : "false"),\(json));"
         DispatchQueue.main.async { [weak self] in
-            self?.webView.evaluateJavaScript(js, completionHandler: nil)
+            self?.hand([.reply(id: jsId, ok: ok, json: json)])
         }
     }
 
@@ -587,15 +605,6 @@ final class WebShell: NSObject, WKURLSchemeHandler, WKScriptMessageHandler, WKUI
 
     // MARK: - Helpers
 
-    private static func jsonStringLiteral(_ value: String) -> String {
-        guard let data = try? JSONSerialization.data(withJSONObject: [value]),
-              let arr = String(data: data, encoding: .utf8),
-              arr.count >= 2 else {
-            return "\"\""
-        }
-        return String(arr.dropFirst().dropLast())
-    }
-
     /// Injected at document start so `@tauri-apps/api` (core, event, window,
     /// webview) runs directly over `window.webkit.messageHandlers.regatta`.
     private static let ipcShimJS: String = """
@@ -648,33 +657,56 @@ final class WebShell: NSObject, WKURLSchemeHandler, WKScriptMessageHandler, WKUI
         return bytes.buffer;
       }
 
-      window.__REGATTA_REPLY__ = function(reqId, ok, payload) {
+      function takeReply(reqId, ok, payload) {
         const p = pending.get(reqId);
         if (!p) return;
         pending.delete(reqId);
         if (ok) p.resolve(payload);
         else p.reject(payload);
-      };
+      }
 
-      window.__REGATTA_EVENT__ = function(name, payload) {
+      function takeEvent(name, payload) {
         const map = listeners.get(name);
         if (!map) return;
         for (const [eventId, cbId] of Array.from(map.entries())) {
           runCallback(cbId, { event: name, id: eventId, payload: payload });
         }
-      };
+      }
 
-      window.__REGATTA_CHANNEL__ = function(channelId, isBinary, payload) {
+      function takeChannel(channelId, message) {
         const idx = channelSeq.get(channelId) || 0;
         channelSeq.set(channelId, idx + 1);
-        const msg = isBinary ? b64ToArrayBuffer(payload) : payload;
-        runCallback(channelId, { index: idx, message: msg });
-      };
+        runCallback(channelId, { index: idx, message: message });
+      }
 
-      window.__REGATTA_CHANNEL_END__ = function(channelId) {
+      function takeChannelEnd(channelId) {
         const idx = channelSeq.get(channelId) || 0;
         channelSeq.delete(channelId);
         runCallback(channelId, { index: idx, end: true });
+      }
+
+      // What WebShell.hand sends. One message that cannot be read does not
+      // lose the ones after it, and a reply that cannot fails its call.
+      window.__REGATTA_TAKE__ = function(messages) {
+        for (const m of messages) {
+          try {
+            if (m[0] === 'reply') {
+              let payload;
+              try {
+                payload = JSON.parse(m[3]);
+              } catch (err) {
+                takeReply(m[1], false, 'Regatta sent a reply that is not JSON: ' + err);
+                continue;
+              }
+              takeReply(m[1], m[2], payload);
+            } else if (m[0] === 'event') takeEvent(m[1], JSON.parse(m[2]));
+            else if (m[0] === 'json') takeChannel(m[1], JSON.parse(m[2]));
+            else if (m[0] === 'binary') takeChannel(m[1], b64ToArrayBuffer(m[2]));
+            else if (m[0] === 'end') takeChannelEnd(m[1]);
+          } catch (err) {
+            queueMicrotask(() => { throw err; });
+          }
+        }
       };
 
       function invoke(cmd, args) {
@@ -702,7 +734,7 @@ final class WebShell: NSObject, WKURLSchemeHandler, WKScriptMessageHandler, WKUI
         }
         if (cmd === 'plugin:event|emit' || cmd === 'plugin:event|emit_to') {
           if (args && args.event) {
-            window.__REGATTA_EVENT__(args.event, args.payload);
+            takeEvent(args.event, args.payload);
           }
           return Promise.resolve(null);
         }

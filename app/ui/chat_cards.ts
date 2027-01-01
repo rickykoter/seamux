@@ -11,6 +11,7 @@ import { visualHeight } from "./chat_turns_model";
 import type { Entry } from "./bosun_model";
 import { mdInto } from "./chat";
 import { sourceChip } from "./chat_aside";
+import { isWindowHidden } from "./seen";
 import "./chat_flow.css";
 
 /** chat_flow_app.rs's flow_plan. */
@@ -213,7 +214,7 @@ class CheckCard implements Card {
     this.say.textContent = "Running the checks as you…";
     // While it runs, read the list now and then (never from the feed's redraws).
     this.poll = window.setInterval(() => {
-      if (!this.el.isConnected) return;
+      if (!this.el.isConnected || isWindowHidden()) return;
       void this.load(true);
     }, RUN_POLL_MS);
     // A first read soon after it starts, so the list shows it running.
