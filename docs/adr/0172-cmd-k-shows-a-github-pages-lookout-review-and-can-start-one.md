@@ -14,7 +14,7 @@ Most reviews are opened from a terminal, and many belong to worktrees that have 
 
 ## Decision
 
-**The right pane says it, under the page.** It shows the newest review's title, open findings and age, then up to two earlier ones. ⌘↵ or the button opens the review in the Lookout tab. The answer comes from the review records on this Mac, so the words typed are not sent. For a pull request found by searching, `gh` is asked for its branch when nothing else matched.
+**The right pane says it, under the page.** It shows the newest review's title, open findings and age, then up to two earlier ones. ⌘↵ or the button opens the review in the Lookout tab. The answer comes from the review records on this Mac, so the words typed are not sent. For a pull request found by searching, `gh` is asked for its branch, once. If it cannot say, only the reviews linked to the pull request are found.
 
 **How a review is matched.**
 

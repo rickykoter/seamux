@@ -2089,19 +2089,33 @@ pub async fn review_of(url: String, branch: String, subject: String) -> Result<C
         let t = parse_target(&url)?;
         let mut w = Wanted { branch, merged: merged_pr(&subject).filter(|_| matches!(t.what, What::Commit(_))), t };
         let slug = |root: &str| repo_of(Path::new(root));
-        let (jobs, others) = (snapshot(), others());
-        let find = |w: &Wanted| -> Vec<Covering> { jobs.iter().filter_map(|j| covering_job(j, w)).chain(others.iter().filter_map(|o| covering(o, w, &slug))).collect() };
-        let mut list = find(&w);
         // GitHub's search leaves a pull request's branch out, and a review not
         // linked to its pull request yet is known only by that.
-        if let (true, true, What::Pr(n)) = (list.is_empty(), w.branch.is_empty(), &w.t.what) {
-            w.branch = gh(&["pr", "view", &n.to_string(), "-R", &w.t.repo, "--json", "headRefName", "--jq", ".headRefName"], None)?.trim().to_string();
-            list = find(&w);
+        if let (true, What::Pr(n)) = (w.branch.is_empty(), &w.t.what) {
+            w.branch = branch_of_pr(&w.t.repo, *n);
         }
+        let mut list: Vec<Covering> = snapshot().iter().filter_map(|j| covering_job(j, &w)).collect();
+        list.extend(others().iter().filter_map(|o| covering(o, &w, &slug)));
         Ok(newest(list))
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// Pull request `n`'s branch, as gh says it, asked once: it never changes. ""
+/// when gh can't say, and then only the reviews linked to it are found.
+fn branch_of_pr(repo: &str, n: u32) -> String {
+    static KNOWN: Mutex<std::collections::BTreeMap<String, String>> = Mutex::new(std::collections::BTreeMap::new());
+    let key = format!("{}#{n}", repo.to_lowercase());
+    if let Some(b) = KNOWN.lock().ok().and_then(|k| k.get(&key).cloned()) {
+        return b;
+    }
+    let Ok(said) = gh(&["pr", "view", &n.to_string(), "-R", repo, "--json", "headRefName", "--jq", ".headRefName"], None) else { return String::new() };
+    let b = said.trim().to_string();
+    if let Ok(mut k) = KNOWN.lock() {
+        k.insert(key, b.clone());
+    }
+    b
 }
 
 /// What a review is looked for of.
