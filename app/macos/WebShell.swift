@@ -107,6 +107,28 @@ final class WebShell: NSObject, WKURLSchemeHandler, WKScriptMessageHandler, WKUI
     private var activeTasks: [ObjectIdentifier: Bool] = [:]
     private var eventSubId: UUID?
 
+    // Hidden-window IPC gating (all accessed exclusively on main queue).
+    // While the overlay panel is hidden/occluded, coalesceable snapshot events
+    // and ordered channel payloads are buffered in Swift memory instead of
+    // calling `evaluateJavaScript` and waking `WebKit.WebContent` out of App Nap.
+    private var isSuspended = false
+    private var pendingEvents: [String: String] = [:]
+    private var pendingEventOrder: [String] = []
+    private enum PendingChannelOp {
+        case data(id: UInt64, isBinary: Bool, payload: Data)
+        case end(id: UInt64)
+    }
+    private var pendingChannelOps: [PendingChannelOp] = []
+    private var pendingChannelBytes: Int = 0
+    private static let maxPendingChannelBytes = 4 * 1024 * 1024
+    private static let immediateEventPrefixes = ["notify:", "tauri://"]
+    private static let immediateEvents: Set<String> = [
+        "app:activity",
+        "app:summoned",
+        "search:open",
+        "sheet:key",
+    ]
+
     override init() {
         let config = WKWebViewConfiguration()
         config.preferences.setValue(true, forKey: "developerExtrasEnabled")
@@ -170,18 +192,47 @@ final class WebShell: NSObject, WKURLSchemeHandler, WKScriptMessageHandler, WKUI
     }
 
     func setSuspended(_ suspended: Bool) {
-        if #available(macOS 12.0, *) {
-            webView.setAllMediaPlaybackSuspended(suspended, completionHandler: nil)
+        let apply = { [weak self] in
+            guard let self else { return }
+            let wasSuspended = self.isSuspended
+            self.isSuspended = suspended
+            if #available(macOS 12.0, *) {
+                self.webView.setAllMediaPlaybackSuspended(suspended, completionHandler: nil)
+            }
+            if wasSuspended && !suspended {
+                self.flushPendingDeliveries()
+            }
+        }
+        if Thread.isMainThread {
+            apply()
+        } else {
+            DispatchQueue.main.async(execute: apply)
         }
     }
 
     // MARK: - Event & Channel delivery to JS
 
+    private static func isImmediateEvent(_ name: String) -> Bool {
+        if immediateEvents.contains(name) { return true }
+        for prefix in immediateEventPrefixes where name.hasPrefix(prefix) {
+            return true
+        }
+        return false
+    }
+
     func deliverEvent(name: String, payloadJson: String) {
-        let nameJs = Self.jsonStringLiteral(name)
-        let js = "window.__REGATTA_EVENT__&&window.__REGATTA_EVENT__(\(nameJs),\(payloadJson));"
         DispatchQueue.main.async { [weak self] in
-            self?.webView.evaluateJavaScript(js, completionHandler: nil)
+            guard let self else { return }
+            if self.isSuspended && !Self.isImmediateEvent(name) {
+                if self.pendingEvents[name] == nil {
+                    self.pendingEventOrder.append(name)
+                }
+                self.pendingEvents[name] = payloadJson
+                return
+            }
+            let nameJs = Self.jsonStringLiteral(name)
+            let js = "window.__REGATTA_EVENT__&&window.__REGATTA_EVENT__(\(nameJs),\(payloadJson));"
+            self.webView.evaluateJavaScript(js, completionHandler: nil)
         }
     }
 
@@ -194,23 +245,108 @@ final class WebShell: NSObject, WKURLSchemeHandler, WKScriptMessageHandler, WKUI
     }
 
     private func deliverChannel(id: UInt64, isBinary: Bool, data: Data) {
-        let js: String
-        if isBinary {
-            let b64 = data.base64EncodedString()
-            js = "window.__REGATTA_CHANNEL__&&window.__REGATTA_CHANNEL__(\(id),true,\"\(b64)\");"
-        } else {
-            let payloadJson = String(data: data, encoding: .utf8) ?? "null"
-            js = "window.__REGATTA_CHANNEL__&&window.__REGATTA_CHANNEL__(\(id),false,\(payloadJson));"
-        }
         DispatchQueue.main.async { [weak self] in
-            self?.webView.evaluateJavaScript(js, completionHandler: nil)
+            guard let self else { return }
+            if self.isSuspended {
+                self.enqueueChannelOp(.data(id: id, isBinary: isBinary, payload: data), byteCount: data.count)
+                return
+            }
+            self.evalChannel(id: id, isBinary: isBinary, data: data)
         }
     }
 
     private func deliverChannelEnd(id: UInt64) {
-        let js = "window.__REGATTA_CHANNEL_END__&&window.__REGATTA_CHANNEL_END__(\(id));"
         DispatchQueue.main.async { [weak self] in
-            self?.webView.evaluateJavaScript(js, completionHandler: nil)
+            guard let self else { return }
+            if self.isSuspended {
+                self.enqueueChannelOp(.end(id: id), byteCount: 0)
+                return
+            }
+            let js = "window.__REGATTA_CHANNEL_END__&&window.__REGATTA_CHANNEL_END__(\(id));"
+            self.webView.evaluateJavaScript(js, completionHandler: nil)
+        }
+    }
+
+    private func enqueueChannelOp(_ op: PendingChannelOp, byteCount: Int) {
+        pendingChannelOps.append(op)
+        pendingChannelBytes += byteCount
+        guard pendingChannelBytes > Self.maxPendingChannelBytes else { return }
+
+        // Trim oldest binary PTY chunks first so runaway terminal output never
+        // starves ordered JSON chat events or grows memory unbounded while hidden.
+        var trimmed: [PendingChannelOp] = []
+        trimmed.reserveCapacity(pendingChannelOps.count)
+        var bytes = pendingChannelBytes
+        for item in pendingChannelOps {
+            if bytes > Self.maxPendingChannelBytes, case .data(_, let isBin, let payload) = item, isBin {
+                bytes -= payload.count
+                continue
+            }
+            trimmed.append(item)
+        }
+        while bytes > Self.maxPendingChannelBytes, !trimmed.isEmpty {
+            let dropped = trimmed.removeFirst()
+            if case .data(_, _, let payload) = dropped {
+                bytes -= payload.count
+            }
+        }
+        pendingChannelOps = trimmed
+        pendingChannelBytes = max(0, bytes)
+    }
+
+    private func evalChannel(id: UInt64, isBinary: Bool, data: Data) {
+        let js = Self.channelStatement(id: id, isBinary: isBinary, data: data)
+        webView.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    private static func channelStatement(id: UInt64, isBinary: Bool, data: Data) -> String {
+        if isBinary {
+            let b64 = data.base64EncodedString()
+            return "window.__REGATTA_CHANNEL__&&window.__REGATTA_CHANNEL__(\(id),true,\"\(b64)\");"
+        }
+        let payloadJson = String(data: data, encoding: .utf8) ?? "null"
+        return "window.__REGATTA_CHANNEL__&&window.__REGATTA_CHANNEL__(\(id),false,\(payloadJson));"
+    }
+
+    private func flushPendingDeliveries() {
+        var statements: [String] = []
+        if !pendingEventOrder.isEmpty {
+            for name in pendingEventOrder {
+                if let payloadJson = pendingEvents[name] {
+                    let nameJs = Self.jsonStringLiteral(name)
+                    statements.append("window.__REGATTA_EVENT__&&window.__REGATTA_EVENT__(\(nameJs),\(payloadJson));")
+                }
+            }
+            pendingEvents.removeAll(keepingCapacity: true)
+            pendingEventOrder.removeAll(keepingCapacity: true)
+        }
+
+        if !pendingChannelOps.isEmpty {
+            for op in pendingChannelOps {
+                switch op {
+                case .data(let id, let isBinary, let data):
+                    statements.append(Self.channelStatement(id: id, isBinary: isBinary, data: data))
+                case .end(let id):
+                    statements.append("window.__REGATTA_CHANNEL_END__&&window.__REGATTA_CHANNEL_END__(\(id));")
+                }
+            }
+            pendingChannelOps.removeAll(keepingCapacity: true)
+            pendingChannelBytes = 0
+        }
+
+        guard !statements.isEmpty else { return }
+
+        // Execute in bounded batches (~256 KB) so the JS parser stays responsive on wake.
+        var batch = ""
+        for stmt in statements {
+            if !batch.isEmpty && batch.utf8.count + stmt.utf8.count > 262_144 {
+                webView.evaluateJavaScript(batch, completionHandler: nil)
+                batch = ""
+            }
+            batch.append(stmt)
+        }
+        if !batch.isEmpty {
+            webView.evaluateJavaScript(batch, completionHandler: nil)
         }
     }
 

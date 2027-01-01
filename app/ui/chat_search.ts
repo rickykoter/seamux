@@ -284,6 +284,7 @@ export class ChatSearch {
     const was = document.activeElement;
     if (this.el.hidden) this.back = was instanceof HTMLElement && this.host.el.contains(was) ? was : null;
     this.el.hidden = false;
+    this.host.el.classList.add("has-find");
     const sel = String(window.getSelection() ?? "").trim();
     if (sel && sel.length < 80 && !sel.includes("\n") && !this.el.contains(was)) this.q.value = sel;
     this.syncChip();
@@ -302,6 +303,7 @@ export class ChatSearch {
   close(): void {
     if (this.el.hidden) return;
     this.el.hidden = true;
+    this.host.el.classList.remove("has-find");
     clearTimeout(this.timer);
     clearTimeout(this.live);
     this.jump++;

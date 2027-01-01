@@ -96,7 +96,7 @@
 .chat-map-open:hover, .chat-map-open:focus-visible, .chat-map-open[aria-expanded="true"] { background: var(--ef-bg2); color: var(--ef-text); }
 .chat-map-open .chat-ico { width: 12px; height: 12px; }
 /* The share chip, which floats over the feed's top corner, keeps off the rail. */
-.chat-view.chat-view:has(.chat-map.on) > .share-bar { right: 28px; }
+.chat-view.chat-view.has-map > .share-bar { right: 28px; }
 
 /* The outline: a popover over the feed's top right. */
 .chat-outline { position: absolute; top: 28px; right: 18px; z-index: 5; width: min(440px, calc(100% - 48px)); max-height: min(70%, 520px); display: flex; flex-direction: column; border: 1px solid var(--ef-line2); border-radius: 10px; background: var(--ef-card); box-shadow: 0 10px 30px rgb(0 0 0 / 0.3); overflow: hidden; transform-origin: top right; animation: chat-outline-in 160ms cubic-bezier(0.23, 1, 0.32, 1); }
@@ -124,9 +124,9 @@
 
 :root[data-density="touch"] .chat-map { margin-top: calc(var(--tap) + 8px); }
 :root[data-density="touch"] .chat-map-open { width: var(--tap); height: var(--tap); top: 4px; }
-:root[data-density="touch"] .chat-view.chat-view:has(.chat-map.on) > .share-bar { right: calc(var(--tap) + 12px); }
+:root[data-density="touch"] .chat-view.chat-view.has-map > .share-bar { right: calc(var(--tap) + 12px); }
 :root[data-density="touch"] .chat-outline { top: calc(var(--tap) + 8px); right: 26px; }
 :root[data-density="touch"] .chat-outline-q { height: var(--tap); }
 :root[data-density="touch"] .chat-outline-row { min-height: var(--tap); }
 /* What floats over the feed stops short of the rail's marks. */
-:root[data-density="touch"] .chat-view:has(.chat-map.on) .chat-float { right: 24px; }
+:root[data-density="touch"] .chat-view.has-map .chat-float { right: 24px; }

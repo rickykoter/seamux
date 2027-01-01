@@ -154,6 +154,9 @@ export class Board {
     // headers); they are kept here, hidden, as the board's scripts write them.
     // Once a frame at most, and only when it changed: the cat's classes move often.
     let said = "", queued = 0;
+    // Observe only `<header>` (which owns `#need`, `#tally`, `#foldall`), not
+    // the full board tree, so row/cat/news mutations never trigger rAF checks.
+    const summaryTarget = this.body.querySelector("header") ?? this.root;
     new MutationObserver(() => {
       if (queued) return;
       queued = requestAnimationFrame(() => {
@@ -164,7 +167,7 @@ export class Board {
         said = key;
         this.onSummary(s);
       });
-    }).observe(this.root, {
+    }).observe(summaryTarget, {
       subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["class", "hidden", "data-mode"],
     });
     // The app's light or dark (and Daylight), as the board's :host([data-theme])

@@ -1322,6 +1322,7 @@ export class BosunView {
     const act = same && this.reader.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.act ?? "body" : "";
     this.tabHost.classList.add("reading");
     this.reader.hidden = false;
+    this.panel.classList.add("bosun-reading");
     this.reader.dataset.id = id;
     const bar = this.readerBar();
     bar.append(this.obDrop(i, "bosun-tool"), this.obSend(i, "bosun-tool primary"));
@@ -1357,6 +1358,7 @@ export class BosunView {
     this.readerKey = key;
     this.tabHost.classList.toggle("reading", !!e);
     this.reader.hidden = !e;
+    this.panel.classList.toggle("bosun-reading", !!e);
     if (!e) {
       this.reader.replaceChildren();
       return;

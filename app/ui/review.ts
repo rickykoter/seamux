@@ -6,7 +6,7 @@ import { listen } from "@tauri-apps/api/event";
 import { NavBar, moveFrame, sendTo } from "./navbar";
 import { NavStack, pagePath, samePage, type Stop } from "./navstack";
 import { asksShip, chipFor, landPanel, mergePanel, prPanel, railEl, readLandings, stageFor, stagesOf, type Landing, type PrRow, type ShipMerged, type ShipView, type Stage, type WatchStopped } from "./release";
-import { onShown } from "./seen";
+import { isWindowHidden, onActivity, onShown } from "./seen";
 import { formatCommentPreview, formatReviewBodyPreview, type PostPreviewItem } from "./post_format";
 
 // A job as review_app.rs serves it.
@@ -548,13 +548,13 @@ export class ReviewView {
     this.head.addEventListener("click", webLinks);
 
     // The ages tick only while someone can read them (clockRuns).
-    document.addEventListener("visibilitychange", () => this.clockRuns());
+    onActivity(() => this.clockRuns());
   }
 
   /** The "since" ages count up each second while the tab and the window
    *  show; hidden, nothing ticks, and showing again puts them right at once. */
   private clockRuns(): void {
-    const on = this.shown && !document.hidden;
+    const on = this.shown && !isWindowHidden();
     if (on === !!this.clockTimer) return;
     if (!on) {
       clearInterval(this.clockTimer);

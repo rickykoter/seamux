@@ -262,6 +262,13 @@ class QuizCard implements Card {
   }
 
   update(t: Tool): void {
+    if (this.el.classList.contains("waiting")) {
+      queueMicrotask(() => {
+        if (this.el.isConnected && this.el.classList.contains("waiting")) {
+          this.el.closest(".chat-view")?.classList.add("has-quiz");
+        }
+      });
+    }
     if (t.result && !t.result.error && !this.resultSeen) {
       this.resultSeen = true;
       void this.load();
@@ -281,6 +288,7 @@ class QuizCard implements Card {
     this.el.hidden = false;
     // Waiting on the person, as a permission card does, until it is graded.
     this.el.classList.add("waiting");
+    this.el.closest(".chat-view")?.classList.add("has-quiz");
     if (!this.loaded) {
       this.loaded = true;
       this.draw(p.quiz);
@@ -333,6 +341,7 @@ class QuizCard implements Card {
 
   private lock(said: string): void {
     this.el.classList.remove("waiting");
+    this.el.closest(".chat-view")?.classList.remove("has-quiz");
     this.count.textContent = "";
     for (const b of this.el.querySelectorAll<HTMLButtonElement>("button")) b.disabled = true;
     this.say.textContent = said;

@@ -9,7 +9,7 @@
   & .chat-sea { overflow: visible; contain: layout style; }
   & .chat-sea > :not(.sea-vig), & .chat-seabox > .pane-cat-box { display: none; }
   & .chat-sea::before, & .chat-sea::after { content: none; }
-  & .chat-dock:has(.chat-sea.in) { border-top-color: var(--ef-line); }
+  & .chat-dock.sea-in { border-top-color: var(--ef-line); }
   & .chat-seabox .chat-busy-c { animation: none; }
   /* The word makes room; its row is 18px high and centred on the scene. */
   & .chat-lead:has(.chat-word) { margin-left: 62px; }

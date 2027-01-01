@@ -263,6 +263,7 @@ export class ChatSea {
     if (!scene) {
       // The last scene stays as it was while the strip fades.
       el.classList.remove("in");
+      this.syncSeaIn(false);
       const done = () => {
         this.hide = 0;
         el.hidden = true;
@@ -270,6 +271,7 @@ export class ChatSea {
         for (const t of this.linger.values()) clearTimeout(t);
         this.linger.clear();
         el.className = "chat-sea";
+        this.syncSeaIn(false);
       };
       if (first || still()) done();
       else this.hide = window.setTimeout(done, OUT_MS);
@@ -290,12 +292,21 @@ export class ChatSea {
       // Set out where it belongs, with nothing sliding into place; only the
       // strip itself fades in, and in a chat just shown not even that.
       el.classList.add("set");
-      if (first) el.classList.add("in");
+      if (first) {
+        el.classList.add("in");
+        this.syncSeaIn(true);
+      }
       change();
       void el.offsetWidth;
       el.classList.remove("set");
     } else this.carry(change);
     el.classList.add("in");
+    this.syncSeaIn(true);
+  }
+
+  private syncSeaIn(on: boolean): void {
+    this.el.parentElement?.classList.toggle("sea-in", on);
+    this.el.closest(".chat-dock")?.classList.toggle("sea-in", on);
   }
 
   /** Mark `scene` as the one in motion; the one before moves on until its
