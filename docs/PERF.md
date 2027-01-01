@@ -191,5 +191,18 @@ batches, 32 MB, sent while it showed and the rest as it came back):
 | inside a script | 12 MB | 94 MB | 92 MB |
 | as data | 12 MB | 12 MB | 12 MB |
 
-Small messages cost about 5 microseconds more each in the page. The app itself
-is not measured with this yet. About 120 MB of graphics is a separate matter.
+Small messages cost about 5 microseconds more each in the page.
+
+In the app, one session of each build, 7 to 15 minutes after launch, with long
+chats opened by hand and not the same ones:
+
+| | Inside a script | As data |
+|---|---|---|
+| Highest reading | 547 MB | 362 MB |
+| After the first climb | stayed at 450 MB or more | 335 MB, then about 240 MB by itself |
+| WebKit's heap, before and after the low-memory signal | 301, 129 MB | 228, 141 MB |
+| The page, before and after it | 459, 265 MB | 351, 250 MB |
+
+So less is left behind (87 MB of heap against 172), and some still is. What
+that is has not been traced. After the signal the page holds about 250 MB with
+a long chat open, 88 MB of it graphics, against the target of 150 MB.
