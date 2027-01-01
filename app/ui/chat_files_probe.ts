@@ -115,7 +115,7 @@ eq("slack: nothing found, or nothing asked, is the pane's to say", [slack(false,
 
 // ---- GitHub: the recent ones, then the search ----
 const hubItem = (id: string, title: string, detail = "shop · PR · open · mina", snippet = ""): PageRef => ({ kind: "github", id, title, detail, text: "", url: "", edited: "", snippet });
-const hubList = { items: [hubItem("o/shop#4120", "#4120 Coupon copy"), hubItem("o/shop#412", "#412 Coupons stack", "shop · PR · draft · mina", "dev/stack"), hubItem("o/api#9", "#9 Expired codes", "api · issue · open · theo")], branches: [hubItem("o/shop@dev/stack", "dev/stack", "shop · branch · Mina")], repos: 2, note: "" };
+const hubList = { items: [hubItem("o/shop#4120", "#4120 Coupon copy"), hubItem("o/shop#412", "#412 Coupons stack", "shop · PR · draft · mina", "dev/stack"), hubItem("o/api#9", "#9 Expired codes", "api · issue · open · theo")], branches: [hubItem("o/shop@dev/stack", "dev/stack", "shop · branch · Mina")], commits: [] as PageRef[], repos: 2, note: "" };
 const hubSecs = (...a: Parameters<typeof githubSections>) => githubSections(...a).map((s) => `${s.title}: ${s.rows.map((r) => (r.k === "page" ? r.r.id : r.k === "ask" ? `[${r.title}]${r.free ? " free" : ""}` : "?")).join()}`);
 eq("github: a number is that one first", [githubMatches(hubList.items, "412"), githubMatches(hubList.items, "#412")].map((l) => l.map((r) => r.id)), [["o/shop#412", "o/shop#4120"], ["o/shop#412", "o/shop#4120"]]);
 eq("github: by repo, state, author or branch", ["shop draft", "theo", "dev/stack", "issue api"].map((q) => githubMatches(hubList.items, q).map((r) => r.id).join()), ["o/shop#412", "o/api#9", "o/shop#412", "o/api#9"]);
@@ -123,11 +123,15 @@ eq("github: nothing typed lists them, with no search", hubSecs("", hubList, null
 eq("github: the search is the last row", hubSecs("stack", hubList, null, false), ["Recent pull requests and issues: o/shop#412", "Branches, as last fetched: o/shop@dev/stack", "Older ones, and your other repos: [Search GitHub for “stack”] free"]);
 eq("github: what it found is first, each once", hubSecs("stack", hubList, { hits: [hubItem("o/old#1", "#1 Stack"), hubItem("o/shop#412", "x")] }, false), ["2 found by searching GitHub: o/old#1,o/shop#412", "Branches, as last fetched: o/shop@dev/stack"]);
 eq("github: none, out, and failed", [hubSecs("zq", hubList, { hits: [] }, false), hubSecs("zq", hubList, null, true), hubSecs("zq", hubList, { hits: [], error: "rate limited" }, false)], [["GitHub's search found nothing for “zq”: "], ["Searching GitHub for “zq”…: "], ["rate limited: [Try again] free"]]);
-eq("github: with no gh the branches still list", hubSecs("", { ...hubList, items: [], note: "not signed in" }, null, false), ["Only branches are listed: ", "Branches, as last fetched: o/shop@dev/stack"]);
+eq("github: with no gh the branches still list", hubSecs("", { ...hubList, items: [], note: "not signed in" }, null, false), ["Only branches and commits are listed: ", "Branches, as last fetched: o/shop@dev/stack"]);
+const sha = "a4120e2b00a41c9e2b00a41c9e2b00a41c9e2b00";
+const commits = [{ ...hubItem(`o/shop@${sha}`, "Stack coupons (#412)", "shop · commit a4120e2b0 · Mina"), url: `https://github.com/o/shop/commit/${sha}` }];
+eq("github: commits are after the branches", hubSecs("stack", { ...hubList, commits }, { hits: [] }, false).slice(1, 3), ["Branches, as last fetched: o/shop@dev/stack", `Commits, as last fetched: o/shop@${sha}`]);
+eq("github: a commit is found by its words, its repo and the start of its sha, not digits in it", ["coupons mina", "o/shop", "a4120e2", sha, "4120", "20e2b00", "a4120f2"].map((q) => githubMatches(commits, q).length), [1, 1, 1, 1, 0, 0, 0]);
 eq("github: some repos not read says so", hubSecs("theo", { ...hubList, note: "timed out" }, null, false)[0], "Some repos’ pull requests and issues are missing: ");
-eq("github: with no repo there, no search to press", hubSecs("coupon", { items: [], branches: [], repos: 0, note: "" }, null, false), []);
+eq("github: with no repo there, no search to press", hubSecs("coupon", { items: [], branches: [], commits: [], repos: 0, note: "" }, null, false), []);
 eq("github: gh's reason is a line of its own", githubSections("", { ...hubList, note: "timed out" }, null, false)[0].note, "gh said: timed out");
-eq("github: but words that name one can be searched", hubSecs("x repo:o/n", { items: [], branches: [], repos: 0, note: "" }, null, false), ["Older ones, and your other repos: [Search GitHub for “x repo:o/n”] free"]);
+eq("github: but words that name one can be searched", hubSecs("x repo:o/n", { items: [], branches: [], commits: [], repos: 0, note: "" }, null, false), ["Older ones, and your other repos: [Search GitHub for “x repo:o/n”] free"]);
 eq("a page's home", ["github", "slack", "artifact"].map(homeOf), ["GitHub", "Slack", "claude.ai"]);
 
 // ---- words with spaces, or the sentence going on ----

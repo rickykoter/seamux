@@ -23,6 +23,8 @@ export const TALK = "M1.5 2.5h9v6H6L3.5 10.5v-2h-2z";
 export const PAST = "M6 1.5a4.5 4.5 0 1 0 .1 0M6 3.5V6l2 1";
 /** A pull request, and an issue. */
 export const PULL = "M3 4.4v3.2M3 4.4a1.4 1.4 0 1 0 0-2.8 1.4 1.4 0 0 0 0 2.8M3 10.4a1.4 1.4 0 1 0 0-2.8 1.4 1.4 0 0 0 0 2.8M9 7.6V5c0-1.3-.7-2-2-2H6M7.4 1.6 6 3l1.4 1.4M9 10.4a1.4 1.4 0 1 0 0-2.8 1.4 1.4 0 0 0 0 2.8";
+/** A commit on its line. */
+export const COMMIT = "M.8 6h3.2M8 6h3.2M6 4a2 2 0 1 0 .01 0";
 export const ISSUE = "M6 1.5a4.5 4.5 0 1 0 .01 0M6 5.2a.8.8 0 1 0 .01 0";
 /** Each place's icon. */
 export const PLACE_ICONS: Record<Exclude<Place, Online>, string> = {
@@ -82,7 +84,7 @@ export function placeButton(p: (typeof PLACES)[number], go: () => void): { b: HT
 }
 
 export const pageRow = (r: PageRef, q: string, added = false): Node[] => [
-  icon(r.kind === "slack" ? TALK : r.kind === "github" ? (r.url.includes("/pull/") ? PULL : r.url.includes("/issues/") ? ISSUE : PLACE_ICONS.worktree) : ICONS[r.detail === "Folder" ? "dir" : /^(?:Sheet|Database)$/.test(r.detail) ? "data" : r.detail === "Image" ? "image" : "doc"], "at-i"),
+  icon(r.kind === "slack" ? TALK : r.kind === "github" ? (r.url.includes("/pull/") ? PULL : r.url.includes("/issues/") ? ISSUE : r.url.includes("/commit/") ? COMMIT : PLACE_ICONS.worktree) : ICONS[r.detail === "Folder" ? "dir" : /^(?:Sheet|Database)$/.test(r.detail) ? "data" : r.detail === "Image" ? "image" : "doc"], "at-i"),
   marked(el("span", "at-name"), wordRuns(r.title, q)),
   el("span", "at-dir", r.detail),
   el("span", "at-tag", whenText(Date.parse(r.edited) || 0, Date.now())),

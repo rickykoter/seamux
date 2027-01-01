@@ -856,6 +856,7 @@ const FINDINGS = {
 const others = [
   { id: "rv-coupons-inc1", title: "demo-coupons · increment 1", root: treeOf(W.api), branch: "sam/coupons-api", updated: secs(ago(66)), open: { minor: 1 } },
 ];
+const OLD_REVIEW = { id: "rv-cart-round", title: "dev/cart-round vs origin/main", root: `${HOME}/code/shop.worktrees/cart-round`, branch: "dev/cart-round", updated: secs(ago(1740)), open: { minor: 1 } };
 const OTHER_FINDINGS = {
   "rv-coupons-inc1": [
     { id: "f1", file: "src/checkout/total.js", line: 14, severity: "minor", summary: "A coupon over the cart total makes the total negative", status: "open" },
@@ -2670,7 +2671,8 @@ const GITHUB = (() => {
     const url = `https://github.com/acme/${repo}/${kind === "PR" ? "pull" : "issues"}/${n}`;
     return { kind: "github", id: `acme/${repo}#${n}`, title: `#${n} ${title}`, url, detail: `${repo} · ${kind} · ${state} · ${who}`, edited: at(h), snippet: branch, text: `The GitHub ${kind === "PR" ? "pull request" : "issue"} [#${n} ${title}](${url}) in acme/${repo}: read it with gh ${kind === "PR" ? "pr" : "issue"} view ${n} -R acme/${repo}.` };
   };
-  const branch = (repo, name, who, h, last) => ({ kind: "github", id: `acme/${repo}@${name}`, title: name, url: `https://github.com/acme/${repo}/tree/${name}`, detail: `${repo} · branch · ${who}`, edited: at(h), snippet: last, text: `The branch ${name} of acme/${repo}.` });
+  const branch = (repo, name, who, h, last) => ({ kind: "github", id: `acme/${repo}@${name}`, title: name, url: `https://github.com/acme/${repo}/tree/${name}`, detail: `${repo} · ${name === "main" ? "default branch" : "branch"} · ${who}`, edited: at(h), snippet: last, text: `The branch ${name} of acme/${repo}.` });
+  const commit = (repo, sha, who, h, title) => ({ kind: "github", id: `acme/${repo}@${sha}`, title, url: `https://github.com/acme/${repo}/commit/${sha}`, detail: `${repo} · commit ${sha.slice(0, 9)} · ${who}`, edited: at(h), snippet: "", text: `The commit ${sha} of acme/${repo}.` });
   return {
     items: [
       item("shop", "PR", 412, "Coupons stack with sales", "draft", "mina", 1, "dev/coupon-stacking"),
@@ -2683,6 +2685,10 @@ const GITHUB = (() => {
       branch("shop", "main", "Theo Grant", 30, "Cart total rounds down (#398)"),
       branch("design-tokens", "ana/yellow", "Ana", 50, "Try a warmer yellow"),
     ],
+    commits: [
+      commit("shop", "a41c9e2b00d1f7a3c5e8b2946f0d7c1a3e5b8f02", "Mina Park", 1, "Stack a coupon after the sale price"),
+      commit("shop", "7be03d1f22c94a60b8e1d35f7a9c0e2b4d6f8a13", "Theo Grant", 30, "Cart total rounds down (#398)"),
+    ],
     older: [item("shop", "PR", 120, "First coupon field", "merged", "ana", 9000), item("coupons-api", "issue", 7, "Coupon codes are case sensitive", "closed", "theo", 4000)],
     asked: [],
   };
@@ -2691,7 +2697,7 @@ const chatGithub = async () => {
   const { note = "", ms = 120 } = window.__github ?? {};
   window.__githubReads = (window.__githubReads ?? 0) + 1;
   await wait(ms);
-  return { items: note ? [] : GITHUB.items, branches: GITHUB.branches, repos: 3, note };
+  return { items: note ? [] : GITHUB.items, branches: GITHUB.branches, commits: GITHUB.commits, repos: 3, note };
 };
 const chatGithubSearch = async ({ q }) => {
   GITHUB.asked.push(q);
@@ -3615,7 +3621,19 @@ const handlers = {
   wake_publish: () => "publishing needs a real Claude account",
 
   review_jobs: () => jobs,
-  review_others: () => others,
+  // An old review comes only when asked for by its id, as the app's newest twelve do.
+  review_others: ({ also } = {}) => [...others, ...[OLD_REVIEW].filter((o) => o.id === also)],
+  // #412 has none. A walk may set window.__reviewOf: {fail}.
+  review_of: async ({ url, branch, subject }) => {
+    (window.__reviewOfAsked ??= []).push({ url, branch, subject });
+    await wait(60);
+    if (window.__reviewOf?.fail) throw window.__reviewOf.fail;
+    const old = { key: `other:${OLD_REVIEW.id}`, title: OLD_REVIEW.title, state: "done", open: OLD_REVIEW.open, updated: OLD_REVIEW.updated, merged: null, behind: null };
+    const running = jobs.filter((j) => j.input === url).map((j) => ({ key: `job:${j.id}`, title: url.split("/").slice(3).join("/"), state: "running", open: {}, updated: j.started, merged: null, behind: null }));
+    if (/\/398$/.test(url)) return { list: [{ ...old, behind: 2 }, { ...old, key: "other:rv-cart-inc1", title: "cart-round · increment 1", open: {}, updated: old.updated - 90_000 }], more: 1 };
+    if (/\(#398\)$/.test(subject)) return { list: [{ ...old, merged: 398 }], more: 0 };
+    return { list: running, more: 0 };
+  },
   review_findings: ({ id }) => FINDINGS[id] ?? [],
   review_suggest: () => ({
     requested: [{ input: `${GH}#45`, repo: GH, title: "Show the discount on the receipt", updated: secs(ago(90)) }],
@@ -3628,7 +3646,9 @@ const handlers = {
   }),
   // The person's models profiles, listed after Claude's aliases.
   review_profiles: () => ["local-qwen"],
-  review_start: ({ input: inp, depth, model }) => {
+  review_start: async ({ input: inp, depth, model }) => {
+    if (window.__reviewStart?.ms) await wait(window.__reviewStart.ms);
+    if (window.__reviewStart?.fail) throw window.__reviewStart.fail;
     const id = `j-${jobs.length + 50}`;
     jobs = [...jobs, { ...jobs[1], id, input: inp, depth, model, status: "resolving", started: secs(Date.now()), stage_at: secs(Date.now()), activity: "Asking GitHub", log: [`resolving ${inp}`] }];
     void emit("review:frame", jobs);

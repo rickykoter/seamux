@@ -242,14 +242,14 @@ export async function needHub(cwd: string): Promise<string> {
 export const hasHub = (cwd: string): boolean => hubs.has(cwd);
 
 export function hubSections(cwd: string, q: string): Section[] {
-  return githubSections(q, hubs.get(cwd)?.list ?? { items: [], branches: [], repos: 0, note: "" }, hubAnswer(cwd, q), !!hubOut && hubOut === hubKey(cwd, q));
+  return githubSections(q, hubs.get(cwd)?.list ?? { items: [], branches: [], commits: [], repos: 0, note: "" }, hubAnswer(cwd, q), !!hubOut && hubOut === hubKey(cwd, q));
 }
 export const hubRepos = (cwd: string): number => hubs.get(cwd)?.list.repos ?? 0;
 
 export function hubCount(cwd: string, q: string): string {
   const list = hubs.get(cwd)?.list;
   if (!list || !q.trim()) return "";
-  const all = [...(hubAnswer(cwd, q)?.hits ?? []), ...githubMatches([...list.items, ...list.branches], q)];
+  const all = [...(hubAnswer(cwd, q)?.hits ?? []), ...githubMatches([...list.items, ...list.branches, ...list.commits], q)];
   return String(new Set(all.map((r) => r.id)).size);
 }
 

@@ -578,7 +578,7 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
     if (m.error) return m.error;
     if (typed()) return "Nothing here by that name";
     if (m.place === "sessions") return m.q ? `No session matches “${m.q}”` : "No other sessions yet";
-    if (m.place === "github") return m.q.trim() ? `Nothing recent on GitHub matches “${m.q.trim()}”` : "No pull requests, issues or branches here yet";
+    if (m.place === "github") return m.q.trim() ? `Nothing recent on GitHub matches “${m.q.trim()}”` : "No pull requests, issues, branches or commits here yet";
     if (!m.q) return "No files, plans, PRs or sessions here yet";
     if (m.place === "worktree") return app() ? `Nothing matches “${m.q}” in your repos. ⇥ twice searches this Mac` : `Nothing here matches “${m.q}”`;
     return m.place === "repos" ? `No repo has “${m.q}”. ⇥ searches this Mac` : `Nothing on this Mac matches “${m.q}”`;
@@ -587,7 +587,7 @@ export function atMenu(host: ChatHost, addRef: (r: Ref) => void, say: (m: string
   const paintList = () => {
     if (!m) return;
     const secs = m.secs;
-    list.setAttribute("aria-label", m.place === "sessions" ? "Sessions" : m.place === "artifact" ? "Artifacts" : m.place === "github" ? "Pull requests, issues and branches" : isOnline(m.place) ? `Results from ${ONLINE[m.place]}` : "Files, plans, reviews, charts, PRs and sessions");
+    list.setAttribute("aria-label", m.place === "sessions" ? "Sessions" : m.place === "artifact" ? "Artifacts" : m.place === "github" ? "Pull requests, issues, branches and commits" : isOnline(m.place) ? `Results from ${ONLINE[m.place]}` : "Files, plans, reviews, charts, PRs and sessions");
     const parts: Node[] = [];
     let i = 0;
     for (const s of secs) {

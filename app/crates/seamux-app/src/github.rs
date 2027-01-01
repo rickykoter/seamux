@@ -18,6 +18,7 @@ pub const REPOS_MAX: usize = 30;
 /// How many go in one question, so none is slow to answer.
 const PER_ASK: usize = 10;
 const BRANCHES: usize = 40;
+const COMMITS: usize = 40;
 const FOUND: usize = 20;
 
 /// A repo on GitHub with a checkout here.
@@ -106,18 +107,20 @@ pub fn recent(repos: &[Repo], gh: Gh) -> (Vec<Hit>, String) {
 }
 
 /// The branches `git for-each-ref` printed for `repo`, newest first: a line
-/// each of name, time, author and last commit, apart by tabs.
+/// each of name, time, author, what HEAD stands for and last commit, apart by
+/// tabs.
 fn branches_of(repo: &Repo, said: &str) -> Vec<Hit> {
+    let main = said.lines().find_map(|l| l.strip_prefix("HEAD\t")?.split('\t').nth(2)).unwrap_or("");
     let one = |l: &str| {
-        let mut f = l.splitn(4, '\t');
-        let (branch, at, who, subject) = (f.next()?, f.next()?, f.next()?, f.next().unwrap_or(""));
+        let mut f = l.splitn(5, '\t');
+        let (branch, at, who, _, subject) = (f.next()?, f.next()?, f.next()?, f.next()?, f.next().unwrap_or(""));
         // Claude is told to run git with it: only plain names.
         if branch == "HEAD" || branch.is_empty() || branch.starts_with('-') || !branch.chars().all(|c| c.is_ascii_alphanumeric() || "-_./+@".contains(c)) {
             return None;
         }
         let url = format!("https://github.com/{}/tree/{branch}", repo.slug);
         let text = format!("The branch [{branch}]({url}) of {}: it is origin/{branch} in the checkout {}, or see it with gh api repos/{}/commits/{branch}.", repo.slug, repo.root.display(), repo.slug);
-        let detail = [name(&repo.slug), "branch", &line(who, 40)].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" \u{b7} ");
+        let detail = [name(&repo.slug), if branch == main { "default branch" } else { "branch" }, &line(who, 40)].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" \u{b7} ");
         Some(Hit { kind: "github", id: format!("{}@{branch}", repo.slug), slug: String::new(), title: branch.into(), url, detail, edited: crew_store::iso(at.parse().ok()?), snippet: line(subject, 200), text })
     };
     said.lines().filter_map(one).collect()
@@ -134,11 +137,48 @@ pub fn branches(repos: &[Repo]) -> Vec<Hit> {
 fn fetched(repo: &Repo) -> Vec<Hit> {
     let count = format!("--count={BRANCHES}");
     let root = repo.root.to_string_lossy();
-    let args = ["-C", &root, "for-each-ref", "--sort=-committerdate", &count, "--format=%(refname:strip=3)%09%(committerdate:unix)%09%(authorname)%09%(contents:subject)", "refs/remotes/origin"];
+    let args = ["-C", &root, "for-each-ref", "--sort=-committerdate", &count, "--format=%(refname:strip=3)%09%(committerdate:unix)%09%(authorname)%09%(symref:strip=3)%09%(contents:subject)", "refs/remotes/origin"];
     match crew_core::py::run("git", &args, Duration::from_secs(5)) {
         Some((0, out, _)) => branches_of(repo, &out),
         _ => Vec::new(),
     }
+}
+
+/// The commits `git log` printed for `repo`: a line each of sha, time, author
+/// and first line, apart by tabs.
+fn commits_of(repo: &Repo, said: &str) -> Vec<Hit> {
+    let one = |l: &str| {
+        let mut f = l.splitn(4, '\t');
+        let (sha, at, who, subject) = (f.next()?, f.next()?, f.next()?, f.next().unwrap_or(""));
+        if sha.len() != 40 || !sha.chars().all(|c| c.is_ascii_hexdigit()) {
+            return None;
+        }
+        let url = format!("https://github.com/{}/commit/{sha}", repo.slug);
+        let mut title = line(if subject.is_empty() { &sha[..9] } else { subject }, 160);
+        // Its pull request is how its review is found (review_app::review_of).
+        if let Some(n) = crate::review::merged_pr(subject).filter(|_| title.ends_with('\u{2026}')) {
+            title.push_str(&format!(" (#{n})"));
+        }
+        let text = format!("The commit [{} {}]({url}) of {}: read it with git -C {} show {sha}, or gh api repos/{}/commits/{sha}.", &sha[..9], words(&title), repo.slug, repo.root.display(), repo.slug);
+        let detail = [name(&repo.slug), &format!("commit {}", &sha[..9]), &line(who, 40)].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" \u{b7} ");
+        Some(Hit { kind: "github", id: format!("{}@{sha}", repo.slug), slug: String::new(), title, url, detail, edited: crew_store::iso(at.parse().ok()?), snippet: String::new(), text })
+    };
+    said.lines().filter_map(one).collect()
+}
+
+/// Every repo's latest commits on GitHub, on any branch, as of its last
+/// fetch, newest first: nothing is sent.
+pub fn commits(repos: &[Repo]) -> Vec<Hit> {
+    let one = |r: &Repo| {
+        let args = ["-C", &*r.root.to_string_lossy(), "log", "--remotes=origin", &format!("--max-count={COMMITS}"), "--format=%H%x09%ct%x09%an%x09%s"].map(String::from);
+        match crew_core::py::run("git", &args.iter().map(String::as_str).collect::<Vec<_>>(), Duration::from_secs(5)) {
+            Some((0, out, _)) => commits_of(r, &out),
+            _ => Vec::new(),
+        }
+    };
+    let mut out: Vec<Hit> = repos.iter().flat_map(one).collect();
+    out.sort_by(|a, b| b.edited.cmp(&a.edited));
+    out
 }
 
 /// The repo of the checkout at `root`, when its origin is on GitHub.
@@ -259,9 +299,21 @@ mod tests {
 
     #[test]
     fn branches_have_plain_names_and_no_head() {
-        let b = branches_of(&repo("octo/shop"), "HEAD\t1\tx\ty\ndev/stack\t1792490400\tMina P\tStack\tcoupons\n$(rm)\t1\tx\ty\n-x\t1\tx\ty\nmain\t1792490300\tTheo\t\n");
+        let b = branches_of(&repo("octo/shop"), "HEAD\t1\tx\tmain\ty\ndev/stack\t1792490400\tMina P\t\tStack\tcoupons\n$(rm)\t1\tx\t\ty\n-x\t1\tx\t\ty\nmain\t1792490300\tTheo\t\t\n");
         assert_eq!(b.iter().map(|h| (h.id.as_str(), h.url.as_str(), h.snippet.as_str())).collect::<Vec<_>>(), [("octo/shop@dev/stack", "https://github.com/octo/shop/tree/dev/stack", "Stack coupons"), ("octo/shop@main", "https://github.com/octo/shop/tree/main", "")]);
         assert!(b[0].text.contains("origin/dev/stack in the checkout /code/x"));
+        assert_eq!([&b[0].detail, &b[1].detail], ["shop \u{b7} branch \u{b7} Mina P", "shop \u{b7} default branch \u{b7} Theo"]);
+    }
+
+    #[test]
+    fn a_commit_is_one_by_its_whole_sha() {
+        let sha = "a41c9e2b00a41c9e2b00a41c9e2b00a41c9e2b00";
+        let c = commits_of(&repo("octo/shop"), &format!("{sha}\t1792490400\tMina\tStack\t[coupons] (#7)\n--all\t1\tx\ty\n{sha}\t1792490400\t\t\n"));
+        assert_eq!(c.iter().map(|h| (h.title.as_str(), h.detail.as_str())).collect::<Vec<_>>(), [("Stack [coupons] (#7)", "shop \u{b7} commit a41c9e2b0 \u{b7} Mina"), ("a41c9e2b0", "shop \u{b7} commit a41c9e2b0")]);
+        assert_eq!(c[0].url, format!("https://github.com/octo/shop/commit/{sha}"));
+        assert!(c[0].text.contains(&format!("git -C /code/x show {sha}")));
+        let long = commits_of(&repo("octo/shop"), &format!("{sha}\t1\tMina\t{} (#512)", "word ".repeat(40)));
+        assert!(long[0].title.ends_with("\u{2026} (#512)"), "a cut title keeps its pull request");
     }
 
     #[test]

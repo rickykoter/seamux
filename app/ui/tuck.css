@@ -91,6 +91,18 @@
 .palette .at-menu.pal:not(.row) .at-place { min-height: 30px; font-size: var(--fs-2); }
 .palette .at-menu.pal:not(.beside) .at-list { flex: 1 1 auto; }
 :root[data-density="touch"] .palette .at-menu.pal :is(.at-place, .at-row, .at-press, .at-again) { min-height: var(--tap); }
+/* A page's Lookout review, under its look (palette_lookout.ts). */
+.pal-lo { margin: 6px 10px 10px; padding-top: 9px; border-top: 1px solid var(--ef-line); font-size: var(--fs-2); color: var(--ef-text-dim); }
+.pal-lo b { display: block; font-weight: 600; color: var(--ef-text); }
+.pal-lo p { margin: 3px 0 0; font-size: var(--fs-1); overflow-wrap: anywhere; }
+.pal-lo p.running { color: var(--role-link); }
+.pal-lo .at-press { margin-top: 9px; }
+.pal-lo .at-press:disabled { opacity: .6; cursor: default; }
+.pal-lo-other { display: flex; justify-content: space-between; gap: 10px; width: 100%; min-height: 26px; padding: 3px 6px; margin-inline: -6px; border: 0; border-radius: var(--r-ctl); background: none; color: var(--ef-text); font: inherit; font-size: var(--fs-1); text-align: left; cursor: pointer; }
+.pal-lo-other:hover { background: var(--ef-bg2); }
+.pal-lo-other span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pal-lo-other small { flex: none; font-size: inherit; color: var(--ef-text-faint); }
+:root[data-density="touch"] .pal-lo-other { min-height: var(--tap); }
 .palette .at-menu.pal .search-body { min-width: 0; }
 /* One line a row: the name, what else is worth seeing (muted, cut short
    first), the time on the right. */

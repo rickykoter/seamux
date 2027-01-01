@@ -18,6 +18,8 @@ type Job = {
   input: string;
   repo: string;
   branch: string;
+  /** The one commit it is of, or "". */
+  commit?: string;
   pr: number | null;
   base: string;
   cross: boolean;
@@ -135,6 +137,8 @@ const MODELS: [string, string][] = [
   ["opus", "Opus"],
   ["fable", "Fable"],
 ];
+/** How a review runs unless the form is changed; ⌘K starts one so too. */
+export const RUN_DEFAULTS = { depth: "high", model: "", reviewer: "agent" };
 const SEVERITIES = ["blocker", "major", "minor", "nit"];
 const RUNNING = new Set(["resolving", "cloning", "fetching", "opening", "reviewing", "ingesting", "claims"]);
 /** A running review's steps, each with the statuses that belong to it. */
@@ -302,6 +306,8 @@ export class ReviewView {
   private picks: Picks | null = null;
   private picksAt = 0;
   private selected: string | null = null;
+  /** A review asked for that the list's newest may not hold. */
+  private also: string | null = null;
   /** Whether the review list shows beside an open review. With none open it always shows. */
   private listShown = false;
   /** The review whose frame couldn't load: its header keeps the verdict chip. */
@@ -330,9 +336,9 @@ export class ReviewView {
   private main = el("section", "r-main");
   private input = el("input", "r-input");
   private pickBox = el("div", "r-picks");
-  private depth = select(DEPTHS, "high");
-  private model = select(MODELS, "");
-  private reviewer = select(REVIEWERS, "agent");
+  private depth = select(DEPTHS, RUN_DEFAULTS.depth);
+  private model = select(MODELS, RUN_DEFAULTS.model);
+  private reviewer = select(REVIEWERS, RUN_DEFAULTS.reviewer);
   private go = el("button", "r-btn primary", "Review");
   private err = el("p", "r-err");
   private list = el("div", "r-list");
@@ -752,7 +758,7 @@ export class ReviewView {
    * A PR banner's click: show review `review` (a pasted one's review id, or
    * a terminal review's) and have its page go to `item`, once the page has
    * said it is ready. A terminal review past the list's newest twelve is
-   * looked for once more before giving up.
+   * asked for by its id.
    */
   async focus(review: string, item: string): Promise<void> {
     const find = () => {
@@ -763,7 +769,9 @@ export class ReviewView {
     };
     let sel = find();
     if (!sel) {
+      this.also = review;
       await this.loadOthers();
+      this.also = null;
       sel = find();
     }
     if (!sel) {
@@ -773,6 +781,13 @@ export class ReviewView {
     this.pendingFocus = { review, item, at: Date.now() };
     if (this.selected !== sel) this.pick(sel);
     this.flushFocus();
+  }
+
+  /** ⌘K: the run `id`, just started or from before, as it goes. */
+  async focusJob(id: string): Promise<void> {
+    this.err.textContent = "";
+    if (!this.jobs.some((j) => j.id === id)) this.take(await invoke<Job[]>("review_jobs"));
+    this.pick(`job:${id}`);
   }
 
   /** Hands a waiting banner target to the framed page, once it is that review's and ready. */
@@ -906,7 +921,8 @@ export class ReviewView {
 
   private async loadOthers(): Promise<void> {
     try {
-      this.others = await invoke<Other[]>("review_others");
+      const also = this.also ?? (this.selected?.startsWith("other:") ? this.selected.slice(6) : null);
+      this.others = await invoke<Other[]>("review_others", { also });
       this.render();
     } catch (e) {
       console.error("review_others", e);
@@ -1122,7 +1138,7 @@ export class ReviewView {
 
   private title(j: Job): string {
     const name = j.repo.split("/").pop() || j.repo || j.input;
-    return `${name} · ${j.pr ? `PR #${j.pr}` : j.branch || j.input}`;
+    return `${name} · ${j.pr ? `PR #${j.pr}` : j.branch || (j.commit ? `commit ${j.commit.slice(0, 9)}` : j.input)}`;
   }
 
   private drawList(): void {
@@ -1713,7 +1729,7 @@ export class ReviewView {
       status = el("span", "r-now r-busy", j.activity || "starting");
       status.title = `${j.busy}: ${j.activity || "starting"}`;
     }
-    const link = j.repo ? `https://github.com/${j.repo}${j.pr ? `/pull/${j.pr}` : j.branch ? `/tree/${j.branch}` : ""}` : null;
+    const link = j.repo ? `https://github.com/${j.repo}${j.pr ? `/pull/${j.pr}` : j.branch ? `/tree/${j.branch}` : j.commit ? `/commit/${j.commit}` : ""}` : null;
     const acts = !running && j.status !== "failed" ? this.actions(j) : { buttons: [], below: [] };
     this.headOf(this.title(j), chip, meta, link, acts.buttons, more, status);
 
@@ -1886,7 +1902,7 @@ export class ReviewView {
     const fix = btn("Fix with commits", () => void this.run(j, "review_fix", { ids: pickedFindings, commit: true }), "r-btn quiet");
     fix.title = pickedFindings.length ? "Same, one commit per fix. Nothing is pushed." : none;
     const post = btn("Post comments", () => this.openPostForJob(j, rows), "r-btn quiet");
-    post.title = !j.pr ? "This branch has no open pull request" : n ? `Review commentary and post ${n} picked on PR #${j.pr}` : `Choose comments and add commentary for PR #${j.pr}`;
+    post.title = !j.pr ? j.commit ? "A commit has no pull request" : "This branch has no open pull request" : n ? `Review commentary and post ${n} picked on PR #${j.pr}` : `Choose comments and add commentary for PR #${j.pr}`;
     edit.disabled = fix.disabled = busy || !pickedFindings.length;
     post.disabled = busy || !j.pr || (!total && !threads.length);
     if (total) acts.push(edit, fix, post);
@@ -1896,8 +1912,8 @@ export class ReviewView {
         this.confirm.set(j.id, "push");
         this.render(true);
       }, "r-btn quiet");
-      push.disabled = busy || j.cross || j.dirty || !j.ahead || j.pushed;
-      push.title = j.cross ? "A pull request from a fork: the fixes stay local" : j.dirty ? "Uncommitted edits: commit them with Fix, or leave them" : `To ${j.branch}`;
+      push.disabled = busy || j.cross || !j.branch || j.dirty || !j.ahead || j.pushed;
+      push.title = !j.branch ? "A review of one commit: the fixes stay local" : j.cross ? "A pull request from a fork: the fixes stay local" : j.dirty ? "Uncommitted edits: commit them with Fix, or leave them" : `To ${j.branch}`;
       acts.push(push);
     }
     const top: HTMLElement[] = [];

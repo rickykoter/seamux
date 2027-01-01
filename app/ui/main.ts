@@ -289,6 +289,15 @@ window.addEventListener("seamux:review-in-lookout", (e) => {
   void reviewView.focus(id, "");
 });
 
+// A review ⌘K found or started (palette_lookout.ts): the Lookout tab, on it.
+window.addEventListener("seamux:lookout-open", (e) => {
+  const key = (e as CustomEvent<{ key?: string }>).detail?.key ?? "";
+  if (bosunView.isDown()) bosunView.setDrop(false);
+  tabs.select("review");
+  if (key.startsWith("job:")) void reviewView.focusJob(key.slice(4));
+  else void reviewView.focus(key.replace(/^other:/, ""), "");
+});
+
 // A landing's log (a Dock card's chip): the change in the Lookout tab, at its
 // Land stage.
 window.addEventListener("seamux:land-open", (e) => {

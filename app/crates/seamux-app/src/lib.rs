@@ -133,6 +133,7 @@ pub fn dispatch_command(
         crate::review_app::review_stop_orphan,
         crate::review_app::review_suggest,
         crate::review_app::review_others,
+        crate::review_app::review_of,
         crate::review_app::review_other_findings,
         crate::review_app::review_other_post,
         crate::pane_app::open_url,

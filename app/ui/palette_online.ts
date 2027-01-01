@@ -10,6 +10,7 @@ import {
   type Ask,
 } from "./chat_online";
 import { askLook, askParts, askRow, el, pageLook, pageRow, placeButton, saysAsk, sectionBox, tick, type Ticks } from "./chat_online_view";
+import { PaletteLookout } from "./palette_lookout";
 
 export type PalPlace = "sessions" | "github" | Online;
 const HERE = PLACES.filter((p): p is (typeof PLACES)[number] & { id: PalPlace } => p.id === "sessions" || p.id === "github" || isOnline(p.id));
@@ -22,7 +23,7 @@ const RAIL_FROM = 560;
 
 const ASKS: Record<PalPlace, string> = {
   sessions: "Search sessions: name, branch, topic, plan, question",
-  github: "Search GitHub: number, title, repo, author, branch",
+  github: "Search GitHub: number, title, repo, author, branch, commit",
   notion: "Search Notion", drive: "Search Google Drive", slack: "Search Slack messages", artifact: "Search your artifacts",
 };
 
@@ -38,6 +39,16 @@ export class PalettePlaces {
   private list = el("div", "at-list");
   private look = el("div", "at-look");
   private said = el("div", "at-said");
+  private lookout = new PaletteLookout({
+    go: (key) => {
+      this.host.close();
+      window.dispatchEvent(new CustomEvent("seamux:lookout-open", { detail: { key } }));
+    },
+    news: () => {
+      this.host.keys();
+      this.tell();
+    },
+  });
   private places: { id: PalPlace; b: HTMLButtonElement; n: HTMLElement }[] = [];
   private secs: Section[] = [];
   private rows: Row[] = [];
@@ -95,12 +106,14 @@ export class PalettePlaces {
 
   /** Opened afresh, on the sessions. */
   start(): void {
+    this.lookout.forget();
     this.set("sessions");
   }
 
   /** Closed: a search nobody sees any more sends nothing more. */
   stop(): void {
     this.turn++;
+    this.lookout.forget();
     stopOut(this);
   }
 
@@ -113,6 +126,7 @@ export class PalettePlaces {
 
   private set(p: PalPlace): void {
     this.place = p;
+    this.lookout.of(null);
     const mine = ++this.turn;
     Object.assign(this, { secs: [], rows: [], at: 0, moved: false, error: "", busy: false });
     this.input.placeholder = ASKS[p];
@@ -208,13 +222,18 @@ export class PalettePlaces {
     this.el.classList.toggle("both", !!a && !this.list.hidden);
     this.drawList();
     this.mark();
-    this.said.textContent = a && isOnline(place) ? saysAsk(a, place, this.pane) : this.says();
+    this.tell();
+  }
+
+  private tell(): void {
+    const a = this.ask();
+    this.said.textContent = a && isOnline(this.place) ? saysAsk(a, this.place, this.pane) : [this.says(), this.lookout.says()].filter(Boolean).join(". ");
   }
 
   private none(): string {
     const q = this.q.trim();
     return this.busy ? (this.place === "github" ? "Reading GitHub…" : "Looking…")
-      : this.error || (this.place === "github" && !hubRepos(CWD) ? "No repo in your code folder is on GitHub" : q ? `Nothing recent on GitHub matches “${q}”` : "No pull requests, issues or branches here yet");
+      : this.error || (this.place === "github" && !hubRepos(CWD) ? "No repo in your code folder is on GitHub" : q ? `Nothing recent on GitHub matches “${q}”` : "No pull requests, issues, branches or commits here yet");
   }
 
   private says(): string {
@@ -224,7 +243,7 @@ export class PalettePlaces {
 
   private drawList(): void {
     const { place, q } = this;
-    this.list.setAttribute("aria-label", place === "github" ? "Pull requests, issues and branches" : place === "artifact" ? "Artifacts" : `Results from ${ONLINE[place as Online]}`);
+    this.list.setAttribute("aria-label", place === "github" ? "Pull requests, issues, branches and commits" : place === "artifact" ? "Artifacts" : `Results from ${ONLINE[place as Online]}`);
     let i = 0;
     const parts: Node[] = this.secs.map((s) => {
       const rows: Node[] = [];
@@ -268,6 +287,7 @@ export class PalettePlaces {
     const r = this.rows[this.at];
     const i = this.at;
     this.look.replaceChildren(...(r?.k === "page" ? pageLook(r.r, this.q, "↵", () => this.take(i)) : r?.k === "ask" ? askLook(r, false) : []));
+    this.look.append(...this.lookout.of(r?.k === "page" ? r.r : null));
     this.look.scrollTop = 0;
     this.fit();
   }
@@ -295,6 +315,8 @@ export class PalettePlaces {
     if (isOnline(this.place) && pressOf(a, this.place, this.q)) keys.push(["↵", a === "signin" ? "open the settings" : a === "failed" ? "try again" : "search"]);
     else if (r?.k === "ask") keys.push(["↵", "search"]);
     else if (r) keys.push(["↵", "open in browser"], ["⌥↵", "open and stay here"]);
+    const look = r?.k === "page" && this.lookout.press(r.r);
+    if (look) keys.push(["⌘↵", look]);
     keys.push(["⇥", "next place"], ["esc", a === "out" ? "stop" : "close"]);
     return keys;
   }
@@ -324,6 +346,10 @@ export class PalettePlaces {
         if (p === "signin") this.toSignIn();
         else if (p) this.search(p.wide);
       } else if (!mod) this.take(this.at, e.altKey);
+      else if (!e.altKey) {
+        const r = this.rows[this.at];
+        if (r?.k === "page") this.lookout.act(r.r);
+      }
     } else return false;
     return true;
   }

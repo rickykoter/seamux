@@ -57,7 +57,7 @@ pub const ALLOWED: &[&str] = &[
     "backend_status", "disk_access", "disk_access_later", "intent_server", "scenarios_key", "intent_page", "wall_frame", "wall_heard",
     "workspace_sessions", "session_last_exchange", "session_resume", "desk_cleanup_plan", "desk_cleanup_run", "review_jobs", "review_start",
     "review_profiles", "review_findings", "review_fix", "review_post", "review_push", "review_remove", "review_stop_orphan", "review_suggest",
-    "review_others", "review_other_findings", "review_other_post", "chat_read_images", "bg_shells", "bg_stop", "pane_stop", "pane_stop_cancel",
+    "review_others", "review_of", "review_other_findings", "review_other_post", "chat_read_images", "bg_shells", "bg_stop", "pane_stop", "pane_stop_cancel",
     "pane_held", "held_act", "landing_get", "land_act", "landing_prs", "landing_log", "ship_view", "ship_merge", "ship_watch_stop", "link_file",
     "link_media", "term_look", "chat_start", "chat_attach", "chat_detach", "chat_reset", "chat_resume", "chat_to_terminal", "chat_from_terminal",
     "chat_restart", "flow_plan", "flow_open_gate", "flow_check_run", "flow_grade", "flow_review", "flow_finding_op", "flow_chart", "chat_chart_news",
