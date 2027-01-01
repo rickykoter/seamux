@@ -487,6 +487,9 @@ function codeBox(code: string, lang = ""): HTMLElement {
   return box;
 }
 
+/** How long choices just unfolded take no tap. */
+const UNFOLD_MS = 350;
+
 /** What the empty box says while `card` waits: the keys that answer it, or
  *  on a phone, which has none, where the answers are. */
 function cardSay(card: Ev): string {
@@ -3127,7 +3130,13 @@ export class ChatView {
         this.unfolded = id;
         for (const r of rows) r.hidden = false;
         more.remove();
-        rows[0].focus({ preventScroll: true });
+        // One comes up where this was: a second tap of the same press must not
+        // grant it for good.
+        for (const r of rows) r.inert = true;
+        setTimeout(() => {
+          for (const r of rows) r.inert = false;
+          if (!document.activeElement || document.activeElement === document.body) rows[0].focus({ preventScroll: true });
+        }, UNFOLD_MS);
         this.syncPinOverflow();
       });
       btns.append(more);
@@ -3476,6 +3485,12 @@ export class ChatView {
     // In a tall pinned card, scroll an off-screen choice into view first:
     // nobody answers a choice they cannot see. The next press answers it.
     const btn = node.querySelectorAll<HTMLElement>(".chat-card-body button.chat-choice, .chat-card-body button.chat-opt")[n - 1];
+    // Folded away: show it, and the next press answers.
+    if (btn?.hidden) {
+      node.querySelector<HTMLElement>(".chat-lasting")?.click();
+      return true;
+    }
+    if (btn?.inert) return true;
     const overlay = node.querySelector<HTMLElement>(".chat-pin-foot.only-more");
     const inset = overlay && overlay.offsetHeight > 0 ? overlay.offsetHeight : 0;
     const stickyDeny = card.kind === "permission" && !!permissionChoices(card)[n - 1]?.deny && (node.querySelector<HTMLElement>(".chat-pin-deny")?.offsetHeight ?? 0) > 0;

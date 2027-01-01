@@ -244,6 +244,7 @@ export class PhoneBoard {
     // What was looked for is never folded away.
     const rest = this.rest || looking;
     this.restBtn.setAttribute("aria-expanded", String(rest));
+    this.restBtn.disabled = looking;
     this.secs[2].rows.hidden = !rest;
     const ids = new Set(this.rows.map((r) => r.id));
     // A row that went to another section keeps the focus it had.

@@ -442,8 +442,11 @@ const parts = [
     const pin = page.locator(".chat-card.pinned", { hasText: "npm test" }), more = pin.locator(".chat-lasting"), always = pin.locator(".chat-choice:visible", { hasText: "Always allow Bash" });
     await more.waitFor({ timeout: 8000 });
     check(await always.count() === 0, "the chat folds them too");
-    await more.tap();
-    check(await always.count() === 2 && await more.count() === 0 && (await b.sent("chat_answer")).length === 0, "and a tap shows them, answering nothing");
+    const spot = await more.boundingBox(), twice = [spot.x + 60, spot.y + spot.height / 2];
+    await page.touchscreen.tap(...twice);
+    await page.touchscreen.tap(...twice);
+    check(await always.count() === 2 && await more.count() === 0 && (await b.sent("chat_answer")).length === 0, "and a tap shows them, answering nothing, even a double one");
+    await page.waitForTimeout(450);
     await always.first().tap();
     const sent = await b.sent("chat_answer");
     check(sent.length === 1 && sent[0].response.updatedPermissions?.[0].rules[0].ruleContent === "npm test", "the one tapped is what is sent", sent);
@@ -640,6 +643,7 @@ const parts = [
     await page.getByRole("button", { name: "Find a workspace" }).tap();
     await page.getByRole("searchbox").fill("search-index");
     check(await b.row("search-index").isVisible(), "but finding shows it");
+    check(await rest.isDisabled(), "and its heading then folds nothing");
     await page.keyboard.press("Escape");
     await rest.tap();
     check(await b.row("search-index").isVisible(), "a tap opens it");
