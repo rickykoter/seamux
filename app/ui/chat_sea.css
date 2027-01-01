@@ -73,6 +73,8 @@
   --w: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='6'%3E%3Cpath d='M0 3q10-4 20 0t20 0V6H0z'/%3E%3C/svg%3E");
   -webkit-mask-image: var(--w); mask-image: var(--w);
 }
+/* Held still until the next scene (chat_sea.ts REST_MS). */
+.chat-sea.still *, .chat-sea.still *::before, .chat-sea.still *::after, .chat-lead.still * { animation-play-state: paused !important; }
 @keyframes chat-sea-drift { to { transform: translateX(-40px); } }
 
 /* Between the words and the gauges, in the chat's column. */

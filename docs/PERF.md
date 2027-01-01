@@ -206,3 +206,25 @@ chats opened by hand and not the same ones:
 So less is left behind (87 MB of heap against 172), and some still is. What
 that is has not been traced. After the signal the page holds about 250 MB with
 a long chat open, 88 MB of it graphics, against the target of 150 MB.
+
+So whatever shows that something runs moves for about six seconds and then
+holds still, plugged in or not, until the next change: the sea and its letters
+(`chat_sea_model.ts` `REST_MS`), the running dots, the lanes, the rail's beads,
+the Bosun's whistle, a running review, the radar's sweep. Each has a still look
+no finished or waiting one shares: a dot in a ring, a second ring, a glow,
+drawn sound. A new one needs both, an end and that look. What loads for a
+moment (a spinner, typing dots) may loop: its end takes it away.
+
+One panel in a small WebKit host, on the release styles: the strip, a live lane
+block, a running dot, a bead, a held message and a caret at once.
+
+|  | the app's CPU | its wakeups/s |
+|---|---:|---:|
+| moving | 5.8% | 318 |
+| at rest | 0.05% | 1 to 3 |
+| the quiet look, moving | 5.2% | 316 |
+| the quiet look, at rest | 0.05% | 1 |
+
+No clock ticked in that panel. While an agent's lane counts its seconds, the
+one-second ticker above still keeps the link on for over half the time, at
+about a tenth of the CPU.

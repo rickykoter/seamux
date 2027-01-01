@@ -61,6 +61,11 @@ export type Cue = { scene: Scene; word: string; steady?: boolean };
  *  keyframes' own length). A scene is only left as it ends one: the anchor is
  *  up, the plane is back at the stern. Sailing has no story, only a least. */
 export const LOOP_MS: Partial<Record<Scene, number>> = { sail: 3200, think: 5400, search: 4200, edit: 5400, write: 5800, run: 4800 };
+/** How long a scene moves before it holds still, about six seconds: while
+ *  anything on the page moves, WebKit wakes the app for every frame of the
+ *  display (docs/PERF.md). Each stops where its picture says the most: the
+ *  planks laid, the course drawn to its X, the light full on the water. */
+export const REST_MS: Record<Exclude<Scene, "">, number> = { sail: 6000, think: 4600, search: 6300, edit: 6500, write: 4900, run: 6000, needs: 6000, squall: 6000, port: 6000 };
 /** A pause between calls this short is part of the work: the scene goes on. */
 export const GAP_MS = 5000;
 /** A thought this short is a pause too; a longer one gets out the chart. */
@@ -137,12 +142,15 @@ export class Pacer {
 
   /** When the scene on now can be left, from `from` on. Sailing can be at any
    *  time after its least; a story, as it ends (a timer may be a little late
-   *  for that), and never before its first end. */
+   *  for that), and never before its first end. Once it holds still there is
+   *  no story left to wait for. */
   private end(from: number, now: number): number {
     const loop = LOOP_MS[this.cur.scene] ?? 0;
     const at = Math.max(from, now) - this.since;
+    const rest = this.cur.scene ? Math.max(REST_MS[this.cur.scene], loop) : 0;
+    if (at >= rest) return this.since + at;
     if (this.cur.scene === "sail") return this.since + Math.max(at, loop);
-    return this.since + (at % loop < 150 && at >= loop ? at : Math.max(1, Math.ceil(at / loop)) * loop);
+    return this.since + (at % loop < 150 && at >= loop ? at : Math.min(rest, Math.max(1, Math.ceil(at / loop)) * loop));
   }
 
   private after(at: number, now: number, cue: Cue): { cue: Cue } | { wait: number } {

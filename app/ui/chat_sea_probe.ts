@@ -4,7 +4,7 @@
 // words at a turn's end. A pure module, which Node runs as TypeScript.
 import { apply, busyStep, busyWord, fresh, isInFlight, type Chat, type Line } from "./chat_model.ts";
 import fs from "node:fs";
-import { GAP_MS, LOOP_MS, MAX_MATES, Pacer, THINK_MS, WORD_MS, company, portWord, sceneOf, skyAt, tookWord, type Cue } from "./chat_sea_model.ts";
+import { GAP_MS, LOOP_MS, MAX_MATES, Pacer, REST_MS, THINK_MS, WORD_MS, company, portWord, sceneOf, skyAt, tookWord, type Cue } from "./chat_sea_model.ts";
 
 let pass = 0;
 let fail = 0;
@@ -104,9 +104,11 @@ const result = (c: Chat, id: string) => ev(c, { kind: "tool_result", tool_use_id
   const eq = (name: string, got: string[], want: string[]) => ok(name, got.join() === want.join(), got);
   eq("pace: the first scene is there at once", play([[0, cue("run")]], 100), ["run@0"]);
   eq("pace: a scene ends its story before the next", play([[0, cue("run")], [500, cue("edit")]], 6000), ["run@0", `edit@${L.run}`]);
-  eq("pace: however long it has played", play([[0, cue("run")], [L.run + 700, cue("edit")]], 12_000), ["run@0", `edit@${2 * L.run}`]);
+  eq("pace: told again, it is left as it comes to rest", play([[0, cue("run")], [L.run + 700, cue("edit")]], 12_000), ["run@0", `edit@${REST_MS.run}`]);
+  eq("pace: and at once when it rests already", play([[0, cue("run")], [REST_MS.run + 700, cue("edit")]], 12_000), ["run@0", `edit@${REST_MS.run + 700}`]);
+  for (const [s, ms] of Object.entries(REST_MS)) ok(`pace: ${s} moves for about six seconds`, ms >= 4500 && ms <= 6500, ms);
   eq("pace: a short pause between calls changes nothing", play([[0, cue("run")], [800, cue("sail")], [4500, cue("run")], [5300, cue("sail")], [9000, cue("run")]], 13_000), ["run@0"]);
-  eq("pace: a long one goes back to sailing", play([[0, cue("run")], [800, cue("sail")]], 12_000), ["run@0", `sail@${2 * L.run}`]);
+  eq("pace: a long one goes back to sailing", play([[0, cue("run")], [800, cue("sail")]], 12_000), ["run@0", `sail@${REST_MS.run}`]);
   eq("pace: a short thought is a pause", play([[0, cue("run")], [800, cue("think")], [800 + THINK_MS - 500, cue("run")]], 12_000), ["run@0"]);
   eq("pace: a long one gets out the chart", play([[0, cue("run")], [800, cue("think")]], 12_000), ["run@0", `think@${L.run}`]);
   eq("pace: a call that was over at once still has its scene", play([[0, cue("run")], [1000, cue("edit")], [1100, cue("sail")]], 9000), ["run@0", `edit@${L.run}`]);
@@ -133,10 +135,10 @@ const result = (c: Chat, id: string) => ev(c, { kind: "tool_result", tool_use_id
   const flit: [number, Cue][] = [[0, cue("run")], [100, cue("sail")]];
   for (let t = 1000; t < 20000; t += 2000) flit.push([t, cue("think")], [t + 1000, cue("sail")]);
   const flits = play(flit, 20000);
-  ok("pace: short thoughts and pauses in turn still end a command's scene", flits.length === 2 && flits[1].endsWith(`@${2 * L.run}`), flits);
+  ok("pace: short thoughts and pauses in turn still end a command's scene", flits.length === 2 && flits[1].endsWith(`@${REST_MS.run}`), flits);
   eq("pace: a blink of a thought as work ends does not get out the chart",
-    play([[0, cue("run")], [100, cue("sail")], [9550, cue("think")], [9700, cue("sail")]], 16000), ["run@0", `sail@${2 * L.run}`]);
-  eq("pace: a thought that lasts does", play([[0, cue("run")], [100, cue("sail")], [5000, cue("think")]], 16000), ["run@0", `think@${2 * L.run}`]);
+    play([[0, cue("run")], [100, cue("sail")], [9550, cue("think")], [9700, cue("sail")]], 16000), ["run@0", `sail@${REST_MS.run}`]);
+  eq("pace: a thought that lasts does", play([[0, cue("run")], [100, cue("sail")], [2500, cue("think")]], 16000), ["run@0", `think@${REST_MS.run}`]);
   eq("pace: compacting waits for the story, not for a pause", play([[0, cue("run")], [100, { ...cue("sail"), steady: true }]], 6000), ["run@0", `sail@${L.run}`]);
   // The stories' lengths here are the stylesheet's.
   const css = fs.readFileSync(new URL("./chat_sea.css", import.meta.url), "utf8");

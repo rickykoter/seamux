@@ -373,6 +373,7 @@ export class RadarView {
     // Same data: redraw only when a collision has just stopped being new.
     const aged = [...this.since.values()].some((t) => t && now - t >= NEW_FOR && now - t < NEW_FOR + EVERY);
     if (json === this.last && !was && !aged) return;
+    if (json !== this.last) this.t0 = performance.now();
     this.last = json;
     this.frame = f;
     // When each collision first showed. One that has cleared is forgotten, so if it comes back it is new again.
@@ -502,8 +503,9 @@ export class RadarView {
       el("line", { x1, y1, x2, y2, class: "radar-tick" }, svg);
     }
 
-    // The sweep: a trailing wedge and its leading edge, turning once a PERIOD.
-    const phase = ((performance.now() - this.t0) % PERIOD) / PERIOD;
+    // The sweep: a trailing wedge and its leading edge. It turns once, over a
+    // PERIOD, when the radar opens or has news, then rests at the top.
+    const phase = Math.min(1, (performance.now() - this.t0) / PERIOD);
     // The sweep runs only while there is something live to scan, and goes quiet when crowded.
     const sweep = el("g", { class: live && !this.failed ? "radar-sweep" : "radar-sweep off" }, svg);
     sweep.style.animationDelay = `${-phase * PERIOD}ms`;
@@ -634,7 +636,8 @@ export class RadarView {
       g.dataset.who = d.marks.map((m) => m.c).join(",");
       g.classList.toggle("on", this.focus?.kind === "file" && this.focus.key === d.path);
       if (this.focus?.kind === "wedge" && d.wedge === this.focus.key) g.classList.add("lit");
-      const delay = ((((d.a / 360 - phase) % 1) + 1) % 1) * PERIOD - PERIOD;
+      // A blip the beam has passed on this turn has had its glow.
+      const delay = (d.a / 360 - phase) * PERIOD - (d.a / 360 < phase ? 2 : 1) * PERIOD;
       g.style.setProperty("--flash", `${delay}ms`);
       const who = d.marks.map((m) => `${letter(m.c)} ${repo.contacts[m.c].title} ${m.editing ? "editing" : "planned"}`).join(", ");
       el("title", {}, g).textContent = `${d.path}\n${who}`;
