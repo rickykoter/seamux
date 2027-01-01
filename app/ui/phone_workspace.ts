@@ -25,6 +25,7 @@ if (!own()) setTransport(phoneTransport);
  *  chat shown works. */
 export function phoneChat(cwd: () => string): ChatView {
   const v = new ChatView();
+  v.foldLasting = true;
   v.onNote = (m) => say(m);
   v.onUndoable = (text, undo) => say(text, { label: "Undo", run: () => void undo().then((m) => say(m), (e) => say(`Couldn't undo: ${String(e)}`, undefined, true)) });
   v.onTerminal = () => say("That runs in Claude's own terminal. Hand this chat over to one on your Mac.");

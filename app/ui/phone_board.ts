@@ -5,7 +5,7 @@
 // and the scroll stay where the person left them.
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { permissionChoices, questionsOf, toolDiff, toolSummary, type Ev } from "./chat_model";
+import { lastingChoices, permissionChoices, questionsOf, toolDiff, toolSummary, type Ev } from "./chat_model";
 import { ago, answerOf, Asks, blank, find, goOf, overWords, panesOf, pick, rowsOf, sections, sinceOf, title, worksSince, type Draft, type Pane, type Row } from "./phone_board_model";
 import { arrange, button, el, icon, say } from "./phone_dom";
 import { Offline, Unsure } from "./phone_ipc";
@@ -14,6 +14,8 @@ import { Offline, Unsure } from "./phone_ipc";
 const FROM_NOW = Number.MAX_SAFE_INTEGER;
 /** How long an answered row stays out of "needs you" while the board catches up. */
 const SETTLE_MS = 15_000;
+/** Whether Finished and idle is open, kept from one visit to the next. */
+const REST = "regatta.phone.rest";
 
 /** One chat this page listens to for its asks. */
 type Heard = { asks: Asks; id: number | null; left: boolean };
@@ -30,9 +32,18 @@ export class PhoneBoard {
   private readonly findBtn = button("ic", "", () => this.finding(!!this.search.hidden));
   private readonly none = el("p", "calm");
   private readonly needBox = el("div");
+  private rest = localStorage.getItem(REST) === "open";
+  private readonly restBtn = button("", "", () => {
+    this.rest = !this.rest;
+    localStorage.setItem(REST, this.rest ? "open" : "folded");
+    this.draw();
+  });
   private readonly secs = (["Went wrong", "Working", "Finished and idle"] as const).map((t) => {
-    const s = el("section"), h = el("h2", "sec", `${t} `), n = el("span"), rows = el("div");
-    h.append(n);
+    const s = el("section"), h = el("h2", "sec", t === "Finished and idle" ? "" : `${t} `), n = el("span"), rows = el("div");
+    if (t === "Finished and idle") {
+      this.restBtn.append(t, n, icon("down", 18));
+      h.append(this.restBtn);
+    } else h.append(n);
     s.append(h, rows);
     return { s, n, rows };
   });
@@ -230,6 +241,10 @@ export class PhoneBoard {
       say(this.secs[i].n, String(rows.length));
       arrange(this.secs[i].rows, rows.map((r) => this.line(r, now, false)));
     }
+    // What was looked for is never folded away.
+    const rest = this.rest || looking;
+    this.restBtn.setAttribute("aria-expanded", String(rest));
+    this.secs[2].rows.hidden = !rest;
     const ids = new Set(this.rows.map((r) => r.id));
     // A row that went to another section keeps the focus it had.
     if (held instanceof HTMLElement && held !== document.activeElement && this.scroll.contains(held)) held.focus({ preventScroll: true });
@@ -583,13 +598,26 @@ class Card {
     box.setAttribute("role", "radiogroup");
     box.setAttribute("aria-label", "Your answer");
     const opts = choices.map((c, i) => this.option(c.label, c.detail, false, () => (this.draft.choice = i)));
+    box.append(...opts);
+    const lasting = lastingChoices(choices).map((c) => opts[choices.indexOf(c)]);
+    if (lasting.length) {
+      for (const o of lasting) o.hidden = true;
+      const more = button("opt", "", () => {
+        for (const o of lasting) o.hidden = false;
+        more.remove();
+        lasting[0].focus({ preventScroll: true });
+      });
+      more.append(el("b", "", "Always allow…"), el("span", "", `${lasting.length} choices`));
+      more.setAttribute("aria-expanded", "false");
+      this.inputs.push(more);
+      lasting[0].before(more);
+    }
     const why = el("textarea", "own");
     why.rows = 2;
     why.placeholder = "Why not, for Claude (optional)";
     why.setAttribute("aria-label", "Why not, for Claude");
     why.addEventListener("input", () => (this.draft.reason = why.value));
     this.inputs.push(why);
-    box.append(...opts);
     this.body.append(box, why);
     this.sync = () => {
       opts.forEach((o, i) => o.setAttribute("aria-checked", String(this.draft.choice === i)));

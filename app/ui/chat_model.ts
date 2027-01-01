@@ -1536,6 +1536,13 @@ export function permissionChoices(ev: Ev): Choice[] {
   return out;
 }
 
+/** The choices that allow more than this once, when there are enough of them to
+ *  fold into one row on a small screen: one alone is a row already. */
+export function lastingChoices(all: Choice[]): Choice[] {
+  const keep = all.slice(1).filter((c) => !c.deny);
+  return keep.length > 1 ? keep : [];
+}
+
 /** What an answer said, in a few words, from the relay's record of it:
  *  "Allowed", a kept rule's choice, "Denied, “why”", a question's picks.
  *  "" when the record says nothing (a relay older than the field). */

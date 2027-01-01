@@ -401,6 +401,8 @@ const parts = [
     await page.locator(".nm").tap();
     const sheet = page.getByRole("dialog", { name: "Workspaces" });
     check(/asked you, \d+m/.test(await sheet.locator(".ws", { hasText: "docs-copy" }).innerText()), "the switcher says how long each has waited");
+    const slid = () => sheet.evaluate((e) => Promise.all(e.getAnimations().map((a) => a.finished)).then(() => {}));
+    await slid();
     const finder = sheet.getByRole("searchbox", { name: "Find a workspace" }), stood = await finder.boundingBox();
     check(!(await finder.evaluate((e) => e === document.activeElement)), "the switcher brings no keyboard up by itself");
     await finder.fill("search");
@@ -420,6 +422,32 @@ const parts = [
     await pin.locator(".chat-choice.primary").waitFor();
     const [yes, no, more] = [await at(pin.locator(".chat-choice.primary")), await at(pin.locator(".chat-choice.deny")), await at(pin.locator(".chat-choice", { hasText: "Always allow" }).first())];
     check(yes.top === no.top && yes.right < no.left && Math.min(yes.bottom - yes.top, no.bottom - no.top) >= 44 && more.top - yes.bottom >= 12, "Allow and Deny share a row, and Always allow is apart, under them", { yes, no, more });
+    await b.browser.close();
+  },
+  // More than one lasting grant folds into a row, on the board and in the chat.
+  async () => {
+    const b = await board(), { page } = b, rule = (ruleContent) => ({ type: "addRules", rules: [{ toolName: "Bash", ruleContent }], behavior: "allow", destination: "localSettings" });
+    await b.row("receipt-email").tap();
+    await b.says(b.card.locator(".cmd"), /send-receipt/);
+    await b.mac((m, s) => m.rival("receipt-email", "npm test", "ask-9", s), [rule("npm test"), rule("npm:*")]);
+    await page.waitForTimeout(900);
+    await b.mac((m) => m.answer("receipt-email"));
+    check(await b.says(b.card.locator(".cmd"), /npm test/), "the ask with two lasting grants shows");
+    const fold = b.card.getByRole("button", { name: /^Always allow… 2 choices/ }), grants = b.card.getByRole("radio", { name: /^Always allow/ });
+    check(await fold.isVisible() && await grants.count() === 0 && await b.opt("Deny").isVisible(), "they are folded between Allow and Deny");
+    await fold.tap();
+    check(await grants.count() === 2 && await fold.count() === 0 && (await b.sent("chat_answer")).length === 0, "a tap shows both, and answers nothing");
+    await b.card.getByRole("button", { name: "Open the chat" }).tap();
+    await page.locator(".chips .chip").last().tap();
+    const pin = page.locator(".chat-card.pinned", { hasText: "npm test" }), more = pin.locator(".chat-lasting"), always = pin.locator(".chat-choice:visible", { hasText: "Always allow Bash" });
+    await more.waitFor({ timeout: 8000 });
+    check(await always.count() === 0, "the chat folds them too");
+    await more.tap();
+    check(await always.count() === 2 && await more.count() === 0 && (await b.sent("chat_answer")).length === 0, "and a tap shows them, answering nothing");
+    await always.first().tap();
+    const sent = await b.sent("chat_answer");
+    check(sent.length === 1 && sent[0].response.updatedPermissions?.[0].rules[0].ruleContent === "npm test", "the one tapped is what is sent", sent);
+    check(b.errors.length === 0, "no errors in the page", b.errors);
     await b.browser.close();
   },
   // What sends or approves is 44px in the app's own views too, a terminal has
@@ -578,6 +606,7 @@ const parts = [
     check(/Trying again/.test(await b.away.innerText()), "Try again tries");
     await b.mac((m) => { m.set("coupons-api", { kind: "done", badge: "done" }); m.away(false); });
     await b.away.waitFor({ state: "hidden", timeout: 12000 });
+    await page.getByRole("button", { name: /^Finished and idle/ }).tap();
     check(await b.says(b.row("coupons-api"), /done/) && !(await b.opt("Allow").first().isDisabled()), "back again: what was missed is there, and answers can be sent");
     await b.mac((m) => m.unpair());
     check(await b.title("Not paired yet"), "a phone that was removed is back at the door");
@@ -606,6 +635,16 @@ const parts = [
       check(await b.title(t) && (await page.locator(".tabs [aria-current]").innerText()) === t, `the ${t} tab opens`);
     }
     await page.locator(".tabs button", { hasText: "Dock" }).tap();
+    const rest = page.getByRole("button", { name: /^Finished and idle/ });
+    check((await rest.getAttribute("aria-expanded")) === "false" && await b.row("search-index").isHidden(), "what is finished is folded to one line", await rest.innerText());
+    await page.getByRole("button", { name: "Find a workspace" }).tap();
+    await page.getByRole("searchbox").fill("search-index");
+    check(await b.row("search-index").isVisible(), "but finding shows it");
+    await page.keyboard.press("Escape");
+    await rest.tap();
+    check(await b.row("search-index").isVisible(), "a tap opens it");
+    await page.reload();
+    check(await b.row("search-index").waitFor({ timeout: 10000 }).then(() => true, () => false), "and it stays open at the next visit");
     await b.row("search-index").tap();
     await b.title("search-index");
     await page.getByRole("button", { name: "Back to the board" }).tap();

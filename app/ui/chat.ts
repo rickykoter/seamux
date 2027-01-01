@@ -11,7 +11,7 @@ import { mdBlocks, type Block, type Span } from "./bosun_model";
 import "./chat.css";
 import {
   stableCut, textEdit, keyedDiff, toolShape, cardShape, nextPinned, REPIN_GAP, type CardShape, type Question,
-  apply, contextGauge, ownPrompts, recallStep, editBack, canEditQueued, compactOffer, answerWithFiles, COMPACT_FROM, type CacheClock, type Recall, oldRelay, noVerdict, refuser, refusedBy, settled, clipOutput, composerKey, endText, infoTone, infoLabel, tokens, permissionChoices, denyResponse, oldestWaiting, pinnedWaiting, waitingPosition, answeredCount, questionsOf, questionResponse,
+  apply, contextGauge, ownPrompts, recallStep, editBack, canEditQueued, compactOffer, answerWithFiles, COMPACT_FROM, type CacheClock, type Recall, oldRelay, noVerdict, refuser, refusedBy, settled, clipOutput, composerKey, endText, infoTone, infoLabel, tokens, lastingChoices, permissionChoices, denyResponse, oldestWaiting, pinnedWaiting, waitingPosition, answeredCount, questionsOf, questionResponse,
   imageSizeText, refusalParts, hookGroups, answerWords, answerPicks, refusedHook, slashMatches, slashRoute, BTW, VOYAGE, modeName, modelLabel, pillModes, pillModels, type Choice, type SlashItem, fresh, heldLine, sleepWords, queueCount, noteText, toolDiff, toolState, toolSummary,
   groupTurns, activitySummary, isEmptyThinking, busyStep, busyWord, isInFlight, rawName, type ActivitySummary, type Turn,
   type Chat, type Ev, type ExtItem, type Item, type Line, type Tool,
@@ -701,6 +701,10 @@ export class ChatView {
   private typed = new Map<string, string>();
   /** The permission card whose Deny asks for a reason now. */
   private denying = "";
+  /** Fold what allows more than this once into one row (the phone's page). */
+  foldLasting = false;
+  /** The request whose folded choices were opened. */
+  private unfolded = "";
   /** The placeholder a waiting card last put in the box. */
   private cardPh = "";
   /** A question card's Other box that is open, as "request id\nquestion". */
@@ -3109,6 +3113,25 @@ export class ChatView {
       b.addEventListener("click", () => this.choose(id, ch));
       btns.append(b);
     });
+    const lasting = this.foldLasting && this.unfolded !== id ? lastingChoices(choices) : [];
+    if (lasting.length) {
+      const rows = [...btns.children].filter((_, i) => lasting.includes(choices[i])) as HTMLElement[];
+      for (const r of rows) r.hidden = true;
+      // Last, so the number keys still count the choices alone.
+      const more = el("button", "chat-choice chat-lasting");
+      more.type = "button";
+      more.dataset.k = "lasting";
+      more.setAttribute("aria-expanded", "false");
+      more.append(el("span", "chat-choice-l", "Always allow…"), el("span", "chat-choice-d", `${lasting.length} choices`));
+      more.addEventListener("click", () => {
+        this.unfolded = id;
+        for (const r of rows) r.hidden = false;
+        more.remove();
+        rows[0].focus({ preventScroll: true });
+        this.syncPinOverflow();
+      });
+      btns.append(more);
+    }
     d.append(btns);
     slots.denyForm = null;
     this.syncDenyForm(d, slots, id, choices.length);
