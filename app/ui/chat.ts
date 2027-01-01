@@ -11,7 +11,7 @@ import { mdBlocks, type Block, type Span } from "./bosun_model";
 import "./chat.css";
 import {
   stableCut, textEdit, keyedDiff, toolShape, cardShape, nextPinned, REPIN_GAP, type CardShape, type Question,
-  apply, contextGauge, ownPrompts, recallStep, editBack, canEditQueued, compactOffer, answerWithFiles, COMPACT_FROM, type CacheClock, type Recall, oldRelay, noVerdict, refuser, refusedBy, settled, clipOutput, composerKey, endText, infoTone, infoLabel, tokens, permissionChoices, denyResponse, oldestWaiting, pinnedWaiting, waitingPosition, answeredCount, questionsOf, questionResponse,
+  apply, contextGauge, ownPrompts, recallStep, editBack, canEditQueued, compactOffer, answerWithFiles, COMPACT_FROM, type CacheClock, type Recall, oldRelay, noVerdict, refuser, refusedBy, settled, clipOutput, composerKey, endText, infoTone, infoLabel, tokens, lastingChoices, permissionChoices, denyResponse, oldestWaiting, pinnedWaiting, waitingPosition, answeredCount, questionsOf, questionResponse,
   imageSizeText, refusalParts, hookGroups, answerWords, answerPicks, refusedHook, slashMatches, slashRoute, BTW, VOYAGE, modeName, modelLabel, pillModes, pillModels, type Choice, type SlashItem, fresh, heldLine, sleepWords, queueCount, noteText, toolDiff, toolState, toolSummary,
   groupTurns, activitySummary, isEmptyThinking, busyStep, busyWord, isInFlight, rawName, type ActivitySummary, type Turn,
   type Chat, type Ev, type ExtItem, type Item, type Line, type Tool,
@@ -487,6 +487,9 @@ function codeBox(code: string, lang = ""): HTMLElement {
   return box;
 }
 
+/** How long choices just unfolded take no tap. */
+const UNFOLD_MS = 350;
+
 /** What the empty box says while `card` waits: the keys that answer it, or
  *  on a phone, which has none, where the answers are. */
 function cardSay(card: Ev): string {
@@ -701,6 +704,10 @@ export class ChatView {
   private typed = new Map<string, string>();
   /** The permission card whose Deny asks for a reason now. */
   private denying = "";
+  /** Fold what allows more than this once into one row (the phone's page). */
+  foldLasting = false;
+  /** The request whose folded choices were opened. */
+  private unfolded = "";
   /** The placeholder a waiting card last put in the box. */
   private cardPh = "";
   /** A question card's Other box that is open, as "request id\nquestion". */
@@ -3109,6 +3116,31 @@ export class ChatView {
       b.addEventListener("click", () => this.choose(id, ch));
       btns.append(b);
     });
+    const lasting = this.foldLasting && this.unfolded !== id ? lastingChoices(choices) : [];
+    if (lasting.length) {
+      const rows = [...btns.children].filter((_, i) => lasting.includes(choices[i])) as HTMLElement[];
+      for (const r of rows) r.hidden = true;
+      // Last, so the number keys still count the choices alone.
+      const more = el("button", "chat-choice chat-lasting");
+      more.type = "button";
+      more.dataset.k = "lasting";
+      more.setAttribute("aria-expanded", "false");
+      more.append(el("span", "chat-choice-l", "Always allow…"), el("span", "chat-choice-d", `${lasting.length} choices`));
+      more.addEventListener("click", () => {
+        this.unfolded = id;
+        for (const r of rows) r.hidden = false;
+        more.remove();
+        // One comes up where this was: a second tap of the same press must not
+        // grant it for good.
+        for (const r of rows) r.inert = true;
+        setTimeout(() => {
+          for (const r of rows) r.inert = false;
+          if (!document.activeElement || document.activeElement === document.body) rows[0].focus({ preventScroll: true });
+        }, UNFOLD_MS);
+        this.syncPinOverflow();
+      });
+      btns.append(more);
+    }
     d.append(btns);
     slots.denyForm = null;
     this.syncDenyForm(d, slots, id, choices.length);
@@ -3453,6 +3485,12 @@ export class ChatView {
     // In a tall pinned card, scroll an off-screen choice into view first:
     // nobody answers a choice they cannot see. The next press answers it.
     const btn = node.querySelectorAll<HTMLElement>(".chat-card-body button.chat-choice, .chat-card-body button.chat-opt")[n - 1];
+    // Folded away: show it, and the next press answers.
+    if (btn?.hidden) {
+      node.querySelector<HTMLElement>(".chat-lasting")?.click();
+      return true;
+    }
+    if (btn?.inert) return true;
     const overlay = node.querySelector<HTMLElement>(".chat-pin-foot.only-more");
     const inset = overlay && overlay.offsetHeight > 0 ? overlay.offsetHeight : 0;
     const stickyDeny = card.kind === "permission" && !!permissionChoices(card)[n - 1]?.deny && (node.querySelector<HTMLElement>(".chat-pin-deny")?.offsetHeight ?? 0) > 0;

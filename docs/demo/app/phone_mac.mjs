@@ -315,12 +315,12 @@ export function phoneMac({ handlers, chatOf, chatEmit }) {
     beside,
     /** A second chat in a workspace asks to run a command, under an id that
      *  its first chat uses too: an id is a chat's own. */
-    rival(name, command, id) {
+    rival(name, command, id, suggestions = []) {
       const surface = beside(name, "Chat", true);
       more.at(-1).asks = true;
       const c = chatOf(surface, `5e55f00e-0000-4000-B000-00000000000${more.length}`);
       c.turns = chatFor(named(name)).turns; // the demo's ids end in it
-      chatEmit(c, { kind: "permission", request_id: id, tool: "Bash", description: "", input: { command }, suggestions: [] });
+      chatEmit(c, { kind: "permission", request_id: id, tool: "Bash", description: "", input: { command }, suggestions });
       return { surface, ids: [chatFor(named(name)), c].map((x) => [...x.pending.keys()][0]) };
     },
     /** A chat's relay restarts: its lines and its asks count from the start. */

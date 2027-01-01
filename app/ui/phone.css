@@ -43,6 +43,11 @@ body {
 #app ::placeholder { color: var(--role-text-quiet); opacity: 1; }
 .sec:where(:not(.app-view *)) { margin: 8px 0 1px; font-size: 13px; font-weight: 600; color: var(--role-text-quiet); }
 .sec span { margin-left: 2px; font-weight: 400; }
+/* The last section folds to this line. */
+#app .sec button { display: flex; align-items: center; gap: 4px; width: 100%; font-weight: 600; }
+.sec button span { margin: 0; }
+.sec svg { margin-left: auto; }
+.sec button[aria-expanded="true"] svg { transform: rotate(180deg); }
 .calm { margin: 4px 0; padding: 10px 14px 4px; text-align: center; color: var(--role-text-quiet); }
 .ans { display: flex; align-items: center; gap: 6px; margin: 0 0 6px; font-size: 14px; color: var(--role-done-t); overflow-wrap: anywhere; }
 .ans:empty { display: none; }
@@ -209,7 +214,7 @@ body {
 #app .chat-card.permission .chat-card-btns > .primary { grid-area: 1 / 1; min-height: 44px; align-content: center; justify-content: center; }
 #app .chat-card.permission .chat-card-btns > .deny { grid-area: 1 / 2; min-height: 44px; align-content: center; justify-content: center; }
 #app .chat-card.permission .deny > .chat-choice-d { display: none; }
-#app .chat-card.permission .primary + .chat-choice:not(.deny) { margin-top: 8px; }
+#app .chat-card.permission :is(.primary + .chat-choice:not(.deny), .chat-lasting) { margin-top: 8px; }
 #app .chat-card.permission .chat-card-arg { max-height: 22dvh; overflow: auto; }
 @media (min-height: 521px) {
   #app .chat-card.pinned { max-height: min(56dvh, 460px); }
