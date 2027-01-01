@@ -410,6 +410,7 @@ export class ChatWaypoints {
     const f = this.host.feed;
     const scrolls = f.scrollHeight > f.clientHeight + 1;
     this.rail.classList.toggle("on", scrolls);
+    this.rail.closest(".chat-view")?.classList.toggle("has-map", scrolls);
     this.openBtn.hidden = !scrolls || !this.wps.some((w) => w.kind === "prompt");
     if (!this.outline.hidden) this.drawOutline();
     if (!scrolls) {

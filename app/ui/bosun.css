@@ -326,7 +326,7 @@
 .bosun-reader[hidden] { display: none; }
 /* The reader lies over the terminal; the terminal's share chip would float over
    the reader's own bar (and its Run again), so it steps aside while it is open. */
-#bosun:has(.bosun-reader:not([hidden])) .share-bar { display: none; }
+#bosun.bosun-reading .share-bar { display: none; }
 .bosun-reader-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--line); }
 .bosun-bar-gap { flex: 1; }
 /* One button size across the tab: the reader's bar, the drop-down's header, Show older. */

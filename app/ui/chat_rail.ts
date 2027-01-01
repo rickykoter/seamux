@@ -197,6 +197,7 @@ class ChatFlow {
     const c = this.chat;
     if (!t || !c || !this.surface || t.surface !== this.surface) {
       this.rail.hidden = true;
+      this.view?.el.classList.remove("has-top");
       // Shown again, the rail draws afresh.
       this.railSig = "";
       return;
@@ -252,6 +253,7 @@ class ChatFlow {
     if (sig === this.railSig) return;
     this.railSig = sig;
     this.rail.hidden = !f.entered.length;
+    this.view?.el.classList.toggle("has-top", !this.rail.hidden);
     if (this.rail.hidden) {
       this.rail.replaceChildren();
       return;

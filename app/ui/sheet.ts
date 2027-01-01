@@ -255,7 +255,12 @@ class Chat {
   private sessKey = "";
   private sessAt = 0;
   /** Which toolbar popover is currently open (at most one at a time). */
-  private openMenu: "none" | "history" | "more" | "kin" = "none";
+  private _openMenu: "none" | "history" | "more" | "kin" = "none";
+  private get openMenu(): "none" | "history" | "more" | "kin" { return this._openMenu; }
+  private set openMenu(v: "none" | "history" | "more" | "kin") {
+    this._openMenu = v;
+    document.body.classList.toggle("sheet-menu-open", v !== "none");
+  }
   /** Width tier of the toolbar, updated by ResizeObserver. */
   private tier: BarTier = "medium";
   private tierReady = false;

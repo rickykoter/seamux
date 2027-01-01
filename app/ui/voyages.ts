@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { say } from "./tuck";
+import { isWindowHidden } from "./seen";
 import {
   ago, addSaid, recent, addsLine, descLine, failingLine, fedCounts, feedLabel, itemMeta, KIND_WORD, mediaLine, pick, pills,
   sections, verdictLine, findVoyage, publishAsk, livingLine, keepLine, syncedSaid, approveCard, sessionLine, SESSION_OFF, notionAt, notionLine, notionTrouble, notionSession, notionAsk, type NotionPreview, type NotionVoyage, type Place, type SyncSession, feedLine, blockedNote, pullLine, wantsPull, pulledSaid, replyBlocked, threadTags, type PublishPreview, type Thread, type Item, type Listed, type SectionId, type Shown,
@@ -358,7 +359,9 @@ export class VoyagesView {
     this.meet = PLACES.find((p) => this.sessions[p].state === "waiting" && (!this.slug || this.sessions[p].slug === this.slug)) ?? null;
     for (const p of PLACES) this.drawn[p].id = "";
     void this.read();
-    this.timer = window.setInterval(() => void this.read(true), EVERY);
+    this.timer = window.setInterval(() => {
+      if (!isWindowHidden()) void this.read(true);
+    }, EVERY);
   }
 
   /** main.ts: a place's sync session moved. A new ask on the voyage in view opens

@@ -134,6 +134,7 @@ export class Tabs {
     const tab = [...TABS, ...MENU].find((t) => t.id === id);
     if (!tab) return;
     this.current = id;
+    document.body.dataset.tab = id;
     for (const [tid, b] of this.buttons) b.classList.toggle("on", tid === id);
     const inMenu = MENU.some((t) => t.id === id);
     this.more.classList.toggle("on", inMenu);

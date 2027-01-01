@@ -36,9 +36,9 @@
 .chat-sea > .sea-stage:not(.sea-stage-map) { -webkit-mask-image: linear-gradient(#0000 1px, #000 5px); mask-image: linear-gradient(#0000 1px, #000 5px); }
 /* The dock's own line would draw the edge again. */
 .chat-dock { transition: border-color 240ms ease-out; }
-.chat-dock:has(.chat-sea.in):not(:has(> :is(.chat-pin, .chat-band):not([hidden]))) { border-top-color: transparent; }
+.chat-dock.sea-in:not(.has-pin):not(.has-band) { border-top-color: transparent; }
 /* A card or a band above it: only the gap between is the strip's. */
-.chat-dock:has(> :is(.chat-pin, .chat-band):not([hidden])) .chat-sea { top: -4px; }
+.chat-dock:is(.has-pin, .has-band) .chat-sea { top: -4px; }
 /* News comes in faster than a change of work does. */
 .chat-sea:is([data-scene="needs"], [data-scene="squall"]) { --sea-fade: 280ms; }
 .chat-sea.in { opacity: 1; transition-duration: 240ms; }
@@ -285,7 +285,7 @@
 .chat-word.now { animation: none; }
 .chat-word.gone { position: absolute; left: 0; top: 0; opacity: 0; transition: opacity 180ms ease-out; }
 @keyframes chat-word-in { from { opacity: 0; } }
-.chat-seabox:has(> .chat-sea.in) .chat-gauges { color: var(--ef-text-dim); }
+.chat-seabox.sea-in .chat-gauges { color: var(--ef-text-dim); }
 
 /* ---- the cat at the composer's edge (panecat.css) ---- */
 .chat-seabox > .pane-cat-box { inset: auto calc(var(--chat-gutter) + var(--gauges, 90px)) -4px auto; width: 64px; height: 78px; z-index: 1; }

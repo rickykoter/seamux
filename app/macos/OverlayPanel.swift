@@ -291,8 +291,13 @@ final class PanelController: NSObject, NSWindowDelegate {
         let inFront = focused
         snapshot.update(seen: visible, focused: focused, inFront: inFront)
         if forceEmit || lastEmittedSeen != visible || lastEmittedFocused != focused {
+            let hadSeen = lastEmittedSeen != nil
+            let seenChanged = lastEmittedSeen != visible
             lastEmittedSeen = visible
             lastEmittedFocused = focused
+            if hadSeen && seenChanged {
+                webShell.setSuspended(!visible)
+            }
             RustBridge.shared.setActivity(seen: visible, focused: focused)
         }
     }

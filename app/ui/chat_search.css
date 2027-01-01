@@ -47,7 +47,7 @@
 
 /* The share chip floats over the feed's top corner (share.css): below the
    bar while it shows, so it covers none of the bar's buttons. */
-.chat-view.chat-view:has(> .chat-find:not([hidden])) > .share-bar { top: calc(var(--chat-find-bottom, 0px) + 8px); }
+.chat-view.chat-view.has-find > .share-bar { top: calc(var(--chat-find-bottom, 0px) + 8px); }
 
 /* Ticks for every hit, a layer of the minimap rail (chat_waypoints.css). */
 .chat-find-ticks { position: absolute; inset: 0; pointer-events: none; z-index: 2; }

@@ -32,6 +32,7 @@ import { ChatSearch, searchable, type Searchable } from "./chat_search";
 import { ChatWaypoints, type Ref } from "./chat_waypoints";
 import { promptRenameWorkspace } from "./renamews";
 import { glide } from "./motion";
+import { isWindowHidden, onShown } from "./seen";
 
 /** What an extension of the chat view may reach: the chat, its pane, the
  *  composer's box, and ways to redraw an entry or the dock and to say
@@ -809,7 +810,7 @@ export class ChatView {
     this.feed.setAttribute("role", "log");
     this.feed.setAttribute("aria-label", "Chat");
     this.feed.tabIndex = 0;
-    this.pinEl.hidden = true;
+    this.setPinHidden(true);
     this.gone.hidden = true;
     this.old.hidden = true;
     this.held.hidden = true;
@@ -819,13 +820,13 @@ export class ChatView {
     const compactBtn = el("button", "chat-compact-b", "Compact");
     compactBtn.type = "button";
     compactBtn.addEventListener("click", () => {
-      this.compactEl.hidden = true;
+      this.setCompactHidden(true);
       void this.say(this.surface, "/compact").catch((e) => this.onNote(String(e)));
     });
-    this.compactEl.hidden = true;
+    this.setCompactHidden(true);
     this.compactEl.append(this.compactW, compactBtn);
     // A turn can run whole while the window is hidden and draws nothing.
-    document.addEventListener("visibilitychange", () => {
+    onShown(() => {
       if (this.cacheTimer) void this.readCache();
     });
     this.statusEl.append(this.sleepS, this.sea.lead, this.compactEl, this.gaugesEl);
@@ -1008,7 +1009,8 @@ export class ChatView {
       this.drawDock();
     });
     this.floatEl.append(this.latest, this.gone, this.old, this.extDock, this.qToggle, this.held, this.queueEl);
-    this.bandEl.hidden = true;
+    this.syncFloatHidden();
+    this.setBandHidden(true);
     this.bandEl.setAttribute("role", "region");
     this.bandEl.setAttribute("aria-live", "polite");
     this.dock.append(this.floatEl, this.pinEl, this.bandEl, seabox, form, this.plugsEl);
@@ -1211,6 +1213,7 @@ export class ChatView {
 
   private drawLatest(): void {
     this.latest.hidden = this.pinned;
+    this.syncFloatHidden();
     this.latest.textContent = this.unseen ? `↓ ${this.unseen} new` : "↓ Latest";
     this.latest.title = "Jump to the latest message";
   }
@@ -1254,7 +1257,8 @@ export class ChatView {
     clearInterval(this.cacheTimer);
     this.cacheTimer = 0;
     this.cacheClock = null;
-    this.compactEl.hidden = true;
+    this.setCompactHidden(true);
+    this.el.classList.remove("has-quiz");
     clearTimeout(this.retry);
     cancelAnimationFrame(this.frame);
     this.frame = 0;
@@ -1303,7 +1307,7 @@ export class ChatView {
     this.pinId = "";
     this.pinSig = "";
     if (!swapping) {
-      this.pinEl.hidden = true;
+      this.setPinHidden(true);
       this.pinEl.replaceChildren();
       this.dropLoader();
     }
@@ -1413,9 +1417,11 @@ export class ChatView {
     const lost = on !== this.box && [this.pinEl, this.floatEl, this.bandEl, this.pills, this.stopBtn].some((e) => e.contains(on));
     this.sendLater = null;
     this.el.classList.add("swapping");
-    this.pinEl.hidden = true;
+    this.setPinHidden(true);
     this.pinEl.replaceChildren();
-    for (const e of [this.gone, this.old, this.extDock, this.qToggle, this.held, this.queueEl, this.bandEl]) e.hidden = true;
+    for (const e of [this.gone, this.old, this.extDock, this.qToggle, this.held, this.queueEl]) e.hidden = true;
+    this.setBandHidden(true);
+    this.syncFloatHidden();
     this.bandEl.replaceChildren();
     this.bandSig = "";
     this.remotePop?.remove();
@@ -2292,7 +2298,7 @@ export class ChatView {
     const focused = this.bandEl.contains(document.activeElement) ? (document.activeElement as HTMLElement) : null;
     const again = focused?.dataset.key ?? null;
     if (!t) {
-      this.bandEl.hidden = true;
+      this.setBandHidden(true);
       this.bandEl.replaceChildren();
       if (focused) this.box.focus();
       return;
@@ -2305,7 +2311,7 @@ export class ChatView {
     };
     this.bandEl.replaceChildren(drawBand(t, acts));
     this.bandEl.setAttribute("aria-label", `From a plugin: ${bandText(t).slice(0, 200)}`);
-    this.bandEl.hidden = false;
+    this.setBandHidden(false);
     // A redraw keeps the focus on the element with the same key (a Button
     // or an Input, its caret at the end), else it goes to the composer.
     if (focused) {
@@ -2983,7 +2989,7 @@ export class ChatView {
       if (!this.pinEl.hidden || this.pinId) {
         this.pinId = "";
         this.pinSig = "";
-        this.pinEl.hidden = true;
+        this.setPinHidden(true);
         this.pinEl.replaceChildren();
       }
       return;
@@ -3022,7 +3028,7 @@ export class ChatView {
       } else if (pin.ev.kind !== "permission") {
         this.syncQuestionLive(existingSlots, pin.id, pin.ev);
       }
-      this.pinEl.hidden = false;
+      this.setPinHidden(false);
       this.pinSig = bodySig;
       this.syncPinOverflow(existing);
       requestAnimationFrame(() => existing.isConnected && this.syncPinOverflow(existing));
@@ -3070,7 +3076,7 @@ export class ChatView {
     card.append(scroller, foot);
     scroller.addEventListener("scroll", () => this.syncPinOverflow(card));
     this.pinEl.replaceChildren(card);
-    this.pinEl.hidden = false;
+    this.setPinHidden(false);
     this.pinId = pin.id;
     this.pinSig = bodySig;
     this.syncPinOverflow(card);
@@ -3935,14 +3941,14 @@ export class ChatView {
       void this.readCache();
     }
     const offer = big ? compactOffer(c, this.cacheClock, Date.now()) : null;
-    this.compactEl.hidden = !offer;
+    this.setCompactHidden(!offer);
     if (!offer) return;
     if (this.compactW.textContent !== offer.words) this.compactW.textContent = offer.words;
     this.compactEl.title = offer.title;
   }
 
   private async readCache(): Promise<void> {
-    if (document.hidden) return;
+    if (isWindowHidden()) return;
     const session = this.session();
     const got = session ? await invoke<CacheClock | null>("chat_cache", { session }).catch(() => null) : null;
     if (session !== this.session() || !this.cacheTimer) return;
@@ -4077,6 +4083,7 @@ export class ChatView {
     this.drawSend();
     this.drawPills();
     this.drawHint();
+    this.syncFloatHidden();
     // Nothing left over the feed: no room to keep, in this same frame (a
     // frame late, a message just sent landed high and dropped).
     if ([...this.floatEl.children].every((e) => e === this.latest || (e as HTMLElement).hidden)) {
@@ -4085,6 +4092,27 @@ export class ChatView {
       // its end, so follow on.
       if (this.pinned && this.holdTo === null) this.stickToEnd();
     }
+  }
+
+  private setPinHidden(hidden: boolean): void {
+    this.pinEl.hidden = hidden;
+    this.el.classList.toggle("has-pin", !hidden);
+    this.dock.classList.toggle("has-pin", !hidden);
+  }
+
+  private setBandHidden(hidden: boolean): void {
+    this.bandEl.hidden = hidden;
+    this.dock.classList.toggle("has-band", !hidden);
+  }
+
+  private setCompactHidden(hidden: boolean): void {
+    this.compactEl.hidden = hidden;
+    this.statusEl.classList.toggle("has-compact", !hidden);
+  }
+
+  private syncFloatHidden(): void {
+    const anyShown = [...this.floatEl.children].some((e) => !(e as HTMLElement).hidden);
+    this.floatEl.hidden = !anyShown;
   }
 
   /** Send quiets while there is nothing to send (no text, no image); it

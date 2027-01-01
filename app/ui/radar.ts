@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { askButton } from "./bosun_ask";
 import { workspaceAsk } from "./bosun_model";
 import { openers } from "./openers";
+import { isWindowHidden } from "./seen";
 
 // The shape of radar_frame (crates/seamux-app/src/radar.rs).
 type Planned = { path: string; plan: string; inc: number; title: string };
@@ -338,7 +339,9 @@ export class RadarView {
     // The first scan can take seconds with many worktrees: say so instead of showing a blank tab.
     if (!this.loaded) this.draw();
     void this.read();
-    this.timer = window.setInterval(() => void this.read(), EVERY);
+    this.timer = window.setInterval(() => {
+      if (!isWindowHidden()) void this.read();
+    }, EVERY);
   }
 
   private async read(): Promise<void> {

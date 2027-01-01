@@ -196,7 +196,7 @@ body {
 #app .chat-compose-row { padding-block: 1px; }
 #app .chat-input { padding: 9px 0; }
 /* The ask pinned over the box says it whole; its place in the talk need not. */
-#app .chat-view:has(.chat-pin:not([hidden])) .chat-card.stub:not(.queued) { display: none; }
+#app .chat-view.has-pin .chat-card.stub:not(.queued) { display: none; }
 /* No number keys on a phone. */
 #app .chat-card kbd { display: none; }
 #app .chat-opt:not(.multi) { grid-template-columns: minmax(0, 1fr); }
