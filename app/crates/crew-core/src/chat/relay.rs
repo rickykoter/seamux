@@ -910,8 +910,13 @@ impl Relay {
                         if let Some(m) = sleep::mode_said(&line) {
                             st.nap.set_mode(&m);
                         }
+                        let local_window = crate::ollama::relayed_window();
+                        st.parser.local = local_window.is_some();
                         let events = st.parser.line(&line);
-                        for e in events {
+                        for mut e in events {
+                            if let Some(w) = local_window {
+                                true_usage(&mut e.body, w);
+                            }
                             if st.status_same(&e.body) {
                                 continue;
                             }
@@ -928,7 +933,14 @@ impl Relay {
                                 if let Some((_, level)) = st.turns.effort_asked.clone().filter(|(id, _)| *ok && id == request_id) {
                                     st.nap.effort = Some(level);
                                 }
-                                st.nap.acked(request_id, *ok);
+                                if let (Some(m), Some(c)) = (st.nap.acked(request_id, *ok), st.crew.clone()) {
+                                    // Asks Ollama, so not under the chat's lock.
+                                    std::thread::spawn(move || {
+                                        if let Some(tag) = local_tag(&m) {
+                                            keep_local_model(&c, &tag);
+                                        }
+                                    });
+                                }
                                 st.turns.acked(request_id, *ok);
                                 band_after = band_acked(&mut st, request_id, *ok, error.as_deref(), &line, &stdin, &*log);
                                 // chat turns: the effort claude applies. Asked
@@ -1607,6 +1619,9 @@ fn serve(conn: UnixStream, state: Arc<Mutex<State>>, stdin: Arc<Mutex<ChildStdin
                 let backlog = backlog.clone();
                 std::thread::spawn(move || writer(w, rx, backlog));
             }
+            // A local chat's pill offers what Ollama has now. Asked before the
+            // lock: a slow answer must not hold the chat.
+            let local = local_models();
             let mut st = state.lock().unwrap();
             let id = st.client_next;
             st.client_next += 1;
@@ -1621,6 +1636,9 @@ fn serve(conn: UnixStream, state: Arc<Mutex<State>>, stdin: Arc<Mutex<ChildStdin
                 "remote": {"state": st.remote.state, "url": st.remote.url, "detail": st.remote.detail},
                 "band": st.band.tree,
                 "asleep": st.nap.asleep});
+            if !local.is_empty() {
+                hello["models"] = json!(local);
+            }
             if let Some(acp) = &st.acp {
                 if !acp.models.is_empty() {
                     hello["models"] = json!(acp.models);
@@ -1683,7 +1701,12 @@ fn serve(conn: UnixStream, state: Arc<Mutex<State>>, stdin: Arc<Mutex<ChildStdin
         // turns hook: the before snapshot for a send that starts a turn;
         // one the send did not use (it was queued) is let go.
         let token = if matches!(op.as_str(), "send" | "send_now") { turn_prepare(&state) } else { 0 };
-        let r = handle(&op, &v, &state, &stdin, &*log);
+        // Asks Ollama, so before handle takes the chat's lock.
+        let ready = match v.get("model").and_then(Value::as_str) {
+            Some(m) if op == "set" => make_local(m),
+            _ => Ok(()),
+        };
+        let r = ready.and_then(|()| handle(&op, &v, &state, &stdin, &*log));
         band_ask(&mut state.lock().unwrap(), &stdin, &*log);
         if token != 0 {
             let mut st = state.lock().unwrap();
@@ -2083,6 +2106,57 @@ pub fn run_first_with(opts: Opts, protocol: Protocol, prompt: Option<String>, re
     }
 }
 
+/// The models a chat on Ollama can switch to; none for any other chat.
+fn local_models() -> Vec<super::acp::ModelOption> {
+    if std::env::var_os(crate::ollama::MARK).is_none() {
+        return Vec::new();
+    }
+    let Ok(have) = crate::ollama::models() else {
+        // Its own model only: with none, the page would offer Claude's.
+        let id = std::env::var("ANTHROPIC_MODEL").unwrap_or_default();
+        return vec![super::acp::ModelOption { name: crate::ollama::shown(&id).to_string(), id }];
+    };
+    have.into_iter().map(|m| super::acp::ModelOption { id: crate::ollama::ours(&m.tag), name: m.tag }).collect()
+}
+
+/// A local chat's usage as it is: the model's own window, not the larger one
+/// Claude Code was told (crate::ollama), and no price, since none is paid.
+fn true_usage(b: &mut Body, window: u64) {
+    if let Body::Usage { context_window, cost_usd, .. } = b {
+        *context_window = window;
+        *cost_usd = 0.0;
+    }
+}
+
+/// A local chat is about to switch to `id`: its entry has to be in Ollama.
+fn make_local(id: &str) -> Result<(), String> {
+    if std::env::var_os(crate::ollama::MARK).is_none() {
+        return Ok(());
+    }
+    match crate::ollama::models()?.iter().find(|m| crate::ollama::ours(&m.tag) == id) {
+        Some(m) => crate::ollama::make(m),
+        None => Err(format!("this chat runs on Ollama's local models, and {id} isn't one of them")),
+    }
+}
+
+/// The installed model that entry `id` was made from.
+fn local_tag(id: &str) -> Option<String> {
+    std::env::var_os(crate::ollama::MARK)?;
+    crate::ollama::models().ok()?.into_iter().map(|m| m.tag).find(|t| crate::ollama::ours(t) == id)
+}
+
+/// After a local chat's model changes, its pane file names the new one's
+/// profile, so a restart or a resume comes back on it.
+fn keep_local_model(c: &Crew, tag: &str) {
+    let Some(was) = crate::status::read(&c.panes, &c.pane) else { return };
+    let Some(name) = was.profile.as_deref().and_then(|p| crate::ollama::renamed(p, tag)) else { return };
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+    crate::status::update(&c.panes, &c.ws, &c.pane, "", now, |p| {
+        p.profile = Some(name);
+        p.model = Some(crate::ollama::ours(tag));
+    });
+}
+
 /// `seamux chat-relay [--socket PATH | --pane ID] [--cwd DIR] [--quiet] [--protocol claude|acp] [--resume ID] [--model MODEL] [--prompt TEXT] [--remote NAME] [--mode MODE] -- CMD ARGS..`
 pub fn main(args: &[String]) -> i32 {
     let mut socket = None;
@@ -2272,5 +2346,42 @@ mod tests {
         let pid = d.held().unwrap();
         drop(d);
         assert!(!alive(pid));
+    }
+}
+
+#[cfg(test)]
+mod local_tests {
+    use super::*;
+
+    #[test]
+    fn a_local_turn_says_its_real_window_and_costs_nothing() {
+        let mut p = Parser::starting_at(1);
+        p.local = true;
+        p.line(r#"{"type":"assistant","message":{"id":"m","role":"assistant","content":[{"type":"text","text":"hi"}],"usage":{"input_tokens":6100}}}"#);
+        let end = r#"{"type":"result","subtype":"success","total_cost_usd":0.12,"usage":{"input_tokens":15110,"output_tokens":9},"modelUsage":{"regatta/a:1":{"inputTokens":15110,"contextWindow":45768}}}"#;
+        let mut of = |w: u64| {
+            let mut e = p.line(end).remove(0).body;
+            true_usage(&mut e, w);
+            match e {
+                Body::Usage { context_tokens, context_window, cost_usd, .. } => (context_tokens, context_window, cost_usd),
+                b => panic!("{b:?}"),
+            }
+        };
+        assert_eq!(of(32_768), (6100, 32_768, 0.0), "the last request, not the turn's sum");
+        assert_eq!(of(32_768).0, 0, "a turn that asked nothing says nothing");
+    }
+
+    #[test]
+    fn a_local_chats_pane_follows_its_model() {
+        let d = std::env::temp_dir().join(format!("relay-local-{}", std::process::id()));
+        let c = |pane: &str| Crew { hook: vec![], notes: d.clone(), ws: "W".into(), pane: pane.into(), panes: d.clone() };
+        for (pane, profile) in [("A", "ollama-full:a:1"), ("B", "lab")] {
+            crate::status::update(&d, "W", pane, "", 1, |p| p.profile = Some(profile.into()));
+            keep_local_model(&c(pane), "b:2");
+        }
+        let of = |pane: &str| crate::status::read(&d, pane).unwrap();
+        assert_eq!((of("A").profile.as_deref(), of("A").model.as_deref()), (Some("ollama-full:b:2"), Some("regatta/b:2")));
+        assert_eq!((of("B").profile.as_deref(), of("B").model), (Some("lab"), None), "a router profile keeps its own");
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

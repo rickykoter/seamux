@@ -1665,6 +1665,12 @@ function write(id, data) {
 }
 
 /** The New workspace form's Create: the steps, then a working agent. */
+/** The models an Ollama on this Mac has (crew-core ollama.rs Model). */
+const OLLAMA = [
+  { tag: "qwen3-coder:30b", bytes: 18556699314, window: 32768, heavy: true },
+  { tag: "qwen3:8b", bytes: 5225388164, window: 32768, heavy: false },
+];
+
 async function create(form, ch) {
   const step = (s, phase, detail = "") => ch?.onmessage?.({ step: s, phase, detail });
   const branch = form.branch.includes("/") ? form.branch : `sam/${form.branch}`;
@@ -4115,10 +4121,15 @@ const handlers = {
   },
   // The Model row: Claude, a router profile and OpenCode (newws_app.rs ModelRow).
   new_ws_models: () => [
-    { value: "", label: "Claude Opus (your login)", slots: null, claude: true, routed: false },
-    { value: "profile:local", label: "local (profile)", slots: "haiku → qwen3, opus → qwen3", claude: true, routed: true },
-    { value: "harness:opencode", label: "OpenCode", slots: null, claude: false, routed: false },
+    { value: "", label: "Claude Opus (your login)", slots: null, claude: true, chat: true, routed: false },
+    { value: "profile:local", label: "local (profile)", slots: "haiku → qwen3, opus → qwen3", claude: true, chat: true, routed: true },
+    { value: "harness:opencode", label: "OpenCode", slots: null, claude: false, chat: false, routed: false },
+    ...OLLAMA.map((m) => ({ value: `profile:ollama:${m.tag}`, label: `${m.tag} (Ollama, ${(m.bytes / 1e9).toFixed(1)} GB)`, slots: null, claude: true, chat: true, routed: true, local: true, heavy: m.heavy })),
   ],
+  ollama_models: async () => {
+    await wait(150);
+    return OLLAMA;
+  },
   new_ws_create: ({ form, onStep }) => create(form, onStep),
 
   // The board's diff chip on tmux (dock.ts openDiff): the review it made.

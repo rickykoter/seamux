@@ -305,7 +305,7 @@ fn terminal_launch(s: &Settings, p: &Plan, r: &Request) -> Result<(String, Vec<S
     let reg = crate::harness::Registry::load(Some(&p.repo))?;
     let pick = crate::harness::pick_for(&reg, r.harness.as_deref(), r.profile.as_deref())?;
     let plan = crate::harness::guarding_plan(&p.path);
-    if let Some(e) = crate::harness::refusal(&pick, r.sandbox.is_some(), &p.path, plan.as_deref(), r.ungated) {
+    if let Some(e) = crate::harness::refusal(&pick, r.sandbox.is_some(), &p.path, plan.as_deref(), r.ungated).or_else(|| crate::harness::ollama_refusal(&pick)) {
         return Err(e);
     }
     if r.sandbox.is_some() {

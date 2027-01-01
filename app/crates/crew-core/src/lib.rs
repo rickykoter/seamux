@@ -37,6 +37,7 @@ pub mod limits;
 pub mod macos;
 pub mod md5;
 pub mod notifications;
+pub mod ollama;
 pub mod plan_rows;
 pub mod pricing;
 pub mod prs;

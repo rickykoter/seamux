@@ -202,15 +202,19 @@ impl Nap {
         self.model_applied = Some(m);
     }
 
-    /// claude answered the control request `id`.
-    pub fn acked(&mut self, id: &str, ok: bool) {
-        if self.model_asked.as_ref().is_some_and(|(r, _)| r == id) {
-            let (_, m) = self.model_asked.take().unwrap();
-            if ok {
-                self.model_name = Some(m.clone());
-                self.model = Some(m);
-            }
+    /// claude answered the control request `id`: the model it switched to,
+    /// when that is what was asked.
+    pub fn acked(&mut self, id: &str, ok: bool) -> Option<String> {
+        if self.model_asked.as_ref().is_none_or(|(r, _)| r != id) {
+            return None;
         }
+        let (_, m) = self.model_asked.take()?;
+        if !ok {
+            return None;
+        }
+        self.model_name = Some(m.clone());
+        self.model = Some(m.clone());
+        Some(m)
     }
 }
 

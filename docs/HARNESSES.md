@@ -12,6 +12,9 @@ sessions. It works in two ways:
   another vendor's model. Claude Code's hooks, skills and plugins all still
   apply.
 
+A model in Ollama on this Mac needs neither: see
+[Ollama's models](#ollamas-models).
+
 Codex has no harness of its own: reach OpenAI's models, Codex included,
 through a router profile.
 
@@ -123,6 +126,57 @@ answer: regatta never drives a terms screen or a login.
 - **A router profile:** the router holds the vendor's key; the profile holds
   only the router's own key, as a `$NAME` reference.
 
+## Ollama's models
+
+When Ollama runs on this Mac, regatta offers each of its models that can call
+tools, with nothing to set up: in the New workspace form's Model row, under
+New local chat in a pane's menu, and in a local chat's model pill. Claude Code
+talks to Ollama directly, without a router. Cloud models, which Ollama lists
+beside the local ones, are left out: a chat on one would send your code to
+ollama.com.
+
+On the command line each is a profile, `ollama:TAG` or `ollama-full:TAG`:
+
+```sh
+seamux workspace-open <worktree> --profile ollama:qwen3:8b
+seamux delegate ollama:qwen3:8b --wait "Explain what src/lookup.js does"
+```
+
+- **Lean or full.** `ollama:` keeps the file and shell tools and leaves out
+  skills, MCP servers and auto-memory. In this repo that makes Claude Code's
+  first request a quarter of the size, and a local model reads slowly.
+  `ollama-full:` (Full setup in the app) loads everything. Your hooks run in
+  both, so bash-guard and deep-plan's gate hold.
+- **It asks before edits.** Auto mode's safety check would be the local
+  model's own to make, so a local session starts in Ask before edits,
+  whatever mode your settings name. A chat's mode pill changes it.
+- **Switching model in the pill** changes the chat's own model. In a Full setup
+  chat, subagents keep the model the chat started on, which can hold two models
+  in memory. Restart the chat to move them too.
+- **The context window is 32k**, or the model's own if that is smaller.
+  Ollama's default can be 4,096 tokens, less than Claude Code's first message.
+  So the chat runs on an entry regatta makes in Ollama, `regatta/TAG`, which
+  shares the model's files and sets the window. It shows in `ollama list` and
+  takes about 40 KB. After `ollama rm TAG`, the files stay on disk until
+  regatta next lists the models and removes its entry too. An older Ollama (0.24,
+  for one) doesn't say which model an entry came from, so regatta leaves it:
+  run `ollama rm regatta/TAG` yourself.
+- **Memory.** A model holds its whole size in memory while loaded, and Ollama
+  unloads it after five idle minutes. The app marks a model that takes more
+  than half the Mac's memory.
+
+Measured on an M1 Pro with 32 GB (January 2027, Ollama 0.30.8, Claude Code
+2.1.355), on a lean chat asked to find and fix a one-line bug:
+
+| Model | In memory | Reads | Writes | Whole task |
+|---|---|---|---|---|
+| `qwen3-coder:30b` | 20 GB | about 250 tokens/s | about 21 tokens/s | 41 s, loading included |
+| `qwen3:8b` | 7.7 GB | about 150 tokens/s | about 11 tokens/s | over 110 s |
+
+`qwen3-coder:30b` is a mixture of experts: it runs about 3B of its parameters
+for each token, which is why the larger model is the faster one. It also pushed
+that Mac about 6 GB into swap with other apps open, so close what you can first.
+
 ## A router profile with LiteLLM
 
 Run LiteLLM yourself (`pip install 'litellm[proxy]'` or its Docker image)
@@ -161,10 +215,9 @@ check before you rely on a model:
   making it, and Claude Code can't act on that. Try one Write before you name
   a model in a profile.
 
-A local model through Ollama is heavy: keep it to about 8B parameters on a
-laptop, or it slows every other session on the machine. Expect it to be
-slow too: on qwen3:8b, a one-sentence `delegate --wait` took a minute to
-six, and one `lookout bench` case six minutes.
+A local model needs no router ([Ollama's models](#ollamas-models)). Through
+one, expect it to be slow: on qwen3:8b, a one-sentence `delegate --wait` took
+a minute to six, and one `lookout bench` case six minutes.
 
 Three things you'll see in a routed session:
 

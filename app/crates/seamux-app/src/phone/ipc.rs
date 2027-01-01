@@ -77,7 +77,7 @@ pub const ALLOWED: &[&str] = &[
     "voyage_session_state", "voyage_session_answer", "voyage_threads", "voyage_pull", "voyage_reply", "voyage_workspaces", "wake_keep",
     "wake_publish", "home_dir", "wake_file", "tuck_set", "resume_set", "claude_update_card", "claude_update_go", "claude_update_later",
     "claude_update_stop", "resume_list", "tuck_restore", "tuck_unmute_all", "new_ws_options", "new_session_view_get", "new_session_view_set",
-    "new_ws_models", "new_ws_beads_ready", "new_ws_create", "workspace_rename", "bosun_status", "bosun_view_set", "bosun_ensure", "bosun_log",
+    "new_ws_models", "ollama_models", "new_ws_beads_ready", "new_ws_create", "workspace_rename", "bosun_status", "bosun_view_set", "bosun_ensure", "bosun_log",
     "bosun_send", "bosun_report_run", "bosun_outbox", "bosun_outbox_send", "bosun_outbox_drop", "share_start", "share_stop", "share_state",
     "share_answer", "share_kick", "share_drop", "share_channel_restart", "share_turn_clear", "share_extras", "share_new_links",
 ];

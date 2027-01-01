@@ -9,8 +9,8 @@ type Options = { repos: Repo[]; prefix: string; remote: boolean; sandbox: boolea
 type StepMsg = { step: string; phase: "start" | "done" | "warn" | "failed"; detail: string };
 type Made = { path: string; branch: string; workspaceRef: string; workspaceId: string | null };
 /** One choice in the Model row (newws_app.rs ModelRow). */
-type ModelRow = { value: string; label: string; slots: string | null; claude: boolean; chat: boolean; routed: boolean };
-const CLAUDE: ModelRow = { value: "", label: "Claude Opus (your login)", slots: null, claude: true, chat: true, routed: false };
+type ModelRow = { value: string; label: string; slots: string | null; claude: boolean; chat: boolean; routed: boolean; local: boolean; heavy: boolean };
+const CLAUDE: ModelRow = { value: "", label: "Claude Opus (your login)", slots: null, claude: true, chat: true, routed: false, local: false, heavy: false };
 
 const STEPS: Record<string, string> = {
   fetch: "Fetch origin",
@@ -119,10 +119,19 @@ function rememberModel(repo: string, value: string): void {
 
 /** What a pick turns off, and why, in one line; "" when nothing. */
 export function modelNote(m: ModelRow, sandboxOffered: boolean): string {
+  if (m.local) return `Runs on this Mac through Ollama.${m.heavy ? " It takes more than half this Mac's memory while loaded, so other apps may slow down." : ""} Remote Control${sandboxOffered ? " and the sandbox are" : " is"} off.`;
   if (!m.claude) return `${m.label} runs without Remote Control${sandboxOffered ? " or the sandbox" : ""}: both start Claude Code.`;
   if (m.routed) return `Remote Control is off: Claude Code refuses it when ANTHROPIC_BASE_URL isn't Anthropic's.${sandboxOffered ? " The sandbox runs plain Claude, so it's off too." : ""}`;
   if (m.value && sandboxOffered) return "The sandbox runs plain Claude, without a profile's env, so it's off.";
   return "";
+}
+
+/** The Model pick's profile name, or null. An Ollama row names its lean
+ *  profile; `full` asks for the one that loads your whole setup. */
+export function profileOf(m: Pick<ModelRow, "value" | "local">, full: boolean): string | null {
+  if (!m.value.startsWith("profile:")) return null;
+  const name = m.value.slice("profile:".length);
+  return m.local && full ? name.replace(/^ollama:/, "ollama-full:") : name;
 }
 
 /** A button's words, then its key as a keycap. */
@@ -152,6 +161,9 @@ export class NewWorkspace {
   private model = el("select", "newws-model");
   /** Under it: a profile's slot map, and what the pick turns off. */
   private modelNote = el("div", "newws-row newws-modelnote");
+  /** An Ollama model's: load your plugins, skills and MCP servers too. */
+  private full = el("input");
+  private fullRow = el("label", "newws-row");
   private modelSlots = el("span", "newws-model-slots");
   private modelWhy = el("span", "newws-model-why");
   private models: ModelRow[] = [CLAUDE];
@@ -179,6 +191,9 @@ export class NewWorkspace {
   private chat = el("input");
   /** A chat's first permission mode: auto unless picked. */
   private mode = el("select", "newws-mode");
+  /** The mode picked for Claude, kept between openings, and for a local
+   *  model, which asks first each time: auto's check would be its own to make. */
+  private modes = { claude: "auto", local: "default" };
   private modeRow = el("label", "newws-row");
   private sandbox = el("select", "newws-sandbox");
   private sandboxRow = el("label", "newws-row");
@@ -216,7 +231,16 @@ export class NewWorkspace {
       void this.loadBeads();
     });
     this.model.setAttribute("aria-label", "Model");
-    this.model.addEventListener("change", () => this.drawMore());
+    this.model.addEventListener("change", () => {
+      this.mode.value = this.modes[this.picked().local ? "local" : "claude"];
+      this.drawMore();
+    });
+    this.full.type = "checkbox";
+    this.full.title = "Off, it gets the file and shell tools only, and answers much sooner. Your hooks run either way.";
+    const fullBox = el("span", "newws-full");
+    fullBox.append(this.full, el("span", "", "Load plugins, skills and MCP servers (slower)"));
+    this.fullRow.append(el("span", "newws-label", "Full setup"), fullBox);
+    this.fullRow.hidden = true;
     const noteText = el("span", "newws-model-text");
     noteText.append(this.modelSlots, this.modelWhy);
     this.modelNote.append(el("span"), noteText);
@@ -293,7 +317,10 @@ export class NewWorkspace {
     this.mode.value = "auto";
     this.mode.setAttribute("aria-label", "Permission mode");
     this.mode.title = "What the chat's Claude may do without asking, from its first turn; the chat's pill changes it later";
-    this.mode.addEventListener("change", () => this.drawMore());
+    this.mode.addEventListener("change", () => {
+      this.modes[this.picked().local ? "local" : "claude"] = this.mode.value;
+      this.drawMore();
+    });
     this.modeRow.append(el("span", "newws-label", "Mode"), this.mode);
     this.remote.type = "checkbox";
     this.remote.addEventListener("change", () => {
@@ -344,6 +371,7 @@ export class NewWorkspace {
       this.beadsRow,
       this.row("Model", this.model),
       this.modelNote,
+      this.fullRow,
       this.more,
       this.steps,
       this.say,
@@ -435,6 +463,7 @@ export class NewWorkspace {
     if (ask !== this.modelAsk) return;
     this.models = rows.length ? rows : [CLAUDE];
     this.fillModels(rememberedModel(this.repo.value) ?? keep);
+    this.mode.value = this.modes[this.picked().local ? "local" : "claude"];
     this.drawMore();
   }
 
@@ -502,6 +531,8 @@ export class NewWorkspace {
     this.name.value = "";
     this.branch.value = "";
     this.prompt.value = "";
+    this.modes.local = "default";
+    this.full.checked = false;
     this.dismissed = "";
     this.beads = null;
     this.beadsRow.hidden = true;
@@ -633,11 +664,13 @@ export class NewWorkspace {
     this.remote.checked = noRemote ? false : this.remoteWanted;
     const sandboxed = this.sandbox.value !== "";
     this.model.disabled = sandboxed || this.busy;
+    this.fullRow.hidden = !m.local;
+    this.full.disabled = this.busy;
     this.modelSlots.textContent = m.slots ? `${m.label.replace(/ \(profile\)$/, "")}: ${m.slots}` : "";
     const why = modelNote(m, !this.sandboxRow.hidden);
     this.modelWhy.textContent = why;
     this.modelNote.hidden = !m.slots && !why;
-    const who = m.value ? m.label.replace(/ \(profile\)$/, "") : "Claude";
+    const who = m.value ? m.label.replace(/ \((profile|Ollama, [^)]*)\)$/, "") : "Claude";
     this.prompt.disabled = sandboxed || this.busy;
     this.prompt.placeholder = sandboxed ? "A sandboxed workspace can't take a first prompt yet" : `What should ${who} start on? (optional)`;
     this.remote.disabled = sandboxed || noRemote || this.busy;
@@ -708,7 +741,7 @@ export class NewWorkspace {
           sandbox,
           remote: this.remote.checked,
           harness: this.model.value.startsWith("harness:") ? this.model.value.slice(8) : null,
-          profile: this.model.value.startsWith("profile:") ? this.model.value.slice(8) : null,
+          profile: profileOf(this.picked(), this.full.checked),
           chat,
           mode: chat ? this.mode.value : null,
         },
