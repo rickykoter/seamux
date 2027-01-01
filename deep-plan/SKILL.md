@@ -92,19 +92,18 @@ These survive a compaction; everything below them is how.
    at start): a lesson whose paths the plan touches is cited by id in a
    decision or risk that says how the plan heeds it, or render warns.
 3. **Scout the uncertainty.** Fan out cheap subagents (Explore/haiku via
-   `Agent`, or `invoke_subagent` with `research`): one per low-confidence claim and one per
-   contract surface, to map callers, consumers and schema reach. Cap it
-   there: one scout per question, results read as conclusions. What a
-   scout confirms lands in `verifiedFacts` with its evidence; what stays
-   unconfirmed stays in `risks` — uncertainty is never silently promoted to
-   fact. A contract's `reach` is written from scouting, not memory. With
-   Claude Code's Workflow tool, run them as `deep-plan:scout` (args
+   `Agent`, or `invoke_subagent` with `research`): one per low-confidence
+   claim and one per contract surface, to map who uses it. What a scout confirms lands in `verifiedFacts` with its
+   evidence; what stays unconfirmed stays in `risks` — uncertainty is never
+   silently promoted to fact. A contract's `reach` is written from scouting,
+   not memory. With the Workflow tool, run them as `deep-plan:scout` (args
    `{"questions": [{id, claim, kind: fact|contract|hypothesis, falsify}],
    "root": "<worktree>"}`; if the name is not found, `scriptPath` is
-   `workflows/scout.js` under the root `deep-plan engine` prints). It
-   returns verifiedFacts, risks, contract reach and hypothesis verdicts in
-   spec shape: place each one, and give each risk its disposition with the
-   human. Render still checks every citation.
+   `workflows/scout.js` under the root `deep-plan engine` prints). It returns
+   verifiedFacts, risks, contract reach and hypothesis verdicts in spec shape:
+   place each one, and give each risk its disposition with the human. Render
+   checks every citation. If `deep-plan scout local` names a model, start with
+   [local-scout.md](references/local-scout.md).
 4. **Decide how each increment is proven.** Every increment needs checks;
    render refuses one with none unless it carries a written `waiver` (for
    work nothing executable or observable can prove, such as docs). Run

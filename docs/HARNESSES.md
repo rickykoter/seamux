@@ -268,6 +268,34 @@ wrote an implementation plan into its own `~/.gemini/antigravity-cli/brain`
 folder and asked for approval. Claude refused the Write and wrote only its
 plan file. In each case no file appeared in the worktree.
 
+## Asking a local model one question
+
+`seamux ask-local "<claim>" --grep <pattern> [--in <path>] [--model <tag>] [--json]`
+checks one claim about the repo's code on a model in your Ollama. regatta
+finds the code with `git grep` and sends it along with the claim, so the model
+reads and answers once. Nothing leaves the Mac. You can leave `--model` out
+when Ollama has only one model that can call tools.
+
+```sh
+seamux ask-local "delegate --wait stops a run after 300 seconds by default" \
+  --grep WAIT_SECS --in app/crates/crew-core/src/delegate.rs --model qwen3-coder:30b
+```
+
+It prints confirmed, refuted or unconfirmed, and the lines that rests on. A
+verdict that cites no line it was sent becomes unconfirmed. So does a search
+that finds nothing, or more than the model can read at once.
+
+Treat the answer as a lead. On an M1 Pro with 32 GB, `qwen3-coder:30b` took
+about ten seconds a claim and got 22 of 26 right (January 2027). It refuted
+three claims it should not have, and confirmed one false claim by repeating
+it. The cited line gave that one away, so read the line.
+
+deep-plan can check its plan facts this way before it starts Claude scouts:
+`deep-plan scout local qwen3-coder:30b`, and `off` to stop. It settles only
+what the model confirms. lookout's reviews don't use local models: given the
+diffs of lookout's two planted-bug cases, the same model found none of the
+four bugs.
+
 ## What's ungated
 
 deep-plan's edit gate and bash-guard are Claude Code hooks. OpenCode and agy

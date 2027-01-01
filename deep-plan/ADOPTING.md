@@ -255,6 +255,8 @@ You should see `deep-plan gate [<slug>]: Alignment check not taken...` and exit
   `{questions: [{id, claim, kind: fact|contract|hypothesis, falsify}], root}`
   and returns spec-shaped facts, risks and contract reach; it needs the
   Workflow or Agent tool and edits nothing.
+- Facts can be checked on your own Ollama model first, off by default:
+  [local-scout](references/local-scout.md).
 - Other plugins it uses: [lookout](../lookout/README.md) for review checks and
   `deep-plan diff`, [humanize](../humanize/SKILL.md) over spec prose,
   [bash-guard](../bash-guard) holding an agent's `gh pr merge`, seamux-mods for the

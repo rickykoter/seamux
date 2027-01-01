@@ -204,6 +204,47 @@ fn send(base: &str, method: &str, path: &str, body: &Value) -> Result<(), String
     agent(MAKE).run(req).map(|_| ()).map_err(|e| e.to_string())
 }
 
+/// The installed model `tag` names, or the only one there is.
+pub fn chosen(tag: Option<&str>) -> Result<Model, String> {
+    chosen_in(tag, models()?)
+}
+
+fn chosen_in(tag: Option<&str>, have: Vec<Model>) -> Result<Model, String> {
+    let names = have.iter().map(|m| m.tag.as_str()).collect::<Vec<_>>().join(", ");
+    match tag {
+        Some(t) => {
+            let full = full_tag(t.strip_prefix(LEAN).unwrap_or(t));
+            have.into_iter().find(|m| m.tag == full).ok_or_else(|| format!("Ollama has no local model {t} that can call tools (it has: {})", if names.is_empty() { "none" } else { &names }))
+        }
+        None if have.len() == 1 => Ok(have.into_iter().next().unwrap()),
+        None if have.is_empty() => Err("Ollama has no local model that can call tools".into()),
+        None => Err(format!("name a model with --model: {names}")),
+    }
+}
+
+/// One question to `m`, its answer held to `schema`. It goes to the entry a
+/// chat uses, with the chat's window, so the two share one loaded model.
+pub fn ask(m: &Model, prompt: &str, schema: &Value, most: u64, wait: Duration) -> Result<String, String> {
+    make(m)?;
+    let body = json!({"model": ours(&m.tag), "stream": false, "think": false, "format": schema,
+        "options": {"temperature": 0, "num_predict": most}, "messages": [{"role": "user", "content": prompt}]});
+    // A model that is just being unloaded answers with nothing: ask again.
+    for _ in 0..2 {
+        let v = agent(wait)
+            .post(format!("{}/api/chat", base_url()))
+            .header("Content-Type", "application/json")
+            .send(body.to_string())
+            .map_err(|e| e.to_string())
+            .and_then(|mut r| serde_json::from_reader::<_, Value>(r.body_mut().as_reader()).map_err(|e| e.to_string()))
+            .map_err(|e| format!("{} gave no answer: {e}", m.tag))?;
+        let said = text(&v, "/message/content").trim();
+        if !said.is_empty() {
+            return Ok(said.to_string());
+        }
+    }
+    Err(format!("{} gave an empty answer", m.tag))
+}
+
 /// Make (or bring up to date) the entry a chat on `m` runs on.
 pub fn make(m: &Model) -> Result<(), String> {
     send(&base_url(), "POST", "/api/create", &json!({"model": ours(&m.tag), "from": m.tag, "parameters": {"num_ctx": m.window}, "stream": false}))
@@ -352,6 +393,17 @@ mod tests {
         assert_eq!(orphans(&v), ["regatta/b:latest", "regatta/hf.co-x-y:Q4"]);
         assert_eq!(ours("b"), "regatta/b:latest");
         assert_eq!((shown("regatta/b:1"), shown("b:1")), ("b:1", "b:1"));
+    }
+
+    #[test]
+    fn a_question_goes_to_the_model_named_or_the_only_one() {
+        let m = |t: &str| Model { tag: t.into(), bytes: 1, window: 1, heavy: false };
+        let two = || vec![m("a:1"), m("b:latest")];
+        assert_eq!(chosen_in(Some("b"), two()).unwrap().tag, "b:latest");
+        assert_eq!(chosen_in(Some("ollama:a:1"), two()).unwrap().tag, "a:1");
+        assert_eq!(chosen_in(None, vec![m("a:1")]).unwrap().tag, "a:1");
+        assert!(chosen_in(None, two()).unwrap_err().contains("a:1, b:latest"));
+        assert!(chosen_in(Some("c"), two()).is_err() && chosen_in(None, vec![]).is_err());
     }
 
     #[test]

@@ -53,6 +53,7 @@ import * as CI from "./lib/ci.mjs";
 import * as STACK from "./lib/stack.mjs";
 import * as WATCH from "./lib/watch.mjs";
 import * as SCN from "./lib/scenarios.mjs";
+import { localModel, setLocalModel, scoutLocal } from "./lib/local_scout.mjs";
 import { JUDGE_TIMEOUT_S, staleLines, engineSays } from "./lib/judge.mjs";
 import { loopProblems, expandLoops, isLoopTarget, uncitedLoops, movedProgress } from "./lib/loop.mjs";
 import { NOTES_SUFFIX, readNoteLines, foldNotes, notedSlugs, fileNote, closeNote, openNotes } from "./lib/notes.mjs";
@@ -569,6 +570,23 @@ function scenariosExec(cur, slug, root, n, last, full = false) {
     (!full && Number.isInteger(n) && Number.isInteger(last) && n < last ? ` --increment ${n}` : "") +
     (full ? " --full" : "");
   return { ...cur.exec, steps: [{ kind: "run", command }] };
+}
+// The planning step's fact checks on a local model, when the person turned
+// that on: what it settled, and what is left for Claude scouts.
+function scoutCmd(args, flags) {
+  const use = "scout <questions.json|-> [--root DIR]  |  scout local [<ollama model>|off]";
+  try {
+    if (args[0] === "local") {
+      if (args[1]) setLocalModel(args[1]);
+      const m = localModel();
+      say(m ? `scout: facts are checked on ${m} first, then by Claude scouts` : "scout: local scouting is off");
+      return;
+    }
+    const given = JSON.parse(fs.readFileSync(args[0] === "-" ? 0 : args[0] || die(use), "utf8"));
+    const questions = Array.isArray(given) ? given : given && given.questions;
+    if (!Array.isArray(questions)) die(`scout: wants {"questions": [...]}, as the deep-plan:scout workflow takes them`);
+    console.log(JSON.stringify(scoutLocal(questions, flags.root || process.cwd(), m => console.error(`scout: ${m}`)), null, 2));
+  } catch (e) { die(`scout: ${e.message}`); }
 }
 function ciExec(cur) {
   const t = cur.timeout || CI_TIMEOUT_S;
@@ -9195,6 +9213,10 @@ const HELP = `deep-plan — plan as artifact, gate per increment
                                               after the landing (a fail ends the watch red)
   policy show [--at DIR] [--json] [file...]   the base branch's .seamux/policy.json and each
                                               file's level; policy check validates the worktree's
+  scout <questions.json|-> [--root DIR]       check the facts on the local model first, when
+                                              one is set; prints those settled and the rest
+  scout local [<ollama model>|off]            show, set or turn off that model (yours, off
+                                              until you set it)
   pack list | show <pack> [--json]            the packs deep-plan can add (deep-plan/packs,
                                               ~/.claude/deep-plan/packs), and what one holds
   pack add <pack|dir|git-url> [--root DIR]    merge a pack's recipes, scenarios harness, policy
@@ -9718,6 +9740,7 @@ switch (cmd) {
   case "ship": await shipCmd(args, flags); break;
   case "watch": await watchCmd(args, flags); break;
   case "policy": policyCmd(args, flags); break;
+  case "scout": scoutCmd(args, flags); break;
   case "pack": packCmd(args, flags); break;
   case "ci": {
     // The ci check's wait as a verb, so a recipe (the github-actions pack's)

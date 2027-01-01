@@ -7,6 +7,7 @@
 //! the Python's args, stdin, stdout, exit codes and files written. The Python
 //! stays until the family's cutover; the probes run either implementation.
 
+pub mod ask_local;
 pub mod asked;
 pub mod backend;
 pub mod beads;
@@ -62,6 +63,7 @@ pub use home::{crew_home, crew_local};
 
 /// The seamux tools this crate provides, by the Python script's basename.
 pub const TOOLS: &[(&str, fn(&[String]) -> i32)] = &[
+    ("ask-local", ask_local::main),
     ("asked", asked::main),
     ("bosun", bosun::main),
     ("cachefacts", cachefacts::main),

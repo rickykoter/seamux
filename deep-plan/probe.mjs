@@ -14934,6 +14934,51 @@ if (want("scout workflow")) {
   ok("scout: a hypothesis without a falsify check is refused", /wants \[\{id, claim, kind/.test(threw), threw);
 }
 
+// deep-plan scout: a local model settles only what it confirms with a line;
+// every other question comes back. seamux is a stub here.
+if (want("scout local")) {
+  const D = fs.mkdtempSync(path.join(os.tmpdir(), "dp-scout-")), bin = path.join(D, "seamux"), set = path.join(D, "settings.json"), calls = path.join(D, "calls");
+  const stub = tools => fs.writeFileSync(bin, `#!/usr/bin/env node
+const a = process.argv.slice(2), fs = require("fs");
+if (a[0] === "--tools") { console.log(${JSON.stringify(tools)}); process.exit(0); }
+fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify(a) + "\\n");
+const claim = a[a.length - 1], ev = [{ path: "a.rb", line: 4, says: "x = 1" }];
+if (claim === "down") { console.error("ask-local: Ollama doesn't answer"); process.exit(1); }
+console.log(JSON.stringify({ verdict: claim === "bare" ? "confirmed" : claim, summary: "s", evidence: claim === "bare" ? [] : ev }));
+`, { mode: 0o755 });
+  const run = (args, input) => spawnSync(process.execPath, [path.join(HERE, "deep_plan.mjs"), "scout", ...args],
+    { encoding: "utf8", input, cwd: D, env: { ...ENV, SEAMUX_BIN: bin, DEEP_PLAN_SETTINGS: set } });
+  const q = (id, claim, more = {}) => ({ id, kind: "fact", claim, grep: "x", ...more });
+  const asked = () => fs.existsSync(calls) ? fs.readFileSync(calls, "utf8").trim().split("\n").map(l => JSON.parse(l)) : [];
+  const ids = o => o.questions.map(x => x.id).join();
+  stub("typesafe");
+  let r = run(["-"], JSON.stringify({ questions: [q("a", "confirmed")] }));
+  ok("scout local: off until set, and then nothing is asked", ids(JSON.parse(r.stdout)) === "a" && !asked().length, r.stdout + r.stderr);
+  r = run(["local", "m:1"]);
+  ok("scout local: a seamux without ask-local is refused, and nothing is saved", r.status !== 0 && /update the regatta app/.test(r.stderr) && !fs.existsSync(set), r.stderr);
+  stub("ask-local\ntypesafe");
+  fs.writeFileSync(set, '{"other": 1}');
+  r = run(["local", "ollama:m:1"]);
+  ok("scout local: set keeps the other settings", r.status === 0 && /m:1 first/.test(r.stdout) && fs.readFileSync(set, "utf8").includes('"other": 1'), r.stdout + r.stderr);
+  ok("scout local: a name that is no model is refused", run(["local", "--x y"]).status !== 0);
+  r = run(["-", "--root", D], JSON.stringify([q("a", "confirmed", { in: ["lib"] }), q("b", "refuted"), q("c", "unconfirmed"), q("d", "bare"),
+    q("e", "confirmed", { grep: undefined }), q("f", "confirmed", { kind: "contract" })]));
+  let o = JSON.parse(r.stdout);
+  ok("scout local: only a confirmed fact with a line is settled; the rest come back", ids(o) === "b,c,d,e,f" && o.verifiedFacts.length === 1 &&
+    o.verifiedFacts[0].evidence === "a.rb:4" && o.verifiedFacts[0].says === "x = 1" && o.model === "m:1", r.stdout + r.stderr);
+  ok("scout local: the claim is passed last, after --, with its search and paths", asked().length === 4 &&
+    asked()[0].join(" ").endsWith("--grep x --in lib -- confirmed") && asked()[0].includes("m:1"), JSON.stringify(asked()[0]));
+  fs.rmSync(calls);
+  o = JSON.parse(run(["-"], JSON.stringify([q("a", "down"), q("b", "confirmed")])).stdout);
+  ok("scout local: with Ollama down it asks once and hands everything back", ids(o) === "a,b" && asked().length === 1);
+  r = run(["local", "off"]);
+  ok("scout local: off again", /is off/.test(r.stdout) && !fs.readFileSync(set, "utf8").includes("scoutLocal"));
+  fs.writeFileSync(set, "{");
+  r = run(["local", "m:1"]);
+  ok("scout local: a broken settings file is said, not overwritten", r.status !== 0 && /not a JSON object/.test(r.stderr) && fs.readFileSync(set, "utf8") === "{", r.stderr);
+  fs.rmSync(D, { recursive: true, force: true });
+}
+
 // A detached child (lookout open --link's gh sync) may still be writing here.
 // rmSync's own maxRetries is no help on Node 22: it retries only the last
 // rmdir and never re-reads the folder, so one late file fails every try.
