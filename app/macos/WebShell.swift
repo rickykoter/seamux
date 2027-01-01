@@ -270,28 +270,12 @@ final class WebShell: NSObject, WKURLSchemeHandler, WKScriptMessageHandler, WKUI
     private func enqueueChannelOp(_ op: PendingChannelOp, byteCount: Int) {
         pendingChannelOps.append(op)
         pendingChannelBytes += byteCount
-        guard pendingChannelBytes > Self.maxPendingChannelBytes else { return }
-
-        // Trim oldest binary PTY chunks first so runaway terminal output never
-        // starves ordered JSON chat events or grows memory unbounded while hidden.
-        var trimmed: [PendingChannelOp] = []
-        trimmed.reserveCapacity(pendingChannelOps.count)
-        var bytes = pendingChannelBytes
-        for item in pendingChannelOps {
-            if bytes > Self.maxPendingChannelBytes, case .data(_, let isBin, let payload) = item, isBin {
-                bytes -= payload.count
-                continue
-            }
-            trimmed.append(item)
+        // Never drop ordered JSON events or channel-end signals; if buffered
+        // channel traffic exceeds the memory cap while hidden, drain one
+        // lossless batch to keep memory bounded and preserve sequence order.
+        if pendingChannelBytes > Self.maxPendingChannelBytes {
+            flushPendingChannelOps()
         }
-        while bytes > Self.maxPendingChannelBytes, !trimmed.isEmpty {
-            let dropped = trimmed.removeFirst()
-            if case .data(_, _, let payload) = dropped {
-                bytes -= payload.count
-            }
-        }
-        pendingChannelOps = trimmed
-        pendingChannelBytes = max(0, bytes)
     }
 
     private func evalChannel(id: UInt64, isBinary: Bool, data: Data) {
@@ -321,21 +305,33 @@ final class WebShell: NSObject, WKURLSchemeHandler, WKScriptMessageHandler, WKUI
             pendingEventOrder.removeAll(keepingCapacity: true)
         }
 
-        if !pendingChannelOps.isEmpty {
-            for op in pendingChannelOps {
-                switch op {
-                case .data(let id, let isBinary, let data):
-                    statements.append(Self.channelStatement(id: id, isBinary: isBinary, data: data))
-                case .end(let id):
-                    statements.append("window.__REGATTA_CHANNEL_END__&&window.__REGATTA_CHANNEL_END__(\(id));")
-                }
+        drainPendingChannelStatements(into: &statements)
+        evalStatementsInBatches(statements)
+    }
+
+    private func flushPendingChannelOps() {
+        var statements: [String] = []
+        drainPendingChannelStatements(into: &statements)
+        evalStatementsInBatches(statements)
+    }
+
+    private func drainPendingChannelStatements(into statements: inout [String]) {
+        guard !pendingChannelOps.isEmpty else { return }
+        statements.reserveCapacity(statements.count + pendingChannelOps.count)
+        for op in pendingChannelOps {
+            switch op {
+            case .data(let id, let isBinary, let data):
+                statements.append(Self.channelStatement(id: id, isBinary: isBinary, data: data))
+            case .end(let id):
+                statements.append("window.__REGATTA_CHANNEL_END__&&window.__REGATTA_CHANNEL_END__(\(id));")
             }
-            pendingChannelOps.removeAll(keepingCapacity: true)
-            pendingChannelBytes = 0
         }
+        pendingChannelOps.removeAll(keepingCapacity: true)
+        pendingChannelBytes = 0
+    }
 
+    private func evalStatementsInBatches(_ statements: [String]) {
         guard !statements.isEmpty else { return }
-
         // Execute in bounded batches (~256 KB) so the JS parser stays responsive on wake.
         var batch = ""
         for stmt in statements {

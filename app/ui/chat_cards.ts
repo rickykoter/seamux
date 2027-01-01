@@ -341,7 +341,8 @@ class QuizCard implements Card {
 
   private lock(said: string): void {
     this.el.classList.remove("waiting");
-    this.el.closest(".chat-view")?.classList.remove("has-quiz");
+    const view = this.el.closest(".chat-view");
+    if (view) view.classList.toggle("has-quiz", !!view.querySelector(".flow-quiz.waiting"));
     this.count.textContent = "";
     for (const b of this.el.querySelectorAll<HTMLButtonElement>("button")) b.disabled = true;
     this.say.textContent = said;
